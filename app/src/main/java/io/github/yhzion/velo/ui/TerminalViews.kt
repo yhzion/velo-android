@@ -736,11 +736,12 @@ class PaneSurfaceView(
     }
 
     /**
-     * A pointer's vertical scroll over the pane (a mouse's wheel, or a trackpad where the platform reports the trackpad
-     * as a mouse, #542): the pane pans as under a finger dragged that far, at the pointer's place, so the core's own
-     * rules say what the scroll is (history, a wheel report to a program that takes the mouse, cursor keys on the
-     * alternate screen). It goes to the core as a pointer's ([HostConnection.pointerScroll]), which keeps what is not
-     * a row yet for the next one however late it comes (#554). The pane under the pointer scrolls; which pane takes
+     * A pointer's scroll over the pane (a mouse's wheel, or a trackpad where the platform reports the trackpad as a
+     * mouse, #542), up and down or sideways (a tilt wheel, a trackpad's two-finger swipe, #550): the pane pans as under
+     * a finger dragged that far, at the pointer's place, so the core's own rules say what the scroll is (history, a
+     * wheel report to a program that takes the mouse, cursor keys on the alternate screen, a grid wider than the pane
+     * for the sideways part). It goes to the core as a pointer's ([HostConnection.pointerScroll]), which keeps what is
+     * not a row yet for the next one however late it comes (#554). The pane under the pointer scrolls; which pane takes
      * the keys does not change, and nothing tells the server this device is the one in use ([HostConnection.touched]).
      * As a finger's drag, it stops a fling, closes the text tools and ends a run of taps unsent: the program has moved
      * before a waiting single would click.
@@ -750,14 +751,18 @@ class PaneSurfaceView(
         if (event.actionMasked != MotionEvent.ACTION_SCROLL || !event.isFromSource(InputDevice.SOURCE_CLASS_POINTER))
             return super.onGenericMotionEvent(event)
         if (preview || block.isEmpty() || !attached) return false
-        val dy = pointerScrollPx(event.getAxisValue(MotionEvent.AXIS_VSCROLL),
-            ViewConfiguration.get(context).scaledVerticalScrollFactor, height.toFloat())
-        if (dy == 0f) return false
+        val configuration = ViewConfiguration.get(context)
+        val dy = pointerScrollPx(event.getAxisValue(MotionEvent.AXIS_VSCROLL), configuration.scaledVerticalScrollFactor, height.toFloat())
+        // A wheel turned right (a positive axis) shows later columns, as a finger dragged left does: the core takes the
+        // finger's way. Zero stays zero, with no sign.
+        val turned = pointerScrollPx(event.getAxisValue(MotionEvent.AXIS_HSCROLL), configuration.scaledHorizontalScrollFactor, width.toFloat())
+        val dx = if (turned == 0f) 0f else -turned
+        if (dx == 0f && dy == 0f) return false
         if (fingerMode == FingerMode.Word || fingerMode == FingerMode.Grip || fingerMode == FingerMode.Pointer) return true
         stopFling()
         selection.close()
         taps?.cancel()
-        conn.pointerScroll(block, dy, event.x, event.y)
+        conn.pointerScroll(block, dx, dy, event.x, event.y)
         return true
     }
 

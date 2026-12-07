@@ -42,6 +42,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -71,6 +72,15 @@ class ActivityOpenWorkspaceTest {
     private val t2 = "2026-12-06T10:00:02Z"
 
     private val shell = TabInfo("w1", "shell", block = "p0", terminalBlocks = listOf("p0"), program = "zsh")
+
+    /**
+     * Each test reads what it alone sent: the command list is the JVM's, and what an earlier class
+     * left there is cleared here, so the class's first test inherits nothing (#520).
+     */
+    @Before fun forget() {
+        ShadowVeloCore.commands.clear()
+        ShadowVeloCore.selected.clear()
+    }
 
     @After fun destroy() {
         app?.destroy()

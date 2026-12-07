@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- A tilt wheel or a trackpad’s two-finger swipe scrolls a pane sideways when what it shows is wider than the pane, as a finger’s drag does.
+
 ### Changed
 
 - The switch in Settings › Remotes is gone: each remote's details has Links and questions from Rex, off by default, links and questions alike. A remote saved while it was on is turned on at the update.
@@ -12,6 +16,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Fixed
 
+- Tailscale: right after Velo's node starts, "Found on tailnet" looks again for Rex servers every few seconds for half a minute, instead of a minute later.
+- In the tab overview, a session with no tabs now shows its New Tab card in the swipeable row with the other sessions' tabs beside it, instead of only the session strip.
 - Remotes on the phone's local network connect on Android 17. Velo asks for local network access when you add or open such a remote, and says so on the remote while it is off.
 - Remote Control: a link request that waited behind one Velo could not answer yet opens nothing, and one that came before Velo was connected is answered, not left to time out.
 - On a short screen such as the LG Velvet in landscape, the rail shows every button, Sidebar included: it hides the tab counter and tightens its gaps, and still scrolls with the keyboard up.

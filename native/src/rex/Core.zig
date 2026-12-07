@@ -3347,14 +3347,14 @@ pub const Core = struct {
         self.sendScroll(entry, block, entry.pane.pan(dx, dy, x, y) orelse return);
     }
 
-    /// A pointer's scroll of `dy` px over the pane at (x, y), a wheel's or a trackpad's that the
+    /// A pointer's scroll of (`dx`, `dy`) px over the pane at (x, y), a wheel's or a trackpad's that the
     /// platform reports as one: a drag that far, of which the history keeps what is not a row
-    /// yet (`Pane.pointerScroll`).
-    pub fn panePointerScroll(self: *Core, block: []const u8, dy: f32, x: f32, y: f32) void {
+    /// yet, and whose sideways part moves a grid wider than the surface (`Pane.pointerScrollBy`).
+    pub fn panePointerScroll(self: *Core, block: []const u8, dx: f32, dy: f32, x: f32, y: f32) void {
         self.lock.lock();
         defer self.release();
         const entry = self.entries.get(block) orelse return;
-        self.sendScroll(entry, block, entry.pane.pointerScroll(dy, x, y) orelse return);
+        self.sendScroll(entry, block, entry.pane.pointerScrollBy(dx, dy, x, y) orelse return);
     }
 
     /// What a pan is to the pane's program: wheel reports, or cursor keys. Caller holds the lock.

@@ -28,29 +28,39 @@ internal class ScrollSweep(
     private val view: View,
     private val takes: (Int) -> Boolean = { true },
 ) {
-    /** Calls [scan] as the scene is drawn, then at each page of each of its lists. */
+    /**
+     * Calls [scan] as the scene is drawn, then at each page of each of its lists. The sweep acts on the scenes as a
+     * screen reader does, and the overview's row that walks other sessions' cards shows the tab each page comes to
+     * rest on (#508, #520): what the scenes sent through it is cleared when it ends, so no class that reads the list
+     * inherits it — a failing sweep leaves nothing behind either.
+     */
     fun sweep(scan: () -> Unit) {
-        val taken = mutableSetOf<Int>()
-        // The lists being scrolled now, outermost first: a list around one of them waits, or it would move that one away.
-        val scrolling = ArrayDeque<Int>()
-        fun visit(last: Boolean) {
-            compose.waitForIdle()
-            compose.runOnIdle(scan)
-            // Inner lists first: Compose lists the nodes parents first, so the reverse puts each list before those around it.
-            // A list only partly shown is taken on the [last] visit, when every other list has been scrolled.
-            val drawn = lists()
-            for (list in drawn.asReversed()) {
-                if (list.id in taken || holdsScrolling(list, drawn, scrolling) || !onScreen(list.id) || !(last || wholly(list))) continue
-                taken += list.id
-                scrolling.addLast(list.id)
-                pages(list.id, AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) {}
-                visit(false)
-                pages(list.id, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) { visit(false) }
-                scrolling.removeLast()
+        try {
+            val taken = mutableSetOf<Int>()
+            // The lists being scrolled now, outermost first: a list around one of them waits, or it would move that one away.
+            val scrolling = ArrayDeque<Int>()
+            fun visit(last: Boolean) {
+                compose.waitForIdle()
+                compose.runOnIdle(scan)
+                // Inner lists first: Compose lists the nodes parents first, so the reverse puts each list before those around it.
+                // A list only partly shown is taken on the [last] visit, when every other list has been scrolled.
+                val drawn = lists()
+                for (list in drawn.asReversed()) {
+                    if (list.id in taken || holdsScrolling(list, drawn, scrolling) || !onScreen(list.id) || !(last || wholly(list))) continue
+                    taken += list.id
+                    scrolling.addLast(list.id)
+                    pages(list.id, AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) {}
+                    visit(false)
+                    pages(list.id, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) { visit(false) }
+                    scrolling.removeLast()
+                }
             }
+            visit(false)
+            visit(true)
+        } finally {
+            ShadowVeloCore.commands.clear()
+            ShadowVeloCore.selected.clear()
         }
-        visit(false)
-        visit(true)
     }
 
     /** The lists drawn now, parents first, that [takes] accepts. */

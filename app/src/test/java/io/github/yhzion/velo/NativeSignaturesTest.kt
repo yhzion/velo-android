@@ -13,7 +13,10 @@ import java.io.File
  * only at run time as a wrong value or an `UnsatisfiedLinkError`. For every object the funs' names, the parameter types
  * in order, the return types and the parameter names — the Kotlin camelCase read as snake_case, `core: Long` crossing
  * as `core: c.jlong` — are held. The objects are found in the sources, so a new one is held the day it is written
- * instead of the day someone remembers a test. Everything is read as text: reading it loads no library.
+ * instead of the day someone remembers a test. The library's version script (`native/build.zig`) is held too: it must
+ * export every object's prefix, since a prefix it omits makes the object's functions local symbols of `libvelocore.so`
+ * and the first call dies with an `UnsatisfiedLinkError` (#524, where `EndPullNative` was). Everything is read as
+ * text: reading it loads no library.
  */
 class NativeSignaturesTest {
     private data class Signature(val params: List<Pair<String, String>>, val returns: String)
@@ -51,6 +54,23 @@ class NativeSignaturesTest {
             "an object with external funs that is neither a `*Native` nor `VeloCore`: ${otherExternalFuns().keys}",
             otherExternalFuns().isEmpty(),
         )
+    }
+
+    @Test fun everyHeldObjectIsExportedByTheLibrarysVersionScript() {
+        // A prefix the version script omits leaves the object's exports local symbols of libvelocore.so: ART looks
+        // the name up, finds nothing, and the first call kills the app (`UnsatisfiedLinkError`, #524, where
+        // `EndPullNative` shipped so). `EndPullNative` by name, as `ShortcutNativeSignatureTest` and
+        // `PaneOpenNativeSignatureTest` hold their own; then every object the sources hold, so the next new
+        // object cannot ship unexported either.
+        val build = buildScript()
+        assertTrue(
+            "the version script does not export EndPullNative: a call would die with an UnsatisfiedLinkError (#524)",
+            build.contains("Java_io_github_yhzion_velo_EndPullNative_*;"),
+        )
+        val missing = (kotlinObjects().keys + VELO_CORE).filter { obj ->
+            !build.contains("Java_io_github_yhzion_velo_${if (obj == VELO_CORE) "core_" else ""}${obj}_*;")
+        }
+        assertTrue("objects the version script does not export: $missing", missing.isEmpty())
     }
 
     @Test fun theReaderHoldsWhatItReads() {
@@ -252,6 +272,9 @@ class NativeSignaturesTest {
         "../native/src/jni.zig" to "native/src/jni.zig",
         "../native/src/jni_rail.zig" to "native/src/jni_rail.zig",
     ).joinToString("\n") { (fromApp, fromRoot) -> listOf(File(fromApp), File(fromRoot)).first { it.isFile }.readText() }
+
+    /** The library's build: its version script names every prefix the .so exports. */
+    private fun buildScript() = listOf(File("../native/build.zig"), File("native/build.zig")).first { it.isFile }.readText()
 
     private companion object {
         /** The ten that had a test of their own (#545 to #620), the seven that had none (#623) and `VeloCore` (#305). */
