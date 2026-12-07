@@ -6,6 +6,7 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,6 +19,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -462,6 +464,88 @@ class RailScrubberGlobalTest {
         assertCounter(2, 4)
         assertFalse("the drum closed", compose.onAllNodes(androidx.compose.ui.test.hasTestTag("other-card-c1"), useUnmergedTree = true)
             .fetchSemanticsNodes().isNotEmpty())
+    }
+
+    // The strip composed as the workspace composes it (Workspace.kt: the same derivations, [closedWheelWindows] of
+    // [wheelOrderOf]'s order), with a count of the compositions: what a title change on another remote costs the rail
+    // (#525). The workspace tests above cannot count; this counter is the measure.
+
+    /** How many times the strip has composed: it grows only when the closed wheel's windows change. */
+    private var stripCompositions = 0
+    /** The closed wheel's windows as the last composition read them, to be compared by identity. */
+    private var closedSeen: List<WheelWindow> = emptyList()
+
+    /** The workspace's rail strip alone, its derivations the workspace's and the count kept. Returns the two connections. */
+    private fun countingStrip(): Pair<io.github.yhzion.velo.HostConnection, io.github.yhzion.velo.HostConnection> {
+        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), orderRules)
+            .also { this.app = it }
+        app.addRemote("one", "https://one.example.ts.net")
+        app.addRemote("two", "https://two.example.ts.net")
+        val (first, second) = app.rows
+        val one = checkNotNull(app.connectionOf(first))
+        val two = checkNotNull(app.connectionOf(second))
+        app.activate(first.url)
+        one.publish(onA)
+        two.publish(other)
+        val a = Triple(first.id, "a", listOf("a1", "a2"))
+        val b = Triple(first.id, "b", listOf("b1", "b2"))
+        val c = Triple(second.id, "c", listOf("c1"))
+        wheelOrder = orderOf(a, b, c, shown = 1, newTabs = false)
+        rowOrder = orderOf(a, b, c, shown = 1, newTabs = true)
+        compose.mainClock.autoAdvance = false
+        stripCompositions = 0
+        compose.setContent {
+            view = LocalView.current
+            val conn = checkNotNull(app.active)
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalReorderRules provides FakeReorderRules(),
+                LocalKeyLayoutRules provides UneditedKeyLayoutRules()) {
+                VeloTheme(UiSize.Medium) {
+                    // As the workspace's strip derives it (#525): the order, the closed windows, the shown place.
+                    val order = remember(app) { derivedStateOf { wheelOrderOf(app) } }
+                    val windows = remember(app) { derivedStateOf { closedWheelWindows(app, conn, true, order.value) } }
+                    val slots = remember(app) { derivedStateOf { globalWheelSlots(order.value, app.activeRemote?.id, conn.steady) } }
+                    val shown = remember(app) { derivedStateOf { wheelShownOf(slots.value, app.activeRemote?.id, conn.steady) } }
+                    // The measure (#525): this scope composes again only when the closed wheel's windows change.
+                    stripCompositions++
+                    closedSeen = windows.value
+                    RailScrubber(windows.value, shown = shown.value, scrolls = false, turns = true, haptics = true,
+                        pane = { null }, touchEpoch = { 0 }, pressed = { false }, onScroll = { _, _ -> false },
+                        onOpen = { opened += 1; namedWheelWindows(app, conn, true, order.value) },
+                        onTurn = { _, _ -> }, onPick = { true }, onSelect = {},
+                        modifier = Modifier.size(60.dp, 600.dp).testTag("strip"))
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(100)
+        return one to two
+    }
+
+    /** The other remote's state with its tab named by [title] alone: its label gone, as an agent's title names the row. */
+    private fun agentTitled(title: String) = other.copy(sessions = listOf(SessionInfo("c", "gamma",
+        listOf(TabInfo("c1", block = "block:c1", title = title, panes = 1, program = "zsh", cwd = "~/src", active = true)))))
+
+    @Test fun aTitleChangeOnAnotherRemoteComposesTheRailNoMore() {
+        countingStrip()
+        val at = stripCompositions
+        val closed = closedSeen
+        assertTrue("the strip composed to begin with", at > 0)
+        // An agent on the other remote changes its title, several times a second: none of it may reach the closed wheel.
+        compose.runOnIdle { checkNotNull(app?.connectionOf(checkNotNull(app).rows[1]))?.publish(agentTitled("an agent's title, at work")) }
+        settle(300)
+        assertEquals("the strip composed no more", at, stripCompositions)
+        assertSame("the closed wheel's windows are the ones it had", closed, closedSeen)
+    }
+
+    @Test fun openingTheWheelNamesTheOtherTabsAsTheyAreNamedNow() {
+        val (_, two) = workspace()
+        // An agent on the other remote renamed its tab while the wheel was closed.
+        compose.runOnIdle { two.publish(agentTitled("renamed while shut")) }
+        settle(300)
+        // The counter still counts places, not names: c1 kept its place, a2 kept its place.
+        assertCounter(2, 5)
+        holdWheel()
+        // The drum names the tab as it is named now, not as it was when the rail was last composed.
+        compose.drawn("wheel-title-c1-name").assertTextEquals("renamed while shut")
     }
 
     private companion object {
