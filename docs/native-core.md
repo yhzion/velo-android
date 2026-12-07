@@ -2696,9 +2696,10 @@ The server passes a `client.perform` request on from any of its clients as a
 waits for `client.reply`. It checks neither the session nor the block, and it asks a client
 that declared no action too. So `Core.performRequested` answers every request:
 
-- Off (the default), and for any other action: `not_supported`, at once. Nothing is declared.
-- On (setting `remoteControl`, Settings → Remotes → Remote Control): the core declares the
-  action with `client.keymap` once per connection (`keymap_payload`). The server keeps a
+- Off (the default, one switch for each remote since #557), and for any other action:
+  `not_supported`, at once. Nothing is declared.
+- On for this remote (setting `remoteControl`, the remote's Details in Velo): the core declares
+  the action with `client.keymap` once per connection (`keymap_payload`). The server keeps a
   declared list until the client ends, and an empty list does not clear it; a request that
   comes after the switch went off is answered `not_supported` by the core.
 - `read(url)`: only `http` and `https`. Refused, not guessed at: every other scheme
@@ -2895,7 +2896,7 @@ and shows no other question, with a `client_prompt_requested` event (`call_id`, 
 subtitle,icon,detail,selected}]}`). Velo's hello says `app`, so it is asked whatever the switch
 says. `Core.promptRequested` answers or hands on every question (`Prompt.read`):
 
-- Off (setting `remoteControl`, Settings → Remotes → Links and questions from Rex), off the
+- Off for this remote (setting `remoteControl`, the remote's Details in Velo, #557), off the
   phone's screen (`UrlOpen.Gate.there`), a kind other than `input` and `pick`, a question it
   cannot read, or a host without `onPrompt`:
   `client.reply` with `error.code` `not_supported`, at once. That takes only this phone out of
