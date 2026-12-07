@@ -25,7 +25,10 @@ import kotlinx.serialization.json.putJsonObject
  * (with and without New Tab cards an empty session differs); a session is found again by [remote] and [session].
  */
 @Serializable
-data class GlobalSlot(val remote: String, val session: String, val tab: String?, val group: Int)
+data class GlobalSlot(val remote: String, val session: String, val tab: String?, val group: Int) {
+    /** What tells it from places of other sessions and remotes, whose tabs may share an id (#510): the rail counts by it. */
+    val key: String get() = "$remote\u0000$session\u0000$tab"
+}
 
 /** The order: every place in turn, and the index of the shown tab's place ([shown]), -1 when it has none. */
 @Serializable
