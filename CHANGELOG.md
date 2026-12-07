@@ -6,7 +6,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Added
 
-- With a mouse or trackpad over the open overview, turn the wheel or scroll sideways to move through the cards, one notch a card; nothing behind the overview scrolls.
+- When the tab overview shows its row of cards (not the grid), a mouse wheel or sideways scroll moves through them a notch a card, a trackpad's too while its scroll comes as a wheel's.
 
 ## 2.32.0 - 2026-12-07
 
