@@ -932,8 +932,11 @@ class OverviewGlobalRowTest {
             one.publish(onEmptyA.copy(server = "one", status = "error"))
         }
         settle()
+        val dialsBefore = one.dials
         compose.onNodeWithText("Reconnect").performTouchInput { click() }
         compose.waitForIdle()
+        // The tap reached the words' button: Reconnect dials again.
+        assertEquals(dialsBefore + 1L, one.dials)
         compose.onNodeWithText("Show Remotes").performTouchInput { click() }
         compose.waitForIdle()
         compose.onNodeWithTag("sidebar").assertExists()
