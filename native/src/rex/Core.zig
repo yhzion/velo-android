@@ -5747,7 +5747,7 @@ pub const Core = struct {
             .late_follow => |session| {
                 const follow = self.follows.get(session) orelse return;
                 if (err != null) return;
-                self.applyFollowView(follow, payload orelse .null);
+                _ = self.applyFollowView(follow, payload orelse .null);
                 if (self.adoptsFollowed(follow)) self.adopt();
             },
             .window_transferred => |m| {
@@ -5776,7 +5776,7 @@ pub const Core = struct {
                 self.forgetLate(.{ .follow = session });
                 // A failure is nothing the user did; a destroyed session is reported by
                 // its own event.
-                if (err == null) self.applyFollowView(follow, payload orelse .null);
+                if (err == null) _ = self.applyFollowView(follow, payload orelse .null);
                 if (self.adoptsFollowed(follow)) return self.adopt();
                 // Read again only for a change the answer does not hold.
                 const behind = if (follow.view) |v| follow.want_revision > v.revision else false;
@@ -5798,8 +5798,12 @@ pub const Core = struct {
                         return;
                     }
                     self.noteAttachment(session, .refused);
-                    // A session the user did not ask to see: nothing to report.
-                    if (!shown) return;
+                    // A session the user did not ask to see: nothing to report. No view
+                    // comes with this answer: its follow asks for one at once (#516).
+                    if (!shown) {
+                        self.askFollowWithoutAttach(session);
+                        return;
+                    }
                     // Refused: the user is told, and no other session is shown in its
                     // place.
                     self.noteResponseError(e);
@@ -7621,6 +7625,9 @@ pub const Core = struct {
                 const state = self.attached.getPtr(session) orelse return null;
                 if (state.* != .asked) return null;
                 state.* = .refused;
+                // No attach answer will bring the view now: the follow of a session that
+                // is not shown asks for it at once (#516, #602).
+                self.askFollowWithoutAttach(session);
                 if (self.isSelected(session) and self.view == null) self.noteNoAnswer(said);
             },
             .write => |serial| {
@@ -7956,8 +7963,17 @@ pub const Core = struct {
     /// as it did before.
     fn seedFollowView(self: *Core, session: []const u8, view: ?json.Value) void {
         const follow = self.follows.get(session) orelse self.createFollow(session) orelse return;
-        self.applyFollowView(follow, view orelse .null);
+        _ = self.applyFollowView(follow, view orelse .null);
         follow.asked = follow.view != null;
+    }
+
+    /// No attach answer will bring the view of `session` (its attach was refused, or its
+    /// answer was lost): the follow of a session that is not shown asks for one now
+    /// (#516, #602). The shown session reads its view through `adopt` and `showSelected`.
+    fn askFollowWithoutAttach(self: *Core, session: []const u8) void {
+        if (self.isSelected(session)) return;
+        const follow = self.follows.get(session) orelse return;
+        if (!follow.asked) self.requestFollowView(follow);
     }
 
     fn createFollow(self: *Core, session: []const u8) ?*Follow {

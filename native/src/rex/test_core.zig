@@ -7462,6 +7462,53 @@ test "Core: an attach of a session not shown that was lost is given up without a
     try expectAwaitedHeld(core);
 }
 
+test "Core: a not-shown session whose attach answer is lost has its view asked at once (#516, #602)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachUnanswered(&recorder, a, false);
+    defer core.destroy();
+
+    // At its time the writer sends the session.list that tells the server read the attach.
+    const now = ds.nowMs(core.io) + lost_ms;
+    try testing.expectEqual(core_mod.Watch.sent, watchAt(core, now));
+    // Its answer comes before the give-up: the session is still .asked, and no view is
+    // asked for it (`syncFollows` waits for the attach answer).
+    try answer(core, (try pendingId(core, .list)) orelse return error.NoListRequest, list_of_a_and_b);
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, view_method, "session:b"));
+    // Given up: no attach answer will bring the view, so the follow asks for one at once.
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now + after_ms));
+    try testing.expect(!attachedTo(core, "session:b"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:b"));
+    // Its answer brings the tabs of a session nothing was heard of since.
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 7));
+    try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
+}
+
+test "Core: a not-shown session whose attach is refused has its view asked at once (#516, #602)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    try answerAttach(core, try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
+
+    // The attach of `session:b` is refused with an error: no view comes with it, the user
+    // is told nothing, and the follow asks for the view at once.
+    try answerError(core, try requestId(core, attach_method, "\"session:b\""), "internal");
+    try testing.expect(!attachedTo(core, "session:b"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:b"));
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 7));
+    try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
 test "Core: attaches the server is not known to have read ask for one list at their time, all of them, and are given up after its answer (#602)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
@@ -7492,6 +7539,12 @@ test "Core: attaches the server is not known to have read ask for one list at th
     try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
     try testing.expectEqualStrings("no_answer", recorder.errors.items[0]);
     try testing.expectEqual(@as(usize, 0), attachedCount(core));
+    // The three that are not shown: no attach answer will bring their views, so their
+    // follows ask for them at once (#516).
+    try testing.expectEqual(@as(usize, 3), queued(core, view_method));
+    for ([_][]const u8{ "session:b", "session:c", "session:d" }) |session| {
+        try answer(core, try requestId(core, view_method, try std.fmt.allocPrint(a, "\"{s}\"", .{session})), try tabsView(a, session, 1, null, &.{}, false));
+    }
     talkedAt(core, now + 1_000 + after_ms);
     try testing.expect(waitsForLinkOnly(core, now + 1_000 + after_ms));
     try testing.expectEqual(@as(usize, 4), queued(core, attach_method));

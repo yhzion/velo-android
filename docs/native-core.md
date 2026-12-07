@@ -1162,8 +1162,10 @@ lists each session's tabs.
   its way, or after an answer brought the view. After that one `session.view` per
   `session_view_changed` of that session with a revision above the view held. While one
   is in flight, further events only raise the wanted revision and at most one more
-  request follows the answer. An answer that brought no readable view, or a follow view
-  request lost, is asked for once by the next list answer. A list answer with the same
+  request follows the answer. An answer that held no view of the session, or a follow
+  view request lost, is asked for once by the next list answer. An attach of a session
+  that is not shown that is refused, or whose answer is lost (#602), brings no view:
+  its follow asks for one at once. A list answer with the same
   sessions repeats nothing. A tab added, closed, renamed, reordered or made active in
   any session reaches the state this way.
 - A new lead asks `com.superlogical.terminal.process`, `…program_status` and `…title`
