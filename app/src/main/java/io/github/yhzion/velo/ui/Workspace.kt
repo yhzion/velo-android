@@ -159,7 +159,7 @@ internal fun Workspace(
     }
     // The rail's window wheel walks the same order, without New Tab cards (#510).
     val wheelOrder = remember(app) {
-        derivedStateOf { app.globalTabs.order(globalInput(app.rows, { app.connectionOf(it)?.steady }, app.activeRemote?.id, newTabs = false)) }
+        derivedStateOf { wheelOrderOf(app) }
     }
     // The places the person visited (#634): the app's, whichever remote's workspace is drawn. A navigation of the
     // person's is told to the history where it is sent; what is shown is told here, and the navigation ends when its
@@ -1416,30 +1416,28 @@ internal fun Workspace(
         }
         },
     ) {
-        // The rail's window wheel turns through every tab of every session of every connected remote (#510). Each tab's
-        // tile has the brand its sidebar row's has: of the agent its report names, else of its program. The names are the
-        // titles: derived from the states with them, apart from the workspace, and what reads them is composed again only
-        // when a name or a tile changes, not for each title.
+        // The rail's window wheel turns through every tab of every session of every connected remote (#510). While the
+        // wheel is closed its windows name only the shown session's tabs (#525): a tab of another session stands as its
+        // place alone, its name and tile built when the wheel opens ([namedWheelWindows], in onOpen below). Nothing
+        // while it is closed reads a state of another remote, so a title an agent changes there builds no window again
+        // and composes the rail no more. Each own tab's tile has the brand its sidebar row's has: of the agent its
+        // report names, else of its program.
         val wheelWindows = remember(app, conn, connected) {
-            derivedStateOf {
-                val active = app.activeRemote
-                globalWheelWindows(wheelOrder.value, active?.id, active?.label?.ifEmpty { "Remote" } ?: "Remote", conn.state,
-                    conn.activityReadState, connected) { slot -> otherWheelWindow(app, slot) }
-            }
+            derivedStateOf { closedWheelWindows(app, conn, connected, wheelOrder.value) }
+        }
+        // The places the rail counts and the shown one among them (#525): from the order and the states without their
+        // titles, no name in them. The rail counts places: a title an agent changes reaches neither.
+        val wheelSlots = remember(app, conn) {
+            derivedStateOf { globalWheelSlots(wheelOrder.value, app.activeRemote?.id, conn.steady) }
         }
         // The shown tab among them, by its remote, session and tab: the workspace's ([shownWindow]), its first without one.
-        val wheelShown = remember(app, conn, wheelWindows) {
-            derivedStateOf {
-                val now = conn.state
-                val remote = app.activeRemote?.id.orEmpty()
-                val id = shownWindow(now)?.id
-                wheelWindows.value.indexOfFirst { it.remote == remote && it.session == now.session && it.id == id }
-            }
+        val wheelShown = remember(app, conn, wheelSlots) {
+            derivedStateOf { wheelShownOf(wheelSlots.value, app.activeRemote?.id, conn.steady) }
         }
         // The rail counts the shown tab's place in that order, and while the wheel turns, its front window's.
-        val wheelPage by remember(overview, wheelWindows, wheelShown) {
+        val wheelPage by remember(overview, wheelSlots, wheelShown) {
             derivedStateOf {
-                val all = wheelWindows.value
+                val all = wheelSlots.value
                 railPage(all.map { it.key }, all.getOrNull(wheelShown.value)?.key, front = if (overview.wheel) overview.wheelIndex else -1)
             }
         }
@@ -1505,7 +1503,12 @@ internal fun Workspace(
                             true
                         }
                     },
-                    onOpen = { overview.openWheel(windows.map { it.slot })?.let { drumWindows(it, windows) } },
+                    onOpen = {
+                        // The wheel opens on the names and tiles as they are now (#525): the only place that reads them
+                        // of other sessions' tabs, read once while the finger holds the wheel.
+                        val named = namedWheelWindows(app, conn, connected, wheelOrder.value)
+                        overview.openWheel(named.map { it.slot })?.let { drumWindows(it, named) }
+                    },
                     onTurn = overview::turnWheel,
                     onPick = { w -> overview.pickWheel(w.slot, select = true) },
                     // A screen reader's step shows the window at once: a tab of the shown session as before, another one
@@ -2212,6 +2215,43 @@ val SidebarKeepingCommands = setOf(ToggleSidebarCommand, DockSidebarCommand, Mov
 /** [commands] with [close] run after each one not in [SidebarKeepingCommands]: what they change is behind the sidebar that covers the panes. */
 fun closingSidebarAfter(commands: List<PaletteCommand>, close: () -> Unit): List<PaletteCommand> =
     commands.map { c -> if (c.title in SidebarKeepingCommands) c else c.copy(run = { c.run(); close() }) }
+
+/**
+ * The order the rail's window wheel walks (#510): every tab of every connected remote, from the states without their
+ * titles, without New Tab cards. A title an agent changes is no part of it.
+ */
+internal fun wheelOrderOf(app: AppController): GlobalOrder =
+    app.globalTabs.order(globalInput(app.rows, { app.connectionOf(it)?.steady }, app.activeRemote?.id, newTabs = false))
+
+/**
+ * The wheel's windows while the wheel is closed (#525): the tabs of the shown session named as their rows are
+ * ([wheelWindows]), a tab of another session as its place alone ([otherWheelPlace]). Nothing here reads a state of
+ * another remote: the names and tiles of its tabs are built when the wheel opens ([namedWheelWindows]), so a title
+ * that changes while the wheel is closed composes the rail no more.
+ */
+internal fun closedWheelWindows(app: AppController, conn: HostConnection, connected: Boolean, order: GlobalOrder): List<WheelWindow> {
+    val active = app.activeRemote
+    return globalWheelWindows(order, active?.id, active?.label?.ifEmpty { "Remote" } ?: "Remote", conn.state,
+        conn.activityReadState, connected) { slot -> otherWheelPlace(slot) }
+}
+
+/**
+ * The wheel's windows with every tab named, as the wheel opens (#525): the same places [closedWheelWindows] makes,
+ * each with the name and tile its sidebar row has now, read from its remote's state as it is now. The only reader of
+ * another remote's titles: it runs once, while the finger holds the wheel.
+ */
+internal fun namedWheelWindows(app: AppController, conn: HostConnection, connected: Boolean, order: GlobalOrder): List<WheelWindow> {
+    val active = app.activeRemote
+    return globalWheelWindows(order, active?.id, active?.label?.ifEmpty { "Remote" } ?: "Remote", conn.state,
+        conn.activityReadState, connected) { slot -> otherWheelWindow(app, slot) }
+}
+
+/** The place of the shown tab of [steady] among the wheel's [slots] (#525): -1 without one. */
+internal fun wheelShownOf(slots: List<GlobalSlot>, active: String?, steady: UiState): Int {
+    val id = shownWindow(steady)?.id
+    val remote = active.orEmpty()
+    return slots.indexOfFirst { it.remote == remote && it.session == steady.session && it.tab == id }
+}
 
 /**
  * The rail's wheel's window for [slot], a tab of another session (#510): its name and tile as its sidebar row has them,
