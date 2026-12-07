@@ -2708,8 +2708,9 @@ that declared no action too. So `Core.performRequested` answers every request:
     nothing. Velo leaving with a request unfinished, which the core keeps or the person is
     asked about, drains the line the same way (`Gate.left`, from `Core` when
     `setting{onScreen}` turns false with `url_kept` or `url_call` set): the request behind it
-    is made once it ends, and was asked while Velo was away. Measured: a mark sent together
-    with the refusal is answered before the server makes the next request, one sent at
+    is made once it ends, and was asked while Velo was away. Measured on 1.0.1 (2026-12-08;
+    on 1.0.0-snapshot.2913 before, in the work of #559): a mark sent together with the
+    refusal is answered before the server makes the next request, one sent at
     `client_performed` after it. The line is empty, and the gate opens, when such a mark is
     answered with no request since. A server that sends the next request without a
     `client_performed` does not tell (`Gate.told`): with it the mark follows each such
@@ -2733,17 +2734,56 @@ that declared no action too. So `Core.performRequested` answers every request:
     made earlier waits for it. Every link costs one round trip to the server more.
   - A dropped link ends the kept request and the marks: the server answers for a client
     that went away, and a new link counts its events anew.
-  - What this leans on, and which way it fails. The server documents the events' order and
-    count, and that an event with a higher count than an answer may come before the answer.
-    That an answer's count covers every event made before the server read the request is
-    measured, not documented; an answer without a count reads as 0, and then the order of
-    arrival decides, as it would for a server that wrote a count too low: a late request
-    could open. An event without a count reads as 0 too (#563): that is below every request's
-    count, so it ends no draining of the line, and the gate stays shut until an event with a
-    count does.
-    A server without `client_performed` (none known: 1.0.0-preview.2, 1.0.1 and
-    the snapshot document it) would leave the caller's timeout unseen: a request read late
-    with Velo on screen the whole time could open.
+  - What this leans on, and which way it fails. Three facts about the server; for each, what
+    its own API page writes (`/llms.txt`, the page the server builds from its API), what was
+    measured against a running one, and which way the gate fails without it. The page was
+    read on 2026-12-08 from the servers named; it is the same text, byte for byte, from
+    1.0.1 and 1.0.0-snapshot.2913, and says the same in 1.0.2-preview.1. 1.0.0-preview.2 was
+    not reachable from here: that `client_performed` is documented there is what #560 read
+    in its `rex api describe client.perform`, not a reading made again.
+    - The count of an answer covers the events made before the server read the request. The
+      page writes a response's `seq` as the count of the last event queued for the connection
+      when the server started the request, or 0, and an event made while the request runs
+      takes a higher count, as the page says itself. A mark is a `server.whoami`, which the
+      server starts and answers in one step, so the events made before it was read are the
+      ones queued before it started, and the answer's count covers them. Measured on 1.0.1
+      (2026-12-08): after an event arrived at the client, a mark sent at once was answered
+      with that event's count or higher, 30 of 30; and the answer of a `client.perform` held
+      open for seconds kept the count of the request's start while events made meanwhile were
+      handed to the client first, 10 of 10 — the page's rule, and no more than it, which is
+      why the marks are `server.whoami` and nothing slower. If a server answered a mark with
+      a count below an event it had made before it read the mark, a request made before the
+      mark could pass for one made after it (`Gate.there` reads the floor too low): a late
+      request could open. An answer without a count reads as 0, and an event without one too
+      (#563): the order of arrival would decide as it does for a count written too low, and
+      the gate stays shut until an event with a count does.
+    - The next request in the server's line is made when the one before ends, and the server
+      reads a mark sent at that end before it makes the next request. The page (the same
+      three versions) writes that requests to one client wait in line and are answered one
+      at a time in the order they arrived, and does not write when the next one is made.
+      Measured on 1.0.1 (2026-12-08): a mark sent back to back with the refusal of the first
+      request was answered before the server made the second, 10 of 10; with the first
+      request timing out instead, the server made the second request and the first's
+      `client_performed` in the same step — nine times the end first, once the request — and
+      a mark sent at the end was answered with the second request's count or higher,
+      10 of 10. If a server made the next request before it read such a mark, it would carry
+      a count above the mark's answer though it was asked while Velo was away: the gate then
+      refuses one request more whatever its count (`Gate.once`, #563), so nothing opens that
+      should not, at the cost of one refusal. A server that sends the next request without a
+      `client_performed` does not tell (`Gate.told`), and the gate keeps that way of it.
+    - A request's `client_performed` reaches the client that was asked when the request times
+      out. The page (the same three versions) writes the event for a call that ends "whether
+      or not the client performed the action", with an outcome of `timeout`, to connections
+      with the event scope `all`, which the bootstrap of this core asks for. Measured on
+      1.0.1 (2026-12-08): a `client.url.open` the client never answered — asked by a script
+      client thirteen times, three alone and ten with a second request waiting in line, and
+      once by the CLI as `rex open` asks it — reached the client that was asked as a
+      `client_performed` of outcome `timeout` 10.0 s after the request, every time (10.001
+      to 10.012 s over the fourteen runs; the caller's default limit); where the probe
+      answered after that, the late `client.reply` failed `not_found`, as the page writes.
+      If the event did not reach the client, the caller's
+      timeout would go unseen: a request read late, with Velo on screen the whole time,
+      could open.
 
 A request that passes goes to the app (`Host.onUrlOpen`, JSON from `handoff`: `call`, `url`,
 and for a loopback link `loopback{scheme,host,port,rest}` and `block`). The app opens a web
