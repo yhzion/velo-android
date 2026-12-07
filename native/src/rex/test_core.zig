@@ -4035,7 +4035,7 @@ var fake_window: u8 = 0;
 /// outbox: a pane's data stream queues its own requests from another thread, between any two (#527).
 fn lastForMethod(texts: []const []const u8, method: []const u8, back: usize) ?[]const u8 {
     var buf: [64]u8 = undefined;
-    const needle = std.fmt.bufPrint(&buf, "\"method\":\"{s}\"", .{method}) catch return null;
+    const needle = std.fmt.bufPrint(&buf, "\"method\":\"{s}\"", .{method}) catch unreachable;
     var found: usize = 0;
     var i = texts.len;
     while (i > 0) {
@@ -4048,15 +4048,17 @@ fn lastForMethod(texts: []const []const u8, method: []const u8, back: usize) ?[]
 }
 
 test "a request is found by its method under whatever was queued after it" {
+    const press = "{\"event\":{\"type\":\"mouse\",\"action\":\"press\",\"button\":\"left\"}}";
+    const release = "{\"event\":{\"type\":\"mouse\",\"action\":\"release\",\"button\":\"left\"}}";
     const texts = [_][]const u8{
-        "{\"id\":\"1\",\"method\":\"block_event\",\"payload\":{\"type\":\"mouse\",\"action\":\"press\"}}",
+        "{\"id\":\"1\",\"method\":\"block.event\",\"payload\":" ++ press ++ "}",
         "{\"id\":\"2\",\"method\":\"data.connect\",\"payload\":{}}",
-        "{\"id\":\"3\",\"method\":\"block_event\",\"payload\":{\"type\":\"mouse\",\"action\":\"release\"}}",
+        "{\"id\":\"3\",\"method\":\"block.event\",\"payload\":" ++ release ++ "}",
         "{\"id\":\"4\",\"method\":\"data.connect\",\"payload\":{}}",
     };
-    try testing.expect(std.mem.endsWith(u8, lastForMethod(&texts, "block_event", 0).?, "\"action\":\"release\"}}"));
-    try testing.expect(std.mem.endsWith(u8, lastForMethod(&texts, "block_event", 1).?, "\"action\":\"press\"}}"));
-    try testing.expect(lastForMethod(&texts, "block_event", 2) == null);
+    try testing.expect(std.mem.endsWith(u8, lastForMethod(&texts, protocol.methods.blockEvent, 0).?, release ++ "}"));
+    try testing.expect(std.mem.endsWith(u8, lastForMethod(&texts, protocol.methods.blockEvent, 1).?, press ++ "}"));
+    try testing.expect(lastForMethod(&texts, protocol.methods.blockEvent, 2) == null);
     try testing.expect(std.mem.startsWith(u8, lastForMethod(&texts, "data.connect", 0).?, "{\"id\":\"4\""));
     try testing.expect(lastForMethod(&texts, "session.view", 0) == null);
 }
@@ -14831,9 +14833,10 @@ test "Core: a minimized terminal of the selected session is asked what it runs, 
     try testing.expectEqual(@as(usize, 2), queuedFor(core, process_method, "block:m"));
     try answer(core, try requestId(core, process_method, "\"block:m\""), "{\"foreground\":{\"name\":\"vim\"}}");
     try testing.expectEqualStrings("vim", field(try blockOf(&recorder, a, "block:m"), "program"));
-    const before = sent(core);
+    // `block:t` has a data stream, which queues its own requests at any time: they are left out (#527).
+    const before = queuedApart(core, protocol.methods.dataConnect);
     try blockEvent(core, "session:a", "block:m", "title_changed", "{\"title\":\"vim README.md\"}");
-    try testing.expectEqual(before, sent(core));
+    try testing.expectEqual(before, queuedApart(core, protocol.methods.dataConnect));
     try testing.expectEqualStrings("vim README.md", field(try blockOf(&recorder, a, "block:m"), "title"));
     try answer(core, try requestId(core, status_method, "\"block:m\""), "{\"records\":[]}");
     try blockEvent(core, "session:a", "block:m", "program_status_changed", "{}");
