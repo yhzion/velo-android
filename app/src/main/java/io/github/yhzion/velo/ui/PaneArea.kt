@@ -550,6 +550,9 @@ internal val LocalPaneTapOpensKeyboard = staticCompositionLocalOf { true }
  */
 internal fun inputTargetSaid(label: String, caption: String?): String = if (caption.isNullOrEmpty()) label else "$label, $caption"
 
+/** How often a pane whose surface holds no frame of a pane that had drawn looks whether the core has presented there, in ms: its cover lifts within a frame or two of the first frame. */
+private const val RENEWING_POLL_MS = 16L
+
 @Composable
 private fun PaneCard(
     conn: HostConnection, window: WindowInfo, block: String, focused: Boolean, radius: Dp, input: TerminalInputView,
@@ -612,6 +615,22 @@ private fun PaneCard(
             onRelease = { v -> v.block = "" },
             modifier = Modifier.fillMaxSize().semantics { traversalIndex = -1f },
         )
+        // The frames the pane had drawn as this pane card was composed (#532): a view made anew while the pane had
+        // drawn holds a surface with none of those frames, so the pane's own cover stands until the core presents
+        // there again — from the frame the view was made — and lifts with no view made anew. A pane that had drawn
+        // nothing when this card was made is waited for under the tile or the card's cover instead.
+        val bornSwaps = remember { conn.swaps(block) }
+        var presented by remember { mutableStateOf(conn.swaps(block) > bornSwaps) }
+        LaunchedEffect(conn, block, preview, bornSwaps) {
+            if (!preview || bornSwaps <= 0L) return@LaunchedEffect
+            while (conn.swaps(block) <= bornSwaps) delay(RENEWING_POLL_MS)
+            presented = true
+        }
+        // The pane's own cover while its surface holds no frame of a pane that had drawn (#532), under the still of
+        // it: the stream draws underneath all the while, and the cover lifts without a view made anew.
+        if (preview && !presented && bornSwaps > 0L) {
+            Box(Modifier.matchParentSize().clip(rounded(radius)).background(VeloTheme.surface.glass).testTag("pane-renewing-$block"))
+        }
         if (card != null) PaneStillOver(paneView, preview, card)
         // The pane a card of another session waits for alone stands under this cover (#532): the panes that stay keep
         // what they drew, and this one shows its screen when its first frame has come. The cover lies over the pane's

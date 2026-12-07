@@ -96,17 +96,21 @@ pub const CardLook = packed struct(u8) {
 /// each pane the card counts has put a frame on a surface since it joined the ones to draw.
 ///
 /// The panes that stay keep what they drew when a pane comes: the card waits for the new one
-/// alone, covered in its place, and no view of the others is made anew (#532). A pane that lost
-/// its screen takes the tile back until its stream has come anew (#511).
+/// alone, covered in its place, and no view of the others is made anew (#532). Another pane that
+/// comes while one is waited for keeps the keeping, and the panes that came are waited for
+/// together. A pane that lost its screen takes the tile back until its stream has come anew
+/// (#511).
 pub fn cardLook(was: CardLook, all_ready: bool, remade: bool, came: bool, lost: bool, advanced: bool) CardLook {
     if (!was.ready) return if (all_ready) .{ .ready = true, .fresh = true } else .{};
     if (remade) return .{ .ready = true, .fresh = true };
     if (lost) return .{};
-    if (came) return if (was.drawn) .{ .ready = true, .keeping = true } else .{ .ready = true };
+    if (came) return if (was.drawn or was.keeping) .{ .ready = true, .keeping = true } else .{ .ready = true };
     if (was.keeping and !advanced) return .{ .ready = true, .keeping = true };
-    // A pane the card counts has yet to hold a screen it once had: the wait goes on. But every
-    // pane counted drew and none holds a screen — the tab holds no pane at all, which is never
-    // ready (all_ready, #511): the wait has nothing to wait for, and the tile comes back.
+    // A pane the card counts holds no screen: the wait goes on, with drawn down, so the face is
+    // the tile's again while it waits. No keeping look reaches here, for it returned above. The
+    // other way in, `advanced` with a pane that holds no screen, rests on this: a pane puts no
+    // frame on a surface before its stream holds a screen, so that can only be a tab that holds
+    // no pane at all, which is never ready (all_ready, #511) — the wait has nothing to wait for.
     if (!all_ready) return if (advanced) .{} else .{ .ready = true, .drawn = false };
     return .{ .ready = true, .drawn = was.drawn or advanced };
 }
@@ -493,10 +497,17 @@ test "a card keeps the panes that stay when a pane comes, and waits for it alone
     try testing.expectEqual(drew, cardLook(quick, true, false, false, false, true));
     // It draws its first frame after all: the cover lifts.
     try testing.expectEqual(drew, cardLook(still, true, false, false, false, true));
+    // A pane that comes while a pane that came is waited for keeps the keeping: the panes that
+    // came are waited for together under their covers, and the panes that stay keep what they
+    // drew. A look later the first of them has drawn and the second has not: the wait holds.
+    const waitsMore = cardLook(waits, false, false, true, false, false);
+    try testing.expectEqual(CardLook{ .ready = true, .keeping = true }, waitsMore);
+    try testing.expectEqual(CardLook{ .ready = true, .keeping = true }, cardLook(waitsMore, true, false, false, false, false));
     // A pane went (a pane closed, a zoom): the panes that stay stay drawn, and nothing is waited for.
     try testing.expectEqual(drew, cardLook(drew, true, false, false, false, false));
-    // A pane that has no screen yet is no reason of its own for the tile while it never had one:
-    // it is the coming the card waits out.
+    // A counted pane that holds no screen, and that the card did not see hold one at the look
+    // before (so no lost), is waited for as the first screen is: drawn falls, and the face is
+    // the tile's again while its screen comes.
     try testing.expectEqual(CardLook{ .ready = true, .drawn = false }, cardLook(drew, false, false, false, false, false));
     // A staying pane that lost its screen is: the tile comes back for the panes it had.
     try testing.expectEqual(CardLook{}, cardLook(drew, false, false, false, true, false));

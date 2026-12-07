@@ -23,7 +23,7 @@ class FakeGlobalTabRules(
                 !was.ready -> if (allReady) CardLook(1 or 4) else CardLook.None
                 remade -> CardLook(1 or 4)
                 lost -> CardLook.None
-                came -> if (was.drawn) CardLook(1 or 8) else CardLook(1)
+                came -> if (was.drawn || was.keeping) CardLook(1 or 8) else CardLook(1)
                 was.keeping && !advanced -> CardLook(1 or 8)
                 !allReady -> if (advanced) CardLook.None else CardLook(1)
                 else -> CardLook(1 or if (was.drawn || advanced) 2 else 0)

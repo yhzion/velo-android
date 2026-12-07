@@ -196,12 +196,13 @@ class ShadowVeloCore {
 
         /**
          * Which pane of each block this is, as a test says them (#532): the number a test moves to stand for the pane
-         * of the block made anew; 0 until it does, as the core answers for no pane. The real numbers only go up, and a
-         * test's do too when it moves them.
+         * of the block made anew. The core numbers its panes from 1, so the card reads 0 as no pane at all for the
+         * block (a pane on its way out, #532); the answer here is 1 until a test moves the number, and a test's
+         * numbers only go up when it does.
          */
         val generations = mutableMapOf<String, Long>()
 
-        @JvmStatic @Implementation fun paneGeneration(core: Long, block: String): Long = generations[block] ?: 0L
+        @JvmStatic @Implementation fun paneGeneration(core: Long, block: String): Long = generations[block] ?: 1L
 
         /** The block of each `panePreview`, in the order of the calls (#511): a pane's view gave its surface to be drawn on, with nothing taken. Robolectric's views have no surface, so it is not looked at. */
         val previews = mutableListOf<String>()
