@@ -177,6 +177,13 @@ class RailScrubberGlobalTest {
         forgetHaptic()
         turn("strip", 0.3f)
         assertEquals("once", NoHaptic, lastHaptic())
+        // The same end, come back from, is felt again: back inside the wheel, up to the end's line
+        // with the drawn wheel caught up, then past it by a little, so no crossing follows it.
+        turn("strip", -1.5f)
+        turn("strip", 0.8f)
+        forgetHaptic()
+        turn("strip", 0.3f)
+        assertEquals("the last window's end again, come back from", end, lastHaptic())
     }
 
     @Test fun dividerBetweenTitlesOfTwoSessions() {

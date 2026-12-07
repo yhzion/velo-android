@@ -14,8 +14,8 @@ import org.robolectric.annotation.Config
 
 /**
  * The rail's window wheel (#304): ticks, its speed limit, and the strip's finger. The end's feel is the core's
- * end-pull rule's ([io.github.yhzion.velo.EndPullNative.wheel], `native/src/rex/EndPull.zig`); its tests live
- * there, and the wheel's pull stands on [ShadowEndPullNative] here.
+ * end-pull rule's ([io.github.yhzion.velo.EndPullNative.wheel], `native/src/rex/EndPull.zig`), whose own unit
+ * tests live there; the wheel's End ticks and its rubber are asserted here on [ShadowEndPullNative].
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, shadows = [ShadowEndPullNative::class])
@@ -79,22 +79,25 @@ class WindowWheelTest {
     }
 
     @Test
-    fun anEndHoldsTheWheelBackAtItsRubber() {
+    fun anEndHoldsAndIsFeltOnceUntilTheFingerComesBack() {
         val wheel = WindowWheel(3, start = 2)
-        wheel.drag(0.3f)
-        wheel.drag(0.1f)
-        wheel.drag(0.5f)
+        assertNull(wheel.drag(0.3f))
+        assertEquals(WheelTick.End, wheel.drag(0.1f))
+        assertNull(wheel.drag(0.5f))
         // Held back: never three quarters of a window past the end.
         repeat(30) { wheel.advance(1f / 60) }
         assertTrue(wheel.position < 2.75f)
         assertTrue(wheel.position > 2f)
         assertEquals(2, wheel.index)
+        // Back within the end, then past it again: felt again.
+        assertNull(wheel.drag(-1.5f))
+        assertEquals(WheelTick.End, wheel.drag(1.2f))
     }
 
     @Test
-    fun theStartingEndHoldsTheWheelBackToo() {
+    fun theStartingEndIsFeltToo() {
         val wheel = WindowWheel(4, start = 0)
-        wheel.drag(-0.4f)
+        assertEquals(WheelTick.End, wheel.drag(-0.4f))
         repeat(20) { wheel.advance(1f / 60) }
         assertEquals(0, wheel.index)
         assertTrue(wheel.position < 0f)
