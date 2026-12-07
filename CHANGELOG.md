@@ -12,6 +12,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - The one Links and questions from Rex switch in Settings › Remotes is gone: each remote's details has one now, off by default. Updating with it on turns on every remote saved then.
 
+### Fixed
+
+- On a rail whose free strip has no room for a title — a short phone in landscape, or the keyboard up — the window wheel no longer draws a clipped-off title or lens there.
+
 ## 2.32.0 - 2026-12-07
 
 ### Fixed

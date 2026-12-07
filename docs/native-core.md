@@ -1134,7 +1134,8 @@ lists each session's tabs.
 
 - How it follows: the bootstrap asks for `event_scope: "all"`, which brings every
   session's events. For each session other than the selected one the core holds a
-  `Follow` (its last `session.view`) and, per tab whose lead block is a terminal, a
+  `Follow` (the view its bootstrap or attach answer carried, read again when a change
+  names a newer revision) and, per tab whose lead block is a terminal, a
   `Lead` (title, program, directory, activity). Nothing of a followed session reaches
   the size rules, although the connection is attached to it, and its only panes and data
   streams are those of the blocks the app demands (below).
@@ -1156,12 +1157,17 @@ lists each session's tabs.
   that other session is shown next, the pane is its pane on the same stream, and its
   tickets name it (`Entry.session`). A new control connection restarts their streams as it
   restarts the selected session's.
-- Requests: one `session.view` per followed session after the bootstrap and after a
-  session appears in the list; after that one per `session_view_changed` of that session
-  with a revision above the view held. While one is in flight, further events only raise
-  the wanted revision and at most one more request follows the answer. A list answer
-  with the same sessions repeats nothing. A tab added, closed, renamed, reordered or
-  made active in any session reaches the state this way.
+- Requests: a follow starts from the view its bootstrap or attach answer carried (#516),
+  so no `session.view` is asked for a session that is not shown while its attach is on
+  its way, or after an answer brought the view. After that one `session.view` per
+  `session_view_changed` of that session with a revision above the view held. While one
+  is in flight, further events only raise the wanted revision and at most one more
+  request follows the answer. An answer that held no view of the session, or a follow
+  view request lost, is asked for once by the next list answer. An attach of a session
+  that is not shown that is refused, or whose answer is lost (#602), brings no view:
+  its follow asks for one at once. A list answer with the same
+  sessions repeats nothing. A tab added, closed, renamed, reordered or made active in
+  any session reaches the state this way.
 - A new lead asks `com.superlogical.terminal.process`, `…program_status` and `…title`
   once. Afterwards `process_changed` asks `process` again, `program_status_changed` and
   `program_status_removed` ask `program_status` again, and `title_changed` carries the
