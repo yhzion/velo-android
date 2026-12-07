@@ -1,0 +1,25 @@
+# CodeRabbit configuration for yhzion/velo-android.
+#
+# The repository is public, so reviews use the free OSS allowance: one pull
+# request review per rolling hour, and every reviewed push spends one. The
+# opening push is reviewed automatically; ask for a later state with
+# "@coderabbitai review".
+language: en-US
+
+reviews:
+  profile: chill
+
+  auto_review:
+    # Review the opening push only, not every push of a working branch.
+    auto_incremental_review: false
+    # Pause automatic reviews earlier on branches that are still moving.
+    auto_pause_after_reviewed_commits: 2
+    drafts: false
+    ignore_title_keywords:
+      - WIP
+      - DO NOT MERGE
+
+  # Third-party licence texts do not change what ships. Documentation stays in
+  # the review context on purpose, because CodeRabbit reads it for conventions.
+  path_filters:
+    - "!licenses/**"
