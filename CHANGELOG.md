@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- With a mouse or trackpad over the open overview, turn the wheel or scroll sideways to move through the cards, one notch a card; nothing behind the overview scrolls.
+
 ## 2.32.0 - 2026-12-07
 
 ### Fixed
