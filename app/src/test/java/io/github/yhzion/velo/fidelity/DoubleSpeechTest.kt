@@ -179,9 +179,9 @@ class DoubleSpeechTest(private val width: ScanWidth) {
         MustHear("workspace-overview-grid", "a tab's card, not selected") { it.parts.size == 2 && it.parts[1] == "Not selected" && !it.parts[0].startsWith("Session ") },
         // The overview of a session without a tab (#520): its New Tab card is the row's front card, the cards of the
         // session beside it named with their session and remote, and the agents chip counts no tabs.
-        MustHear("workspace-overview-empty", "the empty session's New Tab card in front") { it.parts == listOf("New Tab") },
+        MustHear("workspace-overview-empty", "the empty session's New Tab card") { it.parts == listOf("New Tab") },
         MustHear("workspace-overview-empty", "a card of the session beside") { it.parts.size == 1 && it.parts[0].endsWith("session dev on studio-mac") },
-        MustHear("workspace-overview-empty", "the chip of the session with no tab") { it.parts.firstOrNull()?.startsWith("Session ") == true && it.parts[0].endsWith("no tabs") },
+        MustHear("workspace-overview-empty", "the agents chip, which counts no tabs") { it.parts.firstOrNull() == "Session agents, no tabs" },
         // The moved pane's tab closes with it, and the New Tab card cannot take a pane that is alone already.
         MustHear("workspace-pane-move-alone", "the card of the tab the move closes") { it.parts.size == 2 && it.parts[1] == "Tab closes" },
         MustHear("workspace-pane-move-alone", "the New Tab card, with why it takes no pane") { it.parts == listOf("New Tab", "Already alone in its tab") },
