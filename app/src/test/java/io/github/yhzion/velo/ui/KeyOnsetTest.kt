@@ -35,7 +35,7 @@ class KeyOnsetTest {
 
     /** Stroke rules of a phone that aligns: the moments [moments] tells, and the plans each test chooses. */
     private class AlignedRules(val moments: FakeKeyStrokeRules = FakeKeyStrokeRules()) : KeyStrokeRules {
-        data class Asked(val shown: KeyShown, val now: Long, val at: Long, val index: Int, val period: Long)
+        data class Asked(val shown: KeyShown, val now: Long, val at: Long, val index: Int, val period: Long, val barSurface: Boolean = false)
 
         val asked = mutableListOf<Asked>()
         /**
@@ -49,8 +49,10 @@ class KeyOnsetTest {
 
         override fun step(state: Int, event: StrokeEvent, repeats: Boolean) = moments.step(state, event, repeats)
         override fun aligns() = true
-        override fun onset(shown: KeyShown, nowNanos: Long, atNanos: Long, repeatIndex: Int, framePeriodNanos: Long): KeyOnset {
-            val q = Asked(shown, nowNanos, atNanos, repeatIndex, framePeriodNanos)
+        override fun onset(
+            shown: KeyShown, nowNanos: Long, atNanos: Long, repeatIndex: Int, framePeriodNanos: Long, barSurface: Boolean,
+        ): KeyOnset {
+            val q = Asked(shown, nowNanos, atNanos, repeatIndex, framePeriodNanos, barSurface)
             asked += q
             return plan(q)
         }
@@ -105,6 +107,7 @@ class KeyOnsetTest {
         hapticsOn: Boolean = true,
         soundsOn: Boolean = true,
         feelRules: FakeKeyFeelRules = FakeKeyFeelRules(),
+        barSurface: () -> Boolean = { false },
     ) {
         var clock = 0L
         val frames = ManualFrames()
@@ -114,7 +117,7 @@ class KeyOnsetTest {
         val probe = RecordingProbe()
         val feel = KeyFeelPlayer(feelRules, haptics, { hapticsOn }, { true }, later = timer, nanoTime = { clock }, probe = { probe })
         val sounds = KeySounds(app, core, enabled = { soundsOn }, uptimeMillis = { clock / Ms }) { it() }
-        val strokes = KeyStrokes({ rules }, { listOf(feel, { s: KeyStroke -> sounds.stroke(s, 0.5f) }) }, { frames }, { clock }, { probe })
+        val strokes = KeyStrokes({ rules }, { listOf(feel, { s: KeyStroke -> sounds.stroke(s, 0.5f) }) }, { frames }, { clock }, { probe }, barSurface)
 
         init {
             app.getSystemService(AudioManager::class.java).ringerMode = AudioManager.RINGER_MODE_NORMAL
@@ -289,6 +292,23 @@ class KeyOnsetTest {
         bar.frames.frame(7_017 * Ms, 7_018 * Ms)
         assertEquals(KeyMoment.Cancel, bar.probe.seen.last().first.moment)
         assertEquals(listOf(KeyShown.Press, KeyShown.Lift), rules.asked.map { it.shown })
+    }
+
+    @Test
+    fun aBarOnItsSurfaceTellsTheRuleSoWithEveryMomentItPlans() {
+        // #809: the workspace's bar on its surface plans a lift at the press's display time, so the
+        // rule must be told which bar draws. In the window, it is told nothing of the surface.
+        val rules = AlignedRules()
+        val surface = Bar(rules, barSurface = { true })
+        surface.touch("Tab", KeyTouch.Down)
+        surface.frames.frame(8_000 * Ms, 8_001 * Ms)
+        surface.touch("Tab", KeyTouch.Up)
+        surface.frames.frame(8_100 * Ms, 8_101 * Ms)
+        assertEquals(listOf(true, true), rules.asked.map { it.barSurface })
+        val window = Bar(rules)
+        window.touch("Tab", KeyTouch.Down)
+        window.frames.frame(8_200 * Ms, 8_201 * Ms)
+        assertEquals(listOf(true, true, false), rules.asked.map { it.barSurface })
     }
 
     @Test
