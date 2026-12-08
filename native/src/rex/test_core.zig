@@ -2100,8 +2100,9 @@ const PortFake = struct {
         }
         switch (self.what[at]) {
             .closed => return error.ConnectionRefused,
-            // Only the control thread dials, so the wait holds nobody up: a test reads the
-            // fake once the core noted the failure.
+            // The tests that give it open no data stream, so only the control thread comes
+            // here: the wait holds nobody up, and a test reads the fake once the core noted
+            // the failure.
             .off => {
                 std.Io.sleep(testing.io, .fromMilliseconds(given_ms), .awake) catch {};
                 return error.TailnetDialFailed;
