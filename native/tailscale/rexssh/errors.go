@@ -21,12 +21,15 @@ import (
 //     refused the forward and the dial-stdio fallback failed too), a channel open the
 //     host left unanswered, and a probe that ran out of time on every candidate.
 //   - not_ssh: something answered, but not an SSH server.
-//   - closed_before_login: the host hung up during the handshake or login, the connection
+//   - closed_before_login: the host hung up during the handshake or login, or the connection
 //     dropped (also after an answer without a reply: the host did not refuse it; the second
-//     such login after a password is password_refused, see answerCloses), or the host left
-//     an answer without a reply for 45 s (the next login's questions carry AfterStall).
+//     such login after a password is password_refused, see answerCloses).
 //     Also the first two logins that the host turned away after a right password or a key
 //     it took, with login_refused's sentence (see there).
+//   - answer_stalled: the login gave up waiting for the host's reply to an answer: the host
+//     left it without a word for afterQuestionTimeout (a Duo push or an approval nobody
+//     answered, a PAM that hangs). The core stops until Reconnect, since another login
+//     would send the answer again; the next login's questions carry AfterStall.
 //   - no_common_algorithm: the host offers only key exchanges, ciphers, MACs or host key
 //     types the pool refuses (DSA or SHA-1 RSA host keys, CBC ciphers and the like).
 //   - host_key_changed: the phone knows another key for this host:port. Fix: the
@@ -56,9 +59,8 @@ import (
 //     key page shows it (no fix, and another sentence, when the phone has no key to offer).
 //     The first key is the phone key when Kotlin could open it (SetIdentities puts it
 //     first); Go cannot tell, it only has the order it was given.
-//   - declined: a question was declined or went unanswered for 120 s. The user's Cancel
-//     (answerCancel) says so (errCanceled); Velo's own decline and no answer say that none
-//     came (errDeclined).
+//   - declined: a question was declined. The user's Cancel (answerCancel) says so
+//     (errCanceled); Velo's own decline says that no answer came (errDeclined).
 //   - not_installed: no rex answered the probe. Fix: rex server install TARGET.
 //
 // Every fix is a command the user pastes into a shell: what it takes from the target or the
@@ -101,6 +103,15 @@ func errNotSSH(t Target) *Error {
 
 func errClosedBeforeLogin(t Target) *Error {
 	return &Error{Code: "closed_before_login", Sentence: "The connection to " + t.Host + " ended before SSH sign-in completed."}
+}
+
+// errAnswerStalled is a login that gave up waiting for the host's reply to an answer: the
+// host left it without a word for afterQuestionTimeout (a Duo push or an approval nobody
+// answered, a PAM that hangs). answer_stalled, which stops the core: a login tried again by
+// itself would send the answer, and with it a second push or link (#786). The login that
+// follows a Reconnect asks its password and prompt questions with AfterStall (Pool.ended).
+func errAnswerStalled(t Target) *Error {
+	return &Error{Code: "answer_stalled", Sentence: t.Host + " didn't answer for 5 minutes during SSH sign-in for " + t.User + ". Reconnect to try again."}
 }
 
 // errNoCommonAlgorithm is a host the pool cannot agree with on an algorithm: trying again

@@ -44,6 +44,7 @@ import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import io.github.yhzion.velo.FakePaneMoveRules
 import io.github.yhzion.velo.core.BlockInfo
 import io.github.yhzion.velo.core.FloatingLayer
 import io.github.yhzion.velo.core.LayoutNode
@@ -78,6 +79,39 @@ class ZoomMinimapUiTest {
 
     private val layout = LayoutNode(dir = "row", ratio = 0.56f, first = LayoutNode(block = "a"),
         second = LayoutNode(dir = "column", first = LayoutNode(block = "b"), second = LayoutNode(block = "c")))
+
+    /** The fixtures' own answers (`rex/PaneMove.zig` holds the trees' cases): the mockup's a beside the column of b
+     * over c at 0.56, the six fixtures' three columns of pairs, the line(n) fixtures even columns. */
+    private val paneRules = FakePaneMoveRules().apply {
+        rectsBy = { ask ->
+            val blocks = ask.window.layout?.blocks().orEmpty()
+            val vertical = ask.window.layout?.dir == "column"
+            when {
+                // The mockup's a beside the column of b over c at 0.56, mirrored in RTL, as the rule gives it.
+                blocks == listOf("a", "b", "c") -> if (ask.rtl) listOf(
+                    PaneRect("a", 0.44f, 0f, 1f, 1f), PaneRect("b", 0f, 0f, 0.44f, 0.5f), PaneRect("c", 0f, 0.5f, 0.44f, 1f),
+                ) else listOf(
+                    PaneRect("a", 0f, 0f, 0.56f, 1f), PaneRect("b", 0.56f, 0f, 1f, 0.5f), PaneRect("c", 0.56f, 0.5f, 1f, 1f),
+                )
+                // The six fixtures' three columns of pairs, when the root split is a row (a stacked line(n) of the
+                // same panes takes the even shares below). The trees' own cases are the core's tests.
+                blocks == listOf("p0", "p1", "p2", "p3", "p4", "p5") && !vertical -> {
+                    val third = listOf(0f, 1f / 3, 2f / 3, 1f)
+                    blocks.mapIndexed { i, block ->
+                        PaneRect(block, third[i / 2].toFloat(), (i % 2).toFloat() / 2, third[i / 2 + 1].toFloat(), ((i % 2) + 1).toFloat() / 2)
+                    }
+                }
+                // Every other fixture is a line(n) of even shares along the root split's axis.
+                else -> blocks.mapIndexed { i, block ->
+                    val from = i.toFloat() / blocks.size
+                    val to = (i + 1).toFloat() / blocks.size
+                    if (vertical) PaneRect(block, 0f, from, 1f, to)
+                    else if (ask.rtl) PaneRect(block, 1f - to, 0f, 1f - from, 1f)
+                    else PaneRect(block, from, 0f, to, 1f)
+                }
+            }
+        }
+    }
     private var zoomed by mutableStateOf<String?>("b")
     private var floating by mutableStateOf(emptyList<FloatingLayer>())
     private var connected by mutableStateOf(true)
@@ -101,7 +135,7 @@ class ZoomMinimapUiTest {
             blocks = blocks,
         )
         val row = sessionGroups(state, false, emptySet(), false, "").single().rows.single()
-        val map = zoomMap(window, rtl) { block -> TabIndicator.Done.takeIf { block == "c" } }
+        val map = zoomMap(window, rtl, rules = paneRules) { block -> TabIndicator.Done.takeIf { block == "c" } }
         val layer = remember { OverlayLayer() }
         view = LocalView.current
         CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {

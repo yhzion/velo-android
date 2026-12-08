@@ -2,6 +2,7 @@ package io.github.yhzion.velo.ui
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import io.github.yhzion.velo.FakePaneMoveRules
 import io.github.yhzion.velo.core.FloatingLayer
 import io.github.yhzion.velo.core.FloatingLayout
 import io.github.yhzion.velo.core.LayoutNode
@@ -22,9 +23,15 @@ class PaneDragTest {
     private val stage = Stage(width = 1000f, height = 800f, cardGap = 20f, pageGap = 20f, labelRoom = 40f)
     private val gap = 8f
 
+    /** The move's geometry (`native/src/rex/PaneMove.zig`) as a stand-in: fixed answers, reads what it was asked. */
+    private val rules = FakePaneMoveRules()
+
     /** Tab t1 holds a beside b; tab t2 holds c over d. */
     private val t1 = WindowInfo("t1", layout = row(leaf("a"), leaf("b")))
     private val t2 = WindowInfo("t2", layout = column(leaf("c"), leaf("d")))
+
+    /** The rectangles the real rules give [t2] in a card of the stage's size (`rex/PaneMove.zig` holds the exact case). */
+    private val t2rects = listOf(PaneRect("c", 0f, 0f, 1000f, 396f), PaneRect("d", 0f, 404f, 1000f, 800f))
 
     /** The point at ([x], [y]) of the unscaled card [index] (the overview fully open, the row on card 0), in the pane area. */
     private fun at(index: Int, x: Float, y: Float): Pair<Float, Float> {
@@ -33,8 +40,10 @@ class PaneDragTest {
         return box.left + x * scale to box.top + y * scale
     }
 
-    private fun placeAtPoint(point: Pair<Float, Float>, cards: List<WindowInfo>, block: String = "zz", newTab: Boolean = true, rtl: Boolean = false) =
-        stagePlaceAt(point.first, point.second, cards, block, newTab, anchor = 0, progress = 1f, scroll = 0f, stage = stage, gap = gap, rtl = rtl)
+    private fun placeAtPoint(
+        point: Pair<Float, Float>, cards: List<WindowInfo>, block: String = "zz", newTab: Boolean = true, rtl: Boolean = false,
+        rules: FakePaneMoveRules = this.rules,
+    ) = stagePlaceAt(point.first, point.second, cards, block, newTab, anchor = 0, progress = 1f, scroll = 0f, stage = stage, gap = gap, rtl = rtl, rules = rules)
 
     private fun assertBox(expected: CardBox, actual: CardBox) {
         assertEquals("left", expected.left, actual.left, 0.01f)
@@ -162,10 +171,26 @@ class PaneDragTest {
 
     @Test
     fun `the place is taken from the card under the finger and drawn back in the pane area`() {
-        // In c, the top pane of t2: nearer its left edge than its top, so the left half of c.
+        // In c, the top pane of t2: the rules are asked with the card under the finger, at the point taken into
+        // the unscaled card, and answer beside its left edge (which edge is the core's case, rex/PaneMove.zig).
+        rules.rectsAnswer = t2rects
+        val c = t2rects[0]
+        rules.placeAnswer = MovePlace.Beside("t2", "c", PaneEdge.Left, c.copy(right = 500f))
         val found = placeAtPoint(at(1, 100f, 99f), listOf(t1, t2))!!
-        val c = paneRects(t2, stage.width, stage.height, gap, false).first { it.block == "c" }
-        assertEquals(MovePlace.Beside("t2", "c", PaneEdge.Left, c.copy(right = 500f)), found.place)
+        assertEquals(rules.placeAnswer, found.place)
+        val ask = rules.askedRects.single()
+        assertEquals(t2, ask.window)
+        assertEquals(stage.width, ask.width, 0.01f)
+        assertEquals(stage.height, ask.height, 0.01f)
+        assertEquals(gap, ask.gap, 0.01f)
+        assertFalse(ask.rtl)
+        val placeAsk = rules.askedPlace.single()
+        assertEquals(rules.rectsAnswer, placeAsk.rects)
+        assertEquals(100f, placeAsk.x, 0.01f)
+        assertEquals(99f, placeAsk.y, 0.01f)
+        assertEquals("t2", placeAsk.tab)
+        assertEquals("zz", placeAsk.dragged)
+        // The highlight comes back drawn on the card that stands in the pane area.
         val box = cardBox(1, 0, 1f, 0f, stage)
         val scale = (box.right - box.left) / stage.width
         assertBox(CardBox(box.left, box.top, box.left + 500f * scale, box.top + c.bottom * scale), found.box)
@@ -173,22 +198,43 @@ class PaneDragTest {
 
     @Test
     fun `a swap is drawn as the whole pane`() {
+        val d = t2rects[1]
+        rules.rectsAnswer = t2rects
+        rules.placeAnswer = MovePlace.Swap("t2", "d", d)
         val found = placeAtPoint(at(1, 500f, 600f), listOf(t1, t2))!!
-        val d = paneRects(t2, stage.width, stage.height, gap, false).first { it.block == "d" }
-        assertEquals(MovePlace.Swap("t2", "d", d), found.place)
+        assertEquals(rules.placeAnswer, found.place)
         val box = cardBox(1, 0, 1f, 0f, stage)
         assertBox(onStage(d, box, stage), found.box)
     }
 
     @Test
     fun `the source card shows its tab without the dragged pane, which is no place`() {
-        // Over where a was: its card is lifted, so b fills it and takes the place.
+        // Over where a was: its card is lifted, so b fills it, and the rules are asked with that card.
         val lifted = listOf(cardWindow(t1, "a", "t1"), t2)
+        rules.rectsAnswer = listOf(PaneRect("b", 0f, 0f, 1000f, 800f))
+        rules.placeAnswer = MovePlace.Beside("t1", "b", PaneEdge.Left, PaneRect("b", 0f, 0f, 500f, 800f))
         val found = placeAtPoint(at(0, 100f, 400f), lifted, block = "a")!!.place
         assertEquals("b", (found as MovePlace.Beside).anchor)
         assertEquals(PaneEdge.Left, found.edge)
-        // Drawn as it was, the dragged pane would be no place to drop it on.
+        assertEquals("a", rules.askedPlace.single().dragged)
+        assertEquals(WindowInfo("t1", layout = leaf("b")), rules.askedRects.single().window)
+        // Drawn as it was, the dragged pane would be no place to drop it on: the rules are asked with the card
+        // as it was drawn, and answer none.
+        rules.askedRects.clear()
+        rules.askedPlace.clear()
+        rules.placeAnswer = null
         assertNull(placeAtPoint(at(0, 100f, 400f), listOf(t1, t2), block = "a"))
+        assertEquals(t1, rules.askedRects.single().window)
+    }
+
+    @Test
+    fun `the rules are asked with the card's direction, and the answer stands`() {
+        // The rectangles are the drawn ones, so in RTL the rules mirror every x themselves.
+        rules.rectsAnswer = listOf(PaneRect("a", 504f, 0f, 1000f, 800f), PaneRect("b", 0f, 0f, 496f, 800f))
+        rules.placeAnswer = MovePlace.Beside("t1", "a", PaneEdge.Right, PaneRect("a", 752f, 0f, 1000f, 800f))
+        val found = placeAtPoint(at(0, 980f, 400f), listOf(t1, t2), rtl = true)!!.place as MovePlace.Beside
+        assertEquals(rules.placeAnswer, found)
+        assertTrue(rules.askedRects.single().rtl)
     }
 
     @Test
@@ -212,22 +258,18 @@ class PaneDragTest {
     }
 
     @Test
-    fun `in RTL the first pane of a row is on the right`() {
-        // The visual right edge of the card, at mid height: a is drawn there in RTL.
-        val found = placeAtPoint(at(0, 980f, 400f), listOf(t1, t2), rtl = true)!!.place as MovePlace.Beside
-        assertEquals("a", found.anchor)
-        assertEquals(PaneEdge.Right, found.edge)
-        assertEquals("left", wireDir(found.edge, rtl = true))
-    }
-
-    @Test
     fun `while the overview opens the place follows the cards where they are drawn then`() {
-        // Half open, the cards are larger and further apart: the place is read from the card at that size.
+        // Half open, the cards are larger and further apart: the point is taken into the card at that size,
+        // and the highlight is drawn back through it.
         val box = cardBox(0, 0, 0.5f, 0f, stage)
         val scale = (box.right - box.left) / stage.width
-        val found = stagePlaceAt(box.left + 900f * scale, box.top + 400f * scale, listOf(t1, t2), "zz", true, 0, 0.5f, 0f, stage, gap, false)!!
-        val b = paneRects(t1, stage.width, stage.height, gap, false).first { it.block == "b" }
-        assertEquals(MovePlace.Beside("t1", "b", PaneEdge.Right, b.copy(left = (b.left + b.right) / 2)), found.place)
+        rules.rectsAnswer = listOf(PaneRect("a", 0f, 0f, 496f, 800f), PaneRect("b", 504f, 0f, 1000f, 800f))
+        val b = rules.rectsAnswer[1]
+        rules.placeAnswer = MovePlace.Beside("t1", "b", PaneEdge.Right, b.copy(left = (b.left + b.right) / 2))
+        val found = stagePlaceAt(box.left + 900f * scale, box.top + 400f * scale, listOf(t1, t2), "zz", true, 0, 0.5f, 0f, stage, gap, false, rules)!!
+        assertEquals(rules.placeAnswer, found.place)
+        assertEquals(900f, rules.askedPlace.single().x, 0.01f)
+        assertEquals(400f, rules.askedPlace.single().y, 0.01f)
         assertTrue(found.box.right - found.box.left > (b.right - b.left) / 2 * cardBox(0, 0, 1f, 0f, stage).let { (it.right - it.left) / stage.width })
     }
 
@@ -242,26 +284,48 @@ class PaneDragTest {
 
     @Test
     fun `a split floating layer is outlined on a card with the gap its panes have (#594)`() {
-        // The layer's box is 600 by 400 at (200, 160): x beside y, each (600 - 8) / 2 = 296 wide. The server's rects touch at 500.
+        // The layer's box is 600 by 400 at (200, 160): x beside y, each (600 - 8) / 2 = 296 wide. The rules are
+        // asked with the layer's tree in the layer's box, and answer there; which rectangles a split layer's tree
+        // gives is the core's case (rex/PaneMove.zig).
         val box = listOf(0.2f, 0.2f, 0.6f, 0.5f)
         val x = FloatingLayer("x", 0.2f, 0.2f, 0.3f, 0.5f, layer = "layer:s", box = box)
         val y = FloatingLayer("y", 0.5f, 0.2f, 0.3f, 0.5f, layer = "layer:s", box = box)
         val alone = FloatingLayer("f", 0.1f, 0.1f, 0.4f, 0.4f, layer = "layer:f")
         val tab = t1.copy(floating = listOf(alone, x, y), floatingLayouts = listOf(FloatingLayout("layer:s", row(leaf("x"), leaf("y")))))
+        rules.rectsAnswer = listOf(PaneRect("x", 0f, 0f, 296f, 400f), PaneRect("y", 304f, 0f, 600f, 400f))
         val whole = PaneRect("f", 100f, 80f, 500f, 400f)
         assertEquals(
             listOf(whole, PaneRect("x", 200f, 160f, 496f, 560f), PaneRect("y", 504f, 160f, 800f, 560f)),
-            floatOutlines(tab, "a", stage.width, stage.height, gap, rtl = false),
+            floatOutlines(tab, "a", stage.width, stage.height, gap, rtl = false, rules),
         )
+        val ask = rules.askedRects.single()
+        assertEquals(row(leaf("x"), leaf("y")), ask.window.layout)
+        assertEquals(600f, ask.width, 0.01f)
+        assertEquals(400f, ask.height, 0.01f)
+        assertEquals(gap, ask.gap, 0.01f)
         // A pane of the layer that is dragged leaves the other on its own box, as the screen draws a layer that is not whole.
-        assertEquals(listOf(whole, PaneRect("y", 500f, 160f, 800f, 560f)), floatOutlines(tab, "x", stage.width, stage.height, gap, rtl = false))
+        rules.askedRects.clear()
+        assertEquals(
+            listOf(whole, PaneRect("y", 500f, 160f, 800f, 560f)),
+            floatOutlines(tab, "x", stage.width, stage.height, gap, rtl = false, rules),
+        )
+        assertTrue(rules.askedRects.isEmpty())
         // The dragged pane itself has no outline, nor has a zoomed one, which leaves the rest of its layer each on its own box too.
-        assertEquals(listOf(PaneRect("x", 200f, 160f, 496f, 560f), PaneRect("y", 504f, 160f, 800f, 560f)), floatOutlines(tab, "f", stage.width, stage.height, gap, rtl = false))
-        assertEquals(listOf(whole, PaneRect("x", 200f, 160f, 500f, 560f)), floatOutlines(tab.copy(zoomed = "y"), "a", stage.width, stage.height, gap, rtl = false))
+        rules.rectsAnswer = listOf(PaneRect("x", 0f, 0f, 296f, 400f), PaneRect("y", 304f, 0f, 600f, 400f))
+        assertEquals(
+            listOf(PaneRect("x", 200f, 160f, 496f, 560f), PaneRect("y", 504f, 160f, 800f, 560f)),
+            floatOutlines(tab, "f", stage.width, stage.height, gap, rtl = false, rules),
+        )
+        rules.rectsAnswer = listOf(PaneRect("x", 0f, 0f, 300f, 400f))
+        assertEquals(
+            listOf(whole, PaneRect("x", 200f, 160f, 500f, 560f)),
+            floatOutlines(tab.copy(zoomed = "y"), "a", stage.width, stage.height, gap, rtl = false, rules),
+        )
         // Right to left every box is mirrored, as the card's panes are: the layer's first pane is on the right.
+        rules.rectsAnswer = listOf(PaneRect("x", 0f, 0f, 296f, 400f), PaneRect("y", 304f, 0f, 600f, 400f))
         assertEquals(
             listOf(PaneRect("f", 500f, 80f, 900f, 400f), PaneRect("x", 504f, 160f, 800f, 560f), PaneRect("y", 200f, 160f, 496f, 560f)),
-            floatOutlines(tab, "a", stage.width, stage.height, gap, rtl = true),
+            floatOutlines(tab, "a", stage.width, stage.height, gap, rtl = true, rules),
         )
     }
 
@@ -301,32 +365,38 @@ class PaneDragTest {
     }
 
     @Test
-    fun `pick mode offers each half and the swap, as a finger near each edge finds them`() {
+    fun `pick mode offers each half and the swap`() {
         val rect = PaneRect("c", 100f, 50f, 500f, 450f)
-        val places = placesOf(rect, "t2")
-        val rects = listOf(rect)
+        val midX = (rect.left + rect.right) / 2
+        val midY = (rect.top + rect.bottom) / 2
         assertEquals(
             listOf(
-                placeAt(rects, 110f, 250f, "t2", "zz"),
-                placeAt(rects, 490f, 250f, "t2", "zz"),
-                placeAt(rects, 300f, 60f, "t2", "zz"),
-                placeAt(rects, 300f, 440f, "t2", "zz"),
-                placeAt(rects, 300f, 250f, "t2", "zz"),
+                MovePlace.Beside("t2", "c", PaneEdge.Left, rect.copy(right = midX)),
+                MovePlace.Beside("t2", "c", PaneEdge.Right, rect.copy(left = midX)),
+                MovePlace.Beside("t2", "c", PaneEdge.Above, rect.copy(bottom = midY)),
+                MovePlace.Beside("t2", "c", PaneEdge.Below, rect.copy(top = midY)),
+                MovePlace.Swap("t2", "c", rect),
             ),
-            places,
+            placesOf(rect, "t2"),
         )
     }
 
     @Test
     fun `a scrolled row takes the place from the card that stands under the finger`() {
-        // The row centres card 1: the point where card 0 stands at rest is on card 1 now, in c's left half.
+        // The row centres card 1: the point where card 0 stands at rest is on card 1 now, and the rules are
+        // asked with the card that stands there, at the point in its own box.
         val scroll = cardScroll(1, 0, stage)
         val box = cardBox(1, 0, 1f, scroll, stage)
         assertBox(cardBox(0, 0, 1f, 0f, stage), box)
         val scale = (box.right - box.left) / stage.width
-        val found = stagePlaceAt(box.left + 100f * scale, box.top + 99f * scale, listOf(t1, t2), "zz", true, 0, 1f, scroll, stage, gap, false)!!
-        val c = paneRects(t2, stage.width, stage.height, gap, false).first { it.block == "c" }
-        assertEquals(MovePlace.Beside("t2", "c", PaneEdge.Left, c.copy(right = 500f)), found.place)
+        rules.rectsAnswer = t2rects
+        val c = t2rects[0]
+        rules.placeAnswer = MovePlace.Beside("t2", "c", PaneEdge.Left, c.copy(right = 500f))
+        val found = stagePlaceAt(box.left + 100f * scale, box.top + 99f * scale, listOf(t1, t2), "zz", true, 0, 1f, scroll, stage, gap, false, rules)!!
+        assertEquals(rules.placeAnswer, found.place)
+        assertEquals(t2, rules.askedRects.single().window)
+        assertEquals(100f, rules.askedPlace.single().x, 0.01f)
+        assertEquals(99f, rules.askedPlace.single().y, 0.01f)
         assertBox(onStage(c.copy(right = 500f), box, stage), found.box)
     }
 

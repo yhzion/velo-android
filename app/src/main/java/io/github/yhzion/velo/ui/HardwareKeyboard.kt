@@ -58,8 +58,9 @@ internal fun movePaneChord(
     direction: PaneDirection,
     rtl: Boolean,
     busy: Boolean,
+    rules: PaneMoveRules = NativePaneMoveRules,
 ): Boolean =
-    accepting && !overlayOpen && connected && (busy || (window != null && focused != null && paneToward(window, focused, direction, rtl) != null))
+    accepting && !overlayOpen && connected && (busy || (window != null && focused != null && paneToward(window, focused, direction, rtl, rules) != null))
 
 /**
  * Whether the app takes Ctrl+Shift+Z to undo the last close (#631). When this is false the chord is not claimed, so Z

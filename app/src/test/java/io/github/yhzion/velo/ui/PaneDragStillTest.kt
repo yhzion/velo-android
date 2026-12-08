@@ -28,6 +28,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntRect
 import androidx.test.core.app.ApplicationProvider
+import io.github.yhzion.velo.FakePaneMoveRules
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.SessionInfo
@@ -194,7 +195,8 @@ class PaneDragStillTest {
             val context = LocalContext.current
             val input = remember(context) { TerminalInputView(context) }
             overview = rememberOverviewState(c, remember { OverviewCarry() }) {}
-            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalReorderRules provides FakeReorderRules()) {
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalReorderRules provides FakeReorderRules(),
+                LocalPaneMoveRules provides FakePaneMoveRules()) {
                 VeloTheme(UiSize.Medium) {
                     surface = VeloTheme.colors.overlay.surface
                     with(LocalDensity.current) {
@@ -216,7 +218,7 @@ class PaneDragStillTest {
         return c
     }
 
-    private fun moves(c: HostConnection) = PaneMoves(c, overview, { 0f }, { false }, { false }) { _, _, _ -> }
+    private fun moves(c: HostConnection) = PaneMoves(c, overview, { 0f }, { false }, FakePaneMoveRules(), { false }) { _, _, _ -> }
 
     @Test fun aDragShowsTheStillOfThePaneOnItsCardTakenOnceAsItStarts() {
         val c = stage()

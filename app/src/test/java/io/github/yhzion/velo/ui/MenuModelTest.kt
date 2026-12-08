@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import io.github.yhzion.velo.fakeEvenPaneRects
 import io.github.yhzion.velo.core.PaneJump
 import io.github.yhzion.velo.core.BlockInfo
 import io.github.yhzion.velo.core.FloatingLayer
@@ -699,7 +700,7 @@ class MenuModelTest {
             commands,
         )
         // In the order of the picker's cells, as the minimap numbers them.
-        val map = zoomMap(window, rtl = false) { null }!!
+        val map = zoomMap(window, rtl = false, rules = fakeEvenPaneRects()) { null }!!
         assertEquals(map.cells.map { it.block } - "b", commands.map { it.block })
         // A floating pane made full screen offers the tiled ones.
         assertEquals(listOf("a", "b", "c"), fullScreenPaneCommands(window.copy(zoomed = "f"), UiState(blocks = blocks)).map { it.block })
