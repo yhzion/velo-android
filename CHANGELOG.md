@@ -10,6 +10,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Key bar keys ask the phone for a performance boost as your finger lifts, so a key's rise is to run as a press's does; on the LG Velvet it lifts the little cores' clock but most lifts stay late.
 - Removing an SSH host also forgets the host key you trusted for it, unless another saved host reaches the same computer: the next login there asks you to trust its key again.
 
+### Fixed
+
+- SSH: a login waits up to 5 minutes for the computer after a question or a pending Duo push, so a slow approval works; a question stays until you answer it, and one whose approval never comes stops.
+
 ## 2.32.0 - 2026-12-07
 
 ### Added

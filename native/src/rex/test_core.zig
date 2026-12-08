@@ -1217,6 +1217,39 @@ test "Core: an ssh failure retrying cannot fix stops until Reconnect" {
     try testing.expectEqualStrings("error", try recorder.lastStatus(arena.allocator()));
 }
 
+// #786: the pool gives up on a host that left an answer without a reply for five minutes
+// (`answer_stalled`). A second login would send a second push or link, so the core reports
+// why and dials nothing until the user's Reconnect.
+test "Core: a login that gave up after an answer stops until Reconnect" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const stalled = "h didn't answer for 5 minutes during SSH sign-in for me. Reconnect to try again.";
+    var fake: SshFake = .{ .problem = .{ .code = "answer_stalled", .sentence = stalled, .fix = "" } };
+    const core = try Core.create(testing.allocator, recorder.host(), fake.net(), 1);
+    defer core.destroy();
+
+    core.connect("ssh://me@h", null);
+    try recorder.waitErrors(1, 5000);
+    // Backing off would have dialed again after 1 s, and after 2 s more.
+    try std.Io.sleep(testing.io, .fromMilliseconds(2500), .awake);
+    try testing.expectEqual(@as(usize, 1), fake.dials());
+    try testing.expectEqual(@as(usize, 1), recorder.errorCount());
+    const got = try recorder.errorAt(arena.allocator(), 0);
+    try testing.expectEqualStrings("answer_stalled", got.code);
+    try testing.expectEqualStrings(stalled, got.message);
+    try testing.expectEqualStrings("error", try recorder.lastStatus(arena.allocator()));
+
+    // Reconnect (the same locator) dials once more, and stops again.
+    core.connect("ssh://me@h", null);
+    _ = try fake.waitEntered(2, 5000);
+    try recorder.waitErrors(2, 5000);
+    try std.Io.sleep(testing.io, .fromMilliseconds(1500), .awake);
+    try testing.expectEqual(@as(usize, 2), fake.dials());
+    try testing.expectEqual(@as(usize, 2), recorder.errorCount());
+}
+
 test "Core: an ssh failure retrying cannot fix is reported after a first connection too" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
@@ -1257,6 +1290,7 @@ test "Core: the ssh failures retrying cannot fix" {
     for ([_][]const u8{
         "declined",  "host_key_changed", "password_refused", "key_refused",         "not_installed",
         "malformed", "no_user",          "ssh_unavailable",  "no_common_algorithm", "login_refused",
+        "answer_stalled",
     }) |code| try testing.expect(core_mod.permanentFailure(code));
     for ([_][]const u8{ "unreachable", "not_ssh", "closed_before_login", "ssh_not_ready", "internal", "" }) |code| {
         try testing.expect(!core_mod.permanentFailure(code));
