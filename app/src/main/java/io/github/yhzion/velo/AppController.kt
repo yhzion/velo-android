@@ -247,6 +247,10 @@ class Settings internal constructor(
         private set
     val tailnetControlUrl get() = tailnetControl.origin
     val tailnetControlLocked get() = tailnetControl.login != null
+    /** The MagicDNS suffix the node last reported for its tailnet ("" when it named none), kept while it is off. */
+    val tailnetMagicDnsSuffix get() = tailnetControl.magicDnsSuffix
+    /** Whether this phone has been on a tailnet at all, which a stopped or logged-out node does not undo (#794). */
+    val tailnetEverJoined get() = tailnetControl.joined
     /** The node has run with its login: at a start the connections wait for it ([HostConnection]). */
     var tailnetRan = prefs.getBoolean("tailnetRan", false)
         private set

@@ -439,6 +439,25 @@ class TailnetControlPathTest {
         } finally { release.countDown(); app.destroy(); Tailnet.stop() }
     }
 
+    @Test fun aRunningNodeKeepsTheSuffixAndTheJoinTheOfferReads() {
+        prefs.edit().putBoolean("tailnet", true).apply()
+        RecordingNode.running = true
+        RecordingNode.statusOverride = """{"status":{"BackendState":"Running","Self":{"HostName":"phone"},"MagicDNSSuffix":"tailnet.example"}}"""
+        val app = controller()
+        try {
+            awaitNode { Tailnet.state is TailnetState.Running }
+            assertEquals("tailnet.example", app.settings.tailnetMagicDnsSuffix)
+            assertTrue(app.settings.tailnetEverJoined)
+            // Off, then a fresh store: both facts outlive the node and the process.
+            compose.runOnIdle { app.setTailnet(false) }
+            awaitNode { Tailnet.state is TailnetState.Off }
+            val cold = Settings(prefs)
+            assertEquals("tailnet.example", cold.tailnetMagicDnsSuffix)
+            assertTrue(cold.tailnetEverJoined)
+            assertTrue("the suffix stays while the node names none", app.settings.tailnetMagicDnsSuffix == "tailnet.example")
+        } finally { app.destroy(); Tailnet.stop() }
+    }
+
     @Test fun settingsOffersLogoutForAKeptLoginEvenWhilePausedOrFailed() {
         val host = FakeSettingsHost(context)
         host.tailnetState = TailnetState.Running("phone", emptyList())

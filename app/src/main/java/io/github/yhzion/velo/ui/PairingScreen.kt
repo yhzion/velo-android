@@ -19,6 +19,8 @@ import io.github.yhzion.velo.ConnectionFailure
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.Tailnet
 import io.github.yhzion.velo.TailnetState
+import io.github.yhzion.velo.core.remoteHost
+import io.github.yhzion.velo.tailnetReaches
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -164,10 +166,20 @@ fun PairingScreen(add: (url: String) -> String?, onDone: () -> Unit, onBack: () 
 internal fun scanAndSave(address: RemoteAddressInput, payloads: List<String>, save: (String) -> Unit): RemoteAddressInput =
     address.scan(payloads).also { scanned -> scanned.acceptedUrl?.let(save) }
 
-/** Only a failed route can be helped by joining a tailnet. An HTTP response already reached the host. */
-internal fun pairingOffersLogin(failure: ConnectionFailure?, state: TailnetState): Boolean =
+/**
+ * Only a failed route can be helped by joining a tailnet. An HTTP response already reached the host, and a route
+ * that a tailnet does not reach — a host on another VPN, or a name nowhere near one — stays as it is (#794).
+ */
+internal fun pairingOffersLogin(
+    failure: ConnectionFailure?,
+    state: TailnetState,
+    host: String?,
+    magicDnsSuffix: String,
+    everJoined: Boolean,
+): Boolean =
     state !is TailnetState.Running && failure != null && (failure.code == "unreachable" ||
-        failure.code == "connect_failed" && !failure.text.contains("(HTTP "))
+        failure.code == "connect_failed" && !failure.text.contains("(HTTP ")) &&
+        tailnetReaches(host, magicDnsSuffix, everJoined)
 
 /** Keep the saved address while an optional Tailscale login opens the route to it. */
 @Composable
@@ -188,7 +200,8 @@ internal fun PairingConnection(app: AppController, conn: HostConnection, onDone:
     // The leave for the phone's local network (#716), asked for from a remote that was just added and waits for it.
     val localNetworkAsk = rememberLocalNetworkAsk(app)
     val phase = connectionPhase(conn.state.status, removed = false, noNetwork = app.defaultNetwork.noNetwork)
-    val offerLogin = pairingOffersLogin(failure, state)
+    val offerLogin = pairingOffersLogin(failure, state, remoteHost(conn.url),
+        app.settings.tailnetMagicDnsSuffix, app.settings.tailnetEverJoined)
     Column(Modifier.fillMaxSize().background(VeloTheme.surface.surface).windowInsetsPadding(WindowInsets.safeDrawing)
         .verticalScroll(rememberScrollState()).padding(VeloTheme.sizes.rowPadding),
         verticalArrangement = Arrangement.spacedBy(VeloTheme.sizes.menuPadding, Alignment.CenterVertically)) {

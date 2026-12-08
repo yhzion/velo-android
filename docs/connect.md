@@ -32,6 +32,8 @@ While Velo's Tailscale node is running, Velo opens every `https://` and `http://
 
 An address outside a tailnet needs no Tailscale login. A tailnet name such as `rex.example.ts.net` resolves only on the tailnet: log in to Tailscale in Velo, or run the Tailscale app on the phone, with an account the server admits (step 2).
 
+When a newly added address does not answer, Velo offers **Log in to Tailscale** only where a tailnet reaches it: a name under `.ts.net`, a name under the MagicDNS suffix of the tailnet Velo last joined (which a self-hosted control server names itself), or an address in 100.64.0.0/10 on a phone that has been on a tailnet. Another VPN's name or address, such as NetBird's or ZeroTier's, belongs to that network, which a Tailscale login cannot open, so Velo offers no sign-in for it. The offer is also gone while Velo's node is running, and when the host answered at all.
+
 | You type | Velo connects to |
 | --- | --- |
 | `rex.example.ts.net` | HTTPS on port 443, then on port 7297 if nothing there answers: an address without a scheme is HTTPS |
