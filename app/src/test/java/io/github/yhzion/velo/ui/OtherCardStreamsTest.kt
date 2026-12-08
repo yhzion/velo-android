@@ -90,6 +90,10 @@ class OtherCardStreamsTest {
     private val sessionB = SessionInfo("b", "beta", listOf(tab("b1", shown = true),
         tab("b2", layout = LayoutNode(dir = "row", first = LayoutNode(block = "block:b2"), second = LayoutNode(block = "block:b2x")),
             blocks = listOf("block:b2", "block:b2x"))))
+    /** b2 split again while its card is drawn: b2 and b2x stay, b2y comes. */
+    private val b2split = tab("b2", layout = LayoutNode(dir = "row", first = LayoutNode(block = "block:b2"),
+        second = LayoutNode(dir = "row", first = LayoutNode(block = "block:b2x"), second = LayoutNode(block = "block:b2y"))),
+        blocks = listOf("block:b2", "block:b2x", "block:b2y"))
     /** r1 shows the session a and its tab a2. */
     private val onA = UiState(status = "connected", server = "one", sessions = listOf(sessionA, sessionB), session = "a",
         windows = listOf(window("a1"), window("a2")), window = "a2", focused = "block:a2")
@@ -110,6 +114,7 @@ class OtherCardStreamsTest {
     private val b1 = SessionBlock("b", "block:b1")
     private val b2 = SessionBlock("b", "block:b2")
     private val b2x = SessionBlock("b", "block:b2x")
+    private val b2y = SessionBlock("b", "block:b2y")
     private val c1 = SessionBlock("c", "block:c1")
 
     /** The session z stands before the shown one: a change of the shown tab names every place anew twice over (#531). */
@@ -127,6 +132,7 @@ class OtherCardStreamsTest {
         ShadowVeloCore.events.clear()
         ShadowVeloCore.ready.clear()
         ShadowVeloCore.swaps.clear()
+        ShadowVeloCore.generations.clear()
         ShadowVeloCore.previews.clear()
     }
 
@@ -151,6 +157,15 @@ class OtherCardStreamsTest {
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ms))
         compose.mainClock.advanceTimeBy(ROW_QUIET_MS * 2)
         compose.waitForIdle()
+    }
+
+    private var probe: PaneSurfaceView? = null
+    /** The pane view of [block] in the stage now, or null when none is composed. */
+    private fun paneView(block: String): PaneSurfaceView? {
+        compose.runOnIdle {
+            probe = (view.rootView as android.view.ViewGroup).descendants.filterIsInstance<PaneSurfaceView>().firstOrNull { it.block == block }
+        }
+        return probe
     }
 
     /** The stage alone over r1 with the order [order], the overview open unless [open] is false. Its cards ask r1 and r2. */
@@ -651,9 +666,269 @@ class OtherCardStreamsTest {
         settle(400)
         assertTrue(shows("other-card-panes-c1"))
         assertTrue("it has drawn nothing on this card's surface", shows("other-card-tile-c1"))
+        assertTrue("its view is covered till its surface presents", shows("pane-renewing-block:c1"))
+        // The view's surface arrives: the cover lifts at the pane's first frame on it.
+        giveSurfaces()
         compose.runOnIdle { ShadowVeloCore.swaps["block:c1"] = 42 }
         settle(400)
         assertFalse(shows("other-card-tile-c1"))
+        assertFalse("the pane's cover lifted with its first frame", shows("pane-renewing-block:c1"))
+    }
+
+    /** The split that stands b2y beside b2 and b2x while their card is drawn. */
+    private fun HostConnection.publishSplit() =
+        publish(onA.copy(sessions = listOf(sessionA, sessionB.copy(tabs = sessionB.tabs?.map { if (it.id == "b2") b2split else it }))))
+
+    /** The close that takes b2's tab back to its one pane while its card is drawn. */
+    private fun HostConnection.publishClose() =
+        publish(onA.copy(sessions = listOf(sessionA, sessionB.copy(tabs = sessionB.tabs?.map { if (it.id == "b2") b2closed else it }))))
+
+    /** The second split that stands b2z beside them while b2y is waited for. */
+    private fun HostConnection.publishSecondSplit() =
+        publish(onA.copy(sessions = listOf(sessionA, sessionB.copy(tabs = sessionB.tabs?.map { if (it.id == "b2") b2resplit else it }))))
+
+    /** b2 closed back to its one pane: the staying pane's view is made anew for the tree the workspace draws. */
+    private val b2closed = tab("b2", blocks = listOf("block:b2"))
+
+    /** b2, b2x and b2y stay, b2z comes: a pane that comes while a pane that came is waited for. */
+    private val b2resplit = tab("b2", layout = LayoutNode(dir = "row", first = LayoutNode(block = "block:b2"),
+        second = LayoutNode(dir = "row", first = LayoutNode(dir = "row", first = LayoutNode(block = "block:b2x"), second = LayoutNode(block = "block:b2y")),
+            second = LayoutNode(block = "block:b2z"))),
+        blocks = listOf("block:b2", "block:b2x", "block:b2y", "block:b2z"))
+
+    @Test fun aTabSplitWhileItsCardIsDrawnKeepsThePaneThatStays() {
+        val r1 = stage()
+        dragTo(5)
+        assertEquals(setOf(b2, b2x), wanted(r1))
+        // The card is drawn: both panes hold their screen and have put a frame on this card's surfaces. The screens
+        // are looked for between the two, so the first one counts the frames from 0.
+        compose.runOnIdle { ShadowVeloCore.ready += "block:b2"; ShadowVeloCore.ready += "block:b2x" }
+        settle(200)
+        compose.runOnIdle { ShadowVeloCore.swaps["block:b2"] = 1; ShadowVeloCore.swaps["block:b2x"] = 1 }
+        settle(400)
+        assertFalse(shows("other-card-tile-b2"))
+        val b2view = paneView("block:b2")
+        // b2 is split on the desktop while the card draws it: b2 and b2x stay, and b2y comes, its stream not come yet.
+        r1.publishSplit()
+        settle(400)
+        assertEquals(setOf(b2, b2x, b2y), wanted(r1))
+        // The first pane's view stood all the while, still drawn, and the panes are not taken back to the tile: the
+        // card keeps what they drew, and b2y's place alone waits under its cover. (b2x's view the workspace makes
+        // anew itself: its pane went a split deeper in the tree, as the shown session's panes do.)
+        assertEquals("b2's view stood all the while", b2view, paneView("block:b2"))
+        assertTrue("the panes that stay stayed composed", shows("other-card-panes-b2"))
+        assertFalse("the tile does not come back over the panes that stay", shows("other-card-tile-b2"))
+        assertTrue("b2y's place alone waits under its cover", shows("pane-cover-block:b2y"))
+        // b2y holds its screen and draws its first frame: its cover lifts, and no view was made anew.
+        compose.runOnIdle { ShadowVeloCore.ready += "block:b2y"; ShadowVeloCore.swaps["block:b2y"] = 1 }
+        settle(400)
+        assertFalse(shows("other-card-tile-b2"))
+        assertFalse("the cover lifted", shows("pane-cover-block:b2y"))
+        assertEquals(b2view, paneView("block:b2"))
+    }
+
+    @Test fun aPaneThatComesWhileTheCardWaitsKeepsTheCardOnItsPanesCovers() {
+        val r1 = stage()
+        dragTo(5)
+        compose.runOnIdle { ShadowVeloCore.ready += "block:b2"; ShadowVeloCore.ready += "block:b2x" }
+        settle(200)
+        compose.runOnIdle { ShadowVeloCore.swaps["block:b2"] = 1; ShadowVeloCore.swaps["block:b2x"] = 1 }
+        settle(400)
+        assertFalse(shows("other-card-tile-b2"))
+        // The split stands b2y beside the panes that stay: the card keeps them and waits for b2y under its cover.
+        r1.publishSplit()
+        settle(100)
+        assertTrue(shows("pane-cover-block:b2y"))
+        assertFalse(shows("other-card-tile-b2"))
+        // A pane that comes while a pane that came is waited for keeps the keeping: b2y and b2z are waited for
+        // together under their covers, and the tile does not come back over the panes that stay (#532).
+        r1.publishSecondSplit()
+        settle(100)
+        assertFalse("the tile does not come back", shows("other-card-tile-b2"))
+        assertTrue("b2y's place still waits under its cover", shows("pane-cover-block:b2y"))
+        assertTrue("b2z's place waits under its own cover", shows("pane-cover-block:b2z"))
+        // The panes that came draw: the covers lift.
+        compose.runOnIdle { ShadowVeloCore.ready += "block:b2y"; ShadowVeloCore.ready += "block:b2z" }
+        compose.runOnIdle { ShadowVeloCore.swaps["block:b2y"] = 1; ShadowVeloCore.swaps["block:b2z"] = 1 }
+        settle(400)
+        assertFalse(shows("pane-cover-block:b2y"))
+        assertFalse(shows("pane-cover-block:b2z"))
+        assertFalse(shows("other-card-tile-b2"))
+    }
+
+    @Test fun aPaneThatDrawsBeforeItsStreamIsRestoredKeepsTheCardOnItsPanes() {
+        val r1 = stage()
+        dragTo(5)
+        compose.runOnIdle { ShadowVeloCore.ready += "block:b2"; ShadowVeloCore.ready += "block:b2x" }
+        settle(200)
+        compose.runOnIdle { ShadowVeloCore.swaps["block:b2"] = 1; ShadowVeloCore.swaps["block:b2x"] = 1 }
+        settle(400)
+        assertFalse(shows("other-card-tile-b2"))
+        val b2view = paneView("block:b2")
+        // The split stands b2y beside the panes that stay; the card waits for it under its cover.
+        r1.publishSplit()
+        settle(100)
+        assertTrue(shows("pane-cover-block:b2y"))
+        // b2y puts its first frame up before its stream is restored — the render thread draws as soon as the surface
+        // arrives, the snapshot is restored later — and the card counts a pane as drawn only while it holds its
+        // screen: the keeping goes on, the tile stays away, b2y's place stays covered (the frame it has is the
+        // renderer's empty grid), and no view is made anew (#532).
+        compose.runOnIdle { ShadowVeloCore.swaps["block:b2y"] = 1 }
+        settle(400)
+        assertFalse("the tile does not come back", shows("other-card-tile-b2"))
+        assertTrue("b2y's place is still covered", shows("pane-cover-block:b2y"))
+        assertEquals("b2's view stood", b2view, paneView("block:b2"))
+        // The stream is restored: drawn, the cover lifts, and no view was made anew.
+        compose.runOnIdle { ShadowVeloCore.ready += "block:b2y" }
+        settle(400)
+        assertFalse(shows("other-card-tile-b2"))
+        assertFalse("the cover lifted with the real screen", shows("pane-cover-block:b2y"))
+        assertEquals("no view was made anew", b2view, paneView("block:b2"))
+    }
+
+    @Test fun aPaneWhoseViewWasMadeAnewIsCoveredTillItsSurfacePresents() {
+        val r1 = stage()
+        dragTo(5)
+        compose.runOnIdle { ShadowVeloCore.ready += "block:b2"; ShadowVeloCore.ready += "block:b2x" }
+        settle(200)
+        compose.runOnIdle { ShadowVeloCore.swaps["block:b2"] = 1; ShadowVeloCore.swaps["block:b2x"] = 1 }
+        settle(400)
+        assertFalse(shows("other-card-tile-b2"))
+        // The pane closes on the desktop: the tab is its one pane again, and the workspace makes the staying pane's
+        // view anew for the tree it draws — the pane's frames stand on the surface that view lost (#532). The card's
+        // face stands (no tile), and the view made anew is covered from the frame it was made.
+        r1.publishClose()
+        settle(400)
+        assertFalse("the tile does not come back over the pane that stays", shows("other-card-tile-b2"))
+        assertTrue("the view made anew is covered till the surface presents", shows("pane-renewing-block:b2"))
+        assertEquals(setOf(b2), wanted(r1))
+        // A frame the pane's last surface took while it died raises the count before the view's own surface arrives:
+        // the arrival counts it, and the cover still stands — the lift waits for a frame that went to this surface.
+        compose.runOnIdle { ShadowVeloCore.swaps["block:b2"] = 2 }
+        giveSurfaces()
+        settle(400)
+        assertTrue("the cover stands on a frame that went to no surface of this view", shows("pane-renewing-block:b2"))
+        // The pane presents on its surface: the cover is still there the frame the rise is seen, and gone the next —
+        // the lift lets the frame reach the screen before it goes (#532).
+        compose.mainClock.autoAdvance = false
+        compose.runOnIdle { ShadowVeloCore.swaps["block:b2"] = 3 }
+        compose.mainClock.advanceTimeByFrame()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("the cover stands the frame the rise is seen", shows("pane-renewing-block:b2"))
+        compose.mainClock.advanceTimeByFrame()
+        shadowOf(Looper.getMainLooper()).idle()
+        compose.mainClock.autoAdvance = true
+        assertFalse("the pane's cover lifted", shows("pane-renewing-block:b2"))
+        assertFalse(shows("other-card-tile-b2"))
+    }
+
+    @Test fun aPaneClosingWhoseEntryWentBeforeTheStateLeavesTheCardAlone() {
+        val r1 = stage()
+        dragTo(5)
+        compose.runOnIdle { ShadowVeloCore.ready += "block:b2"; ShadowVeloCore.ready += "block:b2x" }
+        settle(200)
+        compose.runOnIdle { ShadowVeloCore.swaps["block:b2"] = 1; ShadowVeloCore.swaps["block:b2x"] = 1 }
+        settle(400)
+        assertFalse(shows("other-card-tile-b2"))
+        val b2view = paneView("block:b2")
+        // The pane closed on the desktop, and the core removed its entry with the view that closed it — before the
+        // state that says so has reached the card: the tab's list still names the block, and the core answers no pane
+        // at all for it — no screen, no frames. The card reads neither a remake nor a lost screen in that gap: the
+        // tile stays away and no view is made anew (#532).
+        compose.runOnIdle {
+            ShadowVeloCore.generations["block:b2x"] = 0L
+            ShadowVeloCore.ready -= "block:b2x"
+            ShadowVeloCore.swaps.remove("block:b2x")
+        }
+        settle(400)
+        assertFalse("the tile does not come back for a pane on its way out", shows("other-card-tile-b2"))
+        assertFalse("no pane was made anew in the gap", shows("pane-renewing-block:b2"))
+        assertEquals("b2's view stood", b2view, paneView("block:b2"))
+        assertTrue(shows("other-card-panes-b2"))
+        // The state lands, and the block leaves the tab's layout: what the card keeps stands.
+        r1.publishClose()
+        settle(400)
+        assertFalse(shows("other-card-tile-b2"))
+        assertEquals(setOf(b2), wanted(r1))
+    }
+
+    @Test fun aPaneThatDrewBeforeTheLookThatCountsItIsWaitedForFromZero() {
+        val r1 = stage()
+        dragTo(5)
+        compose.runOnIdle { ShadowVeloCore.ready += "block:b2"; ShadowVeloCore.ready += "block:b2x" }
+        settle(200)
+        compose.runOnIdle { ShadowVeloCore.swaps["block:b2"] = 1; ShadowVeloCore.swaps["block:b2x"] = 1 }
+        settle(400)
+        assertFalse(shows("other-card-tile-b2"))
+        val b2view = paneView("block:b2")
+        // The split is published, and b2y's stream comes and puts its first frame on the surface in the same turn:
+        // on a device the pane's view is made in the composition that reflects the split, and a quick stream can
+        // draw there before the look that counts the pane runs. The pane joins at zero, so that frame is the one
+        // the card waited for, and the card is not held on its cover until the pane prints again (#532).
+        compose.runOnIdle {
+            r1.publishSplit()
+            ShadowVeloCore.ready += "block:b2y"
+            ShadowVeloCore.swaps["block:b2y"] = 1
+        }
+        settle(400)
+        assertEquals(setOf(b2, b2x, b2y), wanted(r1))
+        assertFalse("the card is not held on its cover", shows("pane-cover-block:b2y"))
+        assertFalse(shows("other-card-tile-b2"))
+        assertTrue(shows("other-card-panes-b2"))
+        assertEquals("b2's view stood all the while", b2view, paneView("block:b2"))
+    }
+
+    @Test fun aSplitThatLandsWhileTheCardDrawsIsCoveredByTheLookItsWakeRuns() {
+        val r1 = stage()
+        dragTo(5)
+        compose.runOnIdle { ShadowVeloCore.ready += "block:b2"; ShadowVeloCore.ready += "block:b2x" }
+        settle(200)
+        compose.runOnIdle { ShadowVeloCore.swaps["block:b2"] = 1; ShadowVeloCore.swaps["block:b2x"] = 1 }
+        settle(400)
+        assertFalse(shows("other-card-tile-b2"))
+        // The split lands while the card draws its panes: the wake runs the look that sees it at the change's
+        // apply, so b2y's place is covered a composition or two after the one that brought it — without waiting a
+        // watch out. The tile does not step over the drawn panes to come back off again (#532).
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread {
+            r1.publishSplit()
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        }
+        repeat(3) {
+            compose.mainClock.advanceTimeByFrame()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertTrue("b2y's place is covered by the look the split woke", shows("pane-cover-block:b2y"))
+        assertFalse("the whole tile does not come back", shows("other-card-tile-b2"))
+        compose.mainClock.autoAdvance = true
+        // b2y draws its first frame: its cover lifts.
+        compose.runOnIdle { ShadowVeloCore.ready += "block:b2y"; ShadowVeloCore.swaps["block:b2y"] = 1 }
+        settle(400)
+        assertFalse(shows("pane-cover-block:b2y"))
+        assertFalse(shows("other-card-tile-b2"))
+    }
+
+    @Test fun aPaneMadeAnewWithoutAFrameGivesTheCardNewViews() {
+        stage()
+        dragTo(5)
+        // The card waits for b2x's first frame: b2 drew, b2x holds its screen and has drawn nothing (count 0).
+        compose.runOnIdle { ShadowVeloCore.ready += "block:b2"; ShadowVeloCore.ready += "block:b2x"; ShadowVeloCore.swaps["block:b2"] = 1 }
+        settle(400)
+        assertTrue(shows("other-card-tile-b2"))
+        assertTrue(shows("other-card-panes-b2"))
+        val b2view = paneView("block:b2")
+        // b2x's pane is made anew between two looks, and its stream is back before the next one: no frame went back
+        // for a count of frames to see, and its generation did (#532). The card makes its views anew, so the new pane
+        // gets a surface of its own.
+        compose.runOnIdle { ShadowVeloCore.generations["block:b2x"] = 2L }
+        settle(400)
+        assertTrue(shows("other-card-tile-b2"))
+        val b2new = paneView("block:b2")
+        assertTrue("the views were made anew", b2new != null && b2view != null && b2new !== b2view)
+        // The panes draw on their new views: the tile gives way.
+        compose.runOnIdle { ShadowVeloCore.swaps["block:b2"] = 2; ShadowVeloCore.swaps["block:b2x"] = 1 }
+        settle(400)
+        assertFalse(shows("other-card-tile-b2"))
     }
 
     @Test fun aGridCardWantsItsBlocksToo() {
@@ -801,50 +1076,110 @@ class OtherCardStreamsTest {
     @Test fun cardFramesFollowTheCore() {
         val ready = mutableSetOf<String>()
         val swaps = mutableMapOf<String, Long>()
-        val frames = CardFrames(listOf("p", "q"), { it in ready }, { swaps[it] ?: 0L }, tabRules::cardLook)
-        frames.read()
+        val generations = mutableMapOf<String, Long>()
+        val frames = CardFrames({ it in ready }, { swaps[it] ?: 0L }, { generations[it] ?: 1L }, tabRules::cardLook)
+        frames.read(listOf("p", "q"))
         assertFalse(frames.ready)
         ready += "p"
-        frames.read()
+        frames.read(listOf("p", "q"))
         assertFalse("one of two", frames.ready)
         // Both hold their screens: the first screen to draw. p drew before, with another surface.
         swaps["p"] = 7
         ready += "q"
-        frames.read()
+        frames.read(listOf("p", "q"))
         assertTrue(frames.ready)
         assertFalse(frames.drawn)
         assertEquals(1, frames.screen)
-        swaps["q"] = 1
-        frames.read()
-        assertFalse("p has drawn nothing with this card's surface", frames.drawn)
-        swaps["p"] = 8
-        frames.read()
-        assertTrue(frames.drawn)
-        assertEquals(1, frames.screen)
-        // q's pane was made anew in the core: its frames start over, and its views are to be made anew.
-        swaps["q"] = 0
-        frames.read()
+        // q's pane was made anew in the core before it drew its first frame for this card, and its stream is back
+        // already: no frame went back for a count of frames to see, and its generation did (#532). Its views are to be
+        // made anew.
+        generations["q"] = 2
+        frames.read(listOf("p", "q"))
         assertTrue(frames.ready)
         assertFalse(frames.drawn)
         assertEquals(2, frames.screen)
         swaps["q"] = 1
-        frames.read()
-        assertFalse("p has not drawn since", frames.drawn)
-        swaps["p"] = 9
-        frames.read()
+        frames.read(listOf("p", "q"))
+        assertFalse("p has drawn nothing with this card's surface", frames.drawn)
+        swaps["p"] = 8
+        frames.read(listOf("p", "q"))
         assertTrue(frames.drawn)
+        assertEquals(2, frames.screen)
+        // A pane comes while the card is drawn (a split): the card keeps the panes that stay and waits for it alone,
+        // covered in its place, and makes no view anew (#532).
+        frames.read(listOf("p", "q", "r"))
+        assertTrue(frames.ready)
+        assertTrue(frames.keeping)
+        assertFalse(frames.drawn)
+        assertEquals("no view was made anew for the panes that stay", 2, frames.screen)
+        assertEquals(setOf("r"), frames.waiting)
+        // The pane that came puts its first frame up before its stream is restored — the render thread draws as soon
+        // as the surface arrives, the snapshot is restored later — and the card counts a pane as drawn only while it
+        // holds its screen: the keeping goes on, the tile stays away, and the pane is still waited for, for the frame
+        // it has is the renderer's empty grid (#532).
+        swaps["r"] = 1
+        frames.read(listOf("p", "q", "r"))
+        assertTrue(frames.keeping)
+        assertFalse(frames.drawn)
+        assertEquals(setOf("r"), frames.waiting)
+        assertEquals("no view was made anew", 2, frames.screen)
+        // Its screen is restored, and the frame the pane holds counts now that the screen is real: drawn, the cover's
+        // waiting set empty, and no view was made anew — the panes that stayed keep theirs.
+        ready += "r"
+        frames.read(listOf("p", "q", "r"))
+        assertTrue(frames.drawn)
+        assertFalse(frames.keeping)
+        assertEquals(emptySet<String>(), frames.waiting)
+        assertEquals(2, frames.screen)
+        // Another pane comes (a second split): the keeping holds for the panes that stay, and the pane that came is
+        // waited for alone (#532).
+        frames.read(listOf("p", "q", "r", "s"))
+        assertTrue(frames.keeping)
+        assertFalse(frames.drawn)
+        assertEquals(setOf("s"), frames.waiting)
+        ready += "s"
+        swaps["s"] = 1
+        frames.read(listOf("p", "q", "r", "s"))
+        assertTrue(frames.drawn)
+        assertFalse(frames.keeping)
+        assertEquals(emptySet<String>(), frames.waiting)
+        assertEquals(2, frames.screen)
+        // A block the tab's list still names and the core holds no pane for is a pane on its way out: its entry went
+        // before the state that says so did, and the core answers no pane at all for it — no screen, no frames — while
+        // the card reads neither a remake nor a lost screen in it (#532).
+        generations["q"] = 0
+        ready -= "q"
+        swaps.remove("q")
+        frames.read(listOf("p", "q", "r", "s"))
+        assertTrue(frames.ready)
+        assertTrue(frames.drawn)
+        assertEquals(2, frames.screen)
+        // The state lands, and the block leaves the tab's layout: what the card keeps stands.
+        frames.read(listOf("p", "r", "s"))
+        assertTrue(frames.ready)
+        assertTrue(frames.drawn)
+        assertEquals(2, frames.screen)
+        // A tab that holds no pane is never ready, whatever it drew: the wait has nothing to wait for.
+        frames.read(emptyList())
+        assertFalse(frames.ready)
+        assertFalse(frames.keeping)
+        // The panes are back, q's pane with a screen of its own: another first screen.
+        ready += "q"
+        frames.read(listOf("p", "q", "r"))
+        assertTrue(frames.ready)
+        assertEquals(3, frames.screen)
         // A pane that lost its screen: not ready, and the next screen is another.
         ready -= "p"
-        frames.read()
+        frames.read(listOf("p", "q", "r"))
         assertFalse(frames.ready)
         assertFalse(frames.drawn)
         ready += "p"
-        frames.read()
+        frames.read(listOf("p", "q", "r"))
         assertTrue(frames.ready)
-        assertEquals(3, frames.screen)
+        assertEquals(4, frames.screen)
         // No pane at all is never ready.
-        val none = CardFrames(emptyList(), { true }, { 1L }, tabRules::cardLook)
-        none.read()
+        val none = CardFrames({ true }, { 1L }, { 1L }, tabRules::cardLook)
+        none.read(emptyList())
         assertFalse(none.ready)
     }
 }

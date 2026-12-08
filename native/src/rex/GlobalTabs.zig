@@ -51,44 +51,68 @@ pub fn cardWants(on_screen: bool, rested: bool, wanted: bool) bool {
 
 /// What the card of a tab of another session draws (#511). Its code is what crosses JNI.
 pub const CardFace = enum(u8) {
-    /// The tab's tile and name alone: its panes are not asked for, or a screen has not come.
+    /// The tab's tile and name alone: its panes are not asked for, or none stands to draw.
     tile = 0,
-    /// The tile over the panes: each pane holds its latest screen and one has yet to draw it.
+    /// The panes under a cover: they stand (none lost its screen), and either one has yet to
+    /// draw the screen it holds, or the panes that came wait covered in their places alone
+    /// (#532).
     covered = 1,
     /// The panes, in the tab's layout.
     panes = 2,
 };
 
-/// The face of a card that `wanted` its panes' streams (`cardWants`): `ready` once every pane
-/// holds the snapshot of its stream, `drawn` once every pane has put a frame of it on its
-/// surface. No remembered screen: a card that wants nothing, or whose panes are not all ready,
-/// is its tile.
+/// The face of a card that `wanted` its panes' streams (`cardWants`): `ready` once the panes the
+/// card keeps stand (`cardLook`), `drawn` once every pane it counts has put a frame of its
+/// screen on its surface. No remembered screen: a card that wants nothing, or whose panes do not
+/// stand, is its tile.
 pub fn cardFace(wanted: bool, ready: bool, drawn: bool) CardFace {
     if (!wanted or !ready) return .tile;
     return if (drawn) .panes else .covered;
 }
 
 /// What one look at the panes of a card finds (#511). Its bits cross JNI: `ready` 1, `drawn` 2,
-/// `fresh` 4.
+/// `fresh` 4, `keeping` 8 (#532).
 pub const CardLook = packed struct(u8) {
-    /// Every pane holds the snapshot of its stream.
+    /// The panes the card keeps stand: none of them lost its screen since it held it, and the
+    /// tab has panes at all. A pane that came is waited for, not held against them (#532).
     ready: bool = false,
-    /// Every pane has put a frame of that screen on the surface this card gave it.
+    /// Every pane the card counts has put a frame of that screen on the surface this card gave it.
     drawn: bool = false,
     /// With this look the panes became the ones to draw: their views are made anew, and their
     /// frames count from now.
     fresh: bool = false,
-    _: u5 = 0,
+    /// The panes that stay keep what they drew: the panes that came are covered in their places
+    /// alone, and the tile stays away while they draw their first frame (#532).
+    keeping: bool = false,
+    _: u4 = 0,
 };
 
-/// One look at the panes of a card, after the look that found `was`. `all_ready`: each pane holds
-/// its snapshot now (a card with no pane is never ready). `remade`: a pane's count of frames went
-/// back since the last look, so it is another pane of the same block, made since (its stream
-/// started over), and has no surface. `advanced`: each pane has put a frame on a surface since
-/// the panes became fresh.
-pub fn cardLook(was: CardLook, all_ready: bool, remade: bool, advanced: bool) CardLook {
-    if (!all_ready) return .{};
-    if (!was.ready or remade) return .{ .ready = true, .fresh = true };
+/// One look at the panes of a card, after the look that found `was`. `all_ready`: each pane of
+/// the tab holds its snapshot now (a card with no pane is never ready). `remade`: a pane that
+/// stayed was made anew since it joined the ones to draw, so the surface it had is gone (#532;
+/// the card knows by the pane's generation, which the pane moves before its first frame too).
+/// `came`: a pane stands in the tab's layout that the card does not count yet (#532). `lost`: a
+/// pane the card counts had its screen at the last look and has it no more (#511). `advanced`:
+/// each pane the card counts has put a frame on a surface since it joined the ones to draw.
+///
+/// The panes that stay keep what they drew when a pane comes: the card waits for the new one
+/// alone, covered in its place, and no view of the others is made anew (#532). Another pane that
+/// comes while one is waited for keeps the keeping, and the panes that came are waited for
+/// together. A pane that lost its screen takes the tile back until its stream has come anew
+/// (#511).
+pub fn cardLook(was: CardLook, all_ready: bool, remade: bool, came: bool, lost: bool, advanced: bool) CardLook {
+    if (!was.ready) return if (all_ready) .{ .ready = true, .fresh = true } else .{};
+    if (remade) return .{ .ready = true, .fresh = true };
+    if (lost) return .{};
+    if (came) return if (was.drawn or was.keeping) .{ .ready = true, .keeping = true } else .{ .ready = true };
+    if (was.keeping and !advanced) return .{ .ready = true, .keeping = true };
+    // A pane the card counts holds no screen: the wait goes on, with drawn down, so the face is
+    // the tile's again while it waits — a keeping look with nothing yet advanced returned above.
+    // A look here with `advanced` can only be a tab that holds no pane at all: the card counts a
+    // pane as drawn only while it holds its screen (#532), so advanced over panes that are means
+    // they all hold their screens, and all_ready stands with them. Such a tab is never ready
+    // (all_ready, #511) — the wait has nothing to wait for.
+    if (!all_ready) return if (advanced) .{} else .{ .ready = true, .drawn = false };
     return .{ .ready = true, .drawn = was.drawn or advanced };
 }
 
@@ -433,26 +457,113 @@ test "a card is its tile until every pane has drawn its latest screen" {
 test "a look at a card's panes: ready, then drawn, and fresh when they are other panes" {
     const none: CardLook = .{};
     // Asked for, and a pane has no screen yet.
-    try testing.expectEqual(none, cardLook(none, false, false, false));
+    try testing.expectEqual(none, cardLook(none, false, false, false, false, false));
     // Every snapshot is in: the panes are fresh, and none has drawn for this card.
-    const came = cardLook(none, true, false, false);
+    const came = cardLook(none, true, false, false, false, false);
     try testing.expectEqual(CardLook{ .ready = true, .fresh = true }, came);
     // A look later one pane has not drawn: still covered, and no longer fresh.
-    const waits = cardLook(came, true, false, false);
+    const waits = cardLook(came, true, false, false, false, false);
     try testing.expectEqual(CardLook{ .ready = true }, waits);
     // Each has drawn: drawn, and it stays so while they are these panes.
-    const drew = cardLook(waits, true, false, true);
+    const drew = cardLook(waits, true, false, false, false, true);
     try testing.expectEqual(CardLook{ .ready = true, .drawn = true }, drew);
-    try testing.expectEqual(drew, cardLook(drew, true, false, false));
+    try testing.expectEqual(drew, cardLook(drew, true, false, false, false, false));
     // A pane was made anew between two looks: fresh again, nothing drawn.
-    try testing.expectEqual(CardLook{ .ready = true, .fresh = true }, cardLook(drew, true, true, true));
+    try testing.expectEqual(CardLook{ .ready = true, .fresh = true }, cardLook(drew, true, true, false, false, true));
     // A pane lost its screen: nothing, and fresh when it is back.
-    try testing.expectEqual(none, cardLook(drew, false, false, true));
-    try testing.expectEqual(CardLook{ .ready = true, .fresh = true }, cardLook(none, true, false, false));
+    try testing.expectEqual(none, cardLook(drew, false, false, false, true, true));
+    try testing.expectEqual(CardLook{ .ready = true, .fresh = true }, cardLook(none, true, false, false, false, false));
     // The bits that cross JNI.
     try testing.expectEqual(@as(u8, 1), @as(u8, @bitCast(CardLook{ .ready = true })));
     try testing.expectEqual(@as(u8, 2), @as(u8, @bitCast(CardLook{ .drawn = true })));
     try testing.expectEqual(@as(u8, 4), @as(u8, @bitCast(CardLook{ .fresh = true })));
+}
+
+test "a card keeps the panes that stay when a pane comes, and waits for it alone" {
+    // The card drew its panes.
+    const drew = CardLook{ .ready = true, .drawn = true };
+    // A split stands a pane beside them: the panes that stay keep what they drew, covered in the
+    // new pane's place alone, and no view was made anew.
+    const waits = cardLook(drew, false, false, true, false, false);
+    try testing.expectEqual(CardLook{ .ready = true, .keeping = true }, waits);
+    // The new pane holds its screen, but has drawn no frame of its own yet: still kept.
+    const still = cardLook(waits, true, false, false, false, false);
+    try testing.expectEqual(CardLook{ .ready = true, .keeping = true }, still);
+    // A pane that came and even drew in the look that counts it (its stream was quick, or the
+    // look ran in the frame the pane came in) is waited for all the same, for its look's sake:
+    // the panes that stay saw their face stand one look longer.
+    const quick = cardLook(drew, true, false, true, false, true);
+    try testing.expectEqual(CardLook{ .ready = true, .keeping = true }, quick);
+    // A look later it has drawn: the cover lifts, and no view was made anew.
+    try testing.expectEqual(drew, cardLook(quick, true, false, false, false, true));
+    // It draws its first frame after all: the cover lifts.
+    try testing.expectEqual(drew, cardLook(still, true, false, false, false, true));
+    // A pane that comes while a pane that came is waited for keeps the keeping: the panes that
+    // came are waited for together under their covers, and the panes that stay keep what they
+    // drew. A look later the first of them has drawn and the second has not: the wait holds.
+    const waitsMore = cardLook(waits, false, false, true, false, false);
+    try testing.expectEqual(CardLook{ .ready = true, .keeping = true }, waitsMore);
+    try testing.expectEqual(CardLook{ .ready = true, .keeping = true }, cardLook(waitsMore, true, false, false, false, false));
+    // A pane went (a pane closed, a zoom): the panes that stay stay drawn, and nothing is waited for.
+    try testing.expectEqual(drew, cardLook(drew, true, false, false, false, false));
+    // A counted pane that holds no screen, and that the card did not see hold one at the look
+    // before (so no lost), is waited for as the first screen is: drawn falls, and the face is
+    // the tile's again while its screen comes.
+    try testing.expectEqual(CardLook{ .ready = true, .drawn = false }, cardLook(drew, false, false, false, false, false));
+    // A staying pane that lost its screen is: the tile comes back for the panes it had.
+    try testing.expectEqual(CardLook{}, cardLook(drew, false, false, false, true, false));
+    // Made anew while a pane had come: the remake wins, and the views are made anew for both.
+    try testing.expectEqual(CardLook{ .ready = true, .fresh = true }, cardLook(drew, false, true, true, false, false));
+    // A pane that comes while the card has drawn nothing yet is no keeping: the first screen is
+    // waited for as a whole, under the tile.
+    const first = CardLook{ .ready = true };
+    try testing.expectEqual(first, cardLook(first, true, false, true, false, false));
+}
+
+test "a tab that holds no pane is never ready, whatever it drew" {
+    // The card drew its panes.
+    const drew = CardLook{ .ready = true, .drawn = true };
+    // The tab's last pane closed: every counted pane drew (advanced), and none holds a screen —
+    // there is no pane left to wait for or to show. The tile.
+    try testing.expectEqual(CardLook{}, cardLook(drew, false, false, false, false, true));
+    // The same while a pane that came was waited for: the wait has nothing to wait for either.
+    const waits = CardLook{ .ready = true, .keeping = true };
+    try testing.expectEqual(CardLook{}, cardLook(waits, false, false, false, false, true));
+    // A pane that the card waits for has yet to hold its first screen: the keeping goes on,
+    // for the screen it will hold is a real one to wait for.
+    try testing.expectEqual(waits, cardLook(waits, false, false, false, false, false));
+}
+
+test "a pane that drew before its stream was restored is waited for, not a tile" {
+    // The card drew its panes, a pane came, and the card waits for it: keeping.
+    const waits = CardLook{ .ready = true, .keeping = true };
+    // The pane that came put its first frame up before its stream was restored — the render
+    // thread draws as soon as the surface arrives, the snapshot is restored later — and the
+    // card counts a pane as drawn only while it holds its screen (#532): this look comes with
+    // `advanced` false, so the keeping goes on, the panes that stay keep what they drew, and
+    // the pane's screen, when it comes, makes no view anew.
+    try testing.expectEqual(waits, cardLook(waits, false, false, false, false, false));
+    // The same look with `advanced` true can only be a tab with no pane at all (a counted pane
+    // is counted as drawn only while it holds its screen): never ready, the tile.
+    try testing.expectEqual(CardLook{}, cardLook(waits, false, false, false, false, true));
+    // A card that has drawn nothing yet waits the same way under the tile, with drawn down.
+    const first = CardLook{ .ready = true };
+    try testing.expectEqual(CardLook{ .ready = true, .drawn = false }, cardLook(first, false, false, false, false, false));
+}
+
+test "a pane made anew that has drawn no frame yet is fresh all the same" {
+    // The card waits for a pane's first frame.
+    const waits = CardLook{ .ready = true };
+    // Its pane was made anew between two looks, and its stream is back before the next one: no
+    // frame went back for a count of frames to see, and its generation did. Fresh: the views are
+    // made anew, so the new pane gets a surface of its own.
+    try testing.expectEqual(CardLook{ .ready = true, .fresh = true }, cardLook(waits, true, true, false, false, false));
+    // A pane that drew and was made anew is fresh too, whatever it drew since it joined.
+    const drew = CardLook{ .ready = true, .drawn = true };
+    try testing.expectEqual(CardLook{ .ready = true, .fresh = true }, cardLook(drew, true, true, false, false, true));
+    // Made anew while a pane that came was waited for: fresh wins, and the views are made anew.
+    const keeps = CardLook{ .ready = true, .keeping = true };
+    try testing.expectEqual(CardLook{ .ready = true, .fresh = true }, cardLook(keeps, true, true, false, false, false));
 }
 
 test "input that is not the order's shape is an error, not a crash" {

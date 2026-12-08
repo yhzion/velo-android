@@ -144,6 +144,12 @@ object VeloCore {
     @JvmStatic external fun paneSelectedText(core: Long, block: String): String
     @JvmStatic external fun paneHasSelection(core: Long, block: String): Boolean
     @JvmStatic external fun paneSwaps(core: Long, block: String): Long
+    /**
+     * Which pane of [block] this is: the number changes when the pane of the block is made anew, also while it has
+     * drawn no frame yet that a count of frames could go back by (#532). The card of a tab of another session compares
+     * it between its looks (#511). 0 for a block with no pane.
+     */
+    @JvmStatic external fun paneGeneration(core: Long, block: String): Long
     @JvmStatic external fun paneClearSelection(core: Long, block: String)
     @JvmStatic external fun panePreedit(core: Long, block: String, text: String)
     /**

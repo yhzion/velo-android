@@ -51,8 +51,9 @@ enum class PassFeel(val code: Int) {
 }
 
 /**
- * What the card of a tab of another session draws (#511): its [Tile] and name alone; the tile [Covered] over its panes,
- * which hold their latest screen and have yet to draw it; or its [Panes], in the tab's layout. [code] is what crosses JNI.
+ * What the card of a tab of another session draws (#511): its [Tile] and name alone; its panes under a cover, [Covered] —
+ * they stand (none lost its screen), and either one has yet to draw the screen it holds, or the panes that came wait
+ * covered in their places alone (#532); or its [Panes], in the tab's layout. [code] is what crosses JNI.
  */
 enum class CardFace(val code: Int) {
     Tile(0),
@@ -66,18 +67,22 @@ enum class CardFace(val code: Int) {
 }
 
 /**
- * What one look at the panes of the card of another session's tab found (#511), as the core's bits. [ready]: every pane
- * holds its latest screen. [drawn]: every pane has put a frame of it on the surface this card gave it. [fresh]: with
- * this look the panes became the ones to draw, so their views are made anew and their frames count from now.
+ * What one look at the panes of the card of another session's tab found (#511), as the core's bits. [ready]: the panes
+ * the card keeps stand — none of them lost its latest screen, and the tab has panes at all; a pane that came is waited
+ * for, not held against them (#532). [drawn]: every pane the card counts has put a frame of it on the surface this card
+ * gave it. [fresh]: with this look the panes became the ones to draw, so their views are made anew and their frames
+ * count from now. [keeping]: the panes that stay keep what they drew, and the panes that came are covered in their
+ * places alone (#532).
  */
 @JvmInline
 value class CardLook(val bits: Int) {
     val ready: Boolean get() = bits and 1 != 0
     val drawn: Boolean get() = bits and 2 != 0
     val fresh: Boolean get() = bits and 4 != 0
+    val keeping: Boolean get() = bits and 8 != 0
 
     companion object {
-        /** No pane has its screen. */
+        /** No pane stands to draw. */
         val None = CardLook(0)
     }
 }
@@ -99,11 +104,15 @@ interface GlobalTabRules {
      */
     fun cardFace(wanted: Boolean, ready: Boolean, drawn: Boolean): CardFace
     /**
-     * One look at that card's panes, after the look that found [was]. [allReady]: each pane holds its latest screen now.
-     * [remade]: a pane's count of frames went back since the last look (another pane of the same block, made since).
-     * [advanced]: each pane has drawn a frame since the panes became fresh.
+     * One look at that card's panes, after the look that found [was]. [allReady]: each pane of the tab holds its latest
+     * screen now. [remade]: a pane that stayed was made anew since it joined the ones to draw, so the surface it had is
+     * gone (#532: the card knows by the pane's generation, which the pane moves before its first frame too). [came]: a
+     * pane stands in the tab's layout that the card does not count yet. [lost]: a pane the card counts had its screen at
+     * the last look and has it no more. [advanced]: each pane the card counts has drawn a frame since it joined them.
+     * The panes that stay keep what they drew when a pane comes: the look is [CardLook.keeping], the panes that came are
+     * covered in their places alone, and no view of the others is made anew (#532).
      */
-    fun cardLook(was: CardLook, allReady: Boolean, remade: Boolean, advanced: Boolean): CardLook
+    fun cardLook(was: CardLook, allReady: Boolean, remade: Boolean, came: Boolean, lost: Boolean, advanced: Boolean): CardLook
 }
 
 /** The core's order ([io.github.yhzion.velo.GlobalTabsNative]). */
@@ -114,8 +123,8 @@ object NativeGlobalTabRules : GlobalTabRules {
         io.github.yhzion.velo.GlobalTabsNative.cardWants(onScreen, rested, wanted)
     override fun cardFace(wanted: Boolean, ready: Boolean, drawn: Boolean) =
         CardFace.ofCode(io.github.yhzion.velo.GlobalTabsNative.cardFace(wanted, ready, drawn))
-    override fun cardLook(was: CardLook, allReady: Boolean, remade: Boolean, advanced: Boolean) =
-        CardLook(io.github.yhzion.velo.GlobalTabsNative.cardLook(was.bits, allReady, remade, advanced))
+    override fun cardLook(was: CardLook, allReady: Boolean, remade: Boolean, came: Boolean, lost: Boolean, advanced: Boolean) =
+        CardLook(io.github.yhzion.velo.GlobalTabsNative.cardLook(was.bits, allReady, remade, came, lost, advanced))
 }
 
 private val orderJson = Json { ignoreUnknownKeys = true }

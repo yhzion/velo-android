@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- Overview: when a card's tab is split, zoomed or a pane closed, its drawn panes no longer go back under the tile: each is covered till its surface draws, and the card waits at the panes that came.
+
 ## 2.32.0 - 2026-12-07
 
 ### Added
