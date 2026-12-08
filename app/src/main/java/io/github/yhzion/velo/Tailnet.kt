@@ -732,10 +732,12 @@ internal fun tailnetUdp(reachedTailscale: Boolean, ownAddresses: List<String>, o
 
 /**
  * Whether [endpoint], an address of the node as its status writes it ("192.0.2.10:41641", "[2001:db8::9]:41641"), is
- * a public IPv4 one ([tailnetUdp]): not private, shared with a carrier's other customers, or local. An IPv6 address
- * never counts, public or not: Velo gives the node the phone's own IPv6 address as one of its interfaces
- * (`outboundInterfaces` in native/tailscale/android.go), and the status puts it among the node's addresses whatever
- * STUN answers, so a global one says nothing of UDP (#788, the first round's review).
+ * a public IPv4 one ([tailnetUdp]): not private, shared with a carrier's other customers, local, or an address the
+ * phone holds without any STUN answer. An IPv6 address never counts, public or not: Velo gives the node the phone's
+ * own IPv6 address as one of its interfaces (`outboundInterfaces` in native/tailscale/android.go), and the status puts
+ * it among the node's addresses whatever STUN answers, so a global one says nothing of UDP (#788, the first round's
+ * review). An IPv4 one of the phone's own is the same: the CLAT address of IPv6-only cellular (192.0.0.0/24, RFC
+ * 7335) and a VPN app's benchmarking range (198.18.0.0/15) are local too (#788, the second round's review).
  */
 internal fun isPublicAddress(endpoint: String): Boolean {
     val inBrackets = endpoint.substringAfter("[", "").substringBefore("]")
@@ -750,8 +752,9 @@ private fun isPublicV4(text: String): Boolean {
     if (n.size != 4 || n.any { it.toIntOrNull()?.let { v -> v in 0..255 } != true }) return false
     val a = n[0].toInt()
     val b = n[1].toInt()
-    return !(a == 10 || a == 0 || a == 127 || a >= 224 || a == 172 && b in 16..31 || a == 192 && b == 168 ||
-        a == 169 && b == 254 || a == 100 && b in 64..127)
+    val c = n[2].toInt()
+    return !(a == 10 || a == 0 || a == 127 || a >= 224 || a == 172 && b in 16..31 || a == 192 && (b == 168 || b == 0 && c == 0) ||
+        a == 169 && b == 254 || a == 100 && b in 64..127 || a == 198 && b in 18..19)
 }
 
 /** The strings of a status's [value], as a list gives them; nothing else counts. */

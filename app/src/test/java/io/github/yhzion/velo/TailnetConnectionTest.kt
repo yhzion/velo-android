@@ -124,6 +124,15 @@ class TailnetConnectionTest {
         assertEquals(TailnetUdp.Unknown, connection(node(online = false, addrs = """["[2001:db8:1::9]:41641"]""")).udp)
     }
 
+    @Test fun aPhoneOnIPv6OnlyCellularSaysNothingOfUdpWithItsClatAddress() {
+        // IPv6-only cellular gives the phone an IPv4 address through clatd, 192.0.0.4 for the CLAT (RFC 7335), and
+        // Velo's outbound route hands it to the node as one of its interfaces. It is the phone's own, not a STUN
+        // answer, so it cannot show Works where the carrier blocks UDP (#788, the second round's review).
+        assertEquals(TailnetUdp.DoesNotWork, connection(node(addrs = """["192.0.0.4:41641","[2001:db8:1::9]:41641"]""")).udp)
+        // A VPN app's benchmarking range is the same: the phone's own, no STUN answer.
+        assertEquals(TailnetUdp.DoesNotWork, connection(node(addrs = """["198.18.0.9:41641"]""")).udp)
+    }
+
     @Test fun udpDoesNotWorkWhenANodeOnTheTailnetHasHadNoAnswerOverIt() {
         assertEquals(TailnetUdp.DoesNotWork, connection(node(addrs = localOnly)).udp)
         assertEquals(TailnetUdp.DoesNotWork, connection(node(relay = "", addrs = localOnly)).udp)
@@ -146,7 +155,13 @@ class TailnetConnectionTest {
             "[::ffff:192.168.1.23]:41641", "[fd7a:115c:a1e0::1]:41641", "[fe80::1%wlan0]:41641", "[::1]:41641",
             // IPv6 of the phone's own, whatever its scope: the status cannot tell it from a STUN answer.
             "[2001:db8:1::9]:41641", "[2400:cb00::1]:41641",
+            // IPv4 of the phone's own without a STUN answer: the CLAT of IPv6-only cellular (RFC 7335) and a VPN
+            // app's benchmarking range (#788, the second round's review).
+            "192.0.0.4:41641", "198.18.0.9:41641", "198.19.255.1:41641",
         )) assertFalse(notPublic, isPublicAddress(notPublic))
+        // The ranges around them are public: only 192.0.0.0/24 and 198.18.0.0/15 are local.
+        for (public in listOf("192.0.2.10:41641", "192.0.1.4:41641", "198.20.0.9:41641", "198.17.0.9:41641"))
+            assertTrue(public, isPublicAddress(public))
     }
 
     // The warnings and the reason.
