@@ -13,6 +13,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
@@ -108,6 +109,36 @@ class RemoteFileOpensTest {
         val said = "Could not open the file: the remote did not answer."
         assertEquals(listOf<FileOpen>(FileOpen.Failed(said)), heard)
         assertEquals(said, conn.error)
+    }
+
+    @Test
+    fun aFileThatAsksNoQuestionIsOpenedAndTheRequestHearsHow() {
+        // The copy is no app package: the opener opens it at once (`finish`'s `Outcome.Open` without a question),
+        // and the request hears how that ended. Removing that answer leaves the request unanswered (round 2's
+        // review, P2-1).
+        val conn = connection()
+        keep(conn, "/home/u/notes.pdf", "notes.pdf")
+        val heard = mutableListOf<FileOpen>()
+        opener.open(conn, "block:one", "/home/u/notes.pdf", done = { heard += it })
+        idleUntil("the opened copy's answer") { heard.isNotEmpty() }
+        assertNull(opener.question)
+        assertTrue("the answer is how the copy opened, not ${heard.single()}", heard.single() is FileOpen.Launched)
+    }
+
+    @Test
+    fun theQuestionBeforeAnAppPackageAnsweredOpensTheCopyAndTheRequestHearsHow() {
+        // Open on the question on screen (`answer`, not one another replaced) opens the copy and answers the
+        // request with how that ended. Removing that answer leaves it unanswered (round 2's review, P2-1).
+        val conn = connection()
+        keep(conn, "/home/u/tool.apk", "tool.apk")
+        val heard = mutableListOf<FileOpen>()
+        opener.open(conn, "block:one", "/home/u/tool.apk", done = { heard += it })
+        idleUntil("the question before an app package") { opener.question != null }
+        assertEquals(emptyList<FileOpen>(), heard)
+        opener.answer(opener.question!!)
+        assertNull(opener.question)
+        assertEquals(1, heard.size)
+        assertTrue("the answer is how the copy opened, not ${heard.single()}", heard.single() is FileOpen.Launched)
     }
 
     @Test
