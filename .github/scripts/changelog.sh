@@ -12,7 +12,7 @@
 #   changelog.sh order             fail when a released section's ### subsections are not in
 #                                  Keep a Changelog's order or one stands twice
 #
-# CHANGELOG overrides the file for section and body; pr-check reads CHANGELOG.md from git.
+# CHANGELOG overrides the file for section, body and order; pr-check reads CHANGELOG.md from git.
 set -euo pipefail
 export LC_ALL=C
 die() { echo "changelog.sh: $1" >&2; exit 1; }
@@ -64,51 +64,62 @@ section() {
   printf '%s' "$out"
 }
 
-# Keep a Changelog's order of the "### " subsections, as a rank; empty for a name
-# that "section" rejects.
+# This file's order of the "### " subsections, as a rank; empty for any other
+# name, which "section" rejects and "order" reports with its section.
 order_rank() {
   case $1 in
     Added) echo 1 ;;
     Changed) echo 2 ;;
-    Deprecated) echo 3 ;;
-    Removed) echo 4 ;;
-    Fixed) echo 5 ;;
-    Security) echo 6 ;;
+    Removed) echo 3 ;;
+    Fixed) echo 4 ;;
+    Security) echo 5 ;;
   esac
 }
 
-# Fail when a released section's "### " subsections are not in Keep a Changelog's
-# order or one stands twice, naming the section and the subsection. The subsection
-# names themselves are "section"'s job. "## 2.9.19" was published with "### Fixed"
-# before "### Changed" and stays as it is: only its order is exempt.
+# Fail when a section's "### " subsections are not in this file's order or one
+# stands twice, when a subsection's name is one "section" rejects, or when a
+# section of one version stands twice, naming the section and the subsection.
+# "## Unreleased" is read like a released section: the first prerelease renames
+# it as it stands, so a fault there would reach the release body. "## 2.9.19"
+# was written after v2.9.19 was published (this file did not exist at the tag),
+# so no release body carried its Fixed before Changed; a published section
+# stays as written, and only its order is exempt.
 check_section_order() {
-  local line name='' heading rank prev='' last=0
-  local -A seen=()
+  local line name='' heading rank prev='' last=0 dup=' ' sections=' '
   local version_re='^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$'
+  [[ -r $changelog ]] || die "cannot read $changelog"
   while IFS= read -r line || [[ -n $line ]]; do
     if [[ $line == '## '* ]]; then
       name=${line#'## '}
       name=${name%% - *}
+      if [[ $name == Unreleased || $name =~ $version_re ]]; then
+        if [[ $sections == *" $name "* ]]; then
+          die "'## $name' stands twice"
+        fi
+        sections="$sections$name "
+      fi
       prev=''
       last=0
-      seen=()
+      dup=' '
       continue
     fi
+    [[ $name == Unreleased || $name =~ $version_re ]] || continue
     [[ $line == '### '* ]] || continue
     heading=${line#'### '}
     rank=$(order_rank "$heading")
-    [[ -n $rank ]] || continue
-    [[ $name =~ $version_re ]] || continue
-    if [[ ${seen[$heading]:-} ]]; then
+    if [[ -z $rank ]]; then
+      die "'$line' under '## $name': use Added, Changed, Removed, Fixed or Security"
+    fi
+    if [[ $dup == *" $heading "* ]]; then
       die "'$line' stands twice under '## $name'"
     fi
-    seen[$heading]=1
+    dup="$dup$heading "
     if [[ $name == 2.9.19 ]]; then
       prev=$heading
       continue
     fi
     if (( last > rank )); then
-      die "'$line' under '## $name' comes after '### $prev': use Keep a Changelog's order (Added, Changed, Deprecated, Removed, Fixed, Security)"
+      die "'$line' under '## $name' comes after '### $prev': use Added, Changed, Removed, Fixed or Security"
     fi
     last=$rank
     prev=$heading

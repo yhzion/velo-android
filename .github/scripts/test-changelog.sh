@@ -86,14 +86,38 @@ reject bash "$script" section 2x9x20
 reject bash "$script" section
 CHANGELOG=$tmp/missing.md reject bash "$script" section 2.9.20
 
-# order: every released section's ### subsections in Keep a Changelog's order,
-# none twice. Prose, unknown headings and repeated ## sections are section's
-# rejects, not order's; ## Unreleased is not a released section.
-CHANGELOG=$tmp/CHANGELOG.md bash "$script" order
+# order: every section's ### subsections, ## Unreleased included, in this file's
+# order (Added, Changed, Removed, Fixed, Security), none of it twice, no name
+# section rejects, and one section of a version. Prose and non-release headings
+# are skipped; the names themselves are checked like section checks them.
 reject bash "$script" order 2.9.20
+CHANGELOG=$tmp/missing.md reject bash "$script" order
 
-# ### Changed above ### Added, as a script once put it in 2.32.0: names the section
-# and the subsection.
+# Steps 1-3 applied to a second prerelease make a version's section twice:
+# names the section.
+cat > "$tmp/repeat.md" <<'EOF'
+# Changelog
+
+## Unreleased
+
+## 2.9.20 - 2026-12-02
+
+### Added
+- A feature.
+
+## 2.9.20 - 2026-12-01
+
+### Fixed
+- A fix.
+EOF
+if out=$(CHANGELOG=$tmp/repeat.md bash "$script" order 2>&1); then
+  fail "Unexpectedly accepted ## 2.9.20 twice"
+fi
+[[ $out == "changelog.sh: '## 2.9.20' stands twice" ]] ||
+  fail "Expected the repeated-section error, got:"$'\n'"$out"
+
+# ### Changed above ### Added, as a script once put it in 2.32.0: names the
+# section and the subsection, whole message.
 cat > "$tmp/disorder.md" <<'EOF'
 # Changelog
 
@@ -110,10 +134,29 @@ EOF
 if out=$(CHANGELOG=$tmp/disorder.md bash "$script" order 2>&1); then
   fail "Unexpectedly accepted ### Added after ### Changed"
 fi
-[[ $out == *'## 2.9.20'* && $out == *'### Added'* ]] ||
-  fail "Expected section and subsection named, got:"$'\n'"$out"
+[[ $out == "changelog.sh: '### Added' under '## 2.9.20' comes after '### Changed': use Added, Changed, Removed, Fixed or Security" ]] ||
+  fail "Expected the out-of-order error, got:"$'\n'"$out"
 
-# A subsection standing twice: names the section and the subsection.
+# The first prerelease renames ## Unreleased as it stands, so its order is read
+# like a released section's.
+cat > "$tmp/unreleased-disorder.md" <<'EOF'
+# Changelog
+
+## Unreleased
+
+### Fixed
+- A fix.
+
+### Added
+- A feature.
+EOF
+if out=$(CHANGELOG=$tmp/unreleased-disorder.md bash "$script" order 2>&1); then
+  fail "Unexpectedly accepted ### Added after ### Fixed under ## Unreleased"
+fi
+[[ $out == "changelog.sh: '### Added' under '## Unreleased' comes after '### Fixed': use Added, Changed, Removed, Fixed or Security" ]] ||
+  fail "Expected the Unreleased out-of-order error, got:"$'\n'"$out"
+
+# A subsection standing twice, under a release and under ## Unreleased.
 cat > "$tmp/twice.md" <<'EOF'
 # Changelog
 
@@ -130,21 +173,63 @@ EOF
 if out=$(CHANGELOG=$tmp/twice.md bash "$script" order 2>&1); then
   fail "Unexpectedly accepted ### Fixed twice"
 fi
-[[ $out == *'## 2.9.20'* && $out == *'### Fixed'* ]] ||
-  fail "Expected section and subsection named, got:"$'\n'"$out"
+[[ $out == "changelog.sh: '### Fixed' stands twice under '## 2.9.20'" ]] ||
+  fail "Expected the twice error, got:"$'\n'"$out"
 
-# In order passes: Unreleased keeps its own order, 2.9.19 keeps Fixed before
-# Changed as published, and 2.9.18 pins the whole Keep a Changelog order.
+cat > "$tmp/unreleased-twice.md" <<'EOF'
+# Changelog
+
+## Unreleased
+
+### Fixed
+- A fix.
+
+### Fixed
+- Another fix.
+EOF
+if out=$(CHANGELOG=$tmp/unreleased-twice.md bash "$script" order 2>&1); then
+  fail "Unexpectedly accepted ### Fixed twice under ## Unreleased"
+fi
+[[ $out == "changelog.sh: '### Fixed' stands twice under '## Unreleased'" ]] ||
+  fail "Expected the Unreleased twice error, got:"$'\n'"$out"
+
+# A name section rejects fails the way it fails there: section 2.32.0 with
+# ### Deprecated between Added and Fixed.
+cat > "$tmp/deprecated.md" <<'EOF'
+# Changelog
+
+## Unreleased
+
+## 2.9.20 - 2026-12-01
+
+### Added
+- A feature.
+
+### Deprecated
+- A deprecation.
+
+### Fixed
+- A fix.
+EOF
+if out=$(CHANGELOG=$tmp/deprecated.md bash "$script" order 2>&1); then
+  fail "Unexpectedly accepted ### Deprecated"
+fi
+[[ $out == "changelog.sh: '### Deprecated' under '## 2.9.20': use Added, Changed, Removed, Fixed or Security" ]] ||
+  fail "Expected the unknown-name error, got:"$'\n'"$out"
+
+# In order passes: the rank may drop between sections (Security, then Added),
+# ## Unreleased is read like a released section, 2.9.19 keeps Fixed before
+# Changed as written, and 2.9.17 pins the whole order the file accepts.
 cat > "$tmp/ordered.md" <<'EOF'
 # Changelog
 
 ## Unreleased
 
-### Changed
-- A change.
-
 ### Added
 - A feature.
+
+### Changed
+- A change.
 
 ## 2.9.19 - 2026-11-25
 
@@ -156,14 +241,16 @@ cat > "$tmp/ordered.md" <<'EOF'
 
 ## 2.9.18 - 2026-11-24
 
+### Security
+- A fix for it.
+
+## 2.9.17 - 2026-11-23
+
 ### Added
 - A feature.
 
 ### Changed
 - A change.
-
-### Deprecated
-- A deprecation.
 
 ### Removed
 - A removal.
