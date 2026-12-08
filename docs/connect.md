@@ -56,6 +56,14 @@ Over SSH, Velo logs in with the phone's own key, a key you import, a password or
 
 Velo also takes a socket path (`/path/to/rex.sock` or `unix:///path/to/rex.sock`), but that path is on the phone. Android keeps each app's files to itself, so Velo cannot open the socket of a Rex server that another app, such as Termux, runs on the same phone. To reach a Rex server in Termux, use Termux's SSH server (`ssh://user@127.0.0.1:8022`) or that server's own tailnet name. To reach the socket on a computer, use its `ssh://` address.
 
+## When a server does not answer
+
+When Velo cannot reach a saved server, it tries again on its own for as long as the server stays down. The first tries come quickly: after 1 second, then after 2, 4 and 8 seconds. The later ones are far apart, so that a computer that is asleep or off cannot fill up the phone's Tailscale connection: 8 seconds, then 30 seconds, then every 2 minutes. Velo does not check quietly first whether the computer answers: a try is the connection itself. A terminal's own stream is tried again on the same gaps.
+
+When a try succeeds, when you choose **Reconnect**, and when you open Velo, the gaps start again from 1 second. **Reconnect** also ends the wait for the next try at once. Without it, a computer that has just woken up is reached at the next try, up to 2 minutes later. When the phone's network comes back, Velo tries the servers it could not reach again at once too.
+
+A failure that trying again cannot mend, such as an SSH host key that changed, is not retried: that server waits for **Reconnect**.
+
 ## Disconnect a server
 
 Choose **Disconnect** in a saved server's `…` menu, in the sidebar or in **Settings → Remotes**, to close the connection without removing the server. It asks nothing, because nothing is lost: Velo keeps the server, its sessions and your sign-in (its reconnect token, and for `ssh://` the host key you trusted and a saved password), and sends nothing to that computer until you choose **Connect** in the same menu: no connection, no retry, no SSH question, and no probe from the search for servers on the tailnet. A reply button on one of its old notifications says that the server is disconnected instead of sending. The choice survives a restart of Velo. In the sidebar the row stays, greyed and marked **Disconnected**, and its menu offers **Connect** instead of **New Session**. While every saved server is disconnected, the start screen lists them under **Saved computers**, each with **Connect**. A home screen shortcut or a notification that points to a disconnected server says so and offers **Connect** instead of connecting.

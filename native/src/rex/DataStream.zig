@@ -42,10 +42,14 @@ pub const Owner = struct {
     may_dial: ?*const fn (ctx: *anyopaque) bool = null,
 };
 
-/// Reconnect delay: 1 s doubling to a 15 s cap.
+/// Reconnect delay for a host that keeps failing to connect: 1 s, 2 s, 4 s and 8 s, then as
+/// Rex for iOS does: 8 s, 30 s, 2 minutes, and 2 minutes from there on. A computer that is
+/// asleep or off was dialed every 15 s for as long as it was, which could fill up the
+/// phone's Tailscale VPN (#801). Each caller counts its failed tries, and starts over when
+/// a try reaches the host and on a Reconnect.
 pub fn backoffMs(attempt: u32) u32 {
-    if (attempt >= 4) return 15_000;
-    return @min(@as(u32, 1000) << @intCast(attempt), 15_000);
+    const gaps = [_]u32{ 1_000, 2_000, 4_000, 8_000, 8_000, 30_000, 120_000 };
+    return gaps[@min(attempt, gaps.len - 1)];
 }
 
 /// Reconnect delay after a REJECT `protocol.reject_busy`: 1 s doubling to a 4 s cap. The app
@@ -349,6 +353,9 @@ pub const DataStream = struct {
         generation: u64 = 0,
         title: [256]u8 = undefined,
         title_len: usize = 0,
+        /// Tries in a row that failed; each failure waits `backoffMs` of the count before it.
+        /// A WELCOME starts it over (#801), as does a `restart`.
+        attempt: u32 = 0,
     };
 
     const Outcome = enum { finished, retry_soon, retry_backoff, retry_busy };
@@ -363,31 +370,31 @@ pub const DataStream = struct {
     fn loop(self: *DataStream) void {
         var st: State = .{ .consumer = .init(self.gpa, self.pane) };
         defer st.consumer.deinit();
-        var attempt: u32 = 0;
         while (!self.stopping.load(.acquire)) {
             const delay: u32 = switch (self.connectOnce(&st)) {
                 .finished => return,
                 .retry_soon => blk: {
-                    attempt = 0;
+                    st.attempt = 0;
                     break :blk quick_retry_ms;
                 },
                 .retry_backoff => blk: {
-                    const d = backoffMs(attempt);
-                    attempt +|= 1;
+                    const d = backoffMs(st.attempt);
+                    st.attempt +|= 1;
                     break :blk d;
                 },
                 .retry_busy => blk: {
-                    const d = busyBackoffMs(attempt);
-                    attempt +|= 1;
+                    const d = busyBackoffMs(st.attempt);
+                    st.attempt +|= 1;
                     break :blk d;
                 },
             };
-            if (!self.sleep(delay)) return;
+            if (!self.sleep(delay, &st.attempt)) return;
         }
     }
 
-    /// False when the stream is stopping.
-    fn sleep(self: *DataStream, ms: u32) bool {
+    /// Wait `ms`, or until `restart`, which also starts the stream's tries over. False when
+    /// the stream is stopping.
+    fn sleep(self: *DataStream, ms: u32, attempt: *u32) bool {
         const deadline = nowMs(self.io) + ms;
         self.lock.lock();
         defer self.lock.unlock();
@@ -397,7 +404,11 @@ pub const DataStream = struct {
             if (now >= deadline) break;
             timedWait(&self.lock, @intCast(@min(deadline - now, 500)));
         }
+        // `restart` asked for the stream to connect now: the tries after it start over from
+        // the first gap, as a Reconnect's do.
+        const restarted = self.woken;
         self.woken = false;
+        if (restarted) attempt.* = 0;
         return !self.stopping.load(.acquire);
     }
 
@@ -471,6 +482,9 @@ pub const DataStream = struct {
                 st.resume_ms = w.resume_ms;
                 st.have_token = true;
                 st.alive_ms = nowMs(self.io);
+                // The host took the stream: a failure from here on starts over from the first
+                // gap (#801).
+                st.attempt = 0;
                 if (!resuming) {
                     st.nonce = w.nonce;
                     st.consumer.begin(w.nonce);

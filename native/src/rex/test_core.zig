@@ -53,14 +53,15 @@ test "a REJECT for a connection the server still holds is tried again within 4 s
     try testing.expectEqual(@as(u32, 4000), ds.busyBackoffMs(std.math.maxInt(u32)));
 }
 
-test "backoff goes from 1 s to 15 s" {
-    const expected = [_]u32{ 1000, 2000, 4000, 8000, 15_000, 15_000, 15_000 };
+test "backoff goes 1 s, 2 s, 4 s, 8 s, 8 s, 30 s, then stays at 2 minutes" {
+    // The first tries stay quick; then come Rex's gaps for a host that is asleep or off (#801).
+    const expected = [_]u32{ 1000, 2000, 4000, 8000, 8000, 30_000, 120_000, 120_000 };
     for (expected, 0..) |ms, attempt| {
         try testing.expectEqual(ms, core_mod.backoffMs(@intCast(attempt)));
     }
-    try testing.expectEqual(@as(u32, 15_000), core_mod.backoffMs(31));
-    try testing.expectEqual(@as(u32, 15_000), core_mod.backoffMs(32));
-    try testing.expectEqual(@as(u32, 15_000), core_mod.backoffMs(std.math.maxInt(u32)));
+    try testing.expectEqual(@as(u32, 120_000), core_mod.backoffMs(31));
+    try testing.expectEqual(@as(u32, 120_000), core_mod.backoffMs(32));
+    try testing.expectEqual(@as(u32, 120_000), core_mod.backoffMs(std.math.maxInt(u32)));
     // Never decreases.
     var previous: u32 = 0;
     for (0..40) |attempt| {
@@ -911,9 +912,16 @@ const SshFake = struct {
     /// - `fail`: fails, explained by `problem` when there is one.
     /// - `hang_up`: fills `problem` all the same, then hands out a socket whose far end
     ///   is closed (the dial worked, the upgrade fails).
-    /// - `serve_first`: the first dial hands out a socket to `serveOneConnection`; the
-    ///   later ones fail as `fail` does.
-    mode: enum { fail, hang_up, serve_first } = .fail,
+    /// - `serve_first`: the dial number `served` hands out a socket to `serveOneConnection`;
+    ///   the later ones fail as `fail` does.
+    /// - `serve_data`: that dial hands out a socket to `serveDataWelcome`: a data stream's
+    ///   WELCOME, then a close with `close_code`.
+    mode: enum { fail, hang_up, serve_first, serve_data } = .fail,
+    /// The dial `serve_first` and `serve_data` hand out a connection: the first, or a later
+    /// one when the dials before it are to fail.
+    served: usize = 1,
+    /// How `serve_data` closes the stream it welcomed.
+    close_code: u16 = 1011,
     /// The `serveOneConnection` thread of `serve_first`; joined by `finish`.
     server: ?std.Thread = null,
     /// Calls of `dial` so far, including those held.
@@ -934,9 +942,18 @@ const SshFake = struct {
         @memcpy(self.locator[0..locator.len], locator);
         self.locator_len = locator.len;
         while (self.hold and !self.released) self.lock.wait();
-        if (self.mode == .serve_first and self.entered == 1) {
+        if (self.mode == .serve_first and self.entered == self.served) {
             const fds = try socketPair();
             self.server = std.Thread.spawn(.{}, serveOneConnection, .{fds[1]}) catch |err| {
+                _ = std.c.close(fds[0]);
+                _ = std.c.close(fds[1]);
+                return err;
+            };
+            return fds[0];
+        }
+        if (self.mode == .serve_data and self.entered == self.served) {
+            const fds = try socketPair();
+            self.server = std.Thread.spawn(.{}, serveDataWelcome, .{ fds[1], self.close_code }) catch |err| {
                 _ = std.c.close(fds[0]);
                 _ = std.c.close(fds[1]);
                 return err;
@@ -1006,6 +1023,8 @@ fn socketPair() ![2]std.posix.fd_t {
 /// writes frames the way a Rex server does.
 const RexWire = struct {
     fd: std.posix.fd_t,
+    /// The one the upgrade answers with: the control connection's, unless set.
+    subprotocol: []const u8 = protocol.control_protocol,
     buf: [16 * 1024]u8 = undefined,
     len: usize = 0,
 
@@ -1048,7 +1067,7 @@ const RexWire = struct {
             "Upgrade: websocket\r\n" ++
             "Connection: Upgrade\r\n" ++
             "Sec-WebSocket-Accept: {s}\r\n" ++
-            "Sec-WebSocket-Protocol: {s}\r\n\r\n", .{ &accept, protocol.control_protocol }));
+            "Sec-WebSocket-Protocol: {s}\r\n\r\n", .{ &accept, self.subprotocol }));
     }
 
     /// The payload of the next frame the core sends, unmasked, into `out`.
@@ -1080,6 +1099,11 @@ const RexWire = struct {
         }
         try self.writeAll(text);
     }
+
+    /// One unmasked binary frame.
+    fn sendBinary(self: *RexWire, data: []const u8) !void {
+        return sendFrame(self, binary, data);
+    }
 };
 
 /// Plays a Rex server for one control connection on `fd`: the upgrade, the welcome, an
@@ -1088,6 +1112,26 @@ const RexWire = struct {
 fn serveOneConnection(fd: std.posix.fd_t) void {
     defer _ = std.c.close(fd);
     serveBootstrap(fd) catch {};
+}
+
+/// Plays a Rex server's data endpoint for one stream on `fd`: the upgrade, a WELCOME to the
+/// stream's HELLO, then a close with `close_code` (the server wants a new stream).
+fn serveDataWelcome(fd: std.posix.fd_t, close_code: u16) void {
+    defer _ = std.c.close(fd);
+    var wire: RexWire = .{ .fd = fd, .subprotocol = protocol.terminal_subprotocol };
+    wire.upgrade() catch return;
+    var message: [64]u8 = undefined;
+    const hello = wire.frame(&message) catch return;
+    // WELCOME: 0x81, the token, 3 zero bytes, the resume window (u32 LE), a nonzero nonce.
+    var welcome: [32]u8 = @splat(0);
+    welcome[0] = protocol.data_welcome;
+    @memcpy(welcome[1..17], hello[1..17]);
+    std.mem.writeInt(u32, welcome[20..24], 60_000, .little);
+    std.mem.writeInt(u64, welcome[24..32], 7, .little);
+    wire.sendBinary(&welcome) catch return;
+    var close: [4]u8 = .{ 0x88, 0x02, 0, 0 };
+    std.mem.writeInt(u16, close[2..4], close_code, .big);
+    wire.writeAll(&close) catch return;
 }
 
 fn serveBootstrap(fd: std.posix.fd_t) !void {
@@ -1317,6 +1361,54 @@ test "Core: a transient ssh failure backs off and retries" {
     }
 }
 
+// #801: the gaps before the tries of a host that keeps failing grow to 2 minutes. A Reconnect
+// dials at once, and the tries that follow it start over from the first gap.
+test "Core: a Reconnect dials at once in a long gap, and the next failure waits the first gap again" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var fake: SshFake = .{ .problem = .{ .code = "unreachable", .sentence = "Velo couldn't reach h on port 22.", .fix = "" } };
+    const core = try Core.create(testing.allocator, recorder.host(), fake.net(), 1);
+    defer core.destroy();
+
+    // Three failures, with gaps of 1 s, 2 s and 4 s between them: without the Reconnect the
+    // fourth dial would come 4 s after the third.
+    core.connect("ssh://me@h", null);
+    try recorder.waitErrors(3, 10_000);
+    core.connect("ssh://me@h", null);
+    _ = try fake.waitEntered(4, 2500);
+    try recorder.waitErrors(4, 5000);
+    // That dial failed too: the next one comes after the first gap (1 s), not after the 8 s
+    // the three failures before it had earned.
+    _ = try fake.waitEntered(5, 2500);
+}
+
+// #801: a connection that reached the host ends the run of failures: the dial after its drop
+// waits the first gap, not the gap the failures before it had earned.
+test "Core: after a connection that reached the host, the next failure waits the first gap again" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var fake: SshFake = .{
+        .mode = .serve_first,
+        .served = 4,
+        .problem = .{ .code = "unreachable", .sentence = "Velo couldn't reach h on port 22.", .fix = "" },
+    };
+    defer fake.finish();
+    const core = try Core.create(testing.allocator, recorder.host(), fake.net(), 1);
+    defer core.destroy();
+
+    // Three failures, then a dial that reaches the host and is cut once it is connected.
+    core.connect("ssh://me@h", null);
+    try recorder.waitErrors(4, 10_000);
+    try testing.expect(recorder.sawStatus("connected"));
+    const drop = try recorder.errorAt(arena.allocator(), 3);
+    try testing.expectEqualStrings("link_interrupted", drop.code);
+    // The next dial comes 1 s after the drop, not after the 8 s the three failures before it
+    // had earned.
+    _ = try fake.waitEntered(5, 2500);
+}
+
 test "Core: a dial that works and an upgrade that fails is connect_failed, without the dialer's problem" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
@@ -1404,6 +1496,85 @@ test "DataStream: no dial while the owner's control connection is stopped" {
     owner.allow();
     stream.restart();
     _ = try fake.waitEntered(1, 5000);
+    stream.stop();
+    try owner.waitExited(5000);
+    stream.destroy();
+}
+
+/// A data stream owner whose control connection is up and hands out the same ticket for
+/// every ask (#801).
+const TicketOwner = struct {
+    lock: pane.Lock = .{},
+    exited: bool = false,
+
+    fn owner(self: *TicketOwner) ds.Owner {
+        return .{ .ctx = self, .ticket = ticket, .title = title, .exited = onExited };
+    }
+
+    fn ticket(_: *anyopaque, buf: *[ds.max_ticket_len]u8) ds.Ticket {
+        @memcpy(buf[0..own_ticket.len], own_ticket);
+        return .{ .ok = buf[0..own_ticket.len] };
+    }
+
+    fn title(_: *anyopaque, _: []const u8) void {}
+
+    fn onExited(ctx: *anyopaque) void {
+        const self: *TicketOwner = @ptrCast(@alignCast(ctx));
+        self.lock.lock();
+        defer self.lock.unlock();
+        self.exited = true;
+    }
+
+    fn waitExited(self: *TicketOwner, ms: u32) !void {
+        var waited: u32 = 0;
+        while (true) : (waited += 5) {
+            self.lock.lock();
+            const done = self.exited;
+            self.lock.unlock();
+            if (done) return;
+            if (waited >= ms) return error.Timeout;
+            try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
+        }
+    }
+};
+
+// #801: a WELCOME ends the stream's run of failures. A close that asks for a new stream then
+// waits the first gap, not the gap the failures before it had earned.
+test "DataStream: after a WELCOME, a stream the server closes waits the first gap again" {
+    var fake: SshFake = .{ .mode = .serve_data, .served = 4 };
+    defer fake.finish();
+    var owner: TicketOwner = .{};
+    const p = try pane.Pane.create(testing.allocator, no_glyphs);
+    defer p.destroy();
+    const stream = try ds.DataStream.start(testing.allocator, testing.io, "ssh://me@h", fake.net(), p, own_ticket, owner.owner());
+
+    // Three failures, with gaps of 1 s, 2 s and 4 s between them, then a dial that is welcomed
+    // and closed with 1011: the next dial comes after the first gap (1 s), not after the 8 s
+    // the three failures before it had earned.
+    _ = try fake.waitEntered(4, 8000);
+    _ = try fake.waitEntered(5, 2500);
+    stream.stop();
+    try owner.waitExited(5000);
+    stream.destroy();
+}
+
+// #801: a `restart`, which a Reconnect's reattach gives every stream, makes the stream dial
+// at once, and the tries that follow it start over from the first gap.
+test "DataStream: a restart dials at once in a long gap, and the next failure waits the first gap again" {
+    var fake: SshFake = .{};
+    var owner: TicketOwner = .{};
+    const p = try pane.Pane.create(testing.allocator, no_glyphs);
+    defer p.destroy();
+    const stream = try ds.DataStream.start(testing.allocator, testing.io, "ssh://me@h", fake.net(), p, own_ticket, owner.owner());
+
+    // Three failures, with gaps of 1 s, 2 s and 4 s between them: without the restart the
+    // fourth dial would come 4 s after the third.
+    _ = try fake.waitEntered(3, 8000);
+    stream.restart();
+    _ = try fake.waitEntered(4, 2500);
+    // That dial failed too: the next one comes after the first gap (1 s), not after the 8 s
+    // the three failures before it had earned.
+    _ = try fake.waitEntered(5, 2500);
     stream.stop();
     try owner.waitExited(5000);
     stream.destroy();

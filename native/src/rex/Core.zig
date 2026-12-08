@@ -4687,20 +4687,23 @@ pub const Core = struct {
 
             const delay = backoffMs(attempt);
             attempt +|= 1;
-            self.sleep(epoch, delay);
+            // A connect (Reconnect), a disconnect or destroy ended the wait: the tries start
+            // over from the first gap (#801), as they do when one ends a dial in progress.
+            if (self.sleep(epoch, delay)) attempt = 0;
         }
     }
 
-    /// Wait `ms`, or until connect/disconnect/destroy.
-    fn sleep(self: *Core, epoch: u64, ms: u32) void {
+    /// Wait `ms`. True when connect, disconnect or destroy ended the wait first.
+    fn sleep(self: *Core, epoch: u64, ms: u32) bool {
         const deadline = ds.nowMs(self.io) + ms;
         self.lock.lock();
         defer self.lock.unlock();
         while (!self.quit and self.epoch == epoch) {
             const now = ds.nowMs(self.io);
-            if (now >= deadline) return;
+            if (now >= deadline) return false;
             ds.timedWait(&self.lock, @intCast(@min(deadline - now, 1000)));
         }
+        return true;
     }
 
     fn runConnection(self: *Core, epoch: u64, locator: []const u8, tokens: ?[]const u8) Outcome {

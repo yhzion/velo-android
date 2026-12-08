@@ -730,7 +730,9 @@ Behaviour:
   A greeting in progress is ended at once by `destroy` and by another `connect`
   (`endGreeting`).
   Publishes a full snapshot or a patch when state changes. On drop: status `reconnecting`, backoff
-  1 s → 15 s, reconnect with the latest tokens.
+  1 s → 2 minutes (`backoffMs`: 1, 2, 4, 8, 8, 30 s, then 120 s, #801), reconnect with the
+  latest tokens. The gaps start over from 1 s after a connection that reached its bootstrap,
+  after a stop, and at every `connect` (Reconnect).
 - A ticket is kept with the address that issued it, as one value (`Issued`): what the
   control connection reached when it answered the request. The ticket is sent to that
   address, and nowhere else, whatever address the control connection reaches later. A
@@ -769,7 +771,8 @@ Behaviour:
   keeps it. Then `StreamFilter` → `pane.write` / `pane.resize` /
   `pane.setTheme`. Count consumed stream bytes; on drop RESUME within the resume window,
   else new ticket + HELLO (pane gets a fresh snapshot). Close code 4000 = block closed.
-  A failed attempt waits 1 s doubling to 15 s (`backoffMs`), except REJECT `0x02`
+  A failed attempt waits `backoffMs` (the control connection's gaps, #801; the count starts
+  over at a WELCOME and at a `restart`), except REJECT `0x02`
   (`protocol.reject_busy`): the server holds this client's connection to the block. The app
   comes back as the same client after its process was killed (its reconnect token), with no
   RESUME token for the old process's streams, and the server lets go of one only when it
