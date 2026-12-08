@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Forward Port: while the dialog is open, a port that starts listening appears and one that stops goes, without opening the dialog again.
+
 ### Changed
 
 - The rules of answering a pane from its notification — which prompts get buttons, the buttons, their keys and the app's check — now run in the core, with the same behaviour.

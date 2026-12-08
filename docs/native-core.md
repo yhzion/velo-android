@@ -604,8 +604,8 @@ runs it on a forward's worker. The pane `block` must be one the selected session
 `com.superlogical.terminal.ports` (`protocol.methods.terminalPorts`) with `blockCall`, so with the pane's
 `session_id` and `block_id` alone, and waits as `ask` does (`ticket_wait_ms`). The reply is read by
 `protocol.portsAnswer`, and the JNI `panePorts(core, block)` hands the app its JSON:
-`{"status":"ok"|"partial"|"unsupported","ports":[{"port","address","target","process"}],"total":N}`, or, when the server refused
-or nothing answered, `{"status":"error","code","message"}` (the app reads `not_found` as the pane being gone).
+`{"status":"ok"|"partial"|"unsupported","ports":[{"port","address","target","process"}],"total":N,"read":R}`, or, when the server refused
+or nothing answered, `{"status":"error","code","message","read":R}` (the app reads `not_found` as the pane being gone).
 
 `portsAnswer` reads the reply defensively. A port of `ports` is listed when it names a port of 1 to 65535 and
 the protocol `tcp`, which alone a tunnel relays (the server's notes say to skip a protocol the client does not
@@ -615,8 +615,20 @@ its path, by the server's rule for labelling a port (`name` alone shows Vite, Ne
 IPv4 and IPv6 wildcards use their own family's loopback; other non-loopback binds are not offered. A route
 with competing owners is omitted rather than attributed to the first process. `status` is the server's `ok` or `unsupported`, and
 `partial` for the server's `partial`, for a word Velo does not know and for a reply that was `truncated` (its
-stored whole copy is not read with `blob_read`). Only a complete inventory yields selectable rows; otherwise the picker accepts a typed port only. The list is read when
-the dialog opens; `ports_changed` is not followed. Its tests end `rex/test_core.zig`
+stored whole copy is not read with `blob_read`). Only a complete inventory yields selectable rows; otherwise the picker accepts a typed port only.
+
+From its ask on, the pane is followed (`Core.ports_watch`, #799) until the intent `portsUnfollow{}`, which the
+dialog sends when it goes (`HostConnection.unfollowPorts`), until another pane is asked for, and when the link
+goes: nothing is asked while none is followed. Each `ports_changed` of the pane (`block_event`, its `name`) has
+the control thread read the list again (`requestFollowedPorts`: the event carries the list too, but a reply is
+never cut, and replies are read the one way). One read is on its way at a time, timed as a lead's read is
+(`sendAwaited`); an event that comes meanwhile is read after its answer, a read that is lost says nothing, and
+the answer of a read from before the last ask, or of a follow that ended, is dropped. Each answer names its
+read (`read`: a count of the reads of followed panes, the app's asks as the event's): the newest list is the one
+with the greatest, whichever reached the app last, since `panePorts` answers on a thread of its own and the
+others come as reports. A list read again is told as `{"portsChanged":{"block":…,"answer":…}}`, a pane
+report (`Host.onPaneReport`), whose `answer` is what `panePorts` would answer; `HostConnection.panePorts`
+hands each to the dialog that asked, which shows the newest. Its tests end `rex/test_core.zig`
 (`zig build test -Dtest-filter=ports`).
 
 ### Clear or reset a terminal (#647)
@@ -3050,7 +3062,8 @@ collections. The core still serializes the model once to compare group bytes. Ge
 count changes in callback order. A missing baseline or generation gap needs a new full
 snapshot; post `requestState` outside the callback, which holds the host delivery lock.
 The command-line probe continues to print full snapshots.
-`onPaneReport(String)` carries watch reports and the core's program copy, `{"copy":…}` (#650).
+`onPaneReport(String)` carries watch reports, the core's program copy, `{"copy":…}` (#650), and the
+list it read again for a pane whose ports the app follows, `{"portsChanged":…}` (#799).
 A write completion instead calls
 `onPaneWrite(tag, result, message)`. The tag identifies the pending write; the result
 is `sent`, `changed`, `not_sent`, or `unconfirmed`. Neither side encodes the reply as JSON.

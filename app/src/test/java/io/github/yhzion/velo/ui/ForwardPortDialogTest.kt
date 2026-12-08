@@ -85,6 +85,26 @@ class ForwardPortDialogTest {
     }
 
     @Test
+    fun eachAnswerNamesItsReadAndAListTheCoreReadAgainIsReadForItsPaneAsTheAppsOwnAnswerIs() {
+        // The read an answer is of (#799): none named is 0.
+        assertEquals(7, PortsAnswer.parse("""{"status":"ok","total":0,"ports":[],"read":7}""").read)
+        assertEquals(0, PortsAnswer.parse(listed).read)
+        assertEquals(3, PortsAnswer.parse("""{"status":"error","code":"not_found","message":"gone","read":3}""").read)
+        // A list the core read again for a followed pane: its pane, and the list as the app's own answer reads.
+        val (block, answer) = portsChanged(
+            """{"portsChanged":{"block":"block:t","answer":{"status":"ok","ports":[{"port":8765,"address":"127.0.0.1","target":"127.0.0.1","process":"python3"}],"total":1,"read":2}}}""",
+        )!!
+        assertEquals("block:t", block)
+        assertEquals(2, answer.read)
+        assertEquals(listOf(8765), answer.choices.map { it.port })
+        assertEquals("python3", answer.choices[0].process)
+        // Any other pane report is not one, nor one that names no answer.
+        assertNull(portsChanged("""{"target":{"session":"session:a","window":"window:w","block":"block:t"}}"""))
+        assertNull(portsChanged("""{"copy":"text"}"""))
+        assertNull(portsChanged("""{"portsChanged":{"block":"block:t"}}"""))
+    }
+
+    @Test
     fun aTypedPortGoesToTheForwardQuestionOfATappedLink() {
         assertNull(typedPort(""))
         assertNull(typedPort("0"))

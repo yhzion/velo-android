@@ -1590,6 +1590,9 @@ pub const Intent = union(enum) {
     /// screen: the core answers it `not_supported`, which takes only this phone out of it.
     /// `busy`: the phone shows another remote's question, which a new one does not replace.
     prompt_declined: struct { call: []const u8, busy: bool },
+    /// The app shows no pane's ports any more: a pane it asked for (`Core.panePorts`) is not
+    /// followed from now on, so its `ports_changed` asks for nothing (#799).
+    ports_unfollow,
     unknown,
 };
 
@@ -1622,7 +1625,8 @@ pub const UndoMove = union(enum) {
 /// paneWrite{tag,session,block,text,expect:{id,kind?,updatedAt?}}, paneScreen{tag,session,block},
 /// park, resumeSession{session?}, fence{prefix?},
 /// moveSession{session,before?}, urlOpened{call,outcome,detail?},
-/// promptAnswered{call,answer:{text}|{ids}|{cancelled}}, promptDeclined{call,busy?}.
+/// promptAnswered{call,answer:{text}|{ids}|{cancelled}}, promptDeclined{call,busy?},
+/// portsUnfollow.
 /// An unknown op, or one missing a field, is `.unknown`, and so is a newWindow with both
 /// `shell` and `command` or with one that is blank, an undoMove beside with a
 /// ratio outside (0, 1), a moveLayer to an x or y that is not finite, a float with one of x
@@ -1637,7 +1641,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const session = model.str(model.get(root, "session"));
     const window = model.str(model.get(root, "window"));
 
-    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, closeOtherPanes, focus, fit, touch, clearTerminal, resetTerminal, newWindow, newFloating, newSession, selectWindow, closeWindow, closeOtherTabs, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, renameBlock, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened, promptAnswered, promptDeclined };
+    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, closeOtherPanes, focus, fit, touch, clearTerminal, resetTerminal, newWindow, newFloating, newSession, selectWindow, closeWindow, closeOtherTabs, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, renameBlock, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened, promptAnswered, promptDeclined, portsUnfollow };
     switch (std.meta.stringToEnum(Op, op) orelse return .unknown) {
         .resizePane => {
             const direction = model.str(model.get(root, "direction")) orelse return .unknown;
@@ -1850,5 +1854,6 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
             .call = model.str(model.get(root, "call")) orelse return .unknown,
             .busy = model.boolean(model.get(root, "busy")) orelse false,
         } },
+        .portsUnfollow => return .ports_unfollow,
     }
 }
