@@ -65,20 +65,20 @@
 -keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.ServerVersionNative {
     native <methods>;
 }
-# Moving a floating pane (#567): FloatMoveNative entry points are looked up by name.
--keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.FloatMoveNative {
-    native <methods>;
-}
-# Resizing a floating pane (#571): FloatResizeNative entry points are looked up by name.
--keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.FloatResizeNative {
-    native <methods>;
-}
 # Opening a pane from its notification (#603): PaneOpenNative entry points are looked up by name.
 -keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.PaneOpenNative {
     native <methods>;
 }
 # The pane's reply buttons (#303): PaneReplyNative entry points are looked up by name.
 -keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.PaneReplyNative {
+    native <methods>;
+}
+# Moving a floating pane (#567): FloatMoveNative entry points are looked up by name.
+-keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.FloatMoveNative {
+    native <methods>;
+}
+# Resizing a floating pane (#571): FloatResizeNative entry points are looked up by name.
+-keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.FloatResizeNative {
     native <methods>;
 }
 # A pull past an end (#524): EndPullNative entry points are looked up by name.
