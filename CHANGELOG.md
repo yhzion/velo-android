@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- Remote Control: a link queued behind a timed-out request no longer opens after Velo is back on the screen.
+
 ## 2.32.0 - 2026-12-07
 
 ### Added

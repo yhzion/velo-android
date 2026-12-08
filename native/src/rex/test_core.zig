@@ -17573,13 +17573,17 @@ test "Core: with a server that does not say when a request ends, a mark follows 
     try expectReply(core, "1", "refused");
     try answer(core, came, "{}");
     // The next request, and no word that the first ended: the core does not wait for one again.
+    // A mark follows its refusal, and one request more is refused in case it waited behind (#766).
     try openRead(core, "2", "https://example.com/second", from_pane);
     try expectReply(core, "2", "refused");
     const mark = lastMark(core).?;
     try answer(core, mark, "{}");
+    try openRead(core, "3", "https://example.com/behind", from_pane);
+    try expectReply(core, "3", "refused");
+    try answer(core, lastMark(core).?, "{}");
     try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
-    try openRequested(core, "3", "https://example.com/now", from_pane);
-    try testing.expectEqualStrings("{\"call\":\"3\",\"url\":\"https://example.com/now\"}", UrlTaker.last().?);
+    try openRequested(core, "4", "https://example.com/now", from_pane);
+    try testing.expectEqualStrings("{\"call\":\"4\",\"url\":\"https://example.com/now\"}", UrlTaker.last().?);
 }
 
 test "Core: a request sent while Velo was away, over a link not ready when Velo came forward, opens nothing (#559)" {
@@ -17697,8 +17701,14 @@ test "Core: a mark that could not be sent keeps a late request from opening (#55
 
     try answer(core, mark, "{}");
     try answerMark(core);
-    try openRequested(core, "21", "https://example.com/now", from_pane);
-    try testing.expectEqualStrings("{\"call\":\"21\",\"url\":\"https://example.com/now\"}", UrlTaker.last().?);
+    // Reading "20" before "19"'s end entered the `told` false branch, so one request more is
+    // refused in case it waited behind "20" after the mark (#766); the next request opens.
+    try openRead(core, "21", "https://example.com/behind", from_pane);
+    try expectReply(core, "21", "refused");
+    try answerMark(core);
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+    try openRequested(core, "22", "https://example.com/now", from_pane);
+    try testing.expectEqualStrings("{\"call\":\"22\",\"url\":\"https://example.com/now\"}", UrlTaker.last().?);
 }
 
 test "Core: an error answers a mark, and another action's end leaves the kept request (#559)" {
@@ -18020,6 +18030,41 @@ test "Core: with a server that does not say when a request ends, one request mor
     try openReadAt(core, 6, "5", "https://example.com/now");
     try answerAt(core, lastMark(core).?, 6);
     try testing.expectEqualStrings("{\"call\":\"5\",\"url\":\"https://example.com/now\"}", UrlTaker.last().?);
+}
+
+test "Core: a link request queued behind a timed-out one whose end arrived late opens nothing while Velo is on screen (#766)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withUrlTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+
+    // Velo was away while R1, R2 and R3 queued; Velo returns and settles on R1.
+    try onScreen(core, false);
+    core.command("{\"op\":\"setting\",\"key\":\"onScreen\",\"value\":true}");
+    const came = lastMark(core).?;
+    try openReadAt(core, 10, "1", "https://example.com/r1");
+    try expectReply(core, "1", "refused");
+    try answerAt(core, came, 10);
+    // R1 timed out and R2 arrived before R1's client_performed: the core refuses R2 and sends a
+    // mark back to back with the refusal (`told` false, `once` armed).
+    try openReadAt(core, 12, "2", "https://example.com/r2");
+    try expectReply(core, "2", "refused");
+    const mark2 = lastMark(core).?;
+    // R1's late timeout end arrives at 13, and the server answers mark2 at 13 before making R3 at 14.
+    try performEndedAt(core, 13, "client:me", "client:cli", url_open.action, "timeout");
+    try answerAt(core, mark2, 13);
+    // R3 has seq 14 > floor 13 and arrives after mark2's answer, yet opens nothing.
+    try openReadAt(core, 14, "3", "https://example.com/r3");
+    try expectReply(core, "3", "refused");
+    try expectQueued(core, reply_method, "not on the phone's screen when the request came");
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+    // R3 ends at 15, the draining mark settles, and a fresh R4 opens.
+    try performEndedAt(core, 15, "client:me", "client:cli", url_open.action, "refused");
+    try answerAt(core, lastMark(core).?, 15);
+    try openReadAt(core, 16, "4", "https://example.com/r4");
+    try answerAt(core, lastMark(core).?, 16);
+    try testing.expectEqualStrings("{\"call\":\"4\",\"url\":\"https://example.com/r4\"}", UrlTaker.last().?);
 }
 
 test "Core: a host that never said Velo is on screen opens nothing (#559)" {
