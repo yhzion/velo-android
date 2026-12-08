@@ -1188,6 +1188,9 @@ const Composer = struct {
     block: []const u8,
     unsent: ?[]u8 = null,
     expected_bytes: ?usize = null, // null: upload_begin, otherwise terminal.write
+    /// The bytes of the `text` part of a `terminal.input` (#797), which has no exact count to
+    /// expect: its answer's `bytes_written` counts them and Return, as the server encoded it.
+    input_bytes: ?usize = null,
     paste: bool = false,
     /// The `upload_begin` answer's ticket, with the address that issued it (`Issued`).
     issued: Issued = .{},
@@ -4217,11 +4220,13 @@ pub const Core = struct {
 
     /// A blocking send of a draft: each file in turn through `upload_begin` and its data stream,
     /// whose path the server types followed by a space once the file has arrived, then the
-    /// text, without Enter. A failure stops there: the files before it are sent (`progress`).
+    /// text, without Enter. With `submit` (#797) Return follows the text in one write on a
+    /// server of revision 35 or later (`terminal.input`), and as a second write on an older one.
+    /// A failure stops there: the files before it are sent (`progress`).
     /// Every name and size, and the text, is checked before anything goes. The caller holds
     /// the Core alive and supplies immutable arguments until return. No network I/O takes
     /// the core lock or runs on the UI thread.
-    pub fn sendComposer(self: *Core, generation: u64, session: []const u8, block: []const u8, text: []const u8, files: []const ComposerFile, progress: *ComposerProgress) !void {
+    pub fn sendComposer(self: *Core, generation: u64, session: []const u8, block: []const u8, text: []const u8, files: []const ComposerFile, progress: *ComposerProgress, submit: bool) !void {
         progress.* = .{};
         if (files.len == 0 and text.len == 0) return error.EmptyDraft;
         for (files, 0..) |file, i| {
@@ -4270,10 +4275,30 @@ pub const Core = struct {
             progress.sent = i + 1;
         }
         progress.failed = null;
+        if (submit and self.canTerminalInput()) {
+            // One request, so that no other input lands between the text and Return (#797). It
+            // is not followed by the two writes when it fails: a failed `terminal.input` sends
+            // nothing, and one that timed out may have sent everything.
+            op.input_bytes = if (input) |bytes| bytes.len else 0;
+            try self.composerRequest(&op, protocol.methods.terminalInput, try protocol.terminalInput(self.gpa, session, block, input orelse ""));
+            return;
+        }
         if (input) |bytes| {
             op.expected_bytes = bytes.len;
             try self.composerRequest(&op, protocol.methods.terminalWrite, try protocol.terminalWrite(self.gpa, session, block, bytes));
         }
+        if (submit) {
+            // An older server: Return is its own write, as it is when the person presses it.
+            op.paste = false; // The text is written already: a pane that left bracketed paste since must not drop Return.
+            op.expected_bytes = 1;
+            try self.composerRequest(&op, protocol.methods.terminalWrite, try protocol.terminalWrite(self.gpa, session, block, "\r"));
+        }
+    }
+
+    /// Whether this connection can send a text and Return in one `terminal.input` (#797): from
+    /// revision 35, which the welcome names for an older server too (#626).
+    fn canTerminalInput(self: *const Core) bool {
+        return (self.control_api_revision orelse 0) >= protocol.terminal_input_revision;
     }
 
     /// A single guarded slot in the original control writer; abandoning a wait drops
@@ -4307,7 +4332,9 @@ pub const Core = struct {
         return error.TargetChanged;
     }
 
-    fn takeComposerFrame(self: *Core) ?[]u8 {
+    /// The composer's next frame for the writer. Called with `lock` held; also a test seam for
+    /// a frame the writer has not taken yet.
+    pub fn takeComposerFrame(self: *Core) ?[]u8 {
         const op = self.composer orelse return null;
         const frame = op.unsent orelse return null;
         op.unsent = null;
@@ -4315,7 +4342,11 @@ pub const Core = struct {
             self.gpa.free(frame);
             return null;
         }
-        if (op.expected_bytes != null and op.paste and !pasteMode(self.entries.get(op.block).?)) {
+        // The frame of the text itself, a write or a `terminal.input`, was made between paste
+        // marks for a pane that has since left bracketed paste: typed as keys, its line breaks
+        // would each run a line, so it is not sent.
+        const is_text = op.expected_bytes != null or op.input_bytes != null;
+        if (is_text and op.paste and !pasteMode(self.entries.get(op.block).?)) {
             self.gpa.free(frame);
             op.reply = .paste_changed;
             self.lock.signal();
@@ -5628,6 +5659,10 @@ pub const Core = struct {
                     if (op.expected_bytes) |n| {
                         const written = model.get(result, "bytes_written") orelse .null;
                         if (written == .integer and written.integer == @as(i64, @intCast(n))) op.reply = .confirmed;
+                    } else if (op.input_bytes) |n| {
+                        // More than the text's own bytes: Return is at least one.
+                        const written = model.get(result, "bytes_written") orelse .null;
+                        if (written == .integer and written.integer > @as(i64, @intCast(n))) op.reply = .confirmed;
                     } else if (model.str(model.get(result, "ticket"))) |t| {
                         // The ticket is kept with the address that issued it (`Issued`),
                         // the one this answer came from; without memory for the address it

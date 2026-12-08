@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Compose has "Send and submit" beside Send: it sends the draft and presses Enter with it in one go, so a long prompt is not left for you to submit by hand.
+
 ### Changed
 
 - The rules of answering a pane from its notification — which prompts get buttons, the buttons, their keys and the app's check — now run in the core, with the same behaviour.

@@ -71,7 +71,7 @@ import kotlinx.coroutines.runInterruptible
 internal class ComposerTarget(val conn: HostConnection, val session: String, val block: String, val epoch: Long, val label: String)
 
 /** How long the dialog shows the check and "Sent" after a confirmed send, before it closes by itself. */
-private const val SENT_SHOWN_MS = 900L
+internal const val SENT_SHOWN_MS = 900L
 
 private fun ContentResolver.loadDocument(uri: Uri): ComposerAttachment {
     if (uri.scheme != ContentResolver.SCHEME_CONTENT) throw IOException("Choose a document from the file picker.")
@@ -89,9 +89,9 @@ private fun ContentResolver.loadDocument(uri: Uri): ComposerAttachment {
 }
 
 /**
- * The pane menu's Compose dialog: the draft, the attach control and Send. A confirmed send
- * puts the check and "Sent" where Send was for [SENT_SHOWN_MS], then the dialog closes; a
- * failed one stays with its error. Closing a draft that holds text or a file asks first.
+ * The pane menu's Compose dialog: the draft, the attach control, Send and Send and submit. A
+ * confirmed send puts the check and "Sent" where Send was for [SENT_SHOWN_MS], then the dialog
+ * closes; a failed one stays with its error. Closing a draft that holds text or a file asks first.
  */
 @Composable
 internal fun ComposerDialog(target: ComposerTarget, notificationPending: Boolean, isCurrent: () -> Boolean, onClose: () -> Unit) {
@@ -142,10 +142,14 @@ internal fun ComposerDialog(target: ComposerTarget, notificationPending: Boolean
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("Velo", draft.text))
     }
-    fun send() {
+    fun send(submit: Boolean) {
         if (!draft.beginSend(isCurrent())) return
-        target.conn.sendComposer(target.session, target.block, draft.text, draft.attachments, target.epoch, draft::finish)
+        target.conn.sendComposer(target.session, target.block, draft.text, draft.attachments, target.epoch, submit, draft::finish)
     }
+    // Send leaves the text in the pane for the person to read before it runs. Send and submit
+    // presses Return after it (#797), so a long prompt is not left half sent to submit by hand.
+    fun sendOnly() = send(submit = false)
+    fun sendAndSubmit() = send(submit = true)
     val close by rememberUpdatedState(onClose)
     LaunchedEffect(draft.sent) {
         if (draft.sent) { delay(SENT_SHOWN_MS); close() }
@@ -182,13 +186,20 @@ internal fun ComposerDialog(target: ComposerTarget, notificationPending: Boolean
                         VeloButton("Discard", ::discard, Modifier.weight(1f).fillMaxHeight(), ButtonKind.Destructive)
                     }
                 } else Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(s.menuPadding)) {
+                    // Close and Send keep the width of their words; the longer Send and submit takes what is left.
                     VeloButton(if (draft.sent || draft.mayHaveWritten || draft.stale) "Close" else "Cancel", ::dismiss,
-                        Modifier.weight(1f).fillMaxHeight(), enabled = !draft.sending)
+                        Modifier.fillMaxHeight(), enabled = !draft.sending)
                     when {
                         draft.sent -> SentMark(Modifier.weight(1f).fillMaxHeight())
                         // A stale draft can never be sent: the way to keep it is to copy it.
                         draft.copyable -> VeloButton("Copy draft", ::copy, Modifier.weight(1f).fillMaxHeight(), ButtonKind.Primary)
-                        else -> VeloButton(if (draft.sending) "Sending…" else "Send", ::send, Modifier.weight(1f).fillMaxHeight(), ButtonKind.Primary, current && draft.ready)
+                        else -> {
+                            // One primary button at most, and Send keeps it: Send and submit is glass beside it.
+                            val enabled = current && draft.ready
+                            val busy = if (draft.sending) "Sending…" else null
+                            VeloButton(busy ?: "Send and submit", ::sendAndSubmit, Modifier.weight(1f).fillMaxHeight(), enabled = enabled)
+                            VeloButton(busy ?: "Send", ::sendOnly, Modifier.fillMaxHeight(), ButtonKind.Primary, enabled)
+                        }
                     }
                 }
             }
@@ -280,7 +291,7 @@ private class TargetInsertHost(private val target: ComposerTarget) : InsertHost 
     override var uploadOwner by conn::uploadOwner
     override var error by conn::error
     override fun send(text: String, files: List<ComposerAttachment>, done: (ComposerFailure?) -> Unit) =
-        conn.sendComposer(target.session, target.block, text, files, target.epoch, done)
+        conn.sendComposer(target.session, target.block, text, files, target.epoch, submit = false, done)
 }
 
 /** Insert File… and Insert Photo… of the palette (#656): the document [uri] goes to [target]'s pane, read by [resolver]. */

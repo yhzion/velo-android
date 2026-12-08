@@ -93,6 +93,17 @@ class ShadowVeloCore {
         @JvmStatic @Implementation fun paneBracketedPaste(core: Long, block: String): Boolean = false
 
         /**
+         * Each composer send the app handed the core, since a test last cleared it: the pane, the text, the files' names, and
+         * whether Return follows the text (#797). The send runs on its own thread, so the list takes that. Every send is confirmed.
+         */
+        val composerSends = CopyOnWriteArrayList<ComposerSend>()
+
+        @JvmStatic @Implementation fun sendComposer(core: Long, epoch: Long, session: String, block: String, text: String, names: Array<String>, data: Array<ByteArray>, submit: Boolean): String? {
+            composerSends += ComposerSend(block, text, names.toList(), submit)
+            return "OK"
+        }
+
+        /**
          * What `panePorts` answers, as the core's JSON does (`Core.panePorts`); null, the default, is a remote that did
          * not answer. A test that sets it puts it back. Every core answers, for the one block a test names: the
          * handle tells cores apart no more, since a test drives the core it started last.
@@ -236,6 +247,9 @@ class ShadowVeloCore {
 
 /** The package [ShadowVeloCore] needs instrumented: VeloCore's. */
 const val CorePackage = "io.github.yhzion.velo.core"
+
+/** A composer send as [ShadowVeloCore] was asked for it. */
+data class ComposerSend(val block: String, val text: String, val names: List<String>, val submit: Boolean)
 
 private val stateJson = Json { encodeDefaults = true }
 
