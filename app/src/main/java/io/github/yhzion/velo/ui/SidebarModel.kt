@@ -84,6 +84,9 @@ enum class TabAgent(val label: String) {
     Claude("Claude Code"), Codex("Codex"), Omp("omp"), Pi("pi"), Gemini("Gemini"), Antigravity("Antigravity"), OpenCode("OpenCode"),
     Copilot("GitHub Copilot"), Cursor("Cursor"), Kiro("Kiro"), Amp("Amp"), Kimi("Kimi");
 
+    /** The agent's name in the core's reply rule (`PaneReply.plan`); one it does not read for others. */
+    val wire: String get() = name.lowercase()
+
     fun matchesProgramName(title: String): Boolean = title.equals(label, ignoreCase = true) || from(title) == this
 
     companion object {

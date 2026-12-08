@@ -47,9 +47,9 @@ internal const val REPORTED_LABEL = "Program reported:"
 /** Before the pane's last lines on a notification that can be answered (#32). */
 internal const val SCREEN_LABEL = "On screen:"
 
-/** Whether [alert]'s notification has buttons that answer the pane's prompt ([replyPlan]). */
-internal fun asksScreen(alert: PaneAlert) =
-    replyPlan(alert.kind, alert.reason, alert.agent, claudeChoices(alert.message), alert.updatedAt) != null
+/** Whether [alert]'s notification has buttons that answer the pane's prompt ([ReplyRules.plan]). */
+internal fun asksScreen(rules: ReplyRules, alert: PaneAlert) =
+    replyPlan(rules, alert.kind, alert.reason, TabAgent.from(alert.agent), claudeChoices(alert.message), alert.updatedAt) != null
 
 /** The lines of [text] (`Core.screenTail`) that hold text, each without control characters. */
 internal fun screenLines(text: String?): List<String> = text.orEmpty().split('\n').mapNotNull { it.oneLine() }
@@ -65,7 +65,7 @@ internal fun screenLines(text: String?): List<String> = text.orEmpty().split('\n
  * when expanded it shows [screen], the pane's last lines as the server has them, under
  * [SCREEN_LABEL]. Without [screen] (not read in time) it shows the rest all the same.
  */
-internal fun paneNoteText(alert: PaneAlert, screen: String? = null): PaneNoteText {
+internal fun paneNoteText(rules: ReplyRules, alert: PaneAlert, screen: String? = null): PaneNoteText {
     val message = alert.message?.trim()?.takeIf { it.isNotEmpty() }
     val place = alert.location.oneLine()
     if (alert.kind == PaneAlertKind.Terminal) return PaneNoteText(
@@ -74,7 +74,7 @@ internal fun paneNoteText(alert: PaneAlert, screen: String? = null): PaneNoteTex
         expanded = listOfNotNull(message, place).joinToString("\n\n"),
         program = null,
     )
-    val answered = asksScreen(alert)
+    val answered = asksScreen(rules, alert)
     fun reported(text: String?) = if (answered) text?.let { "$REPORTED_LABEL $it" } else text
     val lines = if (answered) screenLines(screen) else emptyList()
     val onScreen = lines.takeIf { it.isNotEmpty() }?.joinToString("\n", prefix = "$SCREEN_LABEL\n")
@@ -115,7 +115,7 @@ internal class NoteWaits {
     }
 }
 
-internal class PaneNotifications(private val context: Context, store: HostStore) {
+internal class PaneNotifications(private val context: Context, store: HostStore, private val rules: ReplyRules = NativeReplyRules) {
     private val manager = requireNotNull(context.getSystemService(NotificationManager::class.java))
     private val waits = NoteWaits()
     private val muted = store.mutedTabs
@@ -157,7 +157,7 @@ internal class PaneNotifications(private val context: Context, store: HostStore)
         val sub = alert.subscription
         if (!muted.shouldNotify(sub.remote, sub.target.window)) return
         if (access(alert.kind) != NotificationAccess.Allowed) return
-        if (!asksScreen(alert)) {
+        if (!asksScreen(rules, alert)) {
             if (show(alert, null)) posted()
             return
         }
@@ -194,9 +194,9 @@ internal class PaneNotifications(private val context: Context, store: HostStore)
         val sub = alert.subscription
         if (!muted.shouldNotify(sub.remote, sub.target.window)) return false
         if (access(alert.kind) != NotificationAccess.Allowed) return false
-        val text = paneNoteText(alert, screen)
+        val text = paneNoteText(rules, alert, screen)
         val target = ReplyTarget.of(alert, text.title)
-        val plan = replyPlan(alert.kind, alert.reason, alert.agent, target.choices, alert.updatedAt)
+        val plan = replyPlan(rules, alert.kind, alert.reason, TabAgent.from(alert.agent), target.choices, alert.updatedAt)
         val note = builder(alert.kind, sub.token, text.title, text.text, text.expanded, text.program)
             .addExtras(Bundle().apply { putString(PROMPT, target.prompt) })
             .apply { buttons(target, plan) }.build()
@@ -219,7 +219,7 @@ internal class PaneNotifications(private val context: Context, store: HostStore)
             .addExtras(Bundle().apply { putString(PROMPT, target.prompt) })
             // Shown under the text while the notification has its reply field (retry).
             .apply { history?.let { setRemoteInputHistory(arrayOf<CharSequence>(it)) } }
-            .apply { if (retry) buttons(target, target.plan) }
+            .apply { if (retry) buttons(target, target.plan(rules)) }
             // Long enough to read what happened, short enough that the badge soon drops it.
             .apply { if (dismiss) setTimeoutAfter(REPLIED_DISMISS_MS) }
             .setOnlyAlertOnce(true).build()
@@ -261,8 +261,8 @@ internal class PaneNotifications(private val context: Context, store: HostStore)
      * any, so a question's choices are buttons there and the phone keeps its chips.
      */
     private fun NotificationCompat.Builder.buttons(target: ReplyTarget, plan: ReplyPlan?) {
-        for (button in replyButtons(plan)) addAction(action(target, button))
-        val wear = wearButtons(plan)
+        for (button in replyButtons(rules, plan)) addAction(action(target, button))
+        val wear = wearButtons(rules, plan)
         if (wear.isNotEmpty()) extend(NotificationCompat.WearableExtender().addActions(wear.mapIndexed { i, b -> action(target, b, i) }))
     }
 

@@ -28,7 +28,7 @@ class TerminalAlertsTest {
     private val hosts = HostStore(prefs)
     private val remote = hosts.saveRemote("Build", "https://build.example")!!
     private val store = PaneAlertStore(prefs, hosts)
-    private val system = PaneNotifications(app, hosts)
+    private val system = PaneNotifications(app, hosts, FakeReplyRules())
     private val manager = app.getSystemService(NotificationManager::class.java)
     private val kind = PaneAlertKind.Terminal
     private val settings = Settings(prefs)
