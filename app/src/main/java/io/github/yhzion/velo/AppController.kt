@@ -443,6 +443,8 @@ class AppController(
      * system's settings, which a JVM test stands in for (#640).
      */
     private val deviceName: () -> String? = { runCatching { Global.getString(context.contentResolver, Global.DEVICE_NAME) }.getOrNull() },
+    /** The reply rules of a pane notification: the core's (`native/src/rex/PaneReply.zig`); a JVM test passes its own. */
+    val replyRules: ReplyRules = NativeReplyRules,
 ) {
     internal val closeOffers = io.github.yhzion.velo.ui.CloseOffers<HostConnection>()
     private val main = Handler(Looper.getMainLooper())
@@ -499,7 +501,7 @@ class AppController(
     val rexServers = RexServers(context.getSharedPreferences("rex_servers", Context.MODE_PRIVATE), serverVersionRules)
     /** Reads the latest Stable when Velo comes to the foreground, as often as and while Velo checks its own update. */
     val rexStable = RexStableCheck(rexServers, automatic = { UpdateSettings.automatic(context.applicationContext) })
-    internal val notifications = PaneNotifications(context.applicationContext, store)
+    internal val notifications = PaneNotifications(context.applicationContext, store, replyRules)
     internal val background = BackgroundConnection(context.applicationContext)
     private val clipboardContext = context.applicationContext
     /**

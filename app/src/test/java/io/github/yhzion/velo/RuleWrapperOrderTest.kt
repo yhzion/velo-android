@@ -429,7 +429,7 @@ class RuleWrapperOrderTest {
          */
         const val CALLS = 93
         const val SWAPS = 348
-        const val OBJECTS = 20
+        const val OBJECTS = 21
         const val OVERRIDES = 56
 
         /**
@@ -443,6 +443,11 @@ class RuleWrapperOrderTest {
             "EndPullNative.wheel:rearm" to listOf("WheelEndRearm"),
             "EndPullNative.row:felt" to listOf("endFelt"),
             "EndPullNative.row:threshold" to listOf("rowEndPull"),
+            "PaneReplyNative.plan:input" to listOf("planRequest(kind, reason, agent, choices, updatedAt)"),
+            "PaneReplyNative.buttons:input" to listOf("planBody(it)"),
+            "PaneReplyNative.wear:input" to listOf("planBody(it)"),
+            "PaneReplyNative.keys:input" to listOf("keysRequest(plan, action, text)"),
+            "PaneReplyNative.check:input" to listOf("checkRequest(seen, reason, updatedAt)"),
             "VeloCore.firstDialWaits:sshLogin" to listOf("isSshLocator(url)"),
             "VeloCore.dialsWhenSshReady:sshLogin" to listOf("isSshLocator(url)"),
             "KeySoundNative.tick:nowMs" to listOf("nowMillis"),
