@@ -178,6 +178,20 @@ class TailnetSendLogsTest {
         } finally { end(app) }
     }
 
+    @Test fun turningTheSwitchOffWhileTheNodeIsOffLeavesTheNodeOff() {
+        val app = controller()
+        try {
+            // The switch is saved where the next start reads it, and the node stays off: only turning it on starts one.
+            assertFalse(app.settings.tailnet)
+            compose.runOnIdle { app.setTailnetSendLogs(false) }
+            assertFalse(app.settings.tailnet)
+            assertFalse(prefs.getBoolean("tailnet", false))
+            assertEquals(TailnetState.Off, Tailnet.state)
+            compose.runOnIdle { shadowOf(Looper.getMainLooper()).idle() }
+            assertEquals(emptyList<Boolean>(), RecordingNode.sendLogsStarts.toList())
+        } finally { end(app) }
+    }
+
     @Test fun theSwitchIsOnThePageBeforeTheFirstLoginUnderTheControlServersRowAndSaysWhatItMeans() {
         val host = FakeSettingsHost(context)
         compose.setContent {

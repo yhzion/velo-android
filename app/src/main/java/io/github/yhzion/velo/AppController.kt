@@ -870,15 +870,21 @@ class AppController(
 
     /**
      * The node sends its logs to Tailscale, or does not (#787); the choice persists. The node reads it when it
-     * starts, so turning the switch starts the node again, as renaming it does, and its sign-in stays. A node that
-     * was off is switched on, as by a log in: the switch is under the node's own, and turning it means running it.
+     * starts, so turning the switch on starts the node again, as renaming it does, and its sign-in stays; turning it
+     * off changes nothing until the next start. A node that was off is switched on when the switch is turned on, as
+     * by a log in: the switch is under the node's own, and turning it on means running it. Turning it off while the
+     * node is off leaves it off.
      */
     fun setTailnetSendLogs(on: Boolean) {
         settings.saveTailnetSendLogs(on)
-        if (settings.tailnet) {
-            startTailnet()
-            reconnectAll()
-        } else setTailnet(true)
+        when {
+            settings.tailnet -> {
+                startTailnet()
+                reconnectAll()
+            }
+            on -> setTailnet(true)
+            else -> {}
+        }
     }
 
     /** Rename the node; a running node restarts under the new name. */
