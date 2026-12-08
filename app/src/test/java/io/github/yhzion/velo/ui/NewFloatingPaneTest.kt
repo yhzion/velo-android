@@ -18,6 +18,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.FakeKeySoundCore
 import io.github.yhzion.velo.PaneNotificationLaunches
+import io.github.yhzion.velo.fakeEvenPaneRects
 import io.github.yhzion.velo.core.BlockInfo
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.SessionInfo
@@ -29,6 +30,7 @@ import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.fakeConnection
 import io.github.yhzion.velo.fidelity.publish
 import io.github.yhzion.velo.ui.theme.UiSize
+import io.github.yhzion.velo.ui.LocalPaneMoveRules
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -123,6 +125,7 @@ class NewFloatingPaneTest {
             compose.setContent {
                 ctx = LocalContext.current
                 CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                    LocalPaneMoveRules provides fakeEvenPaneRects(),
                     LocalReorderRules provides FakeReorderRules(), LocalKeyLayoutRules provides UneditedKeyLayoutRules()) {
                     VeloTheme(UiSize.Medium) {
                         Workspace(app, conn, remember { TerminalInputView(ctx) }, FoldInfo(), null, remember { PaneNotificationLaunches() },

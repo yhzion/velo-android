@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
@@ -31,11 +32,14 @@ import io.github.yhzion.velo.core.SessionInfo
 import io.github.yhzion.velo.core.TabInfo
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
+import io.github.yhzion.velo.fakeEvenPaneRects
 import io.github.yhzion.velo.ui.ActivityReadState
 import io.github.yhzion.velo.ui.FakeGlobalTabRules
 import io.github.yhzion.velo.ui.GlobalOrder
 import io.github.yhzion.velo.ui.GlobalSlot
 import io.github.yhzion.velo.ui.GlobalSource
+import io.github.yhzion.velo.ui.LocalPaneMoveRules
+import io.github.yhzion.velo.ui.PaneMoveRules
 import io.github.yhzion.velo.ui.KeyboardPanePicker
 import io.github.yhzion.velo.ui.MoveNotice
 import io.github.yhzion.velo.ui.MovePlace
@@ -144,6 +148,10 @@ private enum class SceneView {
 @Composable
 private fun ScreenScene(view: SceneView, rail: SceneRail = RightRail, drumTabs: Boolean = false) = SceneLayer {
     VeloTheme(UiSize.Medium) {
+        // The move's geometry is the core's; a scene draws with even shares of the asked layout, whose cells the
+        // scans count and read, not with the library.
+        val paneRules = remember { fakeEvenPaneRects() }
+        CompositionLocalProvider(LocalPaneMoveRules provides paneRules) {
         val basis = rememberSceneBasis(sidebar = null, drumTabs = drumTabs)
         val onLeft = rail.onLeft
         val shown = basis.shown
@@ -196,7 +204,7 @@ private fun ScreenScene(view: SceneView, rail: SceneRail = RightRail, drumTabs: 
                 }
             },
             caption = { modifier ->
-                if (view.zoomed) ZoomCaption(panes, basis.readState, modifier)
+                if (view.zoomed) ZoomCaption(panes, basis.readState, modifier, paneRules)
                 else PaneCaption(tabOf(basis.state, Agents, shown), connected = true, basis.readState, host = Host, modifier = modifier)
             },
             // As the workspace draws it: it turns only while the overview is shut, and a turn sends nothing here.
@@ -212,6 +220,7 @@ private fun ScreenScene(view: SceneView, rail: SceneRail = RightRail, drumTabs: 
             // one with a title ([withTitle]) named with it too.
             val blocks = tabBlocks(panes.windows.single { it.id == shown })
             KeyboardPanePicker(blocks, blocks, conn.state.focused, conn.state.blocks, onDismiss = { picking = false }) {}
+        }
         }
     }
 }
@@ -415,11 +424,11 @@ private fun ColumnScope.ZoomedPane(shape: Shape) {
  * the panes whose report [readState] has not seen, and the picker names each pane alone ([zoomPaneName]).
  */
 @Composable
-private fun ZoomCaption(state: UiState, readState: ActivityReadState, modifier: Modifier) {
+private fun ZoomCaption(state: UiState, readState: ActivityReadState, modifier: Modifier, paneRules: PaneMoveRules) {
     val window = checkNotNull(shownWindow(state))
     val session = state.session.orEmpty()
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val map = zoomMap(window, rtl) { block -> readState.activity(window.paneRow(state, session, block), true).badge }
+    val map = zoomMap(window, rtl, rules = paneRules) { block -> readState.activity(window.paneRow(state, session, block), true).badge }
     PaneCaption(window.row(state, session, true), connected = true, readState, host = Host, modifier = modifier,
         zoom = map, paneName = { zoomPaneName(state, window, it) })
 }

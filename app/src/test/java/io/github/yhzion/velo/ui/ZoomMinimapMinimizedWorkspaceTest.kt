@@ -12,6 +12,7 @@ import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.FakeKeySoundCore
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.PaneNotificationLaunches
+import io.github.yhzion.velo.fakeEvenPaneRects
 import io.github.yhzion.velo.core.BlockInfo
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.SessionInfo
@@ -23,6 +24,7 @@ import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.fakeConnection
 import io.github.yhzion.velo.ui.theme.UiSize
+import io.github.yhzion.velo.ui.LocalPaneMoveRules
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import org.junit.After
 import org.junit.Rule
@@ -64,7 +66,8 @@ class ZoomMinimapMinimizedWorkspaceTest {
         val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), FakeGlobalTabRules()).also { this.app = it }
         compose.setContent {
             val context = LocalContext.current
-            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalKeyLayoutRules provides UneditedKeyLayoutRules()) { VeloTheme(UiSize.Medium) {
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalKeyLayoutRules provides UneditedKeyLayoutRules(),
+                LocalPaneMoveRules provides fakeEvenPaneRects()) { VeloTheme(UiSize.Medium) {
                 Workspace(app, c, remember { TerminalInputView(context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
                     settingsOpen = false, onSettings = {}, onTailscale = {})
             } }

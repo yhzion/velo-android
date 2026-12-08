@@ -70,3 +70,7 @@
 -keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.EndPullNative {
     native <methods>;
 }
+# The geometry of a pane's move (#780): PaneMoveNative entry points are looked up by name.
+-keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.PaneMoveNative {
+    native <methods>;
+}
