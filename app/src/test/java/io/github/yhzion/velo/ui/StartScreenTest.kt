@@ -284,8 +284,28 @@ class StartScreenTest {
         assertEquals(3, startStepNumber(StartStep.Found, opening = true))
         for (step in listOf(StartStep.LogIn(null), StartStep.LogIn("https://login.example/1"), StartStep.Starting, StartStep.Failed("x")))
             assertEquals(step.toString(), 1, startStepNumber(step))
-        assertEquals("Step 1 of 3", startStepsDescription(1))
-        assertEquals("Step 2 of 3", startStepsDescription(2))
-        assertEquals("Step 3 of 3", startStepsDescription(3))
+    }
+
+    @Test fun theStepsSayTheirNameOnlyWhereTheHeadingDoesNotNameIt() {
+        // Where the card's heading names the step ("Log in to Tailscale", "Pick a computer"), the steps say the number alone (#761).
+        assertEquals("Step 1 of 3", startStepsDescription(1, namedByTheHeading = true))
+        assertEquals("Step 2 of 3", startStepsDescription(2, namedByTheHeading = true))
+        assertEquals("Step 3 of 3", startStepsDescription(3, namedByTheHeading = true))
+        // Where the heading says something else (the browser wait, the node starting, a computer opening), they say both.
+        assertEquals("Step 1 of 3: Log in to Tailscale", startStepsDescription(1, namedByTheHeading = false))
+        assertEquals("Step 2 of 3: Pick a computer", startStepsDescription(2, namedByTheHeading = false))
+        assertEquals("Step 3 of 3: Use its terminals", startStepsDescription(3, namedByTheHeading = false))
+    }
+
+    @Test fun theHeadingNamesTheStepExceptWhileTheBrowserWaitsTheNodeStartsOrAComputerOpens() {
+        assertTrue(headingNamesTheStep(StartStep.LogIn(null), waitingFor = null, opening = null))
+        assertTrue(headingNamesTheStep(StartStep.LogIn(page), waitingFor = null, opening = null))
+        assertTrue(headingNamesTheStep(StartStep.NeedsLogs, waitingFor = null, opening = null))
+        assertTrue(headingNamesTheStep(StartStep.Failed("AlreadyStarted"), waitingFor = null, opening = null))
+        assertTrue(headingNamesTheStep(StartStep.Found, waitingFor = null, opening = null))
+        // The browser wait, the node starting and a computer opening say something else in the heading's place (#761).
+        assertFalse(headingNamesTheStep(StartStep.LogIn(page), waitingFor = page, opening = null))
+        assertFalse(headingNamesTheStep(StartStep.Starting, waitingFor = null, opening = null))
+        assertFalse(headingNamesTheStep(StartStep.Found, waitingFor = null, opening = "studio-mac"))
     }
 }
