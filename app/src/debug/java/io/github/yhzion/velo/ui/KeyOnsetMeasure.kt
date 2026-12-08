@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
+import android.view.AttachedSurfaceControl
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.SurfaceControl
@@ -71,6 +72,14 @@ internal class KeyOnsetMeasure(private val activity: Activity, private val mode:
      * longer draws the window at all. Set before the presses of a run.
      */
     @Volatile var barSurfaceMode: Boolean = false
+
+    /**
+     * Where the present fence is waited on instead of the window's surface: the hosted bar's own
+     * root control in the surface mode of Stage B1 (#809), whose frames the window's draw does not
+     * carry. The fence transaction is merged with that surface's draw, exactly as the window's is
+     * in board mode. Set before the presses of a run, and read again at every moment.
+     */
+    @Volatile var presentSurface: AttachedSurfaceControl? = null
 
     /** The display's frame period, the step the bar surface's present stamps are counted in. */
     private val framePeriodNanos = (activity.display?.refreshRate?.takeIf { it > 1f } ?: 60f).let { (1e9 / it).toLong() }
@@ -145,6 +154,16 @@ internal class KeyOnsetMeasure(private val activity: Activity, private val mode:
 
     /** When the display shows the frame drawn next: the present fence of a transaction applied with its draw. */
     private fun presentOf(row: Row) {
+        val hosted = presentSurface
+        if (hosted != null) {
+            // The hosted bar's own surface (#809): the fence rides its draw, as the window's rides
+            // the window's, and the frame that draws the face is the one this was told in.
+            if (Build.VERSION.SDK_INT < 34) return
+            val t = SurfaceControl.Transaction()
+            t.addTransactionCompletedListener(fences) { stats -> fenceOf(row, stats) }
+            hosted.applyTransactionOnDraw(t)
+            return
+        }
         if (barSurfaceMode) return // The bar's view stamps the present itself (#809); the window does not draw this frame.
         if (Build.VERSION.SDK_INT < 34) return
         val surface = activity.window.decorView.rootSurfaceControl ?: return

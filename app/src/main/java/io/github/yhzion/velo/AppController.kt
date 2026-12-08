@@ -464,6 +464,8 @@ class AppController(
      * known, and no binder call of the start waits on the main thread (#336, #640).
      */
     private val cas = TrustedCas.Ready { it.run() }
+    /** Whether the app's window holds the input focus: off while a dialog, a menu window or a system dialog is up (#809's surface key bar swaps to the in-window bar then). */
+    var windowFocused by mutableStateOf(true)
     // The terminal's glyph rasterizer, made as early, with its font files read ahead on a thread of their own: the
     // first connection, made below, asks for the line height at once, and reading the fonts here took a third of the
     // main thread's time before the first frame (#336). Its font is set once the settings are read.

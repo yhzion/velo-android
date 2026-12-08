@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -49,6 +50,7 @@ import io.github.yhzion.velo.NativeKeySoundCore
 import io.github.yhzion.velo.ui.theme.KeyTouch
 import io.github.yhzion.velo.ui.theme.LocalKeyLiftBoost
 import io.github.yhzion.velo.ui.theme.NativeKeyLiftBoost
+import io.github.yhzion.velo.ui.theme.ShownTap
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.monoAt
@@ -97,8 +99,13 @@ class KeyBarPreviewActivity : ComponentActivity() {
     private var preset by mutableStateOf(KeyFeelPreset.Default)
     /** Each sense at once, as a phone the core does not align ([KeyStrokeRules.aligns]). */
     private var alignOff by mutableStateOf(false)
-    /** The bar's caps drawn on a surface of their own (`-e surface true`, #809), with its [SurfaceControl] once it exists. */
+    /** The real bar on a surface of its own (`-e surface true`, #809 Stage B1). */
     private var surfaceBar by mutableStateOf(false)
+    /** Stage A's prototype caps (`-e proto true`), kept for the z-order evidence experiments. */
+    private var protoBar by mutableStateOf(false)
+    /** The z-order evidence flags: the surface above the window's content (`-e ztop true`), and the window's own opaque block drawn over the bar's rect (`-e cover true`). */
+    private var zTop by mutableStateOf(false)
+    private var coverOver by mutableStateOf(false)
     private var barControl by mutableStateOf<SurfaceControl?>(null)
     /** While measuring: the probe, and the key sounds it hears through the silent core. */
     private var measure by mutableStateOf<KeyOnsetMeasure?>(null)
@@ -133,10 +140,32 @@ class KeyBarPreviewActivity : ComponentActivity() {
                 KeyBarBoard(keys, armed, size, enabled = !paused, grid = shown,
                     bar = if (surfaceBar) {
                         {
-                            KeySurfaceBar(grid = shown, armed = armed, size = size, enabled = !paused,
-                                onTouch = barTouch, onKey = barKey,
-                                onSurfaceControl = { control -> barControl = control },
-                                onCommitted = { frameTime, commit -> measure?.barFrameCommitted(frameTime, commit) })
+                            // The real bar on a surface of its own (#809, Stage B1): the same host the
+                            // workspace's slot uses, with the board's own inputs. The measure's present
+                            // fence rides the hosted bar's own surface.
+                            val barTaps = remember(keys, shown) { (keys + shown.cells.filterNotNull()).distinct().associateWith { ShownTap() } }
+                            KeyBarSurfaceHost(keys, armed, Modifier, enabled = !paused, locked = emptySet(),
+                                radius = VeloTheme.radii.pane, upright = with(LocalConfiguration.current) { screenHeightDp > screenWidthDp },
+                                grid = shown, uiSize = size, hapticsOn = true, taps = barTaps,
+                                onTouch = barTouch, onKey = barKey, places = null,
+                                onHostedView = { view -> measure?.presentSurface = view?.rootSurfaceControl })
+                        }
+                    } else if (protoBar) {
+                        {
+                            // Stage A's prototype, kept for the z-order evidence experiments (`-e cover`, `-e ztop`).
+                            Box {
+                                KeySurfaceBar(grid = shown, armed = armed, size = size, enabled = !paused,
+                                    zTop = zTop,
+                                    onTouch = barTouch, onKey = barKey,
+                                    onSurfaceControl = { control -> barControl = control },
+                                    onCommitted = { frameTime, commit -> measure?.barFrameCommitted(frameTime, commit) })
+                                // The z-order evidence: the window draws an opaque block over the bar's rect,
+                                // after the surface view in the composition order.
+                                if (coverOver) {
+                                    Box(Modifier.fillMaxWidth().height(with(LocalDensity.current) { 220.dp })
+                                        .background(Color(0xFFC03030)))
+                                }
+                            }
                         }
                     } else null,
                     onTouch = barTouch, onKey = barKey)
@@ -175,7 +204,9 @@ class KeyBarPreviewActivity : ComponentActivity() {
         KeySoundNative.measure(true)
         sounds = KeySounds(this, TimedKeySoundCore, enabled = { true }).also { if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) it.foreground(true) }
         measure = KeyOnsetMeasure(this, mode).also {
-            it.barSurfaceMode = surfaceBar
+            // The Stage A prototype reports its own presents; the real bar on its surface uses the
+            // exact fence on its hosted root ([KeyOnsetMeasure.presentSurface]).
+            it.barSurfaceMode = protoBar
             it.start()
         }
         // A run of presses outlasts the screen's timeout: the screen stays on while measuring, and only then.
@@ -213,6 +244,9 @@ class KeyBarPreviewActivity : ComponentActivity() {
         Log.i(FeelTag, "preset: ${preset.setting}")
         alignOff = intent.getStringExtra("align") == "off"
         surfaceBar = intent.getStringExtra("surface") == "true"
+        protoBar = intent.getStringExtra("proto") == "true"
+        zTop = intent.getStringExtra("ztop") == "true"
+        coverOver = intent.getStringExtra("cover") == "true"
         when (intent.getStringExtra("measure")) {
             "on" -> startMeasuring(if (alignOff) "off" else "on")
             "report" -> measure?.report()

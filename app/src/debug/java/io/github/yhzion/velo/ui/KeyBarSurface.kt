@@ -72,7 +72,7 @@ private const val LegendColor = 0xFFD9D9DE.toInt()
  */
 @Composable
 internal fun KeySurfaceBar(
-    grid: KeyGrid, armed: Set<String>, size: UiSize, enabled: Boolean,
+    grid: KeyGrid, armed: Set<String>, size: UiSize, enabled: Boolean, zTop: Boolean,
     onTouch: (String, KeyTouch) -> Unit, onKey: (String, Boolean) -> Unit,
     onSurfaceControl: (SurfaceControl?) -> Unit,
     onCommitted: (frameTimeNanos: Long, commitNanos: Long) -> Unit,
@@ -98,7 +98,7 @@ internal fun KeySurfaceBar(
         val barHeightPx = ceil(rows * metrics.capHeight + (rows + 1) * metrics.gap / 2 + unit).toInt()
         AndroidView(
             modifier = Modifier.fillMaxWidth().height(with(density) { barHeightPx.toDp() }),
-            factory = { context -> SurfaceBarView(context, onTouch, onKey, onSurfaceControl, onCommitted) },
+            factory = { context -> SurfaceBarView(context, zTop, onTouch, onKey, onSurfaceControl, onCommitted) },
             update = { view -> view.afterUpdate(grid, metrics, armed, enabled) },
         )
     }
@@ -121,6 +121,7 @@ internal class SurfaceCapMetrics(
 @SuppressLint("ViewConstructor")
 internal class SurfaceBarView(
     context: Context,
+    zTop: Boolean,
     private val onTouch: (String, KeyTouch) -> Unit,
     private val onKey: (String, Boolean) -> Unit,
     private val onSurfaceControl: (SurfaceControl?) -> Unit,
@@ -183,6 +184,7 @@ internal class SurfaceBarView(
     private val frameNode = RenderNode("bar-frame")
 
     init {
+        setZOrderOnTop(zTop)
         renderer.setContentRoot(frameNode)
         holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {

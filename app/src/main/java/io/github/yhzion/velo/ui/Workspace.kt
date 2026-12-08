@@ -73,6 +73,8 @@ import io.github.yhzion.velo.ui.theme.ButtonKind
 import io.github.yhzion.velo.ui.theme.Feel
 import io.github.yhzion.velo.ui.theme.ToastSurface
 import io.github.yhzion.velo.ui.theme.VeloButton
+import io.github.yhzion.velo.ui.theme.KeyTouch
+import io.github.yhzion.velo.ui.theme.ShownTap
 import io.github.yhzion.velo.ui.theme.VeloDialog
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.UiSize
@@ -1359,24 +1361,30 @@ internal fun Workspace(
                         keySounds.barShown(keyPlaces, true)
                         onDispose { keySounds.barShown(keyPlaces, false) }
                     }
+                    // The key bar on a surface of its own (#809), off by default and only when nothing
+                    // covers the bar: the overview over it, the covering sidebar, another window with
+                    // the focus (a dialog, a menu). Covered, the in-window bar draws exactly as the
+                    // product always drew it — the overview and the dialogs dim and cover it the same.
+                    val surfaceBarOn = rememberSurfaceKeyBarEnabled().value
+                    val barCovered = overviewVisible || overview.wheel || overview.paneMove != null || panesHidden || !app.windowFocused
+                    val barEnabled = !paused && activeSearch == null && pendingSearch == null
+                    val barGrid = rememberKeyBarGrid(s)
+                    val barSlot = keyBarSlot(gap, keyBarClearance(compactStyle, outerY, sizes.gapCompact)).onPlaced { keyBarBox.value = it.boundsInParent() }
                     // Where the one row breaks into two on an upright window, the bar shows the two-row grid, and tells its width to the
                     // Keyboard settings' two-row preview (#380).
-                    KeyBar(s.keyBar, modifiers.latched, keyBarSlot(gap, keyBarClearance(compactStyle, outerY, sizes.gapCompact)).onPlaced { keyBarBox.value = it.boundsInParent() },
-                        enabled = !paused && activeSearch == null && pendingSearch == null, locked = modifiers.locked, radius = radius,
-                        grid = rememberKeyBarGrid(s), onTwoRows = s::saveTwoRowWidth,
-                        // A modifier armed on one layout and missing from the one now shown lets go, so that it does not
-                        // reach the next key unseen (#380).
-                        onShown = { shown ->
-                            val armed = modifiers.latched
-                            if (armed.isNotEmpty()) keyRules.keepArmed(armed, shown)?.let { kept ->
-                                modifiers.only(kept)
-                                input.stickyMeta = stickyMeta(modifiers.latched)
-                            }
-                        },
-                        // A key is felt and heard as the finger lands and as it leaves; a modifier's catch as it latches or
-                        // locks, its release as it lets go (#384, #385, #654).
-                        onTouch = { k, touch -> keyStrokes.touch(k, keyGroup(k), touch, k in REPEAT_KEYS, modifiers.touched(k, touch)) },
-                        places = keyPlaces) { k, repeated ->
+                    // A modifier armed on one layout and missing from the one now shown lets go, so that it does not
+                    // reach the next key unseen (#380).
+                    val barOnShown: (List<String>) -> Unit = { shown ->
+                        val armed = modifiers.latched
+                        if (armed.isNotEmpty()) keyRules.keepArmed(armed, shown)?.let { kept ->
+                            modifiers.only(kept)
+                            input.stickyMeta = stickyMeta(modifiers.latched)
+                        }
+                    }
+                    // A key is felt and heard as the finger lands and as it leaves; a modifier's catch as it latches or
+                    // locks, its release as it lets go (#384, #385, #654).
+                    val barOnTouch: (String, KeyTouch) -> Unit = { k, touch -> keyStrokes.touch(k, keyGroup(k), touch, k in REPEAT_KEYS, modifiers.touched(k, touch)) }
+                    val barOnKey: (String, Boolean) -> Unit = { k, repeated ->
                         // A modifier's tap as the core answers it, at the time its finger left.
                         val tap = if (k in StickyKeys) modifiers.tapped(k) else null
                         keyStrokes.sent(k, keyGroup(k), repeated, k in REPEAT_KEYS, tap != null && k !in tap.latched)
@@ -1401,6 +1409,21 @@ internal fun Workspace(
                             // Shift+Tab is Tab with Shift; an armed Ctrl or Alt joins it ([TerminalInputView.sendKey]).
                             if (code != null) input.sendKey(code, keyMeta(k), barKeyChar(code)) else input.sendText(k)
                         }
+                    }
+                    if (surfaceBarOn && !barCovered) {
+                        // The surface bar's shadow nodes carry a shown press for a click that was no
+                        // finger: the screen reader's and the hardware keyboard's, drawn by the
+                        // surface with the cap's own release (#402's way).
+                        val barTaps = remember(s.keyBar, barGrid) { (s.keyBar + barGrid.cells.filterNotNull()).distinct().associateWith { ShownTap() } }
+                        KeyBarSurfaceHost(s.keyBar, modifiers.latched, barSlot, enabled = barEnabled, locked = modifiers.locked, radius = radius,
+                            upright = LocalConfiguration.current.let { it.screenHeightDp > it.screenWidthDp }, grid = barGrid,
+                            uiSize = s.uiSize, hapticsOn = s.haptics, taps = barTaps,
+                            onTouch = barOnTouch, onKey = barOnKey, places = keyPlaces)
+                    } else {
+                        KeyBar(s.keyBar, modifiers.latched, barSlot,
+                            enabled = barEnabled, locked = modifiers.locked, radius = radius,
+                            grid = barGrid, onTwoRows = s::saveTwoRowWidth, onShown = barOnShown,
+                            onTouch = barOnTouch, places = keyPlaces, onKey = barOnKey)
                     }
                 }
             }

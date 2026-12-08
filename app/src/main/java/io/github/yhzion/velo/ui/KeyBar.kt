@@ -23,6 +23,8 @@ import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -462,6 +464,7 @@ internal fun KeyBar(
     onTouch: (String, KeyTouch) -> Unit = { _, _ -> },
     places: KeyPlaces? = null,
     tag: String = "key", spoken: (String) -> String = ::spokenKeyName, taps: Map<String, ShownTap> = emptyMap(),
+    cellRects: KeyBarCells? = null,
     onKey: (String, Boolean) -> Unit,
 ) {
     val sizes = VeloTheme.sizes
@@ -549,19 +552,23 @@ internal fun KeyBar(
                 }
                 val rowHeight = { row: Int -> capHeight + top(row * columns) + bottom(row * columns) }
                 val height = if (children.isEmpty()) capHeight + 2 * gap else (0 until caps.rows).sumOf(rowHeight)
-                layout(maxOf(viewport, children.take(columns).sumOf { it.width }), height) {
+                val layoutWidth = maxOf(viewport, children.take(columns).sumOf { it.width })
+                layout(layoutWidth, height) {
                     var x = 0
                     var y = 0
                     val centres = if (places != null) HashMap<String, Float>() else null
+                    val rects = if (cellRects != null) HashMap<String, IntRect>() else null
                     for ((i, child) in children.withIndex()) {
                         if (i > 0 && i % columns == 0) { x = 0; y += rowHeight(i / columns - 1) }
                         child.placeRelative(x, y)
                         cells[i]?.let { key -> centres?.put(key, x + child.width / 2f) }
+                        cells[i]?.let { key -> rects?.put(key, IntRect(x, y, x + child.width, y + child.height)) }
                         x += child.width
                     }
                     // The arrows the Arrows key sends are heard from it, unless the bar has their own keys too (#669).
                     centres?.get(ArrowsKey)?.let { stick -> for (arrow in ArrowKeys) if (arrow !in centres) centres[arrow] = stick }
                     if (centres != null) places?.laid(centres, viewport, layoutDirection == LayoutDirection.Rtl) { scroll.value }
+                    if (rects != null) cellRects?.placed(rects, layoutWidth, height, layoutDirection == LayoutDirection.Rtl) { scroll.value }
                 }
             }
             if (scroll.canScrollBackward || scroll.canScrollForward) {
@@ -699,4 +706,39 @@ internal fun keyPlace(centre: Float?, scrolled: Int, width: Int, rtl: Boolean): 
     if (centre == null || width <= 0) return 0.5f
     val across = ((centre - scrolled) / width).coerceIn(0f, 1f)
     return if (rtl) 1f - across else across
+}
+
+/**
+ * Where the bar's keys stand, for the surface bar's shadow layer (#809): the bar on a surface of
+ * its own reports its keys' cells here each time it places them, and the shadow — the nodes the
+ * screen reader and the hardware keyboard use, drawn in the window while the faces are drawn on
+ * the surface — lays its nodes at the very rects, so that a node is exactly where its cap is.
+ * Null on every bar that draws in its own window; nothing then reads it.
+ */
+internal class KeyBarCells {
+    /** Each shown key's cell, in px from the bar's top-start, before any scroll and before mirroring. Snapshot state: whoever reads it in a layout re-lays when the bar re-places its keys. */
+    private var rects by mutableStateOf<Map<String, IntRect>>(emptyMap())
+    private var size by mutableStateOf(IntSize(0, 0))
+    private var rtl by mutableStateOf(false)
+    private var scrolled: () -> Int = { 0 }
+
+    /** The bar placed its keys ([rects] in its own coordinates, in the bar's own order), [width] by [height] px, mirrored in [rtl], [scrolled] now. */
+    fun placed(rects: Map<String, IntRect>, width: Int, height: Int, rtl: Boolean, scrolled: () -> Int) {
+        this.rects = LinkedHashMap(rects)
+        this.size = IntSize(width, height)
+        this.rtl = rtl
+        this.scrolled = scrolled
+    }
+
+    /** The bar's size as it last placed its keys, in px; 0 by 0 before the first placing. */
+    val barSize: IntSize get() = size
+
+    /** Each shown key's cell as it shows now, in px from the bar's top-left, with the scroll and mirroring taken. */
+    fun cells(): Map<String, IntRect> {
+        val by = scrolled()
+        return if (!rtl && by == 0) rects else rects.mapValues { (_, r) ->
+            val left = if (rtl) size.width - r.right - by else r.left - by
+            IntRect(left, r.top, left + r.width, r.bottom)
+        }
+    }
 }
