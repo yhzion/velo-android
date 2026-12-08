@@ -8,6 +8,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - Key bar keys ask the phone for a performance boost as your finger lifts, so a key's rise is to run as a press's does; on the LG Velvet it lifts the little cores' clock but most lifts stay late.
 
+### Fixed
+
+- Notifications settings: a Tab move that has to scroll a control in now tells TalkBack the control's name, as Compose leaves that move silent (#220).
+
 ## 2.32.0 - 2026-12-07
 
 ### Added
