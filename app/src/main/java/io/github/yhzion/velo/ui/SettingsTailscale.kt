@@ -111,7 +111,6 @@ fun nodeCaption(state: TailnetState, paused: Boolean): String = when {
 /** The Connection part's word for the relay in use ([TailnetRelay]): a region's code as the node writes it. */
 internal fun relayText(relay: TailnetRelay): String = when (relay) {
     TailnetRelay.None -> "None yet"
-    is TailnetRelay.Direct -> "Direct"
     is TailnetRelay.Region -> relay.region
 }
 

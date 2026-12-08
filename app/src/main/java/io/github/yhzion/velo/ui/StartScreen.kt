@@ -184,13 +184,13 @@ fun loginPageAgain(state: TailnetState): String? = (state as? TailnetState.Needs
 /**
  * Whether the start screen's first step says why it can't connect (#788), once the node's 15 seconds have passed
  * ([Tailnet.connection]'s reason): every card of the first step says it, but one that already writes the same words
- * says them alone: Failed's "Tailscale: <message>", NeedsLogs' reason, and the picker of a node that is on.
+ * says them alone: Failed's "Tailscale: <message>" and the picker of a node that is on. The NeedsLogs card says it in
+ * place of its own sentence, which is the reason there, rather than beside it (#788, the first round's review).
  */
 fun startStepCantConnect(step: StartStep, reason: String?): String? = when {
     reason == null -> null
     step == StartStep.Found -> null
     step is StartStep.Failed && step.message == reason -> null
-    step == StartStep.NeedsLogs && reason == NeedsLogsReason -> null
     else -> reason
 }
 
@@ -707,8 +707,11 @@ private fun StartAction(model: StartCardModel, current: Int, modifier: Modifier)
             }
             StartStep.NeedsLogs -> StartCard {
                 CardHeading("Log in to Tailscale") { TailscaleLogo() }
-                startStepCantConnect(model.step, model.cantConnect)?.let { CantConnectLine(it) }
-                SelectionContainer {
+                // After the 15 seconds the card says it can't connect, with Velo's own sentence as the reason in place
+                // of the one it writes before: Tailscale's warning there names a command line, and a phone has none
+                // (#788, the first round's review).
+                val cantConnect = startStepCantConnect(model.step, model.cantConnect)
+                if (cantConnect != null) CantConnectLine(cantConnect) else SelectionContainer {
                     Text(NeedsLogsReason, Modifier.fillMaxWidth().testTag("tailscale-needs-logs-sheet-text").semantics { liveRegion = LiveRegionMode.Polite },
                         style = paragraph(16f), color = c.dangerText)
                 }

@@ -53,6 +53,19 @@ class TailnetConnectionTest {
         assertEquals(connection(TailnetStep.FindingRelay, TailnetRelay.None, visible = 2), connection(node(relay = "", addrs = null)))
     }
 
+    @Test fun aNodeThatCannotReachItsRelayIsStillFindingOne() {
+        // The region is chosen before the relay is reached (magicsock's setNearestDERP), so a home region alone is no
+        // connection: only the health's word that it got through speaks for one (#788, the first round's review).
+        val noRelay = "Tailscale could not connect to any relay server. Check your Internet connection."
+        val blocked = connection(node(health = """["$noRelay"]"""))
+        assertEquals(TailnetStep.FindingRelay, blocked.step)
+        assertEquals(TailnetRelay.Region("fra"), blocked.relay)
+        // The node reached its home region and has not heard from it for too long: the same.
+        val stalled = connection(node(health = """["Tailscale hasn't heard from the 'fra' relay server in 4m0s. The server might be temporarily unavailable."]"""))
+        assertEquals(TailnetStep.FindingRelay, stalled.step)
+        assertEquals(TailnetStep.Connected, connection(node()).step)
+    }
+
     @Test fun aSignedOutNodeWithALoginPageWaitsForTheSignIn() {
         val page = node(backend = "NeedsLogin", authUrl = "https://login.example/a/abc123", online = false, relay = "", addrs = null, peers = "")
         assertEquals(connection(TailnetStep.WaitingForSignIn), connection(page))
@@ -74,8 +87,11 @@ class TailnetConnectionTest {
 
     // The rows.
 
-    @Test fun aDirectConnectionIsTheRelayInUse() {
-        assertEquals(TailnetRelay.Direct("198.51.100.23:41641"), connection(node(curAddr = "198.51.100.23:41641")).relay)
+    @Test fun theRelayInUseIsTheNodesRegionAndItsOwnCurAddrIsNotRead() {
+        // v1.104.1 never writes Self.CurAddr (magicsock's UpdateStatus gives only the addresses and the region), so a
+        // status that carries one anyway is not read for the row: a direct connection has no row of its own (#788).
+        assertEquals(TailnetRelay.Region("fra"), connection(node(curAddr = "198.51.100.23:41641")).relay)
+        assertEquals(TailnetRelay.None, connection(node(relay = "", curAddr = "198.51.100.23:41641")).relay)
     }
 
     @Test fun theVisibleDevicesAreThePeersThatAreOnline() {
@@ -90,14 +106,22 @@ class TailnetConnectionTest {
     }
 
     @Test fun udpWorksOnceTheNodeOrAPeerIsKnownToBeReachedOverUdp() {
-        // A public address of the node's own: a STUN server or a port mapping gave it, over UDP.
+        // A public IPv4 address of the node's own: a STUN server or a port mapping gave it, over UDP.
         assertEquals(TailnetUdp.Works, connection(node()).udp)
-        assertEquals(TailnetUdp.Works, connection(node(addrs = """["[2001:db8:1::9]:41641"]""")).udp)
-        // The node's own direct address, and a peer's: a path over UDP is in use.
-        assertEquals(TailnetUdp.Works, connection(node(curAddr = "198.51.100.23:41641", addrs = localOnly)).udp)
+        // A peer's direct address, and a peer's relay: a path over UDP is in use.
         fun withPeer(rest: String) = connection(node(addrs = localOnly, peers = peer("studio-mac", rest = rest))).udp
         assertEquals(TailnetUdp.Works, withPeer(""","CurAddr":"203.0.113.5:41641""""))
         assertEquals(TailnetUdp.Works, withPeer(""","PeerRelay":"203.0.113.9:40000:1""""))
+        // A peer relay over IPv6 counts too: the node reaches through it.
+        assertEquals(TailnetUdp.Works, withPeer(""","PeerRelay":"[2001:db8:1::9]:40000:1""""))
+    }
+
+    @Test fun aGlobalIPv6AddressOfTheNodeSaysNothingOfUdp() {
+        // Velo hands the node the phone's own IPv6 address as one of its interfaces (native/tailscale/android.go), and
+        // the status puts it among the node's addresses whatever STUN answers: it cannot stand for an answer over UDP,
+        // or a phone with IPv6 shows Works where a firewall blocks it (#788, the first round's review).
+        assertEquals(TailnetUdp.DoesNotWork, connection(node(addrs = """["192.168.1.23:41641","[2001:db8:1::9]:41641"]""")).udp)
+        assertEquals(TailnetUdp.Unknown, connection(node(online = false, addrs = """["[2001:db8:1::9]:41641"]""")).udp)
     }
 
     @Test fun udpDoesNotWorkWhenANodeOnTheTailnetHasHadNoAnswerOverIt() {
@@ -114,21 +138,26 @@ class TailnetConnectionTest {
         assertEquals(TailnetUdp.Unknown, connection(node(online = false, addrs = localOnly)).udp)
     }
 
-    @Test fun aPublicAddressIsNeitherPrivateSharedNorLocal() {
-        for (public in listOf("198.51.100.23:41641", "8.8.8.8:41641", "[::ffff:198.51.100.23]:41641", "[2001:db8:1::9]:41641", "[2400:cb00::1]:41641"))
+    @Test fun aPublicAddressIsAPublicIPv4OneAndIPv6AddressesNeverAre() {
+        for (public in listOf("198.51.100.23:41641", "8.8.8.8:41641", "[::ffff:198.51.100.23]:41641"))
             assertTrue(public, isPublicAddress(public))
         for (notPublic in listOf(
             "10.0.2.15:41641", "172.16.4.1:41641", "192.168.1.23:41641", "100.64.0.9:41641", "169.254.1.2:41641", "127.0.0.1:41641", "0.0.0.0:41641",
             "[::ffff:192.168.1.23]:41641", "[fd7a:115c:a1e0::1]:41641", "[fe80::1%wlan0]:41641", "[::1]:41641",
+            // IPv6 of the phone's own, whatever its scope: the status cannot tell it from a STUN answer.
+            "[2001:db8:1::9]:41641", "[2400:cb00::1]:41641",
         )) assertFalse(notPublic, isPublicAddress(notPublic))
     }
 
     // The warnings and the reason.
 
-    @Test fun theWarningsAreTheHealthStringsInTheirOrder() {
+    @Test fun theWarningsAreTheHealthStringsInAStableOrder() {
         val read = connection(node(health = """["Second warning.","First warning.",5,null," "]"""))
-        assertEquals(listOf("Second warning.", "First warning."), read.warnings)
-        assertEquals("Second warning.", cantConnectReason(read, TailnetState.Running("velo-phone", emptyList())))
+        // Sorted: the node collects the warnings from a Go map, so the order it writes changes between reads, and the
+        // reason must not change with it (#788, the first round's review).
+        assertEquals(listOf("First warning.", "Second warning."), read.warnings)
+        assertEquals("First warning.", cantConnectReason(read, TailnetState.Running("velo-phone", emptyList())))
+        assertEquals(read.warnings, connection(node(health = """["First warning.","Second warning."]""")).warnings)
     }
 
     @Test fun aNodeWithAWarningGivesItAsTheReason() {
@@ -152,6 +181,14 @@ class TailnetConnectionTest {
     @Test fun aWarningIsTheReasonWhateverTheStateSays() {
         val read = connection(TailnetStep.Contacting, warnings = listOf(NetworkDown))
         assertEquals(NetworkDown, cantConnectReason(read, TailnetState.Error("the node is stopped")))
+    }
+
+    @Test fun aTailnetThatNeedsLogsGivesVelosOwnSentenceRatherThanTailscales() {
+        // Tailscale's warning there names a command line ("Remove --no-logs-no-support from tailscaled command
+        // line"), which a phone cannot run: Velo's own sentence is the reason (#788, the first round's review).
+        val localLog = "The local log is misconfigured: tailnet requires logging to be enabled. Remove --no-logs-no-support from tailscaled command line."
+        val read = connection(TailnetStep.Contacting, warnings = listOf("Tailscale is stopped.", localLog))
+        assertEquals(NeedsLogsReason, cantConnectReason(read, TailnetState.NeedsLogs))
     }
 
     private fun connection(step: TailnetStep, warnings: List<String>) = TailnetConnection(step, TailnetRelay.None, 0, TailnetUdp.Unknown, warnings)
