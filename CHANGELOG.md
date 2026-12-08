@@ -11,7 +11,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Fixed
 
-- Notifications settings: a Tab move that has to scroll a control in now tells TalkBack the control's name, as Compose leaves that move silent (#220).
+- Notifications settings: when a Tab press scrolls to a setting, TalkBack now says its name.
 
 ## 2.32.0 - 2026-12-07
 

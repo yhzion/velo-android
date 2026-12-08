@@ -4,6 +4,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import android.Manifest
 import android.os.Build
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -16,9 +17,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -62,6 +65,7 @@ import io.github.yhzion.velo.ui.theme.groupInset
 import io.github.yhzion.velo.ui.theme.saidBy
 import io.github.yhzion.velo.ui.theme.saidElsewhere
 import io.github.yhzion.velo.ui.theme.textAt
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /** A kind of alert in test tags, as the boards name it: its label in lower case with dashes ("needs-response" drops "your"). */
@@ -76,50 +80,104 @@ internal fun alertTagId(kind: PaneAlertKind): String = when (kind) {
 /** The activity sound volume as the page says it: 0 % to 200 %, 100 % the sound as recorded. */
 fun volumeValue(volume: Float): String = "${(volume * 100).roundToInt()}%"
 
+/** How much may pass between Compose's change-event checks, whose kept copy of a stop decides its move's own event (#220). */
+private const val ComposeCheckMs = 100L
+
 /**
  * Says where a key moved focus to when the page had to scroll the control in first (#220). Compose keeps the nodes it
- * compares for change events from those on the screen: a node wholly outside the page's view has no copy when it takes
- * focus, so its focus is never compared and TalkBack is sent no TYPE_VIEW_FOCUSED for the move that scrolls it in.
- * Every focus stop of the page registers here with the words a screen reader says for it; when focus lands on one
- * wholly outside the page's view and the scroll brings it in, [said] says its words once. A move that needs no scroll
- * keeps what Compose already says alone, so nothing is said twice.
+ * compares for change events from those on the screen at its last check, which runs at most every [ComposeCheckMs] ms:
+ * a node wholly outside the page's view then has no copy when it takes focus, so its focus is never compared and
+ * TalkBack is sent no TYPE_VIEW_FOCUSED for the move that scrolls it in. So the page judges a move by what the page
+ * showed of the stop one check back, not by what it shows now: each placement of a stop keeps whether the page showed
+ * it and when, and the judgment reads those placements backwards to the check's time — a stop in view then is
+ * Compose's to say, so nothing is said twice; a stop off then, or never placed in view, is said once the scroll shows
+ * it (#220 review). The saying is the page's line's words, which empty again after a while, so the page keeps no
+ * speaking stop between moves.
  */
-private class ScrollFocusSpeech(private val page: PageScroll?) {
-    /** Where each stop lies in the window, as it was last placed. */
-    private val bounds = mutableMapOf<String, Rect>()
-    /** The stop that took focus wholly off the page's view, to be said once the scroll shows it. */
-    private var pending: String? = null
-    /** Alternates the end of [said], so the same words again are a change again. */
-    private var pulse = false
-    /** The line the live region carries: the words of the stop said, "" until one is. */
-    var said by mutableStateOf("")
+private class ScrollFocusSpeech(private val page: PageScroll?, private val uptimeMillis: () -> Long) {
+    /** The words of the announcement out now, or null between announcements. */
+    class Announced(val id: Long, val words: String)
+
+    /** One placement of a stop: whether the page showed it, at [at]. */
+    private class Seen(val at: Long, val shown: Boolean)
+
+    /** The placements of each stop, oldest first, those older than a few checks dropped as they pile up. */
+    private val placed = mutableMapOf<String, MutableList<Seen>>()
+    /** The words a screen reader calls each stop, for the announcement of a stop the scroll shows. */
+    private val names = mutableMapOf<String, String>()
+    /** The stop that took focus off the page's view one check ago, to be said once the scroll shows it. */
+    var pending by mutableStateOf<String?>(null)
         private set
+    /** The announcement out now, or null between announcements; the page's line empties it after a while. */
+    var announced by mutableStateOf<Announced?>(null)
+        private set
+    private var nextId = 1L
 
     /** The page's view in the root, or null while it has not been placed. */
     private fun view(): Rect? = page?.view?.boundsInRoot()
 
     private fun shows(row: Rect?, inView: Rect): Boolean = row != null && row.bottom > inView.top && row.top < inView.bottom
 
+    /**
+     * Whether Compose sends the move's own event: the check whose kept copy decides it ran at most [ComposeCheckMs] ms
+     * ago, so the question is what the page showed of the stop then, its placements read backwards to that time. A
+     * stop with no placement that old was either off the page's view then — the page places what it clips out with no
+     * bounds at all, and Compose keeps no copy of it — or is a stop of a page composed within the check, which Compose's
+     * check kept as it lies now.
+     */
+    private fun composeSays(key: String): Boolean {
+        val placements = placed[key] ?: return false
+        val before = uptimeMillis() - ComposeCheckMs
+        for (seen in placements.asReversed()) {
+            if (seen.at <= before) return seen.shown
+        }
+        return placements.last().shown
+    }
+
     /** The focus stop [key]'s modifier: a screen reader would call that stop [name]. */
     fun stop(key: String, name: String): Modifier {
-        return Modifier.onGloballyPositioned { placed ->
-            bounds[key] = placed.boundsInRoot()
+        names[key] = name
+        return Modifier.onGloballyPositioned { coords ->
+            // What the page shows of the stop now: one the page clips out is placed with no bounds at all. The
+            // one-check-back judgment reads these placements backwards, and a stop placed in view with [pending] on
+            // it is the stop the scroll has just shown: said.
+            val bounds = coords.boundsInRoot()
             val inView = view()
-            if (pending == key && inView != null && shows(bounds[key], inView)) say(name)
+            val shown = coords.isAttached && !bounds.isEmpty && inView != null && shows(bounds, inView)
+            placed.getOrPut(key) { mutableListOf() }.apply {
+                val at = uptimeMillis()
+                add(Seen(at, shown))
+                removeAll { it.at < at - 6 * ComposeCheckMs }
+            }
+            if (shown && pending == key) say(names.getValue(key))
         }.onFocusChanged { state ->
             if (!state.isFocused) {
                 if (pending == key) pending = null
             } else {
-                val inView = view()
-                pending = if (inView != null && !shows(bounds[key], inView)) key else null
+                pending = if (composeSays(key)) null else key
             }
         }
     }
 
     private fun say(name: String) {
         pending = null
-        pulse = !pulse
-        said = if (pulse) name else "$name\u200B"
+        announced = Announced(nextId++, name)
+    }
+
+    /**
+     * Says [pending] once a check's time has passed with no scroll to show it first: a stop already in view when its
+     * move lands is the page's to say, and no placement of it will come to say it.
+     */
+    suspend fun sayPendedAfterACheck() {
+        val key = pending ?: return
+        delay(ComposeCheckMs)
+        val placements = placed[key] ?: return
+        if (pending == key && placements.last().shown) say(names.getValue(key))
+    }
+
+    /** Empties the announcement out; the page's line calls this once its while is over. */
+    fun clear() {
+        announced = null
     }
 }
 
@@ -128,16 +186,26 @@ private class ScrollFocusSpeech(private val page: PageScroll?) {
  * plays sounds, at what volume; staying connected in the background and the battery it needs; and
  * for each kind of alert its notification and its sound. Turning notifications on where Android
  * holds them back offers to allow them, or opens Android's settings. A key move the page has to
- * scroll for is said by [ScrollFocusSpeech]'s pinned line (#220).
+ * scroll for is said by [ScrollFocusSpeech]'s line (#220).
  */
 @Composable
-internal fun NotificationSettings(host: SettingsHost) {
+internal fun NotificationSettings(host: SettingsHost, uptimeMillis: () -> Long = SystemClock::uptimeMillis) {
     val settings = host.settings
     val context = LocalContext.current
     val system = host.notifications
     val space = VeloTheme.space
     val page = LocalPageScroll.current
-    val speech = remember(page) { ScrollFocusSpeech(page) }
+    val speech = remember(page) { ScrollFocusSpeech(page, uptimeMillis) }
+    // A stop already in view when its move lands is said once a check has passed, with no scroll to show it first.
+    LaunchedEffect(speech.pending) { speech.sayPendedAfterACheck() }
+    // The announcement empties after its while, so the page keeps no speaking stop between moves.
+    val announced = speech.announced
+    LaunchedEffect(announced) {
+        if (announced != null) {
+            delay(MOVED_NOTE_MS)
+            speech.clear()
+        }
+    }
     var blocked by remember { mutableStateOf(emptyList<PaneAlertKind>()) }
     fun refresh() {
         system.createChannels()
@@ -182,13 +250,16 @@ internal fun NotificationSettings(host: SettingsHost) {
                 for (kind in PaneAlertKind.entries) AlertSettings(host, kind, speech)
             }
         }
-        // Pinned to the page's view by the page's scroll, so its change is not dropped as off the screen.
+        // Pinned to the page's view by the page's scroll, so its change is not dropped as off the screen. Of the least
+        // size, so it covers no row and takes no touch, and empty between announcements, so it is no stop of its own
+        // then; its words empty again after their while.
         Text(
-            speech.said,
-            Modifier.align(Alignment.TopStart).offset { IntOffset(0, page?.state?.value ?: 0) }.fillMaxWidth()
+            announced?.words ?: "",
+            Modifier.align(Alignment.TopStart).offset { IntOffset(0, page?.state?.value ?: 0) }.width(1.dp)
                 .testTag("notifications-focus-speech").alpha(0f)
                 .semantics { liveRegion = LiveRegionMode.Polite },
             style = VeloTheme.type.caption,
+            maxLines = 1,
         )
     }
 }
