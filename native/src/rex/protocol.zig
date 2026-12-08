@@ -27,6 +27,19 @@ pub const shell_flavor = "com.superlogical.terminal.shell";
 pub const max_hello_bytes = 511;
 const max_version_bytes = 64;
 
+/// The bytes behind a create's `idempotency_key`, and the key's length in hex (#796). The
+/// server takes a key of up to 128 bytes and refuses a longer one with `bad_request`
+/// (measured on 1.0.1 and 1.0.2-preview.1); 16 random bytes tell two creates apart as well
+/// as a UUID does.
+pub const create_key_bytes = 16;
+pub const create_key_len = create_key_bytes * 2;
+
+/// The `idempotency_key` of one create request, from `random`: lowercase hex, which the
+/// server takes as a string of up to 128 bytes (#796).
+pub fn createKey(random: [create_key_bytes]u8) [create_key_len]u8 {
+    return std.fmt.bytesToHex(random, .lower);
+}
+
 /// Method names, one per payload builder below (same identifier as the builder).
 pub const methods = struct {
     pub const bootstrap = "session.bootstrap";
@@ -348,12 +361,15 @@ pub fn bootstrap(gpa: Allocator, attach: Attach) Allocator.Error![]u8 {
 }
 
 /// `session.create` with one window holding a shell, so the session is usable at once.
-/// Without `label` the server names the session (`quiet-meadow` and the like).
-pub fn createSession(gpa: Allocator, label: ?[]const u8) Allocator.Error![]u8 {
+/// Without `label` the server names the session (`quiet-meadow` and the like). `key` is the
+/// request's `idempotency_key` (`createKey`): a server that runs the same key twice makes one
+/// session (#796).
+pub fn createSession(gpa: Allocator, label: ?[]const u8, key: []const u8) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
     if (label) |l| if (l.len > 0) b.field("label", l);
+    b.field("idempotency_key", key);
     b.key("initial_windows");
     b.beginArray();
     b.begin();
@@ -404,14 +420,16 @@ pub fn streamConnect(gpa: Allocator, session: Id, block: Id, data_ref: []const u
 pub const tunnel_dial = "com.superlogical.tunnel.dial";
 
 /// `session.new_block` of a dial tunnel to `host`:`port` of the remote, which the phone
-/// forwards from `127.0.0.1:client_port` (`client_address` is only shown to people).
-pub fn newTunnel(gpa: Allocator, session: Id, host: []const u8, port: u16, client_port: u16) Allocator.Error![]u8 {
+/// forwards from `127.0.0.1:client_port` (`client_address` is only shown to people). `key`
+/// is the request's `idempotency_key` (#796).
+pub fn newTunnel(gpa: Allocator, session: Id, host: []const u8, port: u16, client_port: u16, key: []const u8) Allocator.Error![]u8 {
     var address: [32]u8 = undefined;
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
     b.field("session_id", session);
     b.field("flavor", tunnel_dial);
+    b.field("idempotency_key", key);
     b.key("options");
     b.begin();
     b.field("host", host);
@@ -437,8 +455,8 @@ fn splitSide(direction: SplitDirection) []const u8 {
 
 /// `session.new_split`: insert and focus one shell on the chosen side of the anchor,
 /// started in `cwd` when it is given. Without one the server starts the shell in the
-/// account's home directory.
-pub fn newSplit(gpa: Allocator, session: Id, anchor_block: Id, direction: SplitDirection, cwd: ?[]const u8) Allocator.Error![]u8 {
+/// account's home directory. `key` is the request's `idempotency_key` (#796).
+pub fn newSplit(gpa: Allocator, session: Id, anchor_block: Id, direction: SplitDirection, cwd: ?[]const u8, key: []const u8) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
@@ -446,6 +464,7 @@ pub fn newSplit(gpa: Allocator, session: Id, anchor_block: Id, direction: SplitD
     b.field("anchor_id", anchor_block);
     b.field("direction", splitAxis(direction));
     b.field("side", splitSide(direction));
+    b.field("idempotency_key", key);
     b.key("layout");
     shellLayout(&b, cwd, null);
     b.fieldValue("focus", true);
@@ -598,17 +617,19 @@ pub fn focusBlock(gpa: Allocator, session: Id, block: Id) Allocator.Error![]u8 {
 }
 
 /// `session.new_window` holding one shell, started in `cwd` when it is given. Without one
-/// the server starts the shell in the account's home directory.
-pub fn newWindow(gpa: Allocator, session: Id, cwd: ?[]const u8) Allocator.Error![]u8 {
-    return newWindowWith(gpa, session, cwd, null);
+/// the server starts the shell in the account's home directory. `key` is the request's
+/// `idempotency_key` (#796).
+pub fn newWindow(gpa: Allocator, session: Id, cwd: ?[]const u8, key: []const u8) Allocator.Error![]u8 {
+    return newWindowWith(gpa, session, cwd, null, key);
 }
 
 /// `newWindow` whose block runs `start` in place of the host's default shell (#672).
-pub fn newWindowWith(gpa: Allocator, session: Id, cwd: ?[]const u8, start: ?TabStart) Allocator.Error![]u8 {
+pub fn newWindowWith(gpa: Allocator, session: Id, cwd: ?[]const u8, start: ?TabStart, key: []const u8) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
     b.field("session_id", session);
+    b.field("idempotency_key", key);
     b.key("layout");
     shellLayout(&b, cwd, start);
     b.fieldValue("focus", true);
@@ -619,8 +640,8 @@ pub fn newWindowWith(gpa: Allocator, session: Id, cwd: ?[]const u8, start: ?TabS
 /// `session.new_layer` holding one shell in a floating layer of tab `window` (the session's
 /// active tab when null) at `bounds` (`[x, y, w, h]`, fractions of the window, as
 /// `floatBlock`'s), started in `cwd` when it is given, as `newWindow`'s. The new shell takes
-/// the focus, and with it the tab.
-pub fn newLayer(gpa: Allocator, session: Id, window: ?Id, bounds: [4]f64, cwd: ?[]const u8) Allocator.Error![]u8 {
+/// the focus, and with it the tab. `key` is the request's `idempotency_key` (#796).
+pub fn newLayer(gpa: Allocator, session: Id, window: ?Id, bounds: [4]f64, cwd: ?[]const u8, key: []const u8) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
@@ -630,6 +651,7 @@ pub fn newLayer(gpa: Allocator, session: Id, window: ?Id, bounds: [4]f64, cwd: ?
     b.beginArray();
     for (bounds) |v| b.number(v);
     b.endArray();
+    b.field("idempotency_key", key);
     b.key("layout");
     shellLayout(&b, cwd, null);
     b.fieldValue("focus", true);
@@ -647,8 +669,8 @@ pub const new_layer_check_session = "session:none";
 /// answers `method_not_found` to the same payload. A valid UUID of no session would not do:
 /// the server looks a valid session id up before the method, so an unknown method answers
 /// `session_not_found` too.
-pub fn newLayerCheck(gpa: Allocator, bounds: [4]f64) Allocator.Error![]u8 {
-    return newLayer(gpa, new_layer_check_session, null, bounds, null);
+pub fn newLayerCheck(gpa: Allocator, bounds: [4]f64, key: []const u8) Allocator.Error![]u8 {
+    return newLayer(gpa, new_layer_check_session, null, bounds, null, key);
 }
 
 /// Whether the server has a method, from its answer to a call of it whose session id is no
@@ -687,12 +709,14 @@ pub const TabStart = union(enum) {
 };
 
 /// An unfocused tab with one temporary tiled anchor. The program exits on its own
-/// so a lost connection cannot leave the anchor running indefinitely.
-pub fn newDockTab(gpa: Allocator, session: Id) Allocator.Error![]u8 {
+/// so a lost connection cannot leave the anchor running indefinitely. `key` is the
+/// request's `idempotency_key` (#796).
+pub fn newDockTab(gpa: Allocator, session: Id, key: []const u8) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
     b.field("session_id", session);
+    b.field("idempotency_key", key);
     b.fieldValue("focus", false);
     b.key("layout");
     b.raw(

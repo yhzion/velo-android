@@ -5085,15 +5085,55 @@ fn blockEvent(core: *Core, session: []const u8, block: []const u8, name: []const
     try sessionEvent(core, session, "block_event", text);
 }
 
-/// The newest queued request for `method` is exactly this one.
+/// The newest queued request for `method` is exactly this one. A create's `idempotency_key`
+/// (#796) is a key of its own at every run: any stands here, and the rest of the payload is
+/// compared as it is (`withoutKey`, `queuedKey`).
 fn expectRequest(core: *Core, comptime method: []const u8, comptime payload: []const u8) !void {
     const text = try lastQueued(core, method);
     defer testing.allocator.free(text);
+    const cut = try withoutKey(testing.allocator, text, comptime isCreate(method));
+    defer testing.allocator.free(cut);
     const want = "\"method\":\"" ++ method ++ "\",\"payload\":" ++ payload ++ "}";
-    if (!std.mem.endsWith(u8, text, want)) {
-        std.debug.print("request\n  {s}\ndoes not end with\n  {s}\n", .{ text, want });
+    if (!std.mem.endsWith(u8, cut, want)) {
+        std.debug.print("request\n  {s}\ndoes not end with\n  {s}\n", .{ cut, want });
         return error.TestExpectedEqual;
     }
+}
+
+/// Whether `method` makes a session, a tab, a split, a floating layer or a block: a request
+/// that carries an `idempotency_key` (#796).
+fn isCreate(method: []const u8) bool {
+    for ([_][]const u8{
+        protocol.methods.createSession, protocol.methods.newWindow, protocol.methods.newSplit,
+        protocol.methods.newLayer,                     protocol.methods.newBlock,
+    }) |m| if (std.mem.eql(u8, method, m)) return true;
+    return false;
+}
+
+/// `text` with the `idempotency_key` member of its payload left out (#796), so that a request
+/// made with a key of its own compares with the payload a test names. The member is never the
+/// last of a payload, so the comma after it goes too. With `want_key`, a text that carries no
+/// key is no create.
+fn withoutKey(gpa: std.mem.Allocator, text: []const u8, want_key: bool) ![]u8 {
+    const member = "\"idempotency_key\":\"";
+    const at = std.mem.find(u8, text, member) orelse {
+        if (want_key) return error.NoIdempotencyKey;
+        return gpa.dupe(u8, text);
+    };
+    const start = at + member.len;
+    const end = std.mem.findScalarPos(u8, text, start, '"') orelse return error.NoIdempotencyKey;
+    return std.mem.concat(gpa, u8, &.{ text[0..at], text[end + 2 ..] });
+}
+
+/// The `idempotency_key` of the newest queued request for `method` (#796), "" when it carries
+/// none.
+fn queuedKey(core: *Core, method: []const u8) ![]u8 {
+    const text = try lastQueued(core, method);
+    defer testing.allocator.free(text);
+    const member = "\"idempotency_key\":\"";
+    const start = (std.mem.find(u8, text, member) orelse return testing.allocator.dupe(u8, "")) + member.len;
+    const end = std.mem.findScalarPos(u8, text, start, '"') orelse return error.NoIdempotencyKey;
+    return testing.allocator.dupe(u8, text[start..end]);
 }
 
 /// `newWindow` asked the pane whose request text holds `needle` where its shell is, and made
@@ -10049,7 +10089,14 @@ test "fence: no prefix changes nothing" {
     defer one.lock.unlock();
     defer two.lock.unlock();
     try testing.expectEqual(one.outbox.items.len, two.outbox.items.len);
-    for (one.outbox.items, two.outbox.items) |x, y| try testing.expectEqualStrings(x, y);
+    for (one.outbox.items, two.outbox.items) |x, y| {
+        // Each core makes keys of its own for its creates (#796): the rest is the same.
+        const cut = try withoutKey(testing.allocator, x, false);
+        defer testing.allocator.free(cut);
+        const rest = try withoutKey(testing.allocator, y, false);
+        defer testing.allocator.free(rest);
+        try testing.expectEqualStrings(cut, rest);
+    }
     try testing.expectEqualStrings(plain.states.items[plain.states.items.len - 1], fenced.states.items[fenced.states.items.len - 1]);
     try testing.expectEqual(@as(usize, 0), fenced.errors.items.len);
 }
@@ -10180,7 +10227,9 @@ const Live = struct {
 
     fn createLabelled(self: *Live, label: []const u8) !Created {
         if (!self.owns(label)) return error.NotMySession;
-        const made = try self.call(protocol.methods.createSession, protocol.createSession(testing.allocator, label));
+        var random: [protocol.create_key_bytes]u8 = undefined;
+        testing.io.random(&random);
+        const made = try self.call(protocol.methods.createSession, protocol.createSession(testing.allocator, label, &protocol.createKey(random)));
         const session = model.str(model.get(made, "session_id")) orelse return error.NoSession;
         errdefer self.destroy(session);
         const windows = model.items(model.get(made, "initial_windows"));
@@ -14421,9 +14470,13 @@ test "Core: a forward makes a dial tunnel for the link's host and port, and list
         const t = try std.Thread.spawn(.{}, ForwardWorker.open, .{ &worker, core });
         defer t.join();
         const id = try waitAsk(core, "session.new_block");
-        try expectQueued(core, "session.new_block", try std.fmt.allocPrint(arena.allocator(),
+        const tunnel = try lastQueued(core, "session.new_block");
+        defer testing.allocator.free(tunnel);
+        const cut = try withoutKey(testing.allocator, tunnel, true);
+        defer testing.allocator.free(cut);
+        try testing.expect(std.mem.indexOf(u8, cut, try std.fmt.allocPrint(arena.allocator(),
             \\"payload":{{"session_id":"session:a","flavor":"com.superlogical.tunnel.dial","options":{{"host":"localhost","port":{d},"client_address":"127.0.0.1:{d}"}}}}
-        , .{ port, port }));
+        , .{ port, port })) != null);
         try answer(core, id, "{\"block_id\":\"block:fwd\",\"revision\":1}");
     }
     try testing.expectEqual(@as(?anyerror, null), worker.err);
@@ -21309,3 +21362,189 @@ fn liveClearTerminal(core: *Core, desk: *Live, made: Live.Created, shell: i64) !
     defer gpa.free(reply);
     try testing.expect(std.mem.indexOf(u8, reply, expected) != null);
 }
+
+// ------------------------------------------------------ creates and their keys (#796)
+
+/// A core the tests feed by hand connects to no remote. Name one, as `connect` does: a create
+/// sent again goes only to the remote of its first attempt.
+fn namedRemote(core: *Core, locator: []const u8) !void {
+    core.lock.lock();
+    defer core.lock.unlock();
+    const copy = try core.gpa.dupe(u8, locator);
+    core.gpa.free(core.server);
+    core.server = copy;
+}
+
+/// The answer to a connection's bootstrap: `session:a` and `session:b` are listed, and none is
+/// attached or selected.
+fn bootstrapPlain(core: *Core) !void {
+    try answer(core, registerBootstrap(core),
+        \\{"attach_all":{"sessions":[{"session_id":"session:a","label":"a"},{"session_id":"session:b","label":"b"}]},"selected_session":null,"data_tickets":[]}
+    );
+}
+
+/// The link ends as a lost one does, and the next connection's bootstrap is answered.
+fn reconnectPlain(core: *Core) !void {
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try bootstrapPlain(core);
+}
+
+/// The first request queued on this connection.
+fn firstQueued(core: *Core) ![]u8 {
+    core.lock.lock();
+    defer core.lock.unlock();
+    return testing.allocator.dupe(u8, core.outbox.items[0]);
+}
+
+/// Whether `key` is a key as the core makes one (#796): 32 lowercase hex digits.
+fn isKey(key: []const u8) bool {
+    if (key.len != protocol.create_key_len) return false;
+    for (key) |c| if (!((c >= '0' and c <= '9') or (c >= 'a' and c <= 'f'))) return false;
+    return true;
+}
+
+/// How many creates the core keeps: on their way, and waiting to go again.
+fn keptCreates(core: *Core) usize {
+    core.lock.lock();
+    defer core.lock.unlock();
+    return core.creates_sent.count() + core.creates_again.items.len;
+}
+
+test "Core: every create carries an idempotency_key of its own (#796)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    const a = testing.allocator;
+
+    // Four creates as their intents send them at once, no pane being known: a session, a tab,
+    // a split and a floating pane.
+    core.command("{\"op\":\"newSession\"}");
+    const session = try queuedKey(core, "session.create");
+    defer a.free(session);
+    core.command("{\"op\":\"newWindow\"}");
+    const window = try queuedKey(core, "session.new_window");
+    defer a.free(window);
+    core.command("{\"op\":\"split\",\"block\":\"block:never-seen\",\"dir\":\"below\"}");
+    const split = try queuedKey(core, "session.new_split");
+    defer a.free(split);
+    core.lock.lock();
+    core.new_layer_offered = true;
+    core.lock.unlock();
+    core.command("{\"op\":\"newFloating\"}");
+    const layer = try queuedKey(core, "session.new_layer");
+    defer a.free(layer);
+
+    const keys = [_][]const u8{ session, window, split, layer };
+    for (keys) |key| try testing.expect(isKey(key));
+    for (keys, 0..) |one, i| for (keys[i + 1 ..]) |next| try testing.expect(!std.mem.eql(u8, one, next));
+}
+
+test "Core: a create whose answer the link took with it is sent first on the next connection, once, with its key (#796)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    try namedRemote(core, "http://127.0.0.1:47496");
+
+    core.command("{\"op\":\"newSession\",\"tag\":7}");
+    const first = try queuedKey(core, "session.create");
+    defer testing.allocator.free(first);
+    const first_id = (try pendingId(core, .create_session)) orelse return error.NoCreateRequest;
+    // The link ends before the answer: nothing goes out until a connection is made.
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try testing.expectEqual(@as(usize, 0), sent(core));
+    try testing.expectEqual(@as(usize, 1), keptCreates(core));
+
+    try bootstrapPlain(core);
+    // The connection's first request, and its only create: the first attempt's, key included.
+    const lead = try firstQueued(core);
+    defer testing.allocator.free(lead);
+    try testing.expect(std.mem.indexOf(u8, lead, "\"method\":\"session.create\"") != null);
+    try testing.expectEqual(@as(usize, 1), queued(core, "session.create"));
+    const again = try queuedKey(core, "session.create");
+    defer testing.allocator.free(again);
+    try testing.expectEqualStrings(first, again);
+    try testing.expectEqual(@as(usize, 0), keptCreates(core));
+    // A new request id: the first one's went with the link.
+    const again_id = (try pendingId(core, .create_session)) orelse return error.NoCreateRequest;
+    try testing.expect(again_id != first_id);
+
+    // Its answer is the create's answer, as though the first attempt's had come.
+    try answer(core, again_id, "{\"session_id\":\"session:new\",\"initial_windows\":[]}");
+    try expectRequest(core, "session.attach", "{\"session_id\":\"session:new\"}");
+    // Sent once: answered, it is not kept for a third link.
+    try reconnectPlain(core);
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.create"));
+    try testing.expectEqual(@as(usize, 0), keptCreates(core));
+}
+
+test "Core: a create that was answered is not sent again on the next connection, and its kept request is freed (#796)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    try namedRemote(core, "http://127.0.0.1:47496");
+
+    core.command("{\"op\":\"newSession\"}");
+    const id = (try pendingId(core, .create_session)) orelse return error.NoCreateRequest;
+    try testing.expectEqual(@as(usize, 1), keptCreates(core));
+    try answer(core, id, "{\"session_id\":\"session:new\",\"initial_windows\":[]}");
+    try testing.expectEqual(@as(usize, 0), keptCreates(core));
+
+    try reconnectPlain(core);
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.create"));
+}
+
+test "Core: a create sent again that loses its answer too is not sent a third time (#796)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    try namedRemote(core, "http://127.0.0.1:47496");
+
+    core.command("{\"op\":\"newSession\"}");
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try bootstrapPlain(core);
+    try testing.expectEqual(@as(usize, 1), queued(core, "session.create"));
+
+    // This link ends before the answer as well.
+    try reconnectPlain(core);
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.create"));
+    try testing.expectEqual(@as(usize, 0), keptCreates(core));
+}
+
+test "Core: a lost create is sent to no remote but the one it was meant for (#796)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+
+    // A core that connects to no remote: the create has nowhere to go.
+    core.command("{\"op\":\"newSession\"}");
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try namedRemote(core, "http://127.0.0.1:47496");
+    try bootstrapPlain(core);
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.create"));
+    try testing.expectEqual(@as(usize, 0), keptCreates(core));
+
+    // The remote is named when the create is sent, and another one is connected to.
+    core.command("{\"op\":\"newSession\"}");
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try testing.expectEqual(@as(usize, 1), keptCreates(core));
+    try namedRemote(core, "http://127.0.0.1:47497");
+    try bootstrapPlain(core);
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.create"));
+    try testing.expectEqual(@as(usize, 0), keptCreates(core));
+}
+

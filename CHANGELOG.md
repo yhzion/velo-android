@@ -12,6 +12,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Fixed
 
 - Notifications settings: when a Tab press scrolls to a setting, TalkBack now says its name.
+- New session, tab, split or floating pane: when the connection drops before the answer comes, the request is sent once more on reconnect, so the server makes one instead of two.
 - SSH: a login waits up to 5 minutes for the computer after a question or a pending Duo push, so a slow approval works; a question stays until you answer it, and one whose approval never comes stops.
 
 ## 2.32.0 - 2026-12-07

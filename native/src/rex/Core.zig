@@ -969,6 +969,28 @@ const Pending = union(enum) {
     silent,
 };
 
+/// A create request on its way (#796): its method and payload, the `idempotency_key` in it
+/// included. Owned, kept until the answer, so that a connection that ends without one can
+/// send the same request again.
+const SentCreate = struct { method: []const u8, payload: []u8 };
+
+/// A create whose answer the link took with it (#796): `request` is the id it went under, which
+/// keeps the order of the first attempts. The request goes once more on the next connection to
+/// `target`, with the key of the first attempt, so that the server answers with what it made
+/// instead of making a second one. Owned.
+const CreateAgain = struct {
+    request: u64,
+    /// The remote the first attempt went to: "" when there was none.
+    target: []const u8,
+    method: []const u8,
+    payload: []u8,
+    pending: Pending,
+
+    fn before(_: void, a: CreateAgain, b: CreateAgain) bool {
+        return a.request < b.request;
+    }
+};
+
 /// A `paneWrite` intent between its status check and its write. Owned by its pending entry.
 const PaneWriteOp = struct {
     arena: std.heap.ArenaAllocator,
@@ -1578,6 +1600,12 @@ pub const Core = struct {
     /// the writer gives a lost one up by its rule (`loseAwaited`). An entry goes with its
     /// answer, its giving up, the link, and the mark it timed (`unawait`): none outlives it.
     awaited: std.AutoArrayHashMapUnmanaged(u64, Awaited) = .empty,
+    /// The creates on their way, by request id (#796): what is sent again when a connection
+    /// ends without its answer (`CreateAgain`).
+    creates_sent: std.AutoHashMapUnmanaged(u64, SentCreate) = .empty,
+    /// The creates whose answer the link took with it (#796): sent once more, with the key
+    /// of the first attempt, on the next connection to their remote, and never after that.
+    creates_again: std.ArrayList(CreateAgain) = .empty,
     /// The `downloadBegin` waiting for its answer, if any.
     download: ?*DownloadOp = null,
     /// Bumped by `downloadCancel`: a running `downloadFetch` ends.
@@ -1813,6 +1841,9 @@ pub const Core = struct {
 
         const gpa = self.gpa;
         self.clearLink();
+        for (self.creates_again.items) |kept| freeCreateAgain(gpa, kept);
+        self.creates_again.deinit(gpa);
+        self.creates_sent.deinit(gpa);
         self.outbox.deinit(gpa);
         self.pending.deinit(gpa);
         self.awaited.deinit(gpa);
@@ -2122,7 +2153,7 @@ pub const Core = struct {
                 } else {
                     // A pane the core does not know gets its split at once, in the home directory.
                     const request = self.next_id;
-                    self.sendCommand(protocol.methods.newSplit, protocol.newSplit(gpa, session, s.block, s.direction, null));
+                    _ = self.sendCreate(protocol.methods.newSplit, protocol.newSplit(gpa, session, s.block, s.direction, null, &self.createKey()), .command);
                     self.expectBalance(request, s.block, true);
                 }
             },
@@ -2172,8 +2203,8 @@ pub const Core = struct {
                 self.sendCommand(protocol.methods.focusBlock, protocol.focusBlock(gpa, session, block)),
             .new_session => |s| {
                 if (!self.ready) return self.noteError("not_connected", "not connected to the server");
-                const payload = protocol.createSession(gpa, s.label) catch return;
-                _ = self.sendRequest(protocol.methods.createSession, payload, .{ .create_session = .{ .show = true, .tag = s.tag } });
+                const payload = protocol.createSession(gpa, s.label, &self.createKey()) catch return;
+                _ = self.sendCreate(protocol.methods.createSession, payload, .{ .create_session = .{ .show = true, .tag = s.tag } });
             },
             .new_window => |n| {
                 // Read first: selecting a followed session ends its follow and its leads.
@@ -2196,7 +2227,7 @@ pub const Core = struct {
                 if (asked) |block|
                     self.askNewTab(session, block, self.newTabCwd(block, &buf), null, true, tab, null)
                 else
-                    self.sendCommand(protocol.methods.newLayer, protocol.newLayer(gpa, session, tab, float_move.floated, null));
+                    _ = self.sendCreate(protocol.methods.newLayer, protocol.newLayer(gpa, session, tab, float_move.floated, null, &self.createKey()), .command);
             },
             // Sent with the `session.view` that showing another session asks, not after its
             // answer: whichever the server runs first, the view this core ends on is the one
@@ -3682,7 +3713,7 @@ pub const Core = struct {
     /// purpose, as a pane moved out to one is (`startDockTab`), is asked as any command.
     fn sendNewTab(self: *Core, session: []const u8, cwd: ?[]const u8, tag: ?i64, start: ?protocol.TabStart) void {
         const asked: Pending = if (self.gpa.dupe(u8, session)) |copy| .{ .new_tab = .{ .session = copy, .tag = tag } } else |_| .command;
-        self.sendFor(session, protocol.methods.newWindow, protocol.newWindowWith(self.gpa, session, cwd, start), asked);
+        self.sendCreateFor(session, protocol.methods.newWindow, protocol.newWindowWith(self.gpa, session, cwd, start, &self.createKey()), asked);
     }
 
     /// Split `block` of `session` on `direction` where the shell of `block` last reported it
@@ -3904,7 +3935,7 @@ pub const Core = struct {
         defer self.release();
         var made: Ask = .{};
         defer made.deinit(self.gpa);
-        try self.ask(&made, protocol.methods.newBlock, try protocol.newTunnel(self.gpa, session, host, port, local_port), null, ticket_wait_ms);
+        try self.ask(&made, protocol.methods.newBlock, try protocol.newTunnel(self.gpa, session, host, port, local_port, &self.createKey()), null, ticket_wait_ms);
         var arena: std.heap.ArenaAllocator = .init(self.gpa);
         defer arena.deinit();
         const tunnel_block = made.string(arena.allocator(), "block_id") orelse {
@@ -5065,6 +5096,9 @@ pub const Core = struct {
     /// Forget everything tied to the control connection that just ended.
     fn clearLink(self: *Core) void {
         const gpa = self.gpa;
+        // Before their entries go: the creates on their way lost their answer with the link, and
+        // each goes once more on the next connection (#796).
+        self.keepCreatesAgain();
         for (self.outbox.items) |text| gpa.free(text);
         self.outbox.clearRetainingCapacity();
         var it = self.pending.valueIterator();
@@ -5185,6 +5219,13 @@ pub const Core = struct {
         }
     }
 
+    /// Free a create kept to go again (#796), and the entry that handles its answer.
+    fn freeCreateAgain(gpa: Allocator, kept: CreateAgain) void {
+        gpa.free(kept.target);
+        gpa.free(kept.payload);
+        freePending(gpa, kept.pending);
+    }
+
     /// Queue a request. Takes ownership of `payload` (JSON object text, may be empty).
     fn sendRequest(self: *Core, method: []const u8, payload: []const u8, pending: Pending) bool {
         const gpa = self.gpa;
@@ -5214,6 +5255,118 @@ pub const Core = struct {
         const id = self.next_id - 1;
         self.awaited.put(self.gpa, id, .{ .id = id, .sent_ms = ds.nowMs(self.io) }) catch {};
         return true;
+    }
+
+    /// The `idempotency_key` of a create request (#796): 16 random bytes in hex, a new one for
+    /// every create.
+    fn createKey(self: *Core) [protocol.create_key_len]u8 {
+        var random: [protocol.create_key_bytes]u8 = undefined;
+        self.io.random(&random);
+        return protocol.createKey(random);
+    }
+
+    /// Queue a create (#796), a request that makes a session, a tab, a split or a floating pane
+    /// and whose answer the person waits for. Its payload is kept (`creates_sent`): a connection
+    /// that ends without the answer sends the same request once more, its key telling the server
+    /// not to make a second one. Takes ownership of `payload`. `pending` stays the caller's
+    /// whenever nothing was queued. Whether it was queued.
+    fn sendCreate(self: *Core, method: []const u8, payload: Allocator.Error![]u8, pending: Pending) bool {
+        const gpa = self.gpa;
+        const text = payload catch return false;
+        // Without room for a copy the create goes out as before #796, and is not sent again.
+        const copy: ?[]u8 = gpa.dupe(u8, text) catch null;
+        const request = self.next_id;
+        if (!self.sendRequest(method, text, pending)) {
+            if (copy) |kept| gpa.free(kept);
+            return false;
+        }
+        self.keptCreate(request, method, copy);
+        return true;
+    }
+
+    /// `sendFor` for a create (#796): the request goes once more when the connection ends without
+    /// its answer. `pending` may own memory: it is freed here whenever nothing is sent.
+    fn sendCreateFor(self: *Core, session: []const u8, method: []const u8, payload: Allocator.Error![]u8, pending: Pending) void {
+        const text = payload catch return freePending(self.gpa, pending);
+        // Without room for a copy the create goes out as before #796, and is not sent again.
+        const copy: ?[]u8 = self.gpa.dupe(u8, text) catch null;
+        const request = self.next_id;
+        if (!self.sendForText(session, method, text, pending)) {
+            if (copy) |kept| self.gpa.free(kept);
+            return freePending(self.gpa, pending);
+        }
+        self.keptCreate(request, method, copy);
+    }
+
+    /// Keep the payload of the create queued as request `request` (#796), when a copy of it was
+    /// made: it goes with its answer or with the link.
+    fn keptCreate(self: *Core, request: u64, method: []const u8, copy: ?[]u8) void {
+        const kept = copy orelse return;
+        self.creates_sent.put(self.gpa, request, .{ .method = method, .payload = kept }) catch self.gpa.free(kept);
+    }
+
+    /// The answer to the create `request` came (#796): it is not sent again.
+    fn createAnswered(self: *Core, request: u64) void {
+        const kept = self.creates_sent.fetchRemove(request) orelse return;
+        self.gpa.free(kept.value.payload);
+    }
+
+    /// The creates on their way when the link ended (#796) go to `creates_again`, with the entry
+    /// that handles their answer. One whose entry is gone already is dropped: so is one of a core
+    /// that connects to no remote, or that has no room to be kept. None of those is sent again.
+    fn keepCreatesAgain(self: *Core) void {
+        const gpa = self.gpa;
+        var sent = self.creates_sent;
+        self.creates_sent = .empty;
+        defer sent.deinit(gpa);
+        var it = sent.iterator();
+        while (it.next()) |entry| {
+            const first = entry.value_ptr.*;
+            const target: ?[]u8 = if (self.server.len > 0) gpa.dupe(u8, self.server) catch null else null;
+            const pending = self.pending.fetchRemove(entry.key_ptr.*) orelse {
+                if (target) |t| gpa.free(t);
+                gpa.free(first.payload);
+                continue;
+            };
+            const again = CreateAgain{
+                .request = entry.key_ptr.*,
+                .target = target orelse "",
+                .method = first.method,
+                .payload = first.payload,
+                .pending = pending.value,
+            };
+            // Of no remote it has nowhere to go: dropped, and the next one looked at.
+            if (target == null) {
+                freeCreateAgain(gpa, again);
+                continue;
+            }
+            self.creates_again.append(gpa, again) catch freeCreateAgain(gpa, again);
+        }
+    }
+
+    /// Send once more, as this connection's first requests, the creates whose answer the link
+    /// before took with it (#796), in the order of their first attempts and with their keys: the
+    /// server answers with what it made then, or makes it now when the first request never
+    /// reached it. A create of another remote than the one this connection is to is dropped, and
+    /// so is one that cannot be queued. A resend that loses its answer too is dropped with the
+    /// link like any request: nothing is sent a third time.
+    fn sendCreatesAgain(self: *Core) void {
+        const gpa = self.gpa;
+        var again = self.creates_again;
+        self.creates_again = .empty;
+        defer again.deinit(gpa);
+        std.mem.sort(CreateAgain, again.items, {}, CreateAgain.before);
+        for (again.items) |kept| {
+            var handed = false;
+            defer {
+                gpa.free(kept.target);
+                gpa.free(kept.payload);
+                if (!handed) freePending(gpa, kept.pending);
+            }
+            if (!std.mem.eql(u8, kept.target, self.server)) continue;
+            const text = gpa.dupe(u8, kept.payload) catch continue;
+            handed = self.sendRequest(kept.method, text, kept.pending);
+        }
     }
 
     /// Time no more the requests on their way whose pending entries `of` names: the mark
@@ -5499,7 +5652,7 @@ pub const Core = struct {
         errdefer if (label) |l| gpa.free(l);
         const before: ?[]u8 = if (retab.before) |w| try gpa.dupe(u8, w) else null;
         errdefer if (before) |w| gpa.free(w);
-        const payload = try protocol.newDockTab(gpa, session);
+        const payload = try protocol.newDockTab(gpa, session, &self.createKey());
         const serial = self.beginMove(undo != null);
         if (!self.sendRequest(protocol.methods.newWindow, payload, .dock_tab_created)) return error.OutOfMemory;
         self.dock_tab = .{
@@ -5568,10 +5721,16 @@ pub const Core = struct {
             // `serve` reads the welcome itself; this is the one a test feeds in.
             .welcome => |w| self.setClient(w.client_id, w.api_revision),
             .other => {},
-            .response => |r| if (self.pending.fetchRemove(r.id)) |kv| switch (kv.value) {
-                // An error answers a mark as well: its count is what the mark was sent for.
-                .url_mark => |mark| self.urlMarked(mark, r.seq),
-                else => self.handleResponse(r.id, kv.value, r.payload, r.err),
+            .response => |r| {
+                // Sent again it is not, answered or refused (#796).
+                self.createAnswered(r.id);
+                if (self.pending.fetchRemove(r.id)) |kv| {
+                    switch (kv.value) {
+                        // An error answers a mark as well: its count is what the mark was sent for.
+                        .url_mark => |mark| self.urlMarked(mark, r.seq),
+                        else => self.handleResponse(r.id, kv.value, r.payload, r.err),
+                    }
+                }
             },
             .event => |e| {
                 self.event_seq = e.seq;
@@ -6090,7 +6249,7 @@ pub const Core = struct {
                 const cwd = reported orelse (if (question.cwd.len > 0) question.cwd else null);
                 if (question.floating) {
                     const tab = if (question.window.len > 0) question.window else null;
-                    self.sendFor(question.session, protocol.methods.newLayer, protocol.newLayer(gpa, question.session, tab, float_move.floated, cwd), .command);
+                    self.sendCreateFor(question.session, protocol.methods.newLayer, protocol.newLayer(gpa, question.session, tab, float_move.floated, cwd, &self.createKey()), .command);
                 } else {
                     self.sendNewTab(question.session, cwd, question.tag, question.start);
                 }
@@ -6104,7 +6263,7 @@ pub const Core = struct {
                     null;
                 const cwd = reported orelse (if (question.cwd.len > 0) question.cwd else null);
                 const request = self.next_id;
-                self.sendFor(question.session, protocol.methods.newSplit, protocol.newSplit(gpa, question.session, question.anchor, question.direction, cwd), .command);
+                self.sendCreateFor(question.session, protocol.methods.newSplit, protocol.newSplit(gpa, question.session, question.anchor, question.direction, cwd, &self.createKey()), .command);
                 if (self.view) |v| if (std.mem.eql(u8, v.session, question.session)) {
                     self.expectBalance(request, question.anchor, true);
                 };
@@ -6126,6 +6285,9 @@ pub const Core = struct {
     fn applyBootstrap(self: *Core, payload: json.Value) void {
         self.setSessions(model.get(model.get(payload, "attach_all") orelse .null, "sessions"));
         self.ready = true;
+        // First on this connection, before new work: the creates whose answer the link before
+        // took with it (#796).
+        self.sendCreatesAgain();
         // Velo came to the screen while this link was not ready: the server may have sent a
         // request before that, and the mark the core could not send then goes out now (#559).
         if (self.url_gate.again()) |mark| self.sendScreenMark(mark);
@@ -6218,7 +6380,7 @@ pub const Core = struct {
         // Diagnostics never hold up bootstrap or turn an unavailable method into a connection error.
         _ = self.sendRequest(protocol.methods.serverVersion, &.{}, .server_version);
         // Whether the server has `session.new_layer`: a request it cannot act on (#664).
-        if (protocol.newLayerCheck(self.gpa, float_move.floated)) |check| {
+        if (protocol.newLayerCheck(self.gpa, float_move.floated, &self.createKey())) |check| {
             _ = self.sendRequest(protocol.methods.newLayer, check, .new_layer_check);
         } else |_| {}
     }
