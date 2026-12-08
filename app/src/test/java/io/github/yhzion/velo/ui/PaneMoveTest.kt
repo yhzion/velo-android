@@ -1,11 +1,11 @@
 package io.github.yhzion.velo.ui
 
+import io.github.yhzion.velo.FakePaneMoveRules
 import io.github.yhzion.velo.core.FloatingLayer
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.WindowInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -18,14 +18,10 @@ private fun float(block: String) = FloatingLayer(block, 0.1f, 0.1f, 0.4f, 0.4f)
 /** A row of leaf `a` and a column of `b` over `c`, as in the issue's 1000x800 example. */
 private val nested = WindowInfo("w1", layout = row(leaf("a"), column(leaf("b"), leaf("c"), 0.55f)))
 
-private fun assertRect(rect: PaneRect, left: Float, top: Float, right: Float, bottom: Float) {
-    assertEquals("left of ${rect.block}", left, rect.left, 0.01f)
-    assertEquals("top of ${rect.block}", top, rect.top, 0.01f)
-    assertEquals("right of ${rect.block}", right, rect.right, 0.01f)
-    assertEquals("bottom of ${rect.block}", bottom, rect.bottom, 0.01f)
-}
-
 class PaneMoveTest {
+    /** The geometry of the move (`native/src/rex/PaneMove.zig`) as a stand-in: fixed answers, reads what it was asked. */
+    private val rules = FakePaneMoveRules()
+
     @Test
     fun `removePane collapses the emptied split`() {
         assertEquals(column(leaf("b"), leaf("c"), 0.55f), removePane(nested.layout, "a"))
@@ -46,116 +42,6 @@ class PaneMoveTest {
         assertEquals(listOf("f"), liftedWindow(window, "g").floating.map { it.block })
         // The zoom of another pane stays.
         assertEquals("b", liftedWindow(window, "a").zoomed)
-    }
-
-    @Test
-    fun `rectangles follow LayoutTree for nested splits and gaps`() {
-        val rects = paneRects(nested, 1000f, 800f, 8f, rtl = false).associateBy { it.block }
-        assertRect(rects.getValue("a"), 0f, 0f, 496f, 800f)
-        assertRect(rects.getValue("b"), 504f, 0f, 1000f, 435.6f)
-        assertRect(rects.getValue("c"), 504f, 443.6f, 1000f, 800f)
-        // The server's ratio is clamped as LayoutTree clamps it.
-        val skewed = paneRects(WindowInfo("w", layout = row(leaf("a"), leaf("b"), ratio = 2f)), 1000f, 800f, 0f, false)
-        assertRect(skewed[0], 0f, 0f, 950f, 800f)
-        assertRect(skewed[1], 950f, 0f, 1000f, 800f)
-        assertTrue(paneRects(WindowInfo("w"), 100f, 100f, 8f, false).isEmpty())
-    }
-
-    @Test
-    fun `rtl mirrors rectangles and wire directions`() {
-        val rects = paneRects(nested, 1000f, 800f, 8f, rtl = true).associateBy { it.block }
-        assertRect(rects.getValue("a"), 504f, 0f, 1000f, 800f)
-        assertRect(rects.getValue("b"), 0f, 0f, 496f, 435.6f)
-        assertRect(rects.getValue("c"), 0f, 443.6f, 496f, 800f)
-        assertEquals("left", wireDir(PaneEdge.Left, rtl = false))
-        assertEquals("right", wireDir(PaneEdge.Right, rtl = false))
-        assertEquals("right", wireDir(PaneEdge.Left, rtl = true))
-        assertEquals("left", wireDir(PaneEdge.Right, rtl = true))
-        assertEquals("above", wireDir(PaneEdge.Above, rtl = true))
-        assertEquals("below", wireDir(PaneEdge.Below, rtl = true))
-    }
-
-    private val square = listOf(PaneRect("p", 100f, 100f, 200f, 200f))
-
-    private fun edgeAt(fx: Float, fy: Float): PaneEdge? =
-        (placeAt(square, 100f + fx * 100f, 100f + fy * 100f, "t", "dragged") as? MovePlace.Beside)?.edge
-
-    @Test
-    fun `edges win by relative distance`() {
-        assertEquals(PaneEdge.Left, edgeAt(0.1f, 0.5f))
-        assertEquals(PaneEdge.Right, edgeAt(0.9f, 0.5f))
-        assertEquals(PaneEdge.Above, edgeAt(0.5f, 0.1f))
-        assertEquals(PaneEdge.Below, edgeAt(0.5f, 0.9f))
-        // Near each corner the nearer side wins: both diagonals of the square.
-        assertEquals(PaneEdge.Above, edgeAt(0.2f, 0.1f))
-        assertEquals(PaneEdge.Left, edgeAt(0.1f, 0.2f))
-        assertEquals(PaneEdge.Above, edgeAt(0.8f, 0.1f))
-        assertEquals(PaneEdge.Right, edgeAt(0.9f, 0.2f))
-        assertEquals(PaneEdge.Below, edgeAt(0.2f, 0.9f))
-        assertEquals(PaneEdge.Left, edgeAt(0.1f, 0.8f))
-        assertEquals(PaneEdge.Below, edgeAt(0.8f, 0.9f))
-        assertEquals(PaneEdge.Right, edgeAt(0.9f, 0.8f))
-        // The distance is relative to the pane's size, not in pixels: in a wide pane a point
-        // 40 px from the left is 4 % across, while 40 px from the top is 50 % down.
-        val wide = listOf(PaneRect("p", 0f, 0f, 1000f, 80f))
-        assertEquals(PaneEdge.Left, (placeAt(wide, 40f, 40f, "t", "d") as MovePlace.Beside).edge)
-    }
-
-    @Test
-    fun `edge places highlight their half`() {
-        val place = placeAt(square, 110f, 150f, "t", "d") as MovePlace.Beside
-        assertEquals("t", place.tab)
-        assertEquals("p", place.anchor)
-        assertRect(place.highlight, 100f, 100f, 150f, 200f)
-        assertRect((placeAt(square, 190f, 150f, "t", "d") as MovePlace.Beside).highlight, 150f, 100f, 200f, 200f)
-        assertRect((placeAt(square, 150f, 110f, "t", "d") as MovePlace.Beside).highlight, 100f, 100f, 200f, 150f)
-        assertRect((placeAt(square, 150f, 190f, "t", "d") as MovePlace.Beside).highlight, 100f, 150f, 200f, 200f)
-    }
-
-    @Test
-    fun `the centre box is a swap`() {
-        val place = placeAt(square, 150f, 150f, "t", "d") as MovePlace.Swap
-        assertEquals("p", place.other)
-        assertEquals("t", place.tab)
-        assertRect(place.highlight, 100f, 100f, 200f, 200f)
-        assertTrue(placeAt(square, 131f, 169f, "t", "d") is MovePlace.Swap)
-        // Outside the 30..70 % box in either axis is an edge.
-        assertTrue(placeAt(square, 129f, 150f, "t", "d") is MovePlace.Beside)
-        assertTrue(placeAt(square, 150f, 171f, "t", "d") is MovePlace.Beside)
-    }
-
-    @Test
-    fun `the dragged pane and gaps are no place`() {
-        val rects = paneRects(nested, 1000f, 800f, 8f, false)
-        // The gap between a and the column, and the gap between b and c.
-        assertNull(placeAt(rects, 500f, 400f, "t", "x"))
-        assertNull(placeAt(rects, 750f, 439f, "t", "x"))
-        assertNull(placeAt(rects, 2000f, 400f, "t", "x"))
-        // The dragged pane is no place even when its rectangle is still in the list.
-        assertNull(placeAt(rects, 250f, 400f, "t", "a"))
-        assertNotNull(placeAt(rects, 250f, 400f, "t", "b"))
-    }
-
-    @Test
-    fun `places in a single card`() {
-        val one = paneRects(WindowInfo("w", layout = leaf("a")), 400f, 300f, 8f, false)
-        assertEquals(1, one.size)
-        assertRect(one[0], 0f, 0f, 400f, 300f)
-        val place = placeAt(one, 10f, 150f, "w", "x") as MovePlace.Beside
-        assertEquals(PaneEdge.Left, place.edge)
-        assertRect(place.highlight, 0f, 0f, 200f, 300f)
-        // The lifted card of a one-pane tab has no places at all.
-        val lifted = liftedWindow(WindowInfo("w", layout = leaf("a")), "a")
-        assertNull(placeAt(paneRects(lifted, 400f, 300f, 8f, false), 200f, 150f, "w", "a"))
-    }
-
-    @Test
-    fun `a zoomed tab offers only the zoomed pane`() {
-        val rects = paneRects(nested.copy(zoomed = "c"), 1000f, 800f, 8f, false)
-        assertEquals(1, rects.size)
-        assertEquals("c", rects[0].block)
-        assertRect(rects[0], 0f, 0f, 1000f, 800f)
-        assertEquals("c", (placeAt(rects, 500f, 400f, "t", "a") as MovePlace.Swap).other)
     }
 
     @Test
@@ -304,21 +190,22 @@ class PaneMoveTest {
     @Test
     fun `move op names the core op and its fields for each place`() {
         val op: (String, List<Pair<String, Any?>>) -> Pair<String, List<Pair<String, Any?>>> = { name, args -> name to args }
-        assertEquals(
-            op("movePane", listOf("block" to "a", "anchor" to "b", "dir" to "left")),
-            moveOp(MovePlace.Beside("w1", "b", PaneEdge.Left, rect), "a", rtl = false),
-        )
-        assertEquals(
-            op("movePane", listOf("block" to "a", "anchor" to "b", "dir" to "below")),
-            moveOp(MovePlace.Beside("w1", "b", PaneEdge.Below, rect), "a", rtl = false),
-        )
-        // In RTL the half on the screen's left is the server's right side of the anchor.
+        // The side of a Beside goes to the rules, whose word for the screen's edge in RTL is the op's dir. The rules
+        // answer fixed words here; which word an edge and an RTL take is the core's test (`rex/PaneMove.zig`).
+        rules.wireDirAnswer = "right"
         assertEquals(
             op("movePane", listOf("block" to "a", "anchor" to "b", "dir" to "right")),
-            moveOp(MovePlace.Beside("w1", "b", PaneEdge.Left, rect), "a", rtl = true),
+            moveOp(MovePlace.Beside("w1", "b", PaneEdge.Left, rect), "a", rtl = true, rules = rules),
         )
-        assertEquals(op("swapPanes", listOf("block" to "a", "other" to "b")), moveOp(MovePlace.Swap("w1", "b", rect), "a", rtl = true))
-        assertEquals(op("moveToNewTab", listOf("block" to "a")), moveOp(MovePlace.NewTab, "a", rtl = false))
+        rules.wireDirAnswer = "below"
+        assertEquals(
+            op("movePane", listOf("block" to "a", "anchor" to "b", "dir" to "below")),
+            moveOp(MovePlace.Beside("w1", "b", PaneEdge.Below, rect), "a", rtl = false, rules = rules),
+        )
+        assertEquals(op("swapPanes", listOf("block" to "a", "other" to "b")), moveOp(MovePlace.Swap("w1", "b", rect), "a", rtl = true, rules = rules))
+        assertEquals(op("moveToNewTab", listOf("block" to "a")), moveOp(MovePlace.NewTab, "a", rtl = false, rules = rules))
+        // Only a Beside asks for a direction word.
+        assertEquals(listOf(PaneEdge.Left to true, PaneEdge.Below to false), rules.askedWireDir)
     }
 
     @Test

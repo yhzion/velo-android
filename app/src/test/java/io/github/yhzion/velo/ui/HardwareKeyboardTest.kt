@@ -1,6 +1,7 @@
 package io.github.yhzion.velo.ui
 
 import android.view.KeyEvent
+import io.github.yhzion.velo.FakePaneMoveRules
 import io.github.yhzion.velo.core.FloatingLayer
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.WindowInfo
@@ -60,6 +61,18 @@ class HardwareKeyboardTest {
     private fun leaf(block: String) = LayoutNode(block = block)
     private val row = WindowInfo("w1", layout = LayoutNode(dir = "row", first = leaf("a"), second = leaf("b")))
 
+    /** The rectangles the rules answer (`rex/PaneMove.zig` holds the trees' cases): a beside b, so Right has a neighbour;
+     * the row mirrored in RTL, a lone pane alone. */
+    private val rules = FakePaneMoveRules().apply {
+        rectsBy = { ask ->
+            when {
+                ask.window.layout?.blocks() == listOf("a") -> listOf(PaneRect("a", 0f, 0f, 1f, 1f))
+                ask.rtl -> listOf(PaneRect("a", 0.5f, 0f, 1f, 1f), PaneRect("b", 0f, 0f, 0.5f, 1f))
+                else -> listOf(PaneRect("a", 0f, 0f, 0.5f, 1f), PaneRect("b", 0.5f, 0f, 1f, 1f))
+            }
+        }
+    }
+
     private fun chord(
         window: WindowInfo? = row,
         focused: String? = "a",
@@ -69,7 +82,7 @@ class HardwareKeyboardTest {
         connected: Boolean = true,
         rtl: Boolean = false,
         busy: Boolean = false,
-    ) = movePaneChord(accepting, overlayOpen, connected, window, focused, direction, rtl, busy)
+    ) = movePaneChord(accepting, overlayOpen, connected, window, focused, direction, rtl, busy, rules)
 
     @Test fun movePaneDirectionMapsTheFourArrows() {
         assertEquals(PaneDirection.Left, movePaneDirection(KeyEvent.KEYCODE_DPAD_LEFT))
