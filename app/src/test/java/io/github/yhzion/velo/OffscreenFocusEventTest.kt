@@ -84,6 +84,10 @@ class OffscreenFocusEventTest {
         }
         // Rows 1 to 4 are on the screen; rows 5 to 9, then row 0 (the wrap), need a scroll; then rows 1 and 2 again.
         val expected = List(4) { false to 1 } + List(6) { true to 0 } + List(2) { false to 1 }
-        assertEquals("(scrolled, focus events) for each of 12 moves", expected, moves)
+        assertEquals(
+            "(scrolled, focus events) for each of 12 moves; a failing move with focus events 1 means Compose sends the " +
+                "event itself now, and the app's own saying of scrolled moves — ScrollFocusSpeech in SettingsNotifications " +
+                "and its test — is to be removed with the fix (#220)",
+            expected, moves)
     }
 }

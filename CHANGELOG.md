@@ -19,6 +19,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Fixed
 
+- Notifications settings: when a Tab press scrolls to a setting, TalkBack now says its name.
 - SSH: a login waits up to 5 minutes for the computer after a question or a pending Duo push, so a slow approval works; a question stays until you answer it, and one whose approval never comes stops.
 - On the start screen, TalkBack no longer reads the current step's name twice between the step indicator and the card heading.
 - Remote Control: a link queued behind a timed-out request no longer opens after Velo is back on the screen.
