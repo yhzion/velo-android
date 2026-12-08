@@ -320,14 +320,14 @@ class SidebarTabSwipeTest {
     }
 
     @Test @Config(qualifiers = Phone)
-    fun theNoticeThatMovesFromTheSidebarToThePanesIsReadOnceAndKeepsItsTime() {
+    fun theNoticeThatMovesFromTheSidebarToThePanesIsReadOnceAndStaysWhileTheCloseIsHeld() {
         val c = workspace()
         ShadowVeloCore.receipt = { json -> if ("closeWindow" in json) 42 else 0 }
         fullSwipe("window:w2")
         held(c)
         closedLogsInTheSidebar.assertIsDisplayed()
         assertTrue("read out where it first shows", closedLogsIsLive())
-        // 4.5 s of its 6 s go by in the sidebar (the half second of the settle after the state included).
+        // 4.5 s go by in the sidebar (the half second of the settle after the state included).
         compose.mainClock.advanceTimeBy(4_000)
         compose.onNodeWithTag("rail-sidebar").performClick()
         settle()
@@ -335,9 +335,14 @@ class SidebarTabSwipeTest {
         compose.onNodeWithTag("sidebar").assertDoesNotExist()
         closedLogs.assertIsDisplayed()
         assertTrue("read again where it only moved", !closedLogsIsLive())
-        // Its time went on: 7 s after it showed it is gone, where a time started again at the move would keep it to 10.5 s.
+        // The notice has no time of its own (#793): 7 s after it showed, past the six seconds it once kept, the close
+        // is still held, so it is still there.
         compose.mainClock.advanceTimeBy(2_000)
         compose.waitForIdle()
+        closedLogs.assertIsDisplayed()
+        // It goes when the state says the server keeps the close no longer.
+        c.publish(state.copy(undoCloseAvailable = false, settledCloseId = 42, confirmedCloseId = 42))
+        settle()
         closedLogs.assertDoesNotExist()
     }
 

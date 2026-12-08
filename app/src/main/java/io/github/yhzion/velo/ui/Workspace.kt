@@ -1838,7 +1838,8 @@ internal fun Workspace(
         else LaunchedEffect(asked) { remoteDetailsFor = null }
     }
     ErrorNoticeTimer(conn, heard)
-    // Beside the notice, wherever that is drawn: a move between the pane column and the sidebar keeps its time (#662).
+    // Beside the notice, wherever that is drawn: a move between the pane column and the sidebar does not start its wait
+    // for the state again (#662).
     UndoCloseNoticeTimer(closeOffers, closeNotice, dismiss = { if (closeNotice === it) closeNotice = null })
 }
 

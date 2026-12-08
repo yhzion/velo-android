@@ -6,7 +6,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Added
 
-- Appearance has Undo Close lasts: Off, 30 seconds, 1 minute (the default), 2 minutes or 5 minutes. With Off a close shows no notice and Undo Close leaves the command palette.
+- Appearance has Undo Close lasts: Off, 30 seconds, 1 minute (default), 2 or 5 minutes. A close's notice stays while the close can be undone; over a minute needs Rex Server 1.0.2. Off shows no notice.
 
 ### Changed
 

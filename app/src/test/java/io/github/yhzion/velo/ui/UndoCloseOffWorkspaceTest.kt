@@ -48,7 +48,8 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * Undo Close lasts at Off (#793): a close sends its intent, and its receipt is no undoable close, so the workspace
- * shows no notice and the palette does not list Undo Close. At a minute, as before, the notice follows the state.
+ * shows no notice and the palette does not list Undo Close. At a minute, as before, the notice follows the state, and
+ * at five minutes it stays as long as the state says the close is held, as the issue asks.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -149,6 +150,28 @@ class UndoCloseOffWorkspaceTest {
         settle()
         compose.onNodeWithText("Closed “notes”.").assertExists()
         compose.onNodeWithText(UndoCloseCommand).assertExists()
+    }
+
+    @Test fun atFiveMinutesTheNoticeStaysAsLongAsTheStateSaysTheCloseIsHeld() {
+        val c = workspace(UndoCloseLasts.Minutes5)
+        ShadowVeloCore.receipt = { json -> if ("closeWindow" in json) 42 else 0 }
+        compose.runOnIdle { rowActions("w2").first { it.label == "Close" }.action() }
+        settle()
+        c.publish(state.copy(undoCloseAvailable = true, undoCloseId = 42, settledCloseId = 42, confirmedCloseId = 42))
+        settle()
+        compose.onNodeWithText("Closed “notes”.").assertExists()
+        compose.onNodeWithText(UndoCloseCommand).assertExists()
+        // 10 s after the close, past the six seconds a notice once kept: the state still says the close is held, so
+        // the notice and its Undo Close are still there.
+        compose.mainClock.advanceTimeBy(10_000)
+        compose.waitForIdle()
+        compose.onNodeWithText("Closed “notes”.").assertExists()
+        compose.onNodeWithText(UndoCloseCommand).assertExists()
+        // The state says the server keeps the close no longer: the notice goes with its Undo Close.
+        c.publish(state.copy(undoCloseAvailable = false, settledCloseId = 42, confirmedCloseId = 42))
+        settle()
+        compose.onNodeWithText("Closed “notes”.").assertDoesNotExist()
+        compose.onNodeWithText(UndoCloseCommand).assertDoesNotExist()
     }
 
     @Test fun atOffThePaletteDoesNotListUndoClose() {
