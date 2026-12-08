@@ -101,8 +101,8 @@ class LeftOutOfOrderTest(private val width: ScanWidth) {
         }
         val steps = compose.runOnIdle { nodes(view).single { it.viewIdResourceName == "start-steps" } }
         assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, steps.liveRegion)
-        // Merging, Compose puts the description on a child of its own; the node says it, as a screen reader reads it.
-        assertEquals(listOf("Step 2 of 3: Pick a computer"), compose.runOnIdle { Speech.said(view, steps) })
+        // Merging, Compose puts the description on a child of its own; the node says the step number alone (#761).
+        assertEquals(listOf("Step 2 of 3"), compose.runOnIdle { Speech.said(view, steps) })
         assertTrue("a stop of its own", steps.isScreenReaderFocusable)
     }
 
