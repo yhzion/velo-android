@@ -37,6 +37,7 @@ import io.github.yhzion.velo.FakeKeySoundCore
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.PaneNotificationGate
 import io.github.yhzion.velo.PaneNotificationLaunches
+import io.github.yhzion.velo.FakePaneMoveRules
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
@@ -46,6 +47,7 @@ import io.github.yhzion.velo.fidelity.LiveSpeech
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.fakeConnection
 import io.github.yhzion.velo.ui.theme.GroupCard
+import io.github.yhzion.velo.ui.LocalPaneMoveRules
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import org.junit.After
@@ -121,7 +123,7 @@ class RailMoveSpeechTest {
             view = live.attach(LocalView.current)
             CompositionLocalProvider(
                 LocalLifecycleOwner provides lifecycle,
-                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalPaneMoveRules provides FakePaneMoveRules(),
                 LocalReorderRules provides FakeReorderRules(), LocalKeyLayoutRules provides UneditedKeyLayoutRules(),
             ) {
                 VeloTheme(UiSize.Medium) {

@@ -5,6 +5,7 @@ import io.github.yhzion.velo.PaneMoveNative
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.WindowInfo
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 
 /*
@@ -139,8 +140,15 @@ object NativePaneMoveRules : PaneMoveRules {
             PaneRectsIn.serializer(),
             PaneRectsIn(window.layout, window.zoomed, width, height, gap, rtl),
         )
-        val out = runCatching { paneMoveJson.decodeFromString(PaneRectsWire.serializer(), PaneMoveNative.rects(input)) }.getOrNull()
-            ?: return emptyList()
+        // Only the answer's decoding is guarded: a native failure — a library that cannot load — must show
+        // where it happens, not come back as rectangles of none.
+        val out = try {
+            paneMoveJson.decodeFromString(PaneRectsWire.serializer(), PaneMoveNative.rects(input))
+        } catch (e: SerializationException) {
+            return emptyList()
+        } catch (e: IllegalArgumentException) {
+            return emptyList()
+        }
         return out.rects.map { PaneRect(it.block, it.left, it.top, it.right, it.bottom) }
     }
 
@@ -149,9 +157,14 @@ object NativePaneMoveRules : PaneMoveRules {
             PanePlaceIn.serializer(),
             PanePlaceIn(rects.map { it.wire() }, x, y, tab, dragged),
         )
-        val out = PaneMoveNative.placeAt(input)?.let { text ->
-            runCatching { paneMoveJson.decodeFromString(PanePlaceWire.serializer(), text) }.getOrNull()
-        } ?: return null
+        val text = PaneMoveNative.placeAt(input) ?: return null
+        val out = try {
+            paneMoveJson.decodeFromString(PanePlaceWire.serializer(), text)
+        } catch (e: SerializationException) {
+            return null
+        } catch (e: IllegalArgumentException) {
+            return null
+        }
         val highlight = with(out.highlight) { PaneRect(block, left, top, right, bottom) }
         return when (out.kind) {
             "beside" -> out.anchor?.let { anchor -> edgeOf(out.edge ?: return null)?.let { edge -> MovePlace.Beside(out.tab, anchor, edge, highlight) } }
