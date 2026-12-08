@@ -55,10 +55,30 @@ data class TabRow(
     val pane: Boolean = false,
     /** [name] with its Nerd Font icons, which only a title's text draws ([rememberTitleText]) (#670). */
     val title: String = name,
+    /**
+     * The report of another of the tab's panes, when that pane's is the worst of its panes', minimized panes included
+     * (#790); null when the lead pane's own is. The tab's tile shows it then, through [tileReport]: its mark, its time and
+     * its progress, unless a report of a pane that waits, failed or finished and is not yet seen takes the tile
+     * ([ActivityReadState.activity]). [activity], [since], [kind] and [progress] stay the lead pane's own report, which
+     * is what the read mark reads: a report not yet seen is the lead pane's or one pane's record, never another pane's state.
+     */
+    val worst: TileReport? = null,
 ) {
     /** The shown tab's row carries an X; any other row shows Rename and Close after a left swipe ([TabSwipeRules]). */
     val closeControl: CloseControl get() = if (shown) CloseControl.X else CloseControl.Swipe
 }
+
+/**
+ * What a pane's program reported, as a tab's tile shows it (#790): which pane ([block]), its state ([activity]: working,
+ * blocked, error or done), when its report arrived ([since]), what it waits for ([kind]), how far it is ([progress]) and the
+ * mark the tile draws for it ([mark]), each as [TabRow] carries the lead pane's.
+ */
+data class TileReport(
+    val block: String?, val activity: String, val since: Long?, val kind: String?, val progress: Int?, val mark: TabIndicator?,
+)
+
+/** The report the tile of the tab [this] is the row of shows: [TabRow.worst], else the lead pane's own. */
+internal val TabRow.tileReport: TileReport get() = worst ?: TileReport(block, activity, since, kind, progress, indicator)
 
 /**
  * One session of a remote: its header and the rows under it. [tabs] counts every tab of the
@@ -118,8 +138,11 @@ enum class TabIndicator(val description: String) {
     val waits: Boolean get() = this == Waiting || this == Permission || this == Question || this == Auth
 }
 
-internal fun TabRow.indicatorWhile(connected: Boolean): TabIndicator? =
-    if (connected || indicator == null) indicator else TabIndicator.Offline
+internal fun TabRow.indicatorWhile(connected: Boolean): TabIndicator? = indicator.indicatorWhile(connected)
+
+/** The mark as its row draws it while the remote is [connected] or not: Disconnected in the place of any mark while it is down. */
+internal fun TabIndicator?.indicatorWhile(connected: Boolean): TabIndicator? =
+    if (connected || this == null) this else TabIndicator.Offline
 
 // Codex separates its spinner item from either neighbor with a space.
 private val CodexSpinner = Regex("""(?<!\S)[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?:\s+|$)""")
@@ -145,25 +168,68 @@ internal fun blockedIndicator(kind: String?) = when (kind) {
     else -> TabIndicator.Waiting
 }
 
+/** The mark of a reported [activity]; idle has none of its own ([TabRow.indicator] may still say Idle or Codex is active). */
+internal fun reportMark(activity: String, kind: String?): TabIndicator? = when (activity) {
+    "working" -> TabIndicator.Working
+    "blocked" -> blockedIndicator(kind)
+    "done" -> TabIndicator.Done
+    "error" -> TabIndicator.Error
+    else -> null
+}
+
+/**
+ * How urgent a reported state is, as the core ranks the records of one terminal (`worstActivity` in
+ * native/src/rex/Core.zig, in the order of `Activity` there): waiting for the user, then failed, working and finished.
+ * Idle is 0, and so is a state the core does not know.
+ */
+internal fun activityRank(activity: String): Int = when (activity) {
+    "blocked" -> 4
+    "error" -> 3
+    "working" -> 2
+    "done" -> 1
+    else -> 0
+}
+
+/**
+ * The worst of a tab's panes' reports, [lead] (the lead pane's own) first and then [panes] in the tab's layout order, taken
+ * as the core takes the worst record of one terminal (`worstActivity`): the most urgent state, and of two panes in the same
+ * state the one that reported it first, a report without a time giving way to one with a time. That pane's report is the
+ * tab's, its time, what it waits for and its progress with it (#790). A pane that is idle never replaces another.
+ */
+internal fun worstReport(lead: TileReport, panes: List<TileReport>): TileReport {
+    var worst = lead
+    for (pane in panes) {
+        val rank = activityRank(pane.activity)
+        if (rank == 0 || rank < activityRank(worst.activity)) continue
+        val before = worst.since
+        val reportedFirst = pane.since?.let { at -> before == null || at < before } == true
+        if (pane.activity != worst.activity || reportedFirst) worst = pane
+    }
+    return worst
+}
+
 /** What a tab's row is derived by ([row]): the tab's values and the arguments the row takes. */
 private data class RowKey(val tab: TabInfo, val session: String, val shown: Boolean, val pane: Boolean, val others: List<String?>)
 
 /**
  * [this] tab as the sidebar's row of [session], derived once per state ([UiState.memo], #358): every consumer of
  * the state gets the same row. A row that is one [pane] of a tab ([paneRow]) is a terminal before the server reports
- * its program: only a tab is named "Tab" then (#181).
+ * its program: only a tab is named "Tab" then (#181). A tab's tile shows the worst of its panes' reports
+ * ([worstPaneReport], #790), which a pane of its own has no other pane to compare with.
  */
 private fun TabInfo.row(state: UiState, session: String, shown: Boolean, pane: Boolean = false, others: List<String?> = emptyList()): TabRow =
-    state.memo.getOrPut(RowKey(this, session, shown, pane, others)) { derivedRow(session, shown, pane, others) }
+    state.memo.getOrPut(RowKey(this, session, shown, pane, others)) {
+        derivedRow(session, shown, pane, others, if (pane) null else state.worstPaneReport(session, this))
+    }
 
 /** [row] without the memo: for a caller that has no state to keep it in ([paneName], [displayName]). */
-private fun TabInfo.derivedRow(session: String, shown: Boolean, pane: Boolean, others: List<String?>): TabRow {
+private fun TabInfo.derivedRow(session: String, shown: Boolean, pane: Boolean, others: List<String?>, worst: TileReport? = null): TabRow {
     // A blank program says no more than none does (a capsule named a pane so before #208).
     val executable = program.substringAfterLast('/').trim()
     val hint = programHint(icon, program)
     val agent = TabAgent.from(hint)
     val osc = if (titleIsLabel) "" else title.singleLine()
-    val spinner = if (agent == TabAgent.Codex) CodexSpinner.find(osc) else null
+    val spinner = codexSpinner(hint, title, titleIsLabel)
     val subject = when (agent) {
         TabAgent.Codex -> {
             val stable = if (spinner == null) osc else osc.removeRange(spinner.range).trimEnd()
@@ -197,20 +263,21 @@ private fun TabInfo.derivedRow(session: String, shown: Boolean, pane: Boolean, o
     }
     val display = named { it }
     val name = if (nerdFontIconRuns(display).isEmpty()) display else named(::withoutNerdFontIcons)
-    val mark = when (activity) {
-        "working" -> TabIndicator.Working
-        "blocked" -> blockedIndicator(kind)
-        "done" -> TabIndicator.Done
-        "error" -> TabIndicator.Error
-        else -> when {
-            reportedIdle -> TabIndicator.Idle
-            spinner != null -> TabIndicator.CodexActive
-            else -> null
-        }
+    val mark = reportMark(activity, kind) ?: when {
+        reportedIdle -> TabIndicator.Idle
+        spinner != null -> TabIndicator.CodexActive
+        else -> null
     }
     return TabRow(session, id, name, cwd, hint, program, panes, minimized, activity, own, shown,
-        since, mark, block, terminalBlocks, kind, others, progress, pane, display)
+        since, mark, block, terminalBlocks, kind, others, progress, pane, display, worst)
 }
+
+/**
+ * The Codex spinner in the [title] a pane reports whose program [hint] names Codex, which says Codex is at work while it
+ * reports nothing; null for any other program, and for a title that is a label.
+ */
+private fun codexSpinner(hint: String?, title: String, titleIsLabel: Boolean): MatchResult? =
+    if (TabAgent.from(hint) == TabAgent.Codex) CodexSpinner.find(if (titleIsLabel) "" else title.singleLine()) else null
 
 /** What names a pane's program: its [icon] hint, else its [program]'s file name; null when neither says. */
 private fun programHint(icon: String?, program: String): String? =
@@ -233,6 +300,35 @@ internal fun otherPanePrograms(state: UiState, w: WindowInfo, lead: String?): Li
 private fun otherPanePrograms(state: UiState, session: String, tab: TabInfo): List<String?> =
     if (session != state.session) tab.others.map { it?.let { hint -> programHint(hint, "") } }
     else state.windows.firstOrNull { it.id == tab.id }?.let { otherPanePrograms(state, it, tab.block) }.orEmpty()
+
+/**
+ * [TabRow.worst] of the tab [tab] of the shown [session] (#790): its panes' reports as the state lists them, the drawn
+ * ones in layout order and the minimized ones after, folded over the lead pane's own by [worstReport]. Null when the
+ * lead pane's own is the worst, and when the state does not describe the tab's panes: a tab of a session that is not
+ * shown, whose other panes the core asks only what they run (#226), keeps its lead pane's report, and
+ * [ActivityReadState]'s records of its panes' reports are all its tile has of them.
+ */
+private fun UiState.worstPaneReport(session: String, tab: TabInfo): TileReport? {
+    if (session != this.session) return null
+    val w = windows.firstOrNull { it.id == tab.id } ?: return null
+    val lead = paneReport(tab.block, programHint(tab.icon, tab.program), tab.title, tab.titleIsLabel, tab.activity, tab.since, tab.kind, tab.progress)
+    val panes = (tabBlocks(w) + w.minimizedBlocks).distinct().filter { it != tab.block }.mapNotNull { id ->
+        blocks[id]?.let { paneReport(id, programHint(it.icon, it.program), it.title, it.titleIsLabel, it.activity, it.since, it.kind, it.progress) }
+    }
+    return worstReport(lead, panes).takeIf { it.block != tab.block }
+}
+
+/**
+ * The report of the pane [block] for a tab's tile (#790): what its program reported, with the mark the tile draws for it,
+ * or, while Codex's spinner turns in its [title] and it reports nothing, work without a time, marked as the lead pane's
+ * mark reads it ([derivedRow]). [hint] names its program, as a tab's icon names its lead pane's.
+ */
+private fun paneReport(block: String?, hint: String?, title: String, titleIsLabel: Boolean, activity: String, since: Long?,
+    kind: String?, progress: Int?): TileReport {
+    val reported = reportMark(activity, kind)
+    if (reported != null || codexSpinner(hint, title, titleIsLabel) == null) return TileReport(block, activity, since, kind, progress, reported)
+    return TileReport(block, "working", null, kind, progress, TabIndicator.CodexActive)
+}
 
 internal fun WindowInfo.row(state: UiState, session: String, shown: Boolean): TabRow {
     val lead = leadBlock(state, this)
@@ -334,11 +430,12 @@ fun shownTabId(state: UiState): String? {
  * tabs, a tab with several panes as one row. A session whose tabs are not known, or that has
  * none, is its header alone. A row is the shown one only on the [active] remote, in the session
  * and tab its panes show ([shownTabId]). A session in [collapsed] keeps its header and shows no
- * rows. While [activityOnly] or [query] is on, a row shows only when its pane works or waits
- * and when its name or folder holds the query, and a session without such a row hides.
+ * rows. While [activityOnly] or [query] is on, a row shows only when a pane of the tab works or waits, by the tab's
+ * report ([TabRow.tileReport]) unless [activeReport] says otherwise, and when its name or folder holds the query, and
+ * a session without such a row hides.
  */
 fun sessionGroups(state: UiState, active: Boolean, collapsed: Set<String>, activityOnly: Boolean, query: String,
-    activeReport: (TabRow) -> Boolean = { it.activity != "idle" || it.indicator == TabIndicator.CodexActive },
+    activeReport: (TabRow) -> Boolean = { it.tileReport.activity != "idle" || it.tileReport.mark == TabIndicator.CodexActive },
 ): List<SessionGroup> {
     val text = query.trim()
     val filtering = activityOnly || text.isNotEmpty()
@@ -362,15 +459,31 @@ internal fun wantsAttention(activity: TabActivity): Boolean = activity.badge != 
 
 /**
  * The words the waiting program of [row] reports with its state (OSC 7501 `msg`), for its title
- * place to run ([showsTicker]): from the tab's lead pane, while that pane waits for the user.
- * Null without words, and when they are the name the row already shows.
+ * place to run ([showsTicker]): from the pane the tile draws ([block], the `TabActivity.block` its
+ * mark, badge and time came from), while that pane waits for the user. A pane other than the lead
+ * is read from its block, which only the shown session's state carries (#790); else from the
+ * tab's session's list, else, for the selected session, from its lead block. Null without words,
+ * and when they are the name the row already shows.
  */
-internal fun tabMessage(state: UiState, row: TabRow): String? {
+internal fun tabMessage(state: UiState, row: TabRow, block: String?): String? {
+    if (block == null) return null
+    val waiting = waitingWords(state, row, block) ?: return null
+    return waiting.singleLine().takeIf { it.isNotEmpty() && it != row.name }
+}
+
+/**
+ * The words the pane [block] of [row] reports while it waits for the user, from its block for a pane other than the
+ * lead one, else from the tab's session's list, else from the state's own block; null when that pane is not waiting or
+ * the state does not carry it.
+ */
+private fun waitingWords(state: UiState, row: TabRow, block: String): String? {
+    if (block != row.block) return state.blocks[block]?.takeIf { it.activity == "blocked" }?.statusSummary
+    // The lead pane's own report says whether it waits, as before; its words come from the tab's session's list, else
+    // from the state's own block.
     if (row.activity != "blocked") return null
-    val tabs = state.sessions.firstOrNull { it.id == row.session }?.tabs
-    val summary = tabs?.firstOrNull { it.id == row.tab }?.statusSummary
-        ?: row.block?.takeIf { row.session == state.session }?.let { state.blocks[it]?.statusSummary }
-    return summary?.singleLine()?.takeIf { it.isNotEmpty() && it != row.name }
+    val tab = state.sessions.firstOrNull { it.id == row.session }?.tabs?.firstOrNull { it.id == row.tab }
+    if (tab != null) return tab.statusSummary
+    return row.block?.takeIf { row.session == state.session }?.let { state.blocks[it] }?.statusSummary
 }
 
 /**

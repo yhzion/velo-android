@@ -581,6 +581,8 @@ class RecordingNode {
         val starts = CopyOnWriteArrayList<Triple<String, String, String>>()
         val operations = CopyOnWriteArrayList<String>()
         val logoutOnlyStarts = CopyOnWriteArrayList<Boolean>()
+        /** The logs switch each start was given (#787). */
+        val sendLogsStarts = CopyOnWriteArrayList<Boolean>()
         const val registrationError = "registration refused: https://hs.example/register/test-secret"
         private var store: File? = null
         private var lostKeys = false
@@ -602,6 +604,7 @@ class RecordingNode {
             onlinePeer = null
             operations.clear()
             logoutOnlyStarts.clear()
+            sendLogsStarts.clear()
             store = null
             lostKeys = false
             running = false
@@ -613,10 +616,11 @@ class RecordingNode {
             statusOverride = null
         }
         @JvmStatic @Implementation fun __staticInitializer__() {}
-        @JvmStatic @Implementation fun start(dir: String, hostname: String, controlUrl: String, logoutOnly: Boolean): String? {
+        @JvmStatic @Implementation fun start(dir: String, hostname: String, controlUrl: String, logoutOnly: Boolean, sendLogs: Boolean): String? {
             operations += "start"
             starts += Triple(dir, hostname, controlUrl)
             logoutOnlyStarts += logoutOnly
+            sendLogsStarts += sendLogs
             if (startError == null) {
                 store = File(dir, "tailscaled.state").apply {
                     parentFile!!.mkdirs()

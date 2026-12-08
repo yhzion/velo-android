@@ -743,8 +743,8 @@ const UrlKept = struct {
     call_len: usize,
     /// The request's `requester.client_id`: the server names it again when the request ends.
     requester: []u8,
-    /// `web` or `loopback`, for the log.
-    kind: []const u8,
+    /// The kind of link the request would open, for the log and for wording the app's answer.
+    kind: url_open.Kind,
 
     fn call(self: UrlKept) []const u8 {
         return self.text[0..self.call_len];
@@ -1704,6 +1704,8 @@ pub const Core = struct {
     actions_declared: bool = false,
     /// The `call_id` of the `client.url.open` request the host has and has not answered. Owned.
     url_call: ?[]u8 = null,
+    /// The kind of link that request would open (`UrlOpen.Kind`): its answer is worded by it.
+    url_kind: url_open.Kind = .web,
     /// The pace of the links this remote's requests open: one in `UrlOpen.quiet_ms`.
     url_pace: url_open.Pace = .{},
     /// Whether a request read now is one its caller still waits for, asked with Velo on screen (#559).
@@ -6667,7 +6669,7 @@ pub const Core = struct {
             self.url_gate.over();
             return error.OutOfMemory;
         }
-        self.url_kept = .{ .text = text, .call_len = call.len, .requester = from, .kind = @tagName(target) };
+        self.url_kept = .{ .text = text, .call_len = call.len, .requester = from, .kind = std.meta.activeTag(target) };
     }
 
     /// A mark of Velo being on the screen. One that cannot be sent leaves Velo not there, and
@@ -6759,9 +6761,10 @@ pub const Core = struct {
         return .unknown_pane;
     }
 
-    /// The pane a forward for a request is made through (`forwardOpen` takes a pane of the
-    /// selected session): the one the request names when it is shown, else the focused one,
-    /// else any. Null while this remote shows no pane, as a parked core does.
+    /// The pane a request's forward is made through (`forwardOpen` takes a pane of the selected
+    /// session), and the one its file is downloaded through (`downloadBegin` takes the same):
+    /// the one the request names when it is shown, else the focused one, else any. Null while
+    /// this remote shows no pane, as a parked core does.
     fn forwardPane(self: *const Core, named: ?[]const u8) ?[]const u8 {
         if (!self.ready or self.selected == null) return null;
         if (named) |block| if (self.shownEntry(block) != null) return block;
@@ -6788,8 +6791,9 @@ pub const Core = struct {
         };
         self.dropUrlCall();
         self.url_call = held;
+        self.url_kind = kept.kind;
         // The link itself is not logged: it may carry a sign-in code.
-        action_log.info("{s} call {s}: handed to the app ({s})", .{ url_open.action, held, kept.kind });
+        action_log.info("{s} call {s}: handed to the app ({s})", .{ url_open.action, held, @tagName(kept.kind) });
     }
 
     fn dropUrlCall(self: *Core) void {
@@ -6800,7 +6804,7 @@ pub const Core = struct {
     /// The host's answer to the request it holds (intent `urlOpened`). An answer to another
     /// call, such as one a newer request or a dropped link ended, goes nowhere.
     fn urlOpened(self: *Core, call: []const u8, outcome: []const u8, detail: []const u8) void {
-        const refusal = url_open.outcome(outcome, detail);
+        const refusal = url_open.outcome(self.url_kind, outcome, detail);
         // The quiet time starts with a link that opened, whichever call it answers.
         if (refusal == null) self.url_pace.mark(ds.nowMs(self.io));
         self.answerUrlCall(call, refusal);

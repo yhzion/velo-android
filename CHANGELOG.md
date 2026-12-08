@@ -6,31 +6,33 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Added
 
+- Links and questions from Rex: `rex open` can now open a file of the remote in its app, or a mail link in the mail app, after asking you first.
 - Appearance has Undo Close lasts: Off, 30 seconds, 1 minute (default), 2 or 5 minutes. A close's notice stays while the close can be undone; over a minute needs Rex Server 1.0.2. Off shows no notice.
-
-### Changed
-
-- The rules of answering a pane from its notification — which prompts get buttons, the buttons, their keys and the app's check — now run in the core, with the same behaviour.
-- Key bar keys ask the phone for a performance boost as your finger lifts, so a key's rise is to run as a press's does; on the LG Velvet it lifts the little cores' clock but most lifts stay late.
 
 ### Fixed
 
-- Notifications settings: when a Tab press scrolls to a setting, TalkBack now says its name.
-- SSH: a login waits up to 5 minutes for the computer after a question or a pending Duo push, so a slow approval works; a question stays until you answer it, and one whose approval never comes stops.
+- In the sidebar, a tab now shows a program working, waiting or failed in any of its panes, minimized panes included, not only in the pane the tab is named after.
 
 ## 2.32.0 - 2026-12-07
 
 ### Added
 
+- Settings › Tailscale has a Send logs to Tailscale switch, off by default. On, Velo's node sends Tailscale's logs and the tailnet's network flow logs to Tailscale and joins tailnets that need them.
+- Tailscale in Settings shows each step of connecting, the relay in use, how many devices are visible, whether UDP works and Tailscale's warnings; after 15 seconds it says Can't connect and why.
 - When the tab overview shows its row of cards (not the grid), a mouse wheel or sideways scroll moves through them a notch a card, a trackpad's too while its scroll comes as a wheel's.
 - A tilt wheel or a trackpad’s two-finger swipe scrolls a pane sideways when what it shows is wider than the pane, as a finger’s drag does.
 
 ### Changed
 
+- The start screen's first step says Can't connect with the same reason after the same 15 seconds, so a stuck node no longer looks like one about to connect.
+- The rules of answering a pane from its notification — which prompts get buttons, the buttons, their keys and the app's check — now run in the core, with the same behaviour.
+- Key bar keys ask the phone for a performance boost as your finger lifts, so a key's rise is to run as a press's does; on the LG Velvet it lifts the little cores' clock but most lifts stay late.
 - The one Links and questions from Rex switch in Settings › Remotes is gone: each remote's details has one now, off by default. Updating with it on turns on every remote saved then.
 
 ### Fixed
 
+- Notifications settings: when a Tab press scrolls to a setting, TalkBack now says its name.
+- SSH: a login waits up to 5 minutes for the computer after a question or a pending Duo push, so a slow approval works; a question stays until you answer it, and one whose approval never comes stops.
 - On the start screen, TalkBack no longer reads the current step's name twice between the step indicator and the card heading.
 - Remote Control: a link queued behind a timed-out request no longer opens after Velo is back on the screen.
 - Overview: when a card's tab is split, zoomed or a pane closed, its drawn panes no longer go back under the tile: each is covered till its surface draws, and the card waits at the panes that came.
