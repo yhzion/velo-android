@@ -118,13 +118,13 @@ internal data class ZoomMap(val tab: String, val zoomed: String, val cells: List
 private const val MinimizedStrip = 0.25f
 
 /**
- * The rectangles of [window]'s panes in a unit square: the tiled ones as [paneRects] lays them out without the zoom
+ * The rectangles of [window]'s panes in a unit square: the tiled ones as [PaneMoveRules.paneRects] lays them out without the zoom
  * and without gaps, then the floating ones in their own boxes, kept inside the square, then [minimized], the blocks of
  * its minimized panes to list, side by side in a strip at its foot in their order, over the tiled ones as their
  * capsules lie over the panes. [rtl] mirrors them, as the panes are drawn.
  */
-internal fun zoomCells(window: WindowInfo, rtl: Boolean, minimized: List<String> = emptyList()): List<PaneRect> {
-    val tiled = paneRects(window.copy(zoomed = null), 1f, 1f, 0f, rtl)
+internal fun zoomCells(window: WindowInfo, rtl: Boolean, minimized: List<String> = emptyList(), rules: PaneMoveRules = NativePaneMoveRules): List<PaneRect> {
+    val tiled = rules.paneRects(window.copy(zoomed = null), 1f, 1f, 0f, rtl)
     val placed = tiled.mapTo(mutableSetOf()) { it.block }
     val floating = window.floating.filter { it.block !in placed }.distinctBy { it.block }.map { f ->
         val left = f.x.coerceIn(0f, 1f)
@@ -151,10 +151,11 @@ internal fun zoomCells(window: WindowInfo, rtl: Boolean, minimized: List<String>
  * of a pane not yet seen ([TabActivity.badge] of its [paneRow]). The panes on screen show none.
  */
 internal fun zoomMap(
-    window: WindowInfo, rtl: Boolean, minimized: List<String> = emptyList(), local: String? = null, alert: (String) -> TabIndicator?,
+    window: WindowInfo, rtl: Boolean, minimized: List<String> = emptyList(), local: String? = null,
+    rules: PaneMoveRules = NativePaneMoveRules, alert: (String) -> TabIndicator?,
 ): ZoomMap? {
     val fullScreen = window.zoomed ?: return null
-    val rects = zoomCells(window, rtl, minimized)
+    val rects = zoomCells(window, rtl, minimized, rules)
     if (rects.none { it.block == fullScreen }) return null
     val tiled = window.layout?.blocks().orEmpty().toSet()
     val floating = window.floating.mapTo(mutableSetOf()) { it.block } - tiled

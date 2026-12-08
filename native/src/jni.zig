@@ -2600,3 +2600,40 @@ export fn Java_io_github_yhzion_velo_FloatResizeNative_stop(_: Env, _: c.jclass,
 export fn Java_io_github_yhzion_velo_FloatResizeNative_step(_: Env, _: c.jclass, origin: c.jfloat, size: c.jfloat, least: c.jfloat, larger: c.jboolean) callconv(.c) c.jfloat {
     return @floatCast(float_resize.step(origin, size, least, larger != 0));
 }
+// ---- io.github.yhzion.velo.PaneMoveNative: the geometry of a pane's move (rex/PaneMove.zig, #780) ----
+//
+// The tab's layout tree and the point cross as JSON (the shapes are in PaneMove.zig); the
+// rectangles and the place come back as JSON, in the coordinates of the card. The tree is
+// the one the caller draws — its own lifted or zoom-cleared variant during a move — so the
+// core keeps none of it and the answers match what is on screen while a move has not landed.
+
+const pane_move = @import("rex/PaneMove.zig");
+
+/// PaneMoveNative.rects(input: String): String  The rectangles of the tab's tiled panes, as
+/// JSON; an empty list without a layout, and for a zoomed pane the tree does not hold.
+export fn Java_io_github_yhzion_velo_PaneMoveNative_rects(env: Env, _: c.jclass, input: c.jstring) callconv(.c) c.jstring {
+    const text = jni.stringToUtf8(gpa, env, input) catch return null;
+    defer gpa.free(text);
+    const out = pane_move.rects(gpa, text) catch return null;
+    defer gpa.free(out);
+    return jni.newString(gpa, env, out);
+}
+
+/// PaneMoveNative.placeAt(input: String): String?  What a release at the point would do, as
+/// JSON; null for no place, or for input that is not of its shape.
+export fn Java_io_github_yhzion_velo_PaneMoveNative_placeAt(env: Env, _: c.jclass, input: c.jstring) callconv(.c) c.jstring {
+    const text = jni.stringToUtf8(gpa, env, input) catch return null;
+    defer gpa.free(text);
+    const out = pane_move.place(gpa, text) catch return null;
+    defer if (out) |found| gpa.free(found);
+    return if (out) |found| jni.newString(gpa, env, found) else null;
+}
+
+/// PaneMoveNative.wireDir(edge: String, rtl: Boolean): String  The server's direction word
+/// for a screen edge; the edge itself back when it is none of the four.
+export fn Java_io_github_yhzion_velo_PaneMoveNative_wireDir(env: Env, _: c.jclass, edge: c.jstring, rtl: c.jboolean) callconv(.c) c.jstring {
+    const text = jni.stringToUtf8(gpa, env, edge) catch return null;
+    defer gpa.free(text);
+    const found = std.meta.stringToEnum(pane_move.Edge, text) orelse return edge;
+    return jni.newString(gpa, env, pane_move.dir(found, rtl != 0));
+}
