@@ -145,18 +145,22 @@ internal class ActivityReadState(saved: String? = null, val manual: ManualUnread
     /**
      * The tab's tile, mark and badge. The mark and the badge are its panes' unseen or animating report with the
      * highest rank, then the newest, from any pane. With none, the tile shows the tab's report, the worst of its
-     * panes' ([TabRow.tileReport], #790). Where that is another pane's than the lead's, a working report gives
-     * way to it, work being no report to see. The tile names the program of the focused pane ([TabRow.block])
-     * alone (#162): the agent of that pane's best unseen report, else of its best seen one, ranked the same way, and
-     * else the program ([TabRow.icon]). A seen report loses its mark but keeps the agent it names. Both come from
-     * [records] as they are now, so a report that has left the pane takes its agent with it.
+     * panes' ([TabRow.tileReport], #790). Work is no report to see: where that report works, waits or failed, a
+     * working report gives way to it, whichever of the two reported first, and the tile is the tab's report's. A
+     * report that waits, failed or finished and is not yet seen takes the tile over the tab's report, with its own
+     * time: [TabActivity.block] is then its pane's, the pane the tile draws, whose words the row and Activity say.
+     * The tile names the program of the focused pane ([TabRow.block]) alone (#162): the agent of that pane's best
+     * unseen report, else of its best seen one, ranked the same way, and else the program ([TabRow.icon]). A seen
+     * report loses its mark but keeps the agent it names. Both come from [records] as they are now, so a report that
+     * has left the pane takes its agent with it.
      */
     fun activity(row: TabRow, connected: Boolean): TabActivity {
         val reminder = TabIndicator.Unread.takeIf { manual.includes(row) }
         // The state of another pane than the lead is the tile's only: a report not yet seen is still the lead pane's own
         // ([row]'s activity) or one pane's record, as [show] and [markRead] read them.
         val report = row.tileReport
-        if (!connected) return TabActivity(row.icon, report.mark.indicatorWhile(false), reminder, null)
+        // Offline the tile draws the tab's report alone, so it is the pane the tile draws.
+        if (!connected) return TabActivity(row.icon, report.mark.indicatorWhile(false), reminder, null, block = drawnBlock(report))
         var selected: Candidate? = null
         var leadShown: Candidate? = null
         var leadSeen: Candidate? = null
@@ -192,14 +196,17 @@ internal class ActivityReadState(saved: String? = null, val manual: ManualUnread
         }
         // Another pane's report marks the tile but never names it: the front face is the focused pane's program.
         val icon = leadShown?.agent ?: leadSeen?.agent ?: row.icon
-        // Work is no report to see. Where another pane's report is the tile's ([TabRow.worst]), it outranks work or shares
-        // its state, so a working report, the lead pane's snapshot or any pane's record, gives way to it (#790).
-        val result = selected?.takeUnless { row.worst != null && it.mark.animates }
-            ?: return TabActivity(icon, report.mark, reminder, report.since,
-                block = report.block.takeIf { report.mark != null || report.activity != "idle" })
+        // Work is no report to see. Where the tile's report is working or worse ([TabRow.tileReport], #790), it is the
+        // tile's: a working report, the lead pane's snapshot or any pane's record, gives way to it, whether it outranks
+        // work or shares its state and reported first. A tile whose report is merely done keeps a newer report's mark.
+        val result = selected?.takeUnless { it.mark.animates && activityRank(report.activity) >= activityRank("working") }
+            ?: return TabActivity(icon, report.mark, reminder, report.since, block = drawnBlock(report))
         return TabActivity(icon, result.mark, result.mark.takeUnless { it.animates } ?: reminder, result.at?.toEpochMilli(),
             block = result.receipt.target.block)
     }
+
+    /** The pane whose report the tile draws with the tab's report [report]: none while it is idle with no mark. */
+    private fun drawnBlock(report: TileReport) = report.block.takeIf { report.mark != null || report.activity != "idle" }
 
     /** The agent this report names, or null when its icon is a program's (a snapshot's [TabRow.icon]). */
     private val Candidate.agent get() = icon?.takeIf { TabAgent.from(it) != null }

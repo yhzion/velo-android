@@ -141,8 +141,8 @@ internal fun activityGroups(sources: List<ActivitySource>, query: String): List<
             group.rows.map { row ->
                 val (activity, priority) = drawn.getValue(row)
                 val message = when (priority) {
-                    ActivityPriority.Working -> workingMessage(state, row)
-                    ActivityPriority.Blocked, ActivityPriority.Failed -> tabWords(state, row, priority)
+                    ActivityPriority.Working -> workingMessage(state, row, activity.block)
+                    ActivityPriority.Blocked, ActivityPriority.Failed -> tabWords(state, row, priority, activity.block)
                     ActivityPriority.Done -> null
                 }
                 ActivityEntry(source.host, row, activity, priority, source.entered.at(row.session, row.tab) ?: activity.since,
@@ -157,43 +157,46 @@ internal fun activityGroups(sources: List<ActivitySource>, query: String): List<
 }
 
 /**
- * The report of the pane whose state [row]'s tile shows ([TabRow.tileReport]), when that state is in [priority]: a
- * tab's group can come from a report not yet seen of another of its panes ([ActivityReadState.activity]), whose words
- * the state does not carry, and the lead pane's words would then say something else. A pane other than the lead is read
- * from its block, which only the shown session's state carries (#790). Else from the tab's session's list, else, for
- * the selected session, from its block.
+ * The report of the pane [block] the tile draws ([TabActivity.block]), when that pane is in [priority]: a tab's group
+ * can come from a report not yet seen of another of its panes ([ActivityReadState.activity]), whose words the state
+ * does not carry, and the lead pane's words would then say something else. A pane other than the lead is read from its
+ * block, which only the shown session's state carries (#790). The lead pane's as before: from the tab's session's
+ * list, else, for the selected session, from its block.
  */
-private fun shownReport(state: UiState, row: TabRow, priority: ActivityPriority): Pair<String, String>? {
-    val report = row.tileReport
+private fun shownReport(state: UiState, row: TabRow, priority: ActivityPriority, block: String?): Pair<String, String>? {
+    // The pane's own state as the tile reads it. Work is also Codex's spinner in the lead pane's title.
+    val other = block?.takeIf { it != row.block }?.let(state.blocks::get)
+    val activity = other?.activity ?: row.activity.takeIf { block == row.block } ?: return null
+    val spinner = row.tileReport.let { it.block == block && it.mark == TabIndicator.CodexActive }
     val shown = when (priority) {
-        ActivityPriority.Working -> report.activity == "working" || report.mark == TabIndicator.CodexActive
-        ActivityPriority.Blocked -> report.activity == "blocked"
-        ActivityPriority.Failed -> report.activity == "error"
+        ActivityPriority.Working -> activity == "working" || spinner
+        ActivityPriority.Blocked -> activity == "blocked"
+        ActivityPriority.Failed -> activity == "error"
         ActivityPriority.Done -> false
     }
     if (!shown) return null
-    row.worst?.block?.let { block -> return state.blocks[block]?.let { it.statusSummary to it.statusTitle } }
+    if (other != null) return other.statusSummary to other.statusTitle
     val tab = state.sessions.firstOrNull { it.id == row.session }?.tabs?.firstOrNull { it.id == row.tab }
     if (tab != null) return tab.statusSummary to tab.statusTitle
-    val block = row.block?.takeIf { row.session == state.session }?.let { state.blocks[it] } ?: return null
-    return block.statusSummary to block.statusTitle
+    val info = row.block?.takeIf { row.session == state.session }?.let { state.blocks[it] } ?: return null
+    return info.statusSummary to info.statusTitle
 }
 
 /**
- * The words the program of [row] reports with its state (OSC 7501 `msg`) on one line, while the pane whose report the
- * tile shows is in [priority]; null without any. A waiting or failed tab's well says them even when they also name
- * the row (a tab with no title is named by them): the well has room for two lines, the name one.
+ * The words the program of the pane [block] reports with its state (OSC 7501 `msg`) on one line, while it is in
+ * [priority]; null without any. A waiting or failed tab's well says them even when they also name the row (a tab with no
+ * title is named by them): the well has room for two lines, the name one.
  */
-internal fun tabWords(state: UiState, row: TabRow, priority: ActivityPriority): String? =
-    shownReport(state, row, priority)?.first?.singleLine()?.takeIf { it.isNotEmpty() }
+internal fun tabWords(state: UiState, row: TabRow, priority: ActivityPriority, block: String?): String? =
+    shownReport(state, row, priority, block)?.first?.singleLine()?.takeIf { it.isNotEmpty() }
 
 /**
  * What a working row's capsule says (#249): its program's words ([tabWords]), else the title it reports (OSC 7501
  * `title`); null when it reports neither. Words or a title that are the name the row already shows are passed over:
  * Velo names a tab by the title its program reports, and the capsule would only repeat it.
  */
-internal fun workingMessage(state: UiState, row: TabRow): String? {
-    val report = shownReport(state, row, ActivityPriority.Working) ?: return null
+internal fun workingMessage(state: UiState, row: TabRow, block: String?): String? {
+    val report = shownReport(state, row, ActivityPriority.Working, block) ?: return null
     return listOf(report.first, report.second).map { it.singleLine() }.firstOrNull { it.isNotEmpty() && it != row.name }
 }
 

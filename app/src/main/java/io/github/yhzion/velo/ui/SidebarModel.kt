@@ -58,8 +58,9 @@ data class TabRow(
     /**
      * The report of another of the tab's panes, when that pane's is the worst of its panes', minimized panes included
      * (#790); null when the lead pane's own is. The tab's tile shows it then, through [tileReport]: its mark, its time and
-     * its progress. [activity], [since], [kind] and [progress] stay the lead pane's own report, which is what the read mark
-     * reads ([ActivityReadState]): a report not yet seen is the lead pane's or one pane's record, never another pane's state.
+     * its progress, unless a report of a pane that waits, failed or finished and is not yet seen takes the tile
+     * ([ActivityReadState.activity]). [activity], [since], [kind] and [progress] stay the lead pane's own report, which
+     * is what the read mark reads: a report not yet seen is the lead pane's or one pane's record, never another pane's state.
      */
     val worst: TileReport? = null,
 ) {
@@ -457,17 +458,31 @@ internal fun wantsAttention(activity: TabActivity): Boolean = activity.badge != 
 
 /**
  * The words the waiting program of [row] reports with its state (OSC 7501 `msg`), for its title
- * place to run ([showsTicker]): from the pane whose report the tab's tile shows ([TabRow.tileReport]),
- * while that pane waits for the user. A pane other than the lead is read from its block, which only
- * the shown session's state carries (#790). Null without words, and when they are the name the row
- * already shows.
+ * place to run ([showsTicker]): from the pane the tile draws ([block], the `TabActivity.block` its
+ * mark, badge and time came from), while that pane waits for the user. A pane other than the lead
+ * is read from its block, which only the shown session's state carries (#790); else from the
+ * tab's session's list, else, for the selected session, from its lead block. Null without words,
+ * and when they are the name the row already shows.
  */
-internal fun tabMessage(state: UiState, row: TabRow): String? {
-    if (row.tileReport.activity != "blocked") return null
-    val summary = row.worst?.block?.let { state.blocks[it]?.statusSummary }
-        ?: state.sessions.firstOrNull { it.id == row.session }?.tabs?.firstOrNull { it.id == row.tab }?.statusSummary
-        ?: row.block?.takeIf { row.session == state.session }?.let { state.blocks[it]?.statusSummary }
-    return summary?.singleLine()?.takeIf { it.isNotEmpty() && it != row.name }
+internal fun tabMessage(state: UiState, row: TabRow, block: String?): String? {
+    if (block == null) return null
+    val waiting = waitingWords(state, row, block) ?: return null
+    return waiting.singleLine().takeIf { it.isNotEmpty() && it != row.name }
+}
+
+/**
+ * The words the pane [block] of [row] reports while it waits for the user, from its block for a pane other than the
+ * lead one, else from the tab's session's list, else from the state's own block; null when that pane is not waiting or
+ * the state does not carry it.
+ */
+private fun waitingWords(state: UiState, row: TabRow, block: String): String? {
+    if (block != row.block) return state.blocks[block]?.takeIf { it.activity == "blocked" }?.statusSummary
+    // The lead pane's own report says whether it waits, as before; its words come from the tab's session's list, else
+    // from the state's own block.
+    if (row.activity != "blocked") return null
+    val tab = state.sessions.firstOrNull { it.id == row.session }?.tabs?.firstOrNull { it.id == row.tab }
+    if (tab != null) return tab.statusSummary
+    return row.block?.takeIf { row.session == state.session }?.let { state.blocks[it] }?.statusSummary
 }
 
 /**

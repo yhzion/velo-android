@@ -791,6 +791,15 @@ class SidebarModelTest {
         // A finish of another pane, known from the state alone, is the tile's mark and is no report to see.
         val finished = listed(split(shell, BlockInfo(program = "make", activity = "done", since = 9_000)))
         assertEquals(listOf(TabIndicator.Done, null), listOf(tile(finished).indicator, tile(finished).badge))
+        // The finish at the start shows until read while no record of the work beside it has arrived. With one, as the phone
+        // has of every pane, work outranks a finish among the reports and, giving way to the tile's report, leaves no dot:
+        // the rule as it was before this change, which keeps it.
+        val withRecord = ActivityReadState().apply {
+            update(PaneAddress("session:s", "window:b", "block:two"), mapOf("work" to SeenReport("working", Instant.ofEpochMilli(9_000).toString())))
+        }
+        withRecord.activity(row, connected = true).let {
+            assertEquals(listOf(TabIndicator.Working, null, 9_000L, "block:two"), listOf(it.indicator, it.badge, it.since, it.block))
+        }
     }
 
     @Test
@@ -842,11 +851,15 @@ class SidebarModelTest {
     }
 
     @Test
-    fun theWordsAreThoseOfThePaneWhoseReportTheTileShows() {
-        fun words(state: UiState) = tabMessage(state, listed(state))
-        // A pane beside the lead pane waits for approval: its question takes turns with the name, never the lead pane's words.
-        assertEquals("Allow editing App.kt?", words(split(shell.copy(statusSummary = "Lead words"),
-            BlockInfo(icon = "claude", program = "node", activity = "blocked", kind = "permission", since = 5_000, statusSummary = "Allow editing App.kt?"))))
+    fun theWordsAreThoseOfThePaneTheTileDraws() {
+        fun words(state: UiState, read: ActivityReadState = ActivityReadState()) = listed(state).let { row ->
+            tabMessage(state, row, read.activity(row, connected = true).block) }
+        // A pane beside the lead pane waits for approval: its question takes turns with the name, never the lead pane's words,
+        // and Activity's Blocked well says it.
+        val question = split(shell.copy(statusSummary = "Lead words"),
+            BlockInfo(icon = "claude", program = "node", activity = "blocked", kind = "permission", since = 5_000, statusSummary = "Allow editing App.kt?"))
+        assertEquals("Allow editing App.kt?", words(question))
+        assertEquals("Allow editing App.kt?", tabWords(question, listed(question), ActivityPriority.Blocked, tile(listed(question)).block))
         // The lead pane's own wait gives its words, as before; a tab whose tile shows no wait has none, nor a waiting pane without words.
         assertEquals("Lead words", words(split(shell.copy(statusSummary = "Lead words", activity = "blocked", kind = "question", since = 5_000), shell)))
         assertNull(words(split(shell, BlockInfo(program = "make", activity = "working", since = 5_000, statusSummary = "Compiling"))))
@@ -859,6 +872,127 @@ class SidebarModelTest {
         val entry = activityGroups(listOf(ActivitySource("remote:a", working, active = true, entered = read.entered) { read.activity(it, connected = true) }), "")
             .single().entries.single()
         assertEquals(listOf(ActivityPriority.Working, "Compiling"), listOf(entry.priority, entry.message))
+        // The words are said while the pane itself is in the group's state. A report not yet seen can list the tab under a
+        // state its pane's own has left, and then the well says nothing of that pane: the lead pane's words are not said
+        // for a wait, nor another pane's.
+        val builders = split(shell.copy(program = "make", activity = "working", since = 5_000, statusSummary = "Compiling"),
+            BlockInfo(program = "make", activity = "working", since = 9_000, statusSummary = "Still compiling"))
+        val buildersRow = listed(builders)
+        fun waiting(block: String) = ActivityReadState().apply {
+            update(PaneAddress("session:s", "window:b", block), mapOf("q" to SeenReport("blocked", Instant.ofEpochMilli(9_000).toString(), kind = "question")))
+        }
+        /** What the Blocked well says of the pane the tile draws for a tab whose [block] alone reported a wait. */
+        fun says(block: String): String? {
+            val drawn = waiting(block).activity(buildersRow, connected = true)
+            assertEquals(block, drawn.block)
+            return tabWords(builders, buildersRow, ActivityPriority.Blocked, drawn.block)
+        }
+        assertNull(says("block:lead"))
+        assertNull(says("block:two"))
+    }
+
+    /** A seen report of [block]: its receipt is remembered, so no badge comes from it. */
+    private fun ActivityReadState.see(block: String, state: String, at: Long) {
+        val target = PaneAddress("session:s", "window:b", block)
+        update(target, mapOf(block to SeenReport(state, Instant.ofEpochMilli(at).toString())))
+        show(1, mapOf(target to null))
+        hide(1)
+    }
+
+    @Test
+    fun bothPanesWaitingSayTheWordsOfThePaneTheTileDraws() {
+        // The two panes both wait, and the pane beside the lead one reported first, so the fold names it the worst while
+        // the tile draws the lead pane's question, not yet seen: its badge, its time and the pane a tap opens are its own.
+        val state = split(shell.copy(activity = "blocked", kind = "question", since = 9_000, statusSummary = "Run migrations?"),
+            BlockInfo(icon = "claude", program = "node", activity = "blocked", kind = "permission", since = 5_000, statusSummary = "Allow editing App.kt?"))
+        val row = listed(state)
+        val read = ActivityReadState().apply {
+            see("block:two", "blocked", 5_000)
+            update(PaneAddress("session:s", "window:b", "block:lead"), mapOf("q" to SeenReport("blocked", Instant.ofEpochMilli(9_000).toString(), kind = "question")))
+        }
+        val drawn = read.activity(row, connected = true)
+
+        assertEquals(listOf("block:two", "block:lead", TabIndicator.Question), listOf(row.worst?.block, drawn.block, drawn.indicator))
+        // The ticker, Activity's well and its capsule say the words of the pane the tile draws, never the other question's.
+        assertEquals("Run migrations?", tabMessage(state, row, drawn.block))
+        assertEquals("Run migrations?", tabWords(state, row, ActivityPriority.Blocked, drawn.block))
+        observeActivity(state, read, 10_000)
+        val entry = activityGroups(listOf(ActivitySource("remote:a", state, active = true, entered = read.entered) { read.activity(it, connected = true) }), "")
+            .single().entries.single()
+        assertEquals(listOf(ActivityPriority.Blocked, "Run migrations?"), listOf(entry.priority, entry.message))
+        // The other way round: the lead pane reported first, so the fold names it, while the tile draws the pane beside it,
+        // whose question is not yet seen and is the newer: the same say its words, and never the fold's.
+        val other = split(shell.copy(activity = "blocked", kind = "question", since = 5_000, statusSummary = "Run migrations?"),
+            BlockInfo(icon = "claude", program = "node", activity = "blocked", kind = "permission", since = 9_000, statusSummary = "Allow editing App.kt?"))
+        val rowOfOther = listed(other)
+        val readOfOther = ActivityReadState().apply {
+            see("block:lead", "blocked", 5_000)
+            update(PaneAddress("session:s", "window:b", "block:two"),
+                mapOf("p" to SeenReport("blocked", Instant.ofEpochMilli(9_000).toString(), kind = "permission")))
+        }
+        val drawnOfOther = readOfOther.activity(rowOfOther, connected = true)
+        assertEquals(listOf("block:lead", "block:two", TabIndicator.Permission),
+            listOf(rowOfOther.tileReport.block, drawnOfOther.block, drawnOfOther.indicator))
+        assertEquals("Allow editing App.kt?", tabMessage(other, rowOfOther, drawnOfOther.block))
+        assertEquals("Allow editing App.kt?", tabWords(other, rowOfOther, ActivityPriority.Blocked, drawnOfOther.block))
+    }
+
+    @Test
+    fun ofTwoWorkingPanesWithRecordsTheTileKeepsTheMarkTimeAndProgressOfTheEarlierOne() {
+        // Both panes work and both reports are on the wire, as they are on the phone: whichever reported first gives the
+        // tile its mark, its time and its progress, whichever pane is the lead one, as the fold says (#790).
+        val state = split(shell.copy(program = "make", activity = "working", since = 5_000, progress = 30),
+            BlockInfo(program = "make", activity = "working", since = 9_000, progress = 60))
+        val row = listed(state)
+        val read = ActivityReadState().apply {
+            update(PaneAddress("session:s", "window:b", "block:lead"), mapOf("a" to SeenReport("working", Instant.ofEpochMilli(5_000).toString())))
+            update(PaneAddress("session:s", "window:b", "block:two"), mapOf("b" to SeenReport("working", Instant.ofEpochMilli(9_000).toString())))
+        }
+        val drawn = read.activity(row, connected = true)
+
+        assertEquals(listOf(TabIndicator.Working, 5_000L, "block:lead"), listOf(drawn.indicator, drawn.since, drawn.block))
+        assertEquals(30, tabTile(row, drawn).progress)
+        // The lead pane began last: the pane beside it is the tab's report then, and the lead pane's newer report gives way.
+        val later = listed(split(shell.copy(program = "make", activity = "working", since = 9_000, progress = 60),
+            BlockInfo(program = "make", activity = "working", since = 5_000, progress = 30)))
+        val beside = ActivityReadState().apply {
+            update(PaneAddress("session:s", "window:b", "block:lead"), mapOf("a" to SeenReport("working", Instant.ofEpochMilli(9_000).toString())))
+            update(PaneAddress("session:s", "window:b", "block:two"), mapOf("b" to SeenReport("working", Instant.ofEpochMilli(5_000).toString())))
+        }.activity(later, connected = true)
+        assertEquals(listOf(TabIndicator.Working, 5_000L, "block:two"), listOf(beside.indicator, beside.since, beside.block))
+        assertEquals(30, tabTile(later, beside).progress)
+    }
+
+    @Test
+    fun aFailedLeadPaneKeepsItsWordsInTheFailedWellWhileThePaneBesideItWaits() {
+        // The lead pane failed and is not seen, and the pane beside it waits, which ranks above failed: the fold names the
+        // pane beside it, while the tile draws the lead pane's failure, its dot, its time and the pane a tap opens. Its
+        // words stay in the Failed well, as they were before another pane's report could be the tab's.
+        val state = split(shell.copy(activity = "error", since = 5_000, statusSummary = "Build failed"),
+            BlockInfo(icon = "claude", program = "node", activity = "blocked", kind = "permission", since = 9_000, statusSummary = "Allow editing App.kt?"))
+        val row = listed(state)
+        assertEquals("block:two", row.worst?.block)
+        val read = ActivityReadState().apply { see("block:two", "blocked", 9_000) }
+        val drawn = read.activity(row, connected = true)
+        assertEquals(listOf(TabIndicator.Error, TabIndicator.Error, 5_000L, "block:lead"),
+            listOf(drawn.indicator, drawn.badge, drawn.since, drawn.block))
+        observeActivity(state, read, 10_000)
+        val entry = activityGroups(listOf(ActivitySource("remote:a", state, active = true, entered = read.entered) { read.activity(it, connected = true) }), "")
+            .single().entries.single()
+        assertEquals(listOf(ActivityPriority.Failed, "Build failed"), listOf(entry.priority, entry.message))
+    }
+
+    @Test
+    fun offlineActivityStillSaysTheWordsOfThePaneWhoseReportItListsTheTabFor() {
+        // Offline the tile draws the tab's report alone, so its words are the capsule's: the pane beside the lead one's when
+        // it works, the lead pane's own otherwise, as before another pane's report could be the tab's.
+        fun message(state: UiState): String? {
+            val read = ActivityReadState()
+            val source = ActivitySource("remote:a", state, active = true, entered = read.entered) { read.activity(it, connected = false) }
+            return activityGroups(listOf(source), "").single().entries.single().message
+        }
+        assertEquals("Compiling", message(split(shell, BlockInfo(program = "make", activity = "working", since = 5_000, statusSummary = "Compiling"))))
+        assertEquals("Compiling", message(split(shell.copy(program = "make", activity = "working", since = 5_000, statusSummary = "Compiling"), shell)))
     }
 
     @Test
