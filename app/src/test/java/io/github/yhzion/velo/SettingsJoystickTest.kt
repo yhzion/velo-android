@@ -19,10 +19,14 @@ class SettingsJoystickTest {
         assertEquals(null, settings.joystickDelay.millis)
         assertEquals(JoystickInterval.Standard, settings.joystickVerticalInterval)
         assertEquals(JoystickInterval.Standard, settings.joystickHorizontalInterval)
-        assertEquals(JoystickTiming(400, 60, 60), settings.joystickTiming(400))
+        // The phone's own long-press timeout is the view's to say: 1500 here, as accessibility's Touch and hold delay can
+        // make it, and not the 400 ms a fixed fallback would give (#792).
+        assertEquals(JoystickTiming(1_500, 60, 60), settings.joystickTiming(1_500))
+        assertNotEquals(JoystickTiming(400, 60, 60), settings.joystickTiming(1_500))
         // The delay's first choice is the phone's own long-press timeout, which the key waited before there was a setting
         // (#669); the settings give it whatever the fallback is, since the phone's is the view's to say.
         assertEquals(JoystickDelay.System, JoystickDelay.entries.first())
+        assertEquals("1500 ms", JoystickDelay.System.label(1_500))
         assertEquals("250 ms", JoystickDelay.Short.label(500))
     }
 
@@ -35,7 +39,7 @@ class SettingsJoystickTest {
         assertEquals(JoystickDelay.Long, restarted.joystickDelay)
         assertEquals(JoystickInterval.Slow, restarted.joystickVerticalInterval)
         assertEquals(JoystickInterval.Slowest, restarted.joystickHorizontalInterval)
-        assertEquals(JoystickTiming(600, 120, 200), restarted.joystickTiming(400))
+        assertEquals(JoystickTiming(600, 120, 200), restarted.joystickTiming(1_500))
     }
 
     @Test fun anUnknownSavedValueIsTheDefault() {

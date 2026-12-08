@@ -2015,8 +2015,10 @@ that one from the next place on the beat; back in the dead zone it stops, and th
 a new hold. A finger that lifts outside the dead zone sends the arrow it lifts toward, once, unless
 that arrow is the last one the hold sent since the finger left the dead zone: before the hold sent
 anything that is a flick, and right after a turn to an arrow the beat had no place for yet it is
-that turn's one send; a lift on the arrow the hold sent sends nothing more. A send one interval late
-or more starts the beat anew, so the places missed are skipped. Pure, std only, with no state of its
+that turn's one send; a lift on the arrow the hold sent sends nothing more. A send at least
+`min(interval, repeat_interval_ms)` ms late (60 ms for every interval the settings offer) starts the
+beat anew, so the places missed are skipped and a slow interval never bunches two sends together.
+Pure, std only, with no state of its
 own. Its tests are in the file (`zig build test -Dtest-filter=ArrowStick`).
 
 - `Arrow` (`enum(u3)`): `up` 1, `down` 2, `left` 3, `right` 4, with 0 for none. `Event`
@@ -2028,8 +2030,9 @@ own. Its tests are in the file (`zig build test -Dtest-filter=ArrowStick`).
   intervals are the 60 ms of every held key.
 - `step(state, event, dx, dy, slop, now_ms, timing) Step`: the next state, the arrow to `send` and
   whether it is sent as a tap (`flick`), the arrow whose run of sends ends (`stop`), and `wake()`,
-  when to tell `due` if nothing else comes first. A send within one interval of its place keeps the
-  beat; a later one starts it anew, so the places missed are not sent all at once.
+  when to tell `due` if nothing else comes first. A send within `min(interval, repeat_interval_ms)`
+  of its place keeps the beat; a later one starts it anew, so the places missed are not sent all at
+  once and a slow interval does not widen that grace.
 - `toward(dx, dy, slop) ?Arrow`: the arrow an offset from the landing point points to.
 
 JNI (on `object VeloCore`, in `jni.zig`; it needs no core): `arrowStick(state: Long, event: Int,

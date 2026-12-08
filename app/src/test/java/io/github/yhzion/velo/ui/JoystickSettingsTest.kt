@@ -6,13 +6,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
-import android.view.ViewConfiguration
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -54,6 +55,9 @@ class JoystickSettingsTest {
                 LocalKeyLayoutRules provides FakeKeyLayoutRules(groups = BoardKeyGroups), LocalReorderRules provides FakeReorderRules(),
                 LocalTypingFeelRules provides FakeTypingFeelRules(), LocalKeyFeelRules provides FakeKeyFeelRules(),
                 LocalKeyStrokeRules provides FakeKeyStrokeRules(), LocalHapticOutput provides RecordingHapticOutput(),
+                // The phone's long-press timeout is the view's to say: 1500 ms here, as accessibility's Touch and hold delay
+                // can make it. The screen must say it, and not a fixed 400 ms (#792).
+                LocalViewConfiguration provides FakeViewConfiguration(LocalViewConfiguration.current, longPressTimeoutMillis = 1_500),
             ) {
                 // The sheet's own scroll, as the page is drawn in Settings; the group sits below Typing.
                 VeloTheme(UiSize.Medium) { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings, host.typingSounds) } }
@@ -68,7 +72,7 @@ class JoystickSettingsTest {
         // Each row's control says its name and its value, the defaults until one is picked (#792); the delay's default
         // is the phone's own long-press timeout.
         compose.onNodeWithTag("keyboard-joystick-delay-menu").performScrollTo()
-            .assertContentDescriptionEquals("Repeat delay: ${ViewConfiguration.getLongPressTimeout()} ms")
+            .assertContentDescriptionEquals("Repeat delay: 1500 ms")
         compose.onNodeWithTag("keyboard-joystick-vertical-menu").performScrollTo().assertContentDescriptionEquals("Up and Down: 60 ms")
         compose.onNodeWithTag("keyboard-joystick-horizontal-menu").performScrollTo().assertContentDescriptionEquals("Left and Right: 60 ms")
     }
@@ -79,13 +83,14 @@ class JoystickSettingsTest {
         compose.waitForIdle()
         for (delay in JoystickDelay.entries) {
             val choice = compose.onNodeWithTag("keyboard-joystick-delay-choice-${delay.saved}")
+            choice.assertTextEquals(delay.label(1_500))
             if (delay == JoystickDelay.System) choice.assertIsSelected() else choice.assertIsNotSelected()
         }
         compose.onNodeWithTag("keyboard-joystick-delay-choice-long").performClick()
         compose.waitForIdle()
         assertEquals(JoystickDelay.Long, settings.joystickDelay)
         compose.onNodeWithTag("keyboard-joystick-delay-menu").assertContentDescriptionEquals("Repeat delay: 600 ms")
-        assertEquals(JoystickTiming(600, 60, 60), settings.joystickTiming(ViewConfiguration.getLongPressTimeout().toLong()))
+        assertEquals(JoystickTiming(600, 60, 60), settings.joystickTiming(1_500))
     }
 
     @Test fun theTwoIntervalsAreChosenApart() {
@@ -104,6 +109,6 @@ class JoystickSettingsTest {
         assertEquals(JoystickInterval.Standard, settings.joystickHorizontalInterval)
         compose.onNodeWithTag("keyboard-joystick-horizontal-menu").assertContentDescriptionEquals("Left and Right: 60 ms")
         compose.onNodeWithTag("keyboard-joystick-vertical-menu").assertContentDescriptionEquals("Up and Down: 200 ms")
-        assertEquals(JoystickTiming(ViewConfiguration.getLongPressTimeout().toLong(), 200, 60), settings.joystickTiming(ViewConfiguration.getLongPressTimeout().toLong()))
+        assertEquals(JoystickTiming(1_500, 200, 60), settings.joystickTiming(1_500))
     }
 }

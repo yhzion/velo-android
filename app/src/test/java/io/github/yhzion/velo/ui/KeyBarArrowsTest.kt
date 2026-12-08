@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -98,10 +99,14 @@ class KeyBarArrowsTest {
     }
 
     /** The bar alone, [width] wide and lying down (one row), timed on the test's clock. */
-    private fun show(width: Dp = 390.5.dp, keys: List<String> = row, hold: JoystickTiming = timing) {
+    private fun show(width: Dp = 390.5.dp, keys: List<String> = row, hold: JoystickTiming? = timing,
+                     phoneLongPressMillis: Long? = null) {
         compose.setContent {
+            val baseConfig = LocalViewConfiguration.current
+            val viewConfig = if (phoneLongPressMillis != null) FakeViewConfiguration(baseConfig, phoneLongPressMillis) else baseConfig
             CompositionLocalProvider(LocalKeyLayoutRules provides layouts, LocalArrowStickRules provides stick,
-                LocalJoystickTiming provides hold, LocalUptimeMillis provides { compose.mainClock.currentTime }) {
+                LocalJoystickTiming provides hold, LocalViewConfiguration provides viewConfig,
+                LocalUptimeMillis provides { compose.mainClock.currentTime }) {
                 VeloTheme(UiSize.Medium) {
                     KeyBar(keys, emptySet(), Modifier.width(width), enabled = enabled, upright = false,
                         onTouch = { key, touch -> touched += key to touch }) { key, repeated -> sent += key to repeated }
@@ -164,6 +169,23 @@ class KeyBarArrowsTest {
         val times = stick.sends.map { it.first }
         assertEquals(times.first(), stick.asked.last { it.event == ArrowStickEvent.Move }.nowMillis + 250)
         assertEquals(List(times.size - 1) { 120L }, times.zipWithNext { a, b -> b - a })
+    }
+
+    @Test fun withNoSettingsBehindItTheBarHoldsTheKeyAsThePhonesOwnLongPressTimeoutSays() {
+        // A bar with no settings behind it (a preview's) holds the key as it always has: the phone's own long-press
+        // timeout, which accessibility's Touch and hold delay can lengthen — 1500 ms here, not a fixed 400 (#792).
+        stick.answer = FakeArrowStickRules.hold("Down")
+        show(hold = null, phoneLongPressMillis = 1_500)
+        compose.mainClock.autoAdvance = false
+        key(ArrowsKey).performTouchInput { down(center); moveBy(Offset(0f, far)) }
+        compose.mainClock.advanceTimeBy(2_000)
+        key(ArrowsKey).performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(setOf(JoystickTiming(1_500, 60, 60)), stick.asked.map { it.timing }.toSet())
+        // The first send waits the phone's own timeout, from the finger's leaving the dead zone.
+        val slid = checkNotNull(stick.asked.firstOrNull { it.event == ArrowStickEvent.Move }).nowMillis
+        assertEquals(slid + 1_500, stick.sends.first().first)
     }
 
     @Test fun aTapOnTheKeySendsNothing() {
@@ -317,7 +339,7 @@ class KeyBarArrowsTest {
             val view: View = LocalView.current
             CompositionLocalProvider(LocalKeyLayoutRules provides layouts, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
                 LocalKeyFeelRules provides FakeKeyFeelRules(), LocalKeyStrokeRules provides strokes, LocalHapticOutput provides RecordingHapticOutput(),
-                LocalArrowStickRules provides stick,
+                LocalArrowStickRules provides stick, LocalViewConfiguration provides FakeViewConfiguration(LocalViewConfiguration.current, longPressTimeoutMillis = 1_500),
                 LocalUptimeMillis provides { compose.mainClock.currentTime }) {
                 VeloTheme(UiSize.Medium) {
                     Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
@@ -344,7 +366,7 @@ class KeyBarArrowsTest {
         // run ends untold and the key's own lift is told.
         compose.mainClock.autoAdvance = false
         key(ArrowsKey).performTouchInput { down(center); moveBy(Offset(far, 0f)) }
-        compose.mainClock.advanceTimeBy(1_000)
+        compose.mainClock.advanceTimeBy(2_100)
         key(ArrowsKey).performTouchInput { up() }
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
@@ -358,6 +380,11 @@ class KeyBarArrowsTest {
         // Whether each key repeats: Arrows itself does not, Right does.
         assertEquals(listOf(false) + List(repeats.size + 1) { true } + false, strokes.asked.map { it.third })
         assertEquals(emptyList<Pair<String, String>>(), ShadowVeloCore.texts.toList())
+        // The workspace's bar hands the rule the settings' timing built from the phone's own long-press timeout (#792):
+        // 1500 ms here, as accessibility's Touch and hold delay can make it, and not a fixed 400 ms.
+        assertEquals(setOf(JoystickTiming(1_500, 60, 60)), stick.asked.map { it.timing }.toSet())
+        val slid = stick.asked.last { it.event == ArrowStickEvent.Move }.nowMillis
+        assertEquals(slid + 1_500, stick.sends.first { it.second == "Right" }.first)
     }
 
     // The folded screen upright (WsClosedKeyBar), its bar asked whether its one row fits.

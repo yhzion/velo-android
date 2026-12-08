@@ -158,16 +158,18 @@ fn running(s: State) ?Arrow {
     return if (s.running) s.toward else null;
 }
 
-/// The hold sends the arrow the finger points to if its time came. A send within one interval of
-/// its time keeps the beat; a later one (the finger came to an arrow after its time went by, or the
-/// caller was late) starts the beat anew from now: the places missed are skipped, never sent all at
-/// once. The interval is the one of the arrow sent: a turn from Right to Up goes on at Up and Down's.
+/// The hold sends the arrow the finger points to if its time came. A send within
+/// `min(interval, repeat_interval_ms)` of its time keeps the beat; a later one (the caller was late,
+/// or the finger came to an arrow after its time went by) starts the beat anew from now: the places
+/// missed are skipped, never sent all at once. The send is on the arrow's own interval: a turn from
+/// Right to Up goes on at Up and Down's. A slow interval does not widen the 60 ms grace, so a busy
+/// stretch on a 120 or 200 ms hold never fires two arrows back to back.
 fn holdSends(s: State, now_ms: i64, timing: Timing) Step {
     const arrow = s.toward orelse return .{ .state = s };
     if (now_ms < s.due_ms) return .{ .state = s };
     // A beat of no length would ask to be told again at once, for ever: the least is 1 ms.
     const interval = @max(timing.interval(arrow), 1);
-    const place = if (now_ms -| s.due_ms < interval) s.due_ms else now_ms;
+    const place = if (now_ms -| s.due_ms < @min(interval, repeat_interval_ms)) s.due_ms else now_ms;
     var next = s;
     next.due_ms = place +| interval;
     next.running = true;
@@ -533,7 +535,7 @@ test "ArrowStick: another delay and another interval move the whole hold (#792)"
     k.wait(10 + 250 + 3 * 120);
     try testing.expectEqualSlices(Arrow, &.{ .right, .right, .right, .right }, k.sent());
     for (1..k.n) |i| try testing.expectEqual(@as(i64, 120), k.times[i] - k.times[i - 1]);
-    // A timer a little late keeps its place on the beat; one a whole interval late starts it anew.
+    // A timer a little late keeps its place on the beat; one at or past the 60 ms grace starts it anew.
     const next = k.times[k.n - 1] + 120;
     _ = k.at(.due, 0, 0, next + 10);
     try testing.expectEqual(@as(?i64, next + 120), k.wake());
@@ -566,9 +568,10 @@ test "ArrowStick: each axis keeps its own interval, and a turn goes on at the ne
 }
 
 test "ArrowStick: with a slow interval a due sends one arrow, and a late one skips the places it missed (#792)" {
-    // The slowest interval the settings offer, 200 ms: a list must move one item for each send, never more, so a due
-    // sends exactly one arrow and the next is a whole interval ahead — after a busy stretch, not at the places it
-    // could not send, which would burst the list past the item the finger was on.
+    // The slowest interval the settings offer, 200 ms: a list must move one item for each send, never more. A due sends
+    // exactly one arrow, and a timer woken at or past the 60 ms grace starts the beat anew from now — not at the places
+    // it could not send, which would burst the list past the item the finger was on, and not 10 ms after the send the
+    // busy stretch was late for.
     var k: Stick = .{ .timing = .{ .delay_ms = 900, .vertical_ms = 200, .horizontal_ms = 200 } };
     _ = k.at(.down, 0, 0, 0);
     try testing.expectEqual(@as(?i64, 100 + 900), k.at(.move, 0, 50, 100).wake());
@@ -576,14 +579,26 @@ test "ArrowStick: with a slow interval a due sends one arrow, and a late one ski
     _ = k.at(.due, 0, 0, 1_000);
     try testing.expectEqual(@as(usize, 1), k.n);
     try testing.expectEqual(@as(?i64, 1_200), k.wake());
-    // 100 ms late, within the interval: still one send, and the beat keeps its place.
-    _ = k.at(.due, 0, 0, 1_300);
+    // 10 ms late, within the 60 ms grace: still one send, and the beat keeps its place.
+    _ = k.at(.due, 0, 0, 1_210);
     try testing.expectEqual(@as(usize, 2), k.n);
     try testing.expectEqual(@as(?i64, 1_400), k.wake());
-    // 500 ms late, past whole places: one send, and the beat starts anew from now; the places 1600 and 1800 are not sent.
-    _ = k.at(.due, 0, 0, 1_900);
+    // Exactly 60 ms late, at the edge of the grace: one send now, and the beat starts anew from now.
+    _ = k.at(.due, 0, 0, 1_460);
     try testing.expectEqual(@as(usize, 3), k.n);
-    try testing.expectEqual(@as(?i64, 2_100), k.wake());
-    try testing.expectEqual(@as(i64, 1_900), k.times[2]);
-    try testing.expectEqualSlices(Arrow, &.{ .down, .down, .down }, k.sent());
+    try testing.expectEqual(@as(i64, 1_460), k.times[2]);
+    try testing.expectEqual(@as(?i64, 1_660), k.wake());
+    // 190 ms late, within the 200 ms interval but past the 60 ms grace: one send now, and the next a whole interval from
+    // it, never the 10 ms the place 1_660 would have given.
+    _ = k.at(.due, 0, 0, 1_850);
+    try testing.expectEqual(@as(usize, 4), k.n);
+    try testing.expectEqual(@as(i64, 1_850), k.times[3]);
+    try testing.expectEqual(@as(?i64, 2_050), k.wake());
+    // 500 ms late, past whole places: one send, and the places 2_050, 2_250 and 2_450 are not sent.
+    _ = k.at(.due, 0, 0, 2_550);
+    try testing.expectEqual(@as(usize, 5), k.n);
+    try testing.expectEqual(@as(?i64, 2_750), k.wake());
+    try testing.expectEqualSlices(Arrow, &.{ .down, .down, .down, .down, .down }, k.sent());
+    // With a 200 ms interval and 60 ms grace, no two sends come closer than 140 ms.
+    for (1..k.n) |i| try testing.expect(k.times[i] - k.times[i - 1] >= 200 - repeat_interval_ms);
 }
