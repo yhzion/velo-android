@@ -14,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.fail
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -36,8 +37,18 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], application = Application::class, shadows = [ShadowVeloCore::class], instrumentedPackages = [CorePackage])
 class RemoteFileOpensTest {
     private val context: Application = ApplicationProvider.getApplicationContext()
-    private val opener = RemoteFileOpener.of(context)
     private var conn: HostConnection? = null
+
+    /**
+     * The process's opener, made now: Robolectric shares the object across test classes, and one an earlier
+     * class made holds that class's cache folder ([RemoteFileOpener.resetForTests]).
+     */
+    private val opener: RemoteFileOpener
+        get() = RemoteFileOpener.of(context)
+
+    @Before fun ownOpener() {
+        RemoteFileOpener.resetForTests()
+    }
 
     @After fun clear() {
         opener.question?.let { opener.dismiss(it) }
@@ -46,6 +57,7 @@ class RemoteFileOpensTest {
         ShadowVeloCore.downloadRelease = { _, _ -> false }
         ShadowVeloCore.downloads.clear()
         conn?.destroy()
+        RemoteFileOpener.resetForTests()
     }
 
     private fun connection(): HostConnection =

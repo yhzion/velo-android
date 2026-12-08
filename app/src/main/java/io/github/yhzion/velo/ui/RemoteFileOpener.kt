@@ -359,5 +359,15 @@ internal class RemoteFileOpener private constructor(private val context: Context
         /** The process's opener. Main thread. */
         fun of(context: Context): RemoteFileOpener =
             instance ?: RemoteFileOpener(context.applicationContext).also { instance = it }
+
+        /**
+         * Forgets the process's opener, as a new process would. Tests only: Robolectric shares this object
+         * across test classes, and the cache folder the opener made with the first class's sandbox is not the
+         * one a later class's `context.cacheDir` names, so a copy a test keeps for the question before an app
+         * package was not one the opener found.
+         */
+        internal fun resetForTests() {
+            instance = null
+        }
     }
 }
