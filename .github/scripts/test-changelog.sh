@@ -90,8 +90,11 @@ CHANGELOG=$tmp/missing.md reject bash "$script" section 2.9.20
 # order (Added, Changed, Removed, Fixed, Security), none of it twice, no name
 # section rejects, and one section of a version. Prose and non-release headings
 # are skipped; the names themselves are checked like section checks them.
-reject bash "$script" order 2.9.20
-CHANGELOG=$tmp/missing.md reject bash "$script" order
+if out=$(CHANGELOG=$tmp/missing.md bash "$script" order 2>&1); then
+  fail "Unexpectedly accepted a missing file"
+fi
+[[ $out == "changelog.sh: cannot read $tmp/missing.md" ]] ||
+  fail "Expected the missing-file error, got:"$'\n'"$out"
 
 # Steps 1-3 applied to a second prerelease make a version's section twice:
 # names the section.
@@ -219,7 +222,8 @@ fi
 
 # In order passes: the rank may drop between sections (Security, then Added),
 # ## Unreleased is read like a released section, 2.9.19 keeps Fixed before
-# Changed as written, and 2.9.17 pins the whole order the file accepts.
+# Changed as written, and 2.9.17 pins the whole order the file accepts. A
+# heading that is no version's, with a name section rejects under it, is skipped.
 cat > "$tmp/ordered.md" <<'EOF'
 # Changelog
 
@@ -260,8 +264,22 @@ cat > "$tmp/ordered.md" <<'EOF'
 
 ### Security
 - A fix for it.
+
+## Notes
+
+Prose that order skips.
+
+### Frobbed
+- Unknown heading under a heading that is no version's.
 EOF
 CHANGELOG=$tmp/ordered.md bash "$script" order
+
+# Wrong argument count, on a file that would otherwise pass: the usage message.
+if out=$(CHANGELOG=$tmp/ordered.md bash "$script" order 2.9.20 2>&1); then
+  fail "Unexpectedly accepted order with a version argument"
+fi
+[[ $out == 'changelog.sh: usage: changelog.sh order' ]] ||
+  fail "Expected the usage error, got:"$'\n'"$out"
 
 # body: the version-code marker, then the change block, exactly as the shared format.
 expect '<!-- android-version-code: 3000038 -->

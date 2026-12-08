@@ -9,8 +9,10 @@
 #                                  units, or (unless --skip-entry is given) when app/ or native/
 #                                  changed from the merge base of BASE and HEAD to HEAD without
 #                                  changing the items under "## Unreleased"
-#   changelog.sh order             fail when a released section's ### subsections are not in
-#                                  Keep a Changelog's order or one stands twice
+#   changelog.sh order             fail when a section's ### subsections, ## Unreleased
+#                                  included, are out of this file's order or one stands twice,
+#                                  when a subsection uses a name section rejects, or when a
+#                                  version's section stands twice
 #
 # CHANGELOG overrides the file for section, body and order; pr-check reads CHANGELOG.md from git.
 set -euo pipefail
@@ -47,7 +49,7 @@ section() {
       '### '*)
         heading=${line#'### '}
         [[ $heading =~ ^(Added|Changed|Fixed|Removed|Security)$ ]] ||
-          die "'$line' under '## $version': use Added, Changed, Fixed, Removed or Security"
+          die "'$line' under '## $version': use Added, Changed, Removed, Fixed or Security"
         ;;
       '- '*)
         [[ -n $heading ]] || die "'$line' under '## $version' comes before any ### heading"
@@ -203,7 +205,7 @@ pr_check() {
     {
       echo 'This change touches app/ or native/ but adds nothing under "## Unreleased" in CHANGELOG.md:'
       sed 's/^/  /' <<< "$changed" | head -n 20
-      echo 'Add a short, user-facing "- " item under ### Added, Changed, Fixed, Removed or Security.'
+      echo 'Add a short, user-facing "- " item under ### Added, Changed, Removed, Fixed or Security, in this order.'
       echo 'If users see no difference, label the pull request skip-changelog. See docs/releasing.md.'
     } >&2
     exit 1
