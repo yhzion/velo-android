@@ -1,7 +1,9 @@
 package io.github.yhzion.velo.ui
 
 import android.app.Application
+import android.content.Intent
 import android.os.Looper
+import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.core.UiState
@@ -22,6 +24,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * How opening a file the remote hands over ends, for a caller that waits for it (#791): a file a Rex user asked this
@@ -49,6 +52,12 @@ class RemoteFileOpensTest {
 
     @Before fun ownOpener() {
         RemoteFileOpener.resetForTests()
+        // FileProvider keeps its path rules for an authority in a static cache, and Robolectric makes a new cache
+        // folder for each test method. A rule made in an earlier test names no root of this test's copy, so
+        // `getUriForFile` would throw and the opener would say the copy could not be opened. Forget the rules with
+        // the folder, so each test reads its own.
+        @Suppress("UNCHECKED_CAST")
+        (ReflectionHelpers.getStaticField(FileProvider::class.java, "sCache") as MutableMap<String, Any>).clear()
     }
 
     @After fun clear() {
@@ -114,21 +123,27 @@ class RemoteFileOpensTest {
     @Test
     fun aFileThatAsksNoQuestionIsOpenedAndTheRequestHearsHow() {
         // The copy is no app package: the opener opens it at once (`finish`'s `Outcome.Open` without a question),
-        // and the request hears how that ended. Removing that answer leaves the request unanswered (round 2's
-        // review, P2-1).
+        // and the request hears how that ended: the app for the copy took it, not a refusal.
         val conn = connection()
         keep(conn, "/home/u/notes.pdf", "notes.pdf")
         val heard = mutableListOf<FileOpen>()
         opener.open(conn, "block:one", "/home/u/notes.pdf", done = { heard += it })
         idleUntil("the opened copy's answer") { heard.isNotEmpty() }
         assertNull(opener.question)
-        assertTrue("the answer is how the copy opened, not ${heard.single()}", heard.single() is FileOpen.Launched)
+        assertEquals(listOf<FileOpen>(FileOpen.Launched(LinkLaunch.Opened)), heard)
+        assertNull(conn.error)
+        // The viewer of a PDF took the copy's own URI, under the authority Velo shares it by.
+        val started = shadowOf(context).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, started?.action)
+        assertEquals("${context.packageName}.updates", started?.data?.authority)
+        assertEquals("content", started?.data?.scheme)
+        assertTrue("${started?.type}", started?.type?.contains("pdf") == true)
     }
 
     @Test
     fun theQuestionBeforeAnAppPackageAnsweredOpensTheCopyAndTheRequestHearsHow() {
         // Open on the question on screen (`answer`, not one another replaced) opens the copy and answers the
-        // request with how that ended. Removing that answer leaves it unanswered (round 2's review, P2-1).
+        // request with how that ended: the app for the copy took it, not a refusal.
         val conn = connection()
         keep(conn, "/home/u/tool.apk", "tool.apk")
         val heard = mutableListOf<FileOpen>()
@@ -137,8 +152,8 @@ class RemoteFileOpensTest {
         assertEquals(emptyList<FileOpen>(), heard)
         opener.answer(opener.question!!)
         assertNull(opener.question)
-        assertEquals(1, heard.size)
-        assertTrue("the answer is how the copy opened, not ${heard.single()}", heard.single() is FileOpen.Launched)
+        assertEquals(listOf<FileOpen>(FileOpen.Launched(LinkLaunch.Opened)), heard)
+        assertNull(conn.error)
     }
 
     @Test
