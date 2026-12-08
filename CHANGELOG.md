@@ -6,6 +6,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Added
 
+- Settings › Tailscale has a Send logs to Tailscale switch, off by default. On, Velo's node sends Tailscale's logs and the tailnet's network flow logs to Tailscale and joins tailnets that need them.
 - Compose has "Send and submit" beside Send: it sends the draft and presses Enter with it in one go, so a long prompt is not left for you to submit by hand.
 
 ## 2.32.0 - 2026-12-07
