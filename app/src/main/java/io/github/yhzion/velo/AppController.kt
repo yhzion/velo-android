@@ -124,6 +124,12 @@ class Settings internal constructor(
     /** The corner the user chose for minimized-pane capsules; null until they choose, so a changed default reaches them. */
     var capsuleCorner by mutableStateOf(CapsuleCorner.parse(prefs.getString("capsuleCorner", null)))
         private set
+    /**
+     * The Keyboard settings' switch for the key bar on a surface of its own (#809); null until the person
+     * chooses, so the phone's own default stands under it — on for the LG Velvet, off on every other device.
+     */
+    var keyBarSurface by mutableStateOf(prefs.getString("keyBarSurface", null)?.let { it == "on" })
+        private set
     init { forgetDialKeys(prefs) }
     internal var macros by mutableStateOf(readMacros(prefs))
         private set
@@ -300,6 +306,7 @@ class Settings internal constructor(
     }
     fun saveSidebarDocked(v: Boolean) { sidebarDocked = v; prefs.edit().putBoolean("sidebarDocked", v).apply() }
     fun saveCapsuleCorner(v: CapsuleCorner) { capsuleCorner = v; prefs.edit().putString("capsuleCorner", v.saved).apply() }
+    fun saveKeyBarSurface(v: Boolean) { keyBarSurface = v; prefs.edit().putString("keyBarSurface", if (v) "on" else "off").apply() }
     fun saveKeyBar(v: List<String>) { keyBar = v; prefs.edit().putString("keyBar", v.joinToString(",")).putBoolean("keyBarOrdered", true).apply() }
     /** Saves the two-row grid as an edit gave it; null clears it ("Split one row again"), so it is derived again. */
     fun saveKeyBarGrid(v: String?) {

@@ -41,7 +41,7 @@ import kotlin.math.sqrt
  * up by key group and moment. The accelerometer around each vibration goes to `key-onsets-accel.csv`, to check the
  * onset found by eye. [mode] names the run ("on": aligned, "off": each sense at once) in each line.
  */
-internal class KeyOnsetMeasure(private val activity: Activity, private val mode: String) : KeyOnsetProbe, SensorEventListener {
+internal class KeyOnsetMeasure(private val activity: Activity, private val mode: String) : KeyOnsetProbe, KeyBarSurfaceWatcher, SensorEventListener {
     private val thread = HandlerThread("velo-key-onset").apply { start() }
     private val worker = Handler(thread.looper)
     /** Where the present fences are waited for. Once it is shut, a fence still to come is dropped, not thrown at its binder thread. */
@@ -82,6 +82,11 @@ internal class KeyOnsetMeasure(private val activity: Activity, private val mode:
      */
     @Volatile var presentHostView: View? = null
 
+    /** The watcher the workspace's slot hands the hosted bar's view through, as the preview's slot does directly. */
+    override fun hostedBarView(view: View?) {
+        presentHostView = view
+    }
+
     /** The display's frame period, the step the bar surface's present stamps are counted in. */
     private val framePeriodNanos = (activity.display?.refreshRate?.takeIf { it > 1f } ?: 60f).let { (1e9 / it).toLong() }
 
@@ -90,12 +95,17 @@ internal class KeyOnsetMeasure(private val activity: Activity, private val mode:
         @Volatile var frame = 0L
         @Volatile var present = 0L
         @Volatile var vibrationAsked = 0L
+        /** The fence that came back was latched far from this row's frame: not the frame's own buffer, counted and not trusted. */
+        @Volatile var fenceOff = false
     }
 
     /** The moments told and not yet finished, for [vibrated] to find (main thread). */
     private val open = ArrayDeque<Row>()
     /** Every finished moment (worker thread). */
     private val done = mutableListOf<Finished>()
+    /** Rows whose present never came, and rows whose fence was another buffer's (worker thread): the fence's attrition, counted so it cannot hide in the display stats (#809). */
+    private var fenceMissing = 0
+    private var fenceOff = 0
 
     private data class Finished(
         val group: KeyCapGroup, val moment: KeyMoment, val spread: Double?, val soundFirst: Boolean?,
@@ -178,7 +188,18 @@ internal class KeyOnsetMeasure(private val activity: Activity, private val mode:
     private fun fenceOf(row: Row, stats: SurfaceControl.TransactionStats) {
         val fence = stats.presentFence
         try {
-            if (fence.await(Duration.ofMillis(FenceWaitMillis))) row.present = fence.signalTime
+            if (fence.await(Duration.ofMillis(FenceWaitMillis))) {
+                row.present = fence.signalTime
+                // The fence belongs to the buffer this row's frame drew only while nothing else drew
+                // the surface between the touch and the frame (#809). A latch far from the frame's
+                // time says another buffer's present was paired with the row: it is counted at the
+                // report, and its reading is not taken for this frame's.
+                val latch = stats.latchTimeNanos
+                if (latch > 0 && row.frame > 0 && Math.abs(latch - row.frame) > 3 * framePeriodNanos) {
+                    row.fenceOff = true
+                    Log.w(FenceTag, "row=${row.id} ${row.stroke.key} ${row.stroke.moment}: fence latched ${ms(latch - row.frame)} ms from its frame; not its buffer")
+                }
+            }
         } finally {
             fence.close()
         }
@@ -256,7 +277,14 @@ internal class KeyOnsetMeasure(private val activity: Activity, private val mode:
     private fun finish(row: Row) {
         val motor = if (row.vibrationAsked != 0L) motorStart(row, row.vibrationAsked) else null
         val sound = soundOf(row)?.takeIf { it.second != KnownNot }
-        val present = row.present.takeIf { it > 0 }
+        val present = row.present.takeIf { !row.fenceOff && it > 0 }
+        if (row.frame > 0 && row.present == 0L) {
+            // A frame whose present never came (its transaction rode no draw): counted at the
+            // report, so the fence's attrition cannot hide inside the display stats.
+            Log.w(FenceTag, "row=${row.id} ${row.stroke.key} ${row.stroke.moment}: no present came for its frame")
+            fenceMissing++
+        }
+        if (row.fenceOff) fenceOff++
         val starts = listOfNotNull(present, motor, sound?.second)
         val spread = if (starts.size >= 2) ms(starts.max() - starts.min()) else null
         val soundFirst = if (present != null && sound != null) sound.second < present else null
@@ -282,7 +310,7 @@ internal class KeyOnsetMeasure(private val activity: Activity, private val mode:
 
     /** The spread and the delays by key group and moment, so far: to logcat. */
     fun report() = worker.post {
-        Log.i(Tag, "report mode=$mode: ${done.size} moments")
+        Log.i(Tag, "report mode=$mode: ${done.size} moments, fences missing=$fenceMissing off=$fenceOff")
         for ((key, rows) in done.groupBy { it.group to it.moment }.toSortedMap(compareBy({ it.first.ordinal }, { it.second.ordinal }))) {
             val spreads = rows.mapNotNull { it.spread }
             Log.i(Tag, "report mode=$mode ${key.first} ${key.second} n=${rows.size} spread p50=${fmt(pct(spreads, 0.5))} p90=${fmt(pct(spreads, 0.9))} " +

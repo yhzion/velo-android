@@ -3,7 +3,10 @@ package io.github.yhzion.velo.ui
 import android.content.Context
 import android.content.ContextWrapper
 import android.database.ContentObserver
+import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import android.view.MotionEvent
 import android.view.SurfaceControlViewHost
 import android.view.SurfaceView
@@ -55,6 +58,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import io.github.yhzion.velo.KeyMacro
+import io.github.yhzion.velo.ui.theme.KeyLiftBoost
 import io.github.yhzion.velo.ui.theme.KeyTouch
 import io.github.yhzion.velo.ui.theme.LocalKeyLiftBoost
 import io.github.yhzion.velo.ui.theme.NativeKeyLiftBoost
@@ -72,37 +77,58 @@ import io.github.yhzion.velo.ui.theme.VeloTheme
 // and the touch, forwarded to the hosted bar. Whenever something covers the bar (the overview,
 // the covering sidebar, another window holding the focus such as a dialog), the caller composes
 // the in-window bar instead, exactly as before the flag existed. Off by default: everything
-// here is behind [rememberSurfaceKeyBarEnabled] and the caller's covering-state check.
+// here is behind [surfaceKeyBarOn] and the caller's covering-state check.
 
-/** The `Settings.Global` integer the flag is read from: absent or 0 off, 1 on. */
+/** The `Settings.Global` integer the debugging flag is read from: 1 or 0 while it is set, absent when it is not. */
 const val SurfaceKeyBarSetting = "velo_key_bar_surface"
 
-/** Reads the flag once, from [context]'s settings. */
-fun surfaceKeyBarEnabled(context: Context): Boolean =
-    Settings.Global.getInt(context.contentResolver, SurfaceKeyBarSetting, 0) == 1
+/** The phone the surface bar is on by default: the LG Velvet, `Build.DEVICE` = `caymanlm`, the one phone
+ * the lift's frame was measured on (#419, #809). Off on every other device until it is tried there. */
+const val SurfaceKeyBarDefaultDevice = "caymanlm"
 
-/** The flag as state: read now, and again whenever the setting changes. */
+/**
+ * Whether the key bar draws on its surface of its own here (#809): the debugging flag wins while it is
+ * set — `adb shell settings put global` flips it with no rebuild and no UI — else the user's switch
+ * (Keyboard settings, [user], null while they have not chosen), else the phone's own default
+ * ([SurfaceKeyBarDefaultDevice]), which is a decision taken for the owner and may be changed.
+ */
+fun surfaceKeyBarOn(flag: Int?, user: Boolean?, device: String): Boolean = when {
+    flag != null -> flag == 1
+    user != null -> user
+    else -> device == SurfaceKeyBarDefaultDevice
+}
+
+/** The debugging flag as it is set now: 1 or 0 while the setting exists, null while it does not or holds no number. */
+fun surfaceKeyBarFlag(context: Context): Int? =
+    Settings.Global.getString(context.contentResolver, SurfaceKeyBarSetting)?.toIntOrNull()
+
+/** Whether the surface bar is on here with no user's switch: the debugging flag, else the phone's own
+ * default. The preview board and the measurement take it this way ([io.github.yhzion.velo.ui.KeyBarPreviewActivity]). */
+fun surfaceKeyBarEnabled(context: Context): Boolean =
+    surfaceKeyBarOn(surfaceKeyBarFlag(context), null, Build.DEVICE.orEmpty())
+
+/** The debugging flag as state: read now, and again whenever the setting changes. */
 @Composable
-fun rememberSurfaceKeyBarEnabled(): State<Boolean> {
+fun rememberSurfaceKeyBarFlag(): State<Int?> {
     val context = LocalContext.current
-    val enabled = remember { mutableStateOf(surfaceKeyBarEnabled(context)) }
+    val flag = remember { mutableStateOf(surfaceKeyBarFlag(context)) }
     DisposableEffect(context) {
         val observer = object : ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
-                enabled.value = surfaceKeyBarEnabled(context)
+                flag.value = surfaceKeyBarFlag(context)
             }
         }
         context.contentResolver.registerContentObserver(Settings.Global.getUriFor(SurfaceKeyBarSetting), false, observer)
         onDispose { context.contentResolver.unregisterContentObserver(observer) }
     }
-    return enabled
+    return flag
 }
 
 /**
  * The state the hosted bar's composition reads, the bridge between the workspace's recomposition
  * on the window and the composition that draws on the surface. The workspace writes it as its
  * state moves; the hosted [KeyBar] reads it and draws, and its words and sends are the caller's
- * own ([onTouch], [onKey], [places], [taps], [cells]).
+ * own ([onTouch], [onKey], [places], [taps], [cells], [macros], [onShown], [onTwoRows]).
  */
 internal class KeyBarSurfaceState {
     var keys by mutableStateOf(emptyList<String>())
@@ -120,19 +146,36 @@ internal class KeyBarSurfaceState {
     var places by mutableStateOf<KeyPlaces?>(null)
     var cells by mutableStateOf<KeyBarCells?>(null)
     var onBarSize by mutableStateOf<(IntSize) -> Unit>({ })
-        // probe
+    var onShown by mutableStateOf<(List<String>) -> Unit>({ })
+    var onTwoRows by mutableStateOf<(Float) -> Unit>({ })
+    var macros by mutableStateOf(emptyList<KeyMacro>())
+    /** Whether the caller's in-window bar is drawn over the host: touch is not forwarded then. */
+    var covered by mutableStateOf(false)
+    /** The lift's boost the hosted caps ask for: the phone's, unless a test provides none. */
+    var boost: KeyLiftBoost = NativeKeyLiftBoost
+}
+
+/**
+ * Whoever watches the hosted bar's view (the measurement's present fence rides its surface
+ * control, #809). The workspace hands the view to the probe when the probe is one.
+ */
+interface KeyBarSurfaceWatcher {
+    /** The hosted bar's root view, from its first hosting on; null when there is none or hosting failed. */
+    fun hostedBarView(view: View?)
 }
 
 /**
  * The workspace's bar slot on a surface of its own (#809): the real [KeyBar] composed in a
- * [SurfaceControlViewHost], presented by a [SurfaceView] through its child surface package, at
- * the size the hosted bar reports ([KeyBarSurfaceState.onBarSize] — the slot stands at that
- * height from the hosted bar's first layout on, and is empty the frame or two before it).
- * Nothing is drawn in the window but the shadow layer's focus ring: the nodes a screen reader
- * and the hardware keyboard use, laid at the exact cells the hosted bar reports ([KeyBarCells]),
- * while the faces live on the surface. Touch on the slot is forwarded to the hosted bar. The
- * caller swaps this out for the in-window bar whenever a covering state is on and while the
- * flag is off.
+ * [SurfaceControlViewHost], presented by a [SurfaceView] through its child surface package. The
+ * hosted bar reports its size through [onBarSize], and the slot stands at [barSize] — the caller
+ * keeps it across the covering states, so the slot never loses its height. Nothing is drawn in
+ * the window but the shadow layer's focus ring: the nodes a screen reader and the hardware
+ * keyboard use, laid at the exact cells the hosted bar reports ([KeyBarCells]), while the faces
+ * live on the surface. Touch on the slot is forwarded to the hosted bar; while [covered] — the
+ * caller's in-window bar is drawn over the host, and takes the taps itself — nothing is
+ * forwarded, so one tap cannot reach both bars' pipelines.
+ * [onHostingFailed] runs when the phone would not host the surface: the caller then keeps the
+ * in-window bar, exactly as with the flag off.
  */
 @Composable
 internal fun KeyBarSurfaceHost(
@@ -140,9 +183,12 @@ internal fun KeyBarSurfaceHost(
     radius: Dp, upright: Boolean, grid: KeyGrid?,
     uiSize: UiSize, hapticsOn: Boolean, taps: Map<String, ShownTap>,
     onTouch: (String, KeyTouch) -> Unit, onKey: (String, Boolean) -> Unit,
-    places: KeyPlaces?,
+    places: KeyPlaces?, barSize: IntSize, onBarSize: (IntSize) -> Unit,
+    onShown: (List<String>) -> Unit = {}, onTwoRows: (Float) -> Unit = {},
+    covered: Boolean = false,
     spoken: (String) -> String = ::spokenKeyName,
     onHostedView: (View?) -> Unit = {},
+    onHostingFailed: () -> Unit = {},
 ) {
     val cells = remember { KeyBarCells() }
     val state = remember { KeyBarSurfaceState() }
@@ -160,16 +206,19 @@ internal fun KeyBarSurfaceHost(
     state.onKey = onKey
     state.places = places
     state.cells = cells
+    state.onShown = onShown
+    state.onTwoRows = onTwoRows
+    state.macros = LocalMacroKeys.current
+    state.covered = covered
 
     var focusedKey by remember { mutableStateOf<String?>(null) }
-    var barSize by remember { mutableStateOf(IntSize.Zero) }
-    state.onBarSize = { size -> if (size.width > 0 && size.height > 0 && size != barSize) barSize = size }
+    state.onBarSize = onBarSize
     val density = LocalDensity.current
 
     Box(modifier.fillMaxWidth().then(if (barSize.height > 0) Modifier.height(with(density) { barSize.height.toDp() }) else Modifier)) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
-            factory = { context -> KeyBarSurfaceView(context, state, onHostedView) },
+            factory = { context -> KeyBarSurfaceView(context, state, onHostedView, onHostingFailed) },
         )
         if (barSize.height > 0) {
             KeyBarShadow(
@@ -198,13 +247,44 @@ private fun Context.findActivity(): android.app.Activity? {
 }
 
 /**
- * The slot's surface, all in one view: a [SurfaceView] presenting the child surface package of a
- * [SurfaceControlViewHost] whose view is the real bar's [ComposeView], and every touch forwarded
- * to it. The hosted composition is the app's own: the theme, the haptics and the boost the app's
- * root provides, and the bar's callbacks the caller gave this state. Its bar's size is told back
- * to [state] ([KeyBarSurfaceState.onBarSize]), for the slot to stand at.
+ * The hosted composition: the app's own theme, haptics, boost and macros ([LocalMacroKeys], as
+ * the app's root provides them — a macro cap draws and measures its legend from its name, never
+ * its id), and the bar [state] describes, the caller's own words and sends. Its bar's size is
+ * told back to [state] ([KeyBarSurfaceState.onBarSize]), for the slot to stand at.
  */
-internal class KeyBarSurfaceView(context: Context, state: KeyBarSurfaceState, onHostedView: (View?) -> Unit) : FrameLayout(context) {
+@Composable
+internal fun KeyBarSurfaceContent(state: KeyBarSurfaceState) {
+    VeloTheme(size = state.uiSize) {
+        ProvideHaptics(state.hapticsOn) {
+            CompositionLocalProvider(LocalKeyLiftBoost provides state.boost, LocalMacroKeys provides state.macros) {
+                // wrapContentHeight: the hosted view's own measure hands the bar its frame as fixed
+                // constraints; the bar wraps its content and the wrap tells the slot what to stand at.
+                Box(Modifier.fillMaxSize().wrapContentHeight(align = Alignment.Top)) {
+                    KeyBar(state.keys, state.armed, Modifier.fillMaxWidth().onSizeChanged { size ->
+                        state.onBarSize(size)
+                    },
+                        enabled = state.enabled, locked = state.locked,
+                        radius = state.radius, upright = state.upright, grid = state.grid,
+                        onTwoRows = { state.onTwoRows(it) }, onShown = { state.onShown(it) },
+                        onTouch = { key, touch -> state.onTouch(key, touch) },
+                        places = state.places, taps = state.taps, cellRects = state.cells) { key, repeated ->
+                        state.onKey(key, repeated)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The slot's surface, all in one view: a [SurfaceView] presenting the child surface package of a
+ * [SurfaceControlViewHost] whose view is the real bar's [ComposeView] ([KeyBarSurfaceContent]),
+ * and every touch forwarded to it. A phone that will not host the surface reports it through
+ * [onHostingFailed], and the caller keeps the in-window bar.
+ */
+internal class KeyBarSurfaceView(
+    context: Context, private val state: KeyBarSurfaceState, onHostedView: (View?) -> Unit, onHostingFailed: () -> Unit,
+) : FrameLayout(context) {
     private var host: SurfaceControlViewHost? = null
 
     init {
@@ -215,29 +295,7 @@ internal class KeyBarSurfaceView(context: Context, state: KeyBarSurfaceState, on
                 val compose = ComposeView(activity).apply {
                     setViewTreeLifecycleOwner(activity as androidx.lifecycle.LifecycleOwner)
                     setViewTreeSavedStateRegistryOwner(activity as androidx.savedstate.SavedStateRegistryOwner)
-                    setContent {
-                        VeloTheme(size = state.uiSize) {
-                            ProvideHaptics(state.hapticsOn) {
-                                CompositionLocalProvider(LocalKeyLiftBoost provides NativeKeyLiftBoost) {
-                                    // wrapContentHeight: the hosted view's own measure hands the bar
-                                    // its frame as fixed constraints; the bar wraps its content and the
-                                    // wrap tells the slot what to stand at.
-                                    Box(Modifier.fillMaxSize().wrapContentHeight(align = Alignment.Top)) {
-                                        KeyBar(state.keys, state.armed, Modifier.fillMaxWidth().onSizeChanged { size ->
-                                            state.onBarSize(size)
-                                        },
-                                            enabled = state.enabled, locked = state.locked,
-                                            radius = state.radius, upright = state.upright, grid = state.grid,
-                                            onTwoRows = {}, onShown = {},
-                                            onTouch = { key, touch -> state.onTouch(key, touch) },
-                                            places = state.places, taps = state.taps, cellRects = state.cells) { key, repeated ->
-                                            state.onKey(key, repeated)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    setContent { KeyBarSurfaceContent(state) }
                 }
                 host = SurfaceControlViewHost(activity, display, activity.window.attributes.token).also {
                     it.setView(compose, 1, 1)
@@ -246,17 +304,25 @@ internal class KeyBarSurfaceView(context: Context, state: KeyBarSurfaceState, on
                 val surface = SurfaceView(context).apply { setChildSurfacePackage(host!!.surfacePackage!!) }
                 addView(surface, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             } catch (e: Exception) {
-                // A device that will not host the surface leaves the slot empty: this state draws
-                // nothing rather than a bar of plain views. The flag is off by default, and the
-                // failure is recorded in the stage's notes.
+                // A device or a moment that will not host the surface leaves this view with nothing
+                // to draw: say so, and let the caller compose the in-window bar, as with the flag
+                // off (#809) — the user loses no bar over a hosting failure.
+                Log.w(Tag, "the surface bar's host would not start; the in-window bar draws instead", e)
                 host?.release()
                 host = null
+                onHostedView(null)
+                onHostingFailed()
             }
+        } else {
+            Log.w(Tag, "no activity display to host the surface bar on; the in-window bar draws instead")
+            onHostingFailed()
         }
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        hostedView()?.dispatchTouchEvent(event)
+        // Covered, the caller's in-window bar takes the taps in the window; nothing reaches the
+        // hosted bar, so one tap cannot fire the same key twice.
+        if (!state.covered) hostedView()?.dispatchTouchEvent(event)
         return true
     }
 
@@ -271,9 +337,25 @@ internal class KeyBarSurfaceView(context: Context, state: KeyBarSurfaceState, on
     }
 
     override fun onDetachedFromWindow() {
+        // A gesture in flight when the slot leaves the tree (the bar hidden, the flag turned off)
+        // ends here: the hosted bar takes a cancel, so its stroke pipeline lifts the face and sends
+        // nothing, as composition disposal does for the in-window bar's caps (#809).
+        host?.view?.let { view ->
+            val now = SystemClock.uptimeMillis()
+            val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+            try {
+                view.dispatchTouchEvent(cancel)
+            } finally {
+                cancel.recycle()
+            }
+        }
         host?.release()
         host = null
         super.onDetachedFromWindow()
+    }
+
+    private companion object {
+        const val Tag = "KeyBarSurface"
     }
 }
 

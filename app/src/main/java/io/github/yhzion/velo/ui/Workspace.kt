@@ -19,6 +19,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Text
+import android.os.Build
 import android.os.SystemClock
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -52,6 +53,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.filterNotNull
@@ -765,7 +767,12 @@ internal fun Workspace(
     val keyPlaces = remember { KeyPlaces() }
     val keySounds = app.keySounds
     val keySound = remember(keySounds, keyPlaces) { { stroke: KeyStroke -> keySounds.stroke(stroke, keyPlaces.of(stroke.key)) } }
-    val keyStrokes = rememberKeyStrokes(rememberKeyFeel(s.haptics, s.keyFeelPreset), keySound)
+    // The key bar on a surface of its own (#809): the debugging flag wins while it is set, else the Keyboard
+    // settings' switch, else the phone's own default — the LG Velvet on, every other device off. The strokes
+    // plan each lift by it too: on the surface, a lift's first frame is on time at the press's display time.
+    val surfaceBarFlag = rememberSurfaceKeyBarFlag()
+    val surfaceBarNow = { surfaceKeyBarOn(surfaceBarFlag.value, s.keyBarSurface, Build.DEVICE) }
+    val keyStrokes = rememberKeyStrokes(rememberKeyFeel(s.haptics, s.keyFeelPreset), keySound, barSurface = surfaceBarNow)
 
     composer?.let { target ->
         key(target) {
@@ -1361,11 +1368,11 @@ internal fun Workspace(
                         keySounds.barShown(keyPlaces, true)
                         onDispose { keySounds.barShown(keyPlaces, false) }
                     }
-                    // The key bar on a surface of its own (#809), off by default and only when nothing
-                    // covers the bar: the overview over it, the covering sidebar, another window with
-                    // the focus (a dialog, a menu). Covered, the in-window bar draws exactly as the
-                    // product always drew it — the overview and the dialogs dim and cover it the same.
-                    val surfaceBarOn = rememberSurfaceKeyBarEnabled().value
+                    // The key bar on a surface of its own (#809), drawn here only when nothing covers
+                    // the bar: the overview over it, the covering sidebar, another window with the focus
+                    // (a dialog, a menu). Covered, the in-window bar draws exactly as the product always
+                    // drew it — the overview and the dialogs dim and cover it the same.
+                    val surfaceBarOn = surfaceBarNow()
                     val barCovered = overviewVisible || overview.wheel || overview.paneMove != null || panesHidden || !app.windowFocused
                     val barEnabled = !paused && activeSearch == null && pendingSearch == null
                     val barGrid = rememberKeyBarGrid(s)
@@ -1410,20 +1417,44 @@ internal fun Workspace(
                             if (code != null) input.sendKey(code, keyMeta(k), barKeyChar(code)) else input.sendText(k)
                         }
                     }
-                    if (surfaceBarOn && !barCovered) {
-                        // The surface bar's shadow nodes carry a shown press for a click that was no
-                        // finger: the screen reader's and the hardware keyboard's, drawn by the
-                        // surface with the cap's own release (#402's way).
-                        val barTaps = remember(s.keyBar, barGrid) { (s.keyBar + barGrid.cells.filterNotNull()).distinct().associateWith { ShownTap() } }
-                        KeyBarSurfaceHost(s.keyBar, modifiers.latched, barSlot, enabled = barEnabled, locked = modifiers.locked, radius = radius,
-                            upright = LocalConfiguration.current.let { it.screenHeightDp > it.screenWidthDp }, grid = barGrid,
-                            uiSize = s.uiSize, hapticsOn = s.haptics, taps = barTaps,
-                            onTouch = barOnTouch, onKey = barOnKey, places = keyPlaces)
-                    } else {
+                    if (!surfaceBarOn) {
                         KeyBar(s.keyBar, modifiers.latched, barSlot,
                             enabled = barEnabled, locked = modifiers.locked, radius = radius,
                             grid = barGrid, onTwoRows = s::saveTwoRowWidth, onShown = barOnShown,
                             onTouch = barOnTouch, places = keyPlaces, onKey = barOnKey)
+                    } else {
+                        // The host stays composed while something covers the bar: the in-window bar
+                        // draws over it — opaque window content covers the surface's rect (the
+                        // z-order evidence of the stage's design) — so every covering state looks as
+                        // it always did, and no cover flip rebuilds the host, loses the slot's
+                        // height or takes the bar's nodes away (#809). The in-window bar is drawn
+                        // over the host too while the hosted bar has not yet reported its size (the
+                        // first frame or two of a mount) and when hosting failed: the slot is never
+                        // empty, and the in-window bar's own nodes stand in for the shadow's then.
+                        var hostedBarSize by remember { mutableStateOf(IntSize.Zero) }
+                        var hostingFailed by remember { mutableStateOf(false) }
+                        val barCoveredNow = barCovered || hostingFailed || hostedBarSize.height <= 0
+                        // The surface bar's shadow nodes carry a shown press for a click that was no
+                        // finger: the screen reader's and the hardware keyboard's, drawn by the
+                        // surface with the cap's own release (#402's way).
+                        val barTaps = remember(s.keyBar, barGrid) { (s.keyBar + barGrid.cells.filterNotNull()).distinct().associateWith { ShownTap() } }
+                        val barWatcher = LocalKeyOnsetProbe.current as? KeyBarSurfaceWatcher
+                        Box(barSlot) {
+                            KeyBarSurfaceHost(s.keyBar, modifiers.latched, Modifier, enabled = barEnabled, locked = modifiers.locked,
+                                radius = radius, upright = LocalConfiguration.current.let { it.screenHeightDp > it.screenWidthDp },
+                                grid = barGrid, uiSize = s.uiSize, hapticsOn = s.haptics, taps = barTaps,
+                                onTouch = barOnTouch, onKey = barOnKey, places = keyPlaces,
+                                barSize = hostedBarSize, onBarSize = { if (it != hostedBarSize) hostedBarSize = it },
+                                onShown = barOnShown, onTwoRows = s::saveTwoRowWidth, covered = barCoveredNow,
+                                onHostedView = { view -> barWatcher?.hostedBarView(view) },
+                                onHostingFailed = { hostingFailed = true })
+                            if (barCoveredNow) {
+                                KeyBar(s.keyBar, modifiers.latched, Modifier,
+                                    enabled = barEnabled, locked = modifiers.locked, radius = radius,
+                                    grid = barGrid, onTwoRows = s::saveTwoRowWidth, onShown = barOnShown,
+                                    onTouch = barOnTouch, places = keyPlaces, onKey = barOnKey)
+                            }
+                        }
                     }
                 }
             }

@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -130,8 +131,9 @@ class KeyBarPreviewActivity : ComponentActivity() {
                     heard?.barShown(bar, true)
                     onDispose { heard?.barShown(bar, false) }
                 }
-                // The feel first, then the sound, as on the workspace.
-                val strokes = rememberKeyStrokes(feel, { stroke -> heard?.stroke(stroke, 0.5f) }, { Log.d(FeelTag, "$it") })
+                // The feel first, then the sound, as on the workspace. The board's bar on its surface
+                // plans a lift at the press's display time (#809), as the workspace's does.
+                val strokes = rememberKeyStrokes(feel, { stroke -> heard?.stroke(stroke, 0.5f) }, { Log.d(FeelTag, "$it") }, barSurface = { surfaceBar })
                 val barTouch: (String, KeyTouch) -> Unit = { key, touch -> strokes.touch(key, rules.group(key), touch, key in REPEAT_KEYS, key in armed) }
                 val barKey: (String, Boolean) -> Unit = { key, repeated ->
                     strokes.sent(key, rules.group(key), repeated, key in REPEAT_KEYS, key in armed)
@@ -143,11 +145,13 @@ class KeyBarPreviewActivity : ComponentActivity() {
                             // The real bar on a surface of its own (#809, Stage B1): the same host the
                             // workspace's slot uses, with the board's own inputs. The measure's present
                             // fence rides the hosted bar's own surface.
+                            var hostedBarSize by remember { mutableStateOf(IntSize.Zero) }
                             val barTaps = remember(keys, shown) { (keys + shown.cells.filterNotNull()).distinct().associateWith { ShownTap() } }
                             KeyBarSurfaceHost(keys, armed, Modifier, enabled = !paused, locked = emptySet(),
                                 radius = VeloTheme.radii.pane, upright = with(LocalConfiguration.current) { screenHeightDp > screenWidthDp },
                                 grid = shown, uiSize = size, hapticsOn = true, taps = barTaps,
                                 onTouch = barTouch, onKey = barKey, places = null,
+                                barSize = hostedBarSize, onBarSize = { if (it != hostedBarSize) hostedBarSize = it },
                                 onHostedView = { view -> measure?.presentHostView = view })
                         }
                     } else if (protoBar) {
@@ -243,7 +247,14 @@ class KeyBarPreviewActivity : ComponentActivity() {
         if (named != null && named != preset.setting) Log.w(FeelTag, "preset: cannot read \"$named\", ${preset.setting} instead")
         Log.i(FeelTag, "preset: ${preset.setting}")
         alignOff = intent.getStringExtra("align") == "off"
-        surfaceBar = intent.getStringExtra("surface") == "true"
+        // The board's bar on its surface when the extra says so, or as the phone itself decides
+        // (#809: the debugging flag, else the phone's own default) when it does not. `-e surface
+        // false` keeps the board's in-window bar whatever the phone decides.
+        surfaceBar = when (intent.getStringExtra("surface")) {
+            "true" -> true
+            "false" -> false
+            else -> surfaceKeyBarEnabled(applicationContext)
+        }
         protoBar = intent.getStringExtra("proto") == "true"
         zTop = intent.getStringExtra("ztop") == "true"
         coverOver = intent.getStringExtra("cover") == "true"
