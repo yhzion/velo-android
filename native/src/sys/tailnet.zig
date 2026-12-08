@@ -362,7 +362,7 @@ fn logMain(fd: c_int) void {
 
 test "redactUrls: the login URL of the node's own log lines does not reach logcat" {
     var buf: [256]u8 = undefined;
-    // The lines tailscale.com v1.104.1 writes with the URL: tsnet's login loop (to stderr, so
+    // The lines tailscale.com v1.104.4 writes with the URL: tsnet's login loop (to stderr, so
     // with a date), and control's "AuthURL is" and "control says to open URL".
     try std.testing.expectEqualStrings(
         "2026/11/26 10:00:00 To start this tsnet server, restart with TS_AUTHKEY set, or go to: <url>",
