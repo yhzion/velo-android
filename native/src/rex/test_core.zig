@@ -17145,7 +17145,7 @@ test "Core: a web link goes to the app, and the app's answer to the server" {
     try expectQueued(core, reply_method, "not on the phone's screen");
 }
 
-test "Core: links that are not web links are refused and never reach the app" {
+test "Core: links Velo does not open are refused and never reach the app" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
     const core = try withUrlTaker(&recorder, true);
@@ -17154,25 +17154,139 @@ test "Core: links that are not web links are refused and never reach the app" {
 
     try openRequested(core, "1", "intent://example.com/#Intent;scheme=https;end", from_pane);
     try expectReply(core, "1", "refused");
-    try expectQueued(core, reply_method, "Velo opens http and https links only.");
-    try openRequested(core, "2", "file:///sdcard/Download/a.apk", from_pane);
+    try expectQueued(core, reply_method, "Velo opens http, https, file and mailto links only.");
+    try openRequested(core, "2", "content://com.android.contacts/contacts/1", from_pane);
     try expectReply(core, "2", "refused");
-    try openRequested(core, "3", "content://com.android.contacts/contacts/1", from_pane);
+    try openRequested(core, "3", "javascript:alert(1)", from_pane);
     try expectReply(core, "3", "refused");
-    try openRequested(core, "4", "javascript:alert(1)", from_pane);
+    try openRequested(core, "4", "https://bank.example@evil.example/", from_pane);
     try expectReply(core, "4", "refused");
-    try openRequested(core, "5", "https://bank.example@evil.example/", from_pane);
-    try expectReply(core, "5", "refused");
     // The server checks the arguments of a declared action; a request without the link is refused too.
-    try performRequested(core, "6", url_open.action, "{}", from_pane);
+    try performRequested(core, "5", url_open.action, "{}", from_pane);
+    try expectReply(core, "5", "refused");
+    try performRequested(core, "6", url_open.action, "{\"url\":7}", from_pane);
     try expectReply(core, "6", "refused");
-    try performRequested(core, "7", url_open.action, "{\"url\":7}", from_pane);
-    try expectReply(core, "7", "refused");
     // An action Velo does not perform.
-    try performRequested(core, "8", "client.file.open", "{\"path\":\"a\"}", from_pane);
-    try expectReply(core, "8", "not_supported");
-    try testing.expectEqual(@as(usize, 8), queued(core, reply_method));
+    try performRequested(core, "7", "client.file.open", "{\"path\":\"a\"}", from_pane);
+    try expectReply(core, "7", "not_supported");
+    try testing.expectEqual(@as(usize, 7), queued(core, reply_method));
     try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+}
+
+test "Core: a file link goes to the app with the pane its download goes through, and its answers (#791)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withUrlTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+
+    // As `rex open notes.pdf` sends it, from a pane of this remote.
+    try openRequested(core, "1", "file:///home/u/my%20notes.pdf", from_pane);
+    try testing.expectEqualStrings(
+        "{\"call\":\"1\",\"url\":\"file:///home/u/my%20notes.pdf\",\"file\":{\"path\":\"/home/u/my notes.pdf\"},\"block\":\"" ++ term_block ++ "\"}",
+        UrlTaker.last().?,
+    );
+    // The server waits until the copy opened in its app.
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+    core.command("{\"op\":\"urlOpened\",\"call\":\"1\",\"outcome\":\"opened\"}");
+    try expectReply(core, "1", null);
+
+    // The person declined: not the forward's answer.
+    quietPassed(core);
+    try openRequested(core, "2", "file:///home/u/notes.pdf", from_pane);
+    core.command("{\"op\":\"urlOpened\",\"call\":\"2\",\"outcome\":\"declined\"}");
+    try expectReply(core, "2", "refused");
+    try expectQueued(core, reply_method, "The person at the phone declined to open the link.");
+    const its_reply = try lastQueued(core, reply_method);
+    defer testing.allocator.free(its_reply);
+    try testing.expect(std.mem.indexOf(u8, its_reply, "forward") == null);
+
+    // The download failed: the app's own words go to the asking client.
+    quietPassed(core);
+    try openRequested(core, "3", "file:///home/u/notes.pdf", from_pane);
+    core.command("{\"op\":\"urlOpened\",\"call\":\"3\",\"outcome\":\"download_failed\",\"detail\":\"the remote did not answer\"}");
+    try expectReply(core, "3", "internal");
+    try expectQueued(core, reply_method, "the remote did not answer");
+
+    // The remote has no file there.
+    quietPassed(core);
+    try openRequested(core, "4", "file:///home/u/notes.pdf", from_pane);
+    core.command("{\"op\":\"urlOpened\",\"call\":\"4\",\"outcome\":\"no_file\"}");
+    try expectReply(core, "4", "refused");
+    try expectQueued(core, reply_method, "The remote has no file at the link's path");
+
+    // No app on the phone opens the copy.
+    quietPassed(core);
+    try openRequested(core, "5", "file:///home/u/notes.pdf", from_pane);
+    core.command("{\"op\":\"urlOpened\",\"call\":\"5\",\"outcome\":\"no_app\"}");
+    try expectReply(core, "5", "internal");
+    try expectQueued(core, reply_method, "No app on the phone opens the file.");
+
+    // A file link within the quiet time is held back, before the person is asked.
+    quietPassed(core);
+    try openRequested(core, "6", "file:///home/u/notes.pdf", from_pane);
+    core.command("{\"op\":\"urlOpened\",\"call\":\"6\",\"outcome\":\"opened\"}");
+    try expectReply(core, "6", null);
+    try testing.expect(paceMark(core) != null);
+    try openRequested(core, "7", "file:///home/u/notes.pdf", from_pane);
+    try expectReply(core, "7", "refused");
+    try expectQueued(core, reply_method, "Velo opens one link in 3 seconds.");
+    try testing.expectEqual(@as(usize, 6), UrlTaker.handed.items.len);
+
+    // A file of another machine, a link without a path, and one whose escape hides a character are refused here.
+    quietPassed(core);
+    try openRequested(core, "8", "file://build-box/x.pdf", from_pane);
+    try expectReply(core, "8", "refused");
+    try expectQueued(core, reply_method, "Velo opens a file link only for a file of the remote itself");
+    try openRequested(core, "9", "file:notes.pdf", from_pane);
+    try expectReply(core, "9", "refused");
+    try expectQueued(core, reply_method, "The file link names no path on the remote.");
+    try openRequested(core, "10", "file:///home/u/a%00b.pdf", from_pane);
+    try expectReply(core, "10", "refused");
+    try expectQueued(core, reply_method, "The file link has a percent escape");
+    try testing.expectEqual(@as(usize, 6), UrlTaker.handed.items.len);
+
+    // A mail link opens no pane's file: none is named in the handoff.
+    quietPassed(core);
+    try openRequested(core, "11", "mailto:a@b.c?subject=hi", from_pane);
+    try testing.expectEqualStrings("{\"call\":\"11\",\"url\":\"mailto:a@b.c?subject=hi\",\"mail\":true}", UrlTaker.last().?);
+    core.command("{\"op\":\"urlOpened\",\"call\":\"11\",\"outcome\":\"opened\"}");
+    try expectReply(core, "11", null);
+    // No mail app, and one refused by the phone.
+    quietPassed(core);
+    try openRequested(core, "12", "mailto:a@b.c", from_pane);
+    core.command("{\"op\":\"urlOpened\",\"call\":\"12\",\"outcome\":\"no_app\"}");
+    try expectReply(core, "12", "internal");
+    try expectQueued(core, reply_method, "No app on the phone opens mail links.");
+    quietPassed(core);
+    try openRequested(core, "13", "mailto:a@b.c", from_pane);
+    core.command("{\"op\":\"urlOpened\",\"call\":\"13\",\"outcome\":\"declined\"}");
+    try expectReply(core, "13", "refused");
+    try expectQueued(core, reply_method, "The person at the phone declined to open the link.");
+    // Nothing after mailto:, and a scheme Velo does not open.
+    try openRequested(core, "14", "mailto:", from_pane);
+    try expectReply(core, "14", "refused");
+    try expectQueued(core, reply_method, "The mail link has nothing after mailto:.");
+    try openRequested(core, "15", "sms:+821012345678", from_pane);
+    try expectReply(core, "15", "refused");
+    try testing.expectEqual(@as(usize, 9), UrlTaker.handed.items.len);
+}
+
+test "Core: a parked core refuses a file link and still hands a mail link to the app (#791)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withUrlTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+
+    // Another remote is on the phone's screen: no pane of this one to download through.
+    core.command("{\"op\":\"park\"}");
+    try openRequested(core, "1", "file:///home/u/notes.pdf", from_pane);
+    try expectReply(core, "1", "refused");
+    try expectQueued(core, reply_method, "Velo downloads a file through the remote on its screen. Open this remote in Velo first.");
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+    try openRequested(core, "2", "mailto:a@b.c", from_pane);
+    try testing.expectEqual(@as(usize, 1), UrlTaker.handed.items.len);
 }
 
 test "Core: a request that names a session or a pane this core does not have is refused" {
@@ -17406,8 +17520,8 @@ test "Core: only a link that opened starts the quiet time" {
         defer core.lock.unlock();
         core.url_pace.last_ms.? -= 1000;
     }
-    try openRequested(core, "5", "file:///etc/passwd", from_pane);
-    try expectQueued(core, reply_method, "Velo opens http and https links only.");
+    try openRequested(core, "5", "javascript:alert(1)", from_pane);
+    try expectQueued(core, reply_method, "Velo opens http, https, file and mailto links only.");
     core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":false}");
     try openRequested(core, "6", "https://example.com/", from_pane);
     try expectReply(core, "6", "not_supported");
@@ -17478,7 +17592,7 @@ test "Core: a request read while Velo is behind another app opens nothing (#559)
     try testing.expect(paceMark(core) == null);
     // The other answers do not change.
     try openRequested(core, "3", "javascript:alert(1)", from_pane);
-    try expectQueued(core, reply_method, "Velo opens http and https links only.");
+    try expectQueued(core, reply_method, "Velo opens http, https, file and mailto links only.");
     try refusalEnded(core);
     // Nothing is sent for a mark while Velo is away: none could be answered in time to matter.
     try testing.expectEqual(@as(?u64, null), lastMark(core));

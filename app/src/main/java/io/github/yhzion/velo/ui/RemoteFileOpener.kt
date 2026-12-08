@@ -25,8 +25,39 @@ internal class FileDownload(val conn: HostConnection, val name: String, val size
     var shown by mutableStateOf(false)
 }
 
-/** A file whose opening the person confirms first ([asksBeforeOpening]). */
-internal class FileQuestion(val conn: HostConnection, val file: File, val type: String)
+/** The first sentence of the question before an app package opens, for a path the terminal printed. */
+internal const val PRINTED_PATH = "A program in the terminal printed this path."
+
+/**
+ * A file whose opening the person confirms first ([asksBeforeOpening]). [why] says where its path came
+ * from, the first sentence of the question. [done] hears how the opening ended, for a caller that
+ * waits for it ([RemoteFileOpener.open]); null for a tap.
+ */
+internal class FileQuestion(
+    val conn: HostConnection, val file: File, val type: String,
+    val why: String = PRINTED_PATH, internal val done: ((FileOpen) -> Unit)? = null,
+)
+
+/**
+ * How opening a file ended, for a caller that waits for it: a file a Rex user asked this phone to
+ * open, whose request is answered from it ([UrlOpens]). A tap hears none of it.
+ */
+internal sealed interface FileOpen {
+    /** The app for the file took the copy, or the share sheet offers the apps that do: [how], as a link's launch ends. */
+    data class Launched(val how: LinkLaunch) : FileOpen
+
+    /** The remote has no file at the path, or its server cannot send it. */
+    data object NoFile : FileOpen
+
+    /** The person stopped the download, or did not confirm opening an app package. */
+    data object Declined : FileOpen
+
+    /** Another question took the place of the one about this file before the person answered it. */
+    data object Replaced : FileOpen
+
+    /** Nothing opened; [why] is the notice's words. */
+    data class Failed(val why: String) : FileOpen
+}
 
 /**
  * Opens a file of the remote in the app this phone uses for its type, as desktop Rex does: the
@@ -49,12 +80,15 @@ internal class RemoteFileOpener private constructor(private val context: Context
     /**
      * Opens the file at [target] (a path or a `file:` URL) in the terminal of [block]. [notAFile]
      * runs when the remote has no file there, such as for a word that only looks like a path.
+     * A caller that waits for the opening ([done]: a file a Rex user asked this phone to open,
+     * [UrlOpens]) hears how it ended instead, at each of those turns; [why] is then the first
+     * sentence of the question before an app package opens.
      */
-    fun open(conn: HostConnection, block: String, target: String, notAFile: () -> Unit) {
-        val path = remoteFilePath(target, remoteNames(conn.url)) ?: return notAFile()
+    fun open(conn: HostConnection, block: String, target: String, notAFile: () -> Unit = {}, done: ((FileOpen) -> Unit)? = null, why: String = PRINTED_PATH) {
+        val path = remoteFilePath(target, remoteNames(conn.url)) ?: return noFile(notAFile, done)
         val generation = conn.startDownload() ?: run {
             // The tap stays the pane's: the word may be no file at all.
-            notAFile()
+            if (done == null) notAFile() else done(FileOpen.Failed("Another file is still downloading."))
             conn.error = "Another file is still downloading."
             return
         }
@@ -70,7 +104,7 @@ internal class RemoteFileOpener private constructor(private val context: Context
                 // However the thread ends, the remote may start another download and free its core.
                 main.post {
                     conn.endDownload()
-                    finish(conn, outcome, notAFile)
+                    finish(conn, outcome, notAFile, done, why)
                 }
             }
         }, "remote-file")
@@ -78,9 +112,14 @@ internal class RemoteFileOpener private constructor(private val context: Context
             worker.start()
         } catch (_: OutOfMemoryError) {
             conn.endDownload()
-            notAFile()
+            if (done == null) notAFile() else done(FileOpen.Failed("Not enough memory to download the file."))
             conn.error = "Not enough memory to download the file."
         }
+    }
+
+    /** The remote has no file there: the tap is the pane's again; a caller that waits hears it. */
+    private fun noFile(notAFile: () -> Unit, done: ((FileOpen) -> Unit)?) {
+        if (done == null) notAFile() else done(FileOpen.NoFile)
     }
 
     /** Ends the download that [download] shows. */
@@ -93,10 +132,22 @@ internal class RemoteFileOpener private constructor(private val context: Context
         download?.shown = false
     }
 
-    /** Opens [file], whose opening the person confirmed. */
+    /**
+     * Opens the file of [q], whose opening the person confirmed; a caller that waits hears how it ended.
+     * A question another replaced is no longer on screen to be confirmed.
+     */
     fun answer(q: FileQuestion) {
+        if (question !== q) return
         question = null
-        view(q.conn, q.file, q.type)
+        val how = view(q.conn, q.file, q.type)
+        q.done?.invoke(FileOpen.Launched(how))
+    }
+
+    /** The person dismissed the question [q]: nothing opens, and a caller that waits hears it. */
+    fun dismiss(q: FileQuestion) {
+        if (question !== q) return
+        question = null
+        q.done?.invoke(FileOpen.Declined)
     }
 
     private sealed interface Outcome {
@@ -210,23 +261,34 @@ internal class RemoteFileOpener private constructor(private val context: Context
         main.postDelayed(tick, TICK_MS)
     }
 
-    private fun finish(conn: HostConnection, outcome: Outcome, notAFile: () -> Unit) {
+    private fun finish(conn: HostConnection, outcome: Outcome, notAFile: () -> Unit, done: ((FileOpen) -> Unit)?, why: String) {
         // Another remote's download may be the one shown now.
         if (download?.conn === conn) download = null
         when (outcome) {
             is Outcome.Open -> {
                 val type = typeOf(outcome.file)
-                if (asksBeforeOpening(outcome.file.name)) question = FileQuestion(conn, outcome.file, type)
-                else view(conn, outcome.file, type)
+                if (asksBeforeOpening(outcome.file.name)) ask(FileQuestion(conn, outcome.file, type, why, done))
+                else {
+                    val how = view(conn, outcome.file, type)
+                    done?.invoke(FileOpen.Launched(how))
+                }
             }
-            Outcome.NoFile -> notAFile()
-            Outcome.Canceled -> Unit
+            Outcome.NoFile -> noFile(notAFile, done)
+            Outcome.Canceled -> done?.invoke(FileOpen.Declined)
             is Outcome.Failed -> {
                 // No file opened, so the tap was the pane's after all; the notice says why.
-                notAFile()
-                conn.error = "Could not open the file: ${outcome.why}."
+                if (done == null) notAFile()
+                val said = "Could not open the file: ${outcome.why}."
+                conn.error = said
+                done?.invoke(FileOpen.Failed(said))
             }
         }
+    }
+
+    /** The question before an app package opens. One about another file on screen is replaced: its caller hears that nobody answered it. */
+    private fun ask(next: FileQuestion) {
+        question?.done?.invoke(FileOpen.Replaced)
+        question = next
     }
 
     private fun typeOf(file: File): String {
@@ -238,8 +300,11 @@ internal class RemoteFileOpener private constructor(private val context: Context
         }
     }
 
-    /** Opens [file] in the app for [type]; with none, the share sheet offers the apps that take it. */
-    private fun view(conn: HostConnection, file: File, type: String) {
+    /**
+     * Opens [file] in the app for [type]; with none, the share sheet offers the apps that take it.
+     * Returns how that ended, as [launchTerminalLink] does for a link.
+     */
+    private fun view(conn: HostConnection, file: File, type: String): LinkLaunch {
         // The application's context starts the viewer in a task of its own: no screen of Velo is up.
         val context = activity ?: context
         val uri = try {
@@ -247,20 +312,20 @@ internal class RemoteFileOpener private constructor(private val context: Context
         } catch (e: IllegalArgumentException) {
             Log.w(TAG, "the copy is outside the shared folder", e)
             conn.error = "Could not open the file."
-            return
+            return LinkLaunch.Refused
         }
         val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         if (context !is android.app.Activity) view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             context.startActivity(view)
             Log.i(TAG, "opened a $type file")
-            return
+            return LinkLaunch.Opened
         } catch (_: ActivityNotFoundException) {
             Log.i(TAG, "no app views $type files; sharing instead")
         } catch (e: SecurityException) {
             Log.w(TAG, "the $type file was refused", e)
             conn.error = "This phone did not let Velo open the file."
-            return
+            return LinkLaunch.Refused
         }
         val send = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -270,8 +335,10 @@ internal class RemoteFileOpener private constructor(private val context: Context
         if (context !is android.app.Activity) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             context.startActivity(chooser)
+            return LinkLaunch.Opened
         } catch (_: ActivityNotFoundException) {
             conn.error = "No app on this phone opens ${file.name}."
+            return LinkLaunch.NoApp
         }
     }
 
