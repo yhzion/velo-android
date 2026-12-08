@@ -17,6 +17,8 @@ import androidx.compose.ui.platform.LocalUriHandler
 import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.ConnectionFailure
 import io.github.yhzion.velo.HostConnection
+import io.github.yhzion.velo.NeedsLogsReason
+import io.github.yhzion.velo.SendLogsTurnOnNote
 import io.github.yhzion.velo.Tailnet
 import io.github.yhzion.velo.TailnetState
 import androidx.compose.foundation.background
@@ -164,9 +166,13 @@ fun PairingScreen(add: (url: String) -> String?, onDone: () -> Unit, onBack: () 
 internal fun scanAndSave(address: RemoteAddressInput, payloads: List<String>, save: (String) -> Unit): RemoteAddressInput =
     address.scan(payloads).also { scanned -> scanned.acceptedUrl?.let(save) }
 
-/** Only a failed route can be helped by joining a tailnet. An HTTP response already reached the host. */
+/**
+ * Only a failed route can be helped by joining a tailnet. An HTTP response already reached the host. A login does not
+ * join a tailnet that requires logs: the node is turned away again. That state ([TailnetState.NeedsLogs]) offers Turn
+ * on instead (#787), which sends the node's logs to Tailscale.
+ */
 internal fun pairingOffersLogin(failure: ConnectionFailure?, state: TailnetState): Boolean =
-    state !is TailnetState.Running && failure != null && (failure.code == "unreachable" ||
+    state !is TailnetState.Running && state != TailnetState.NeedsLogs && failure != null && (failure.code == "unreachable" ||
         failure.code == "connect_failed" && !failure.text.contains("(HTTP "))
 
 /** Keep the saved address while an optional Tailscale login opens the route to it. */
@@ -195,7 +201,15 @@ internal fun PairingConnection(app: AppController, conn: HostConnection, onDone:
         Text(conn.url, style = VeloTheme.type.screenTitle, color = VeloTheme.surface.text)
         Text(if (waiting) "Waiting for Tailscale login…" else failure?.text ?: phase.words,
             Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = VeloTheme.surface.secondary)
-        if (offerLogin || waiting) {
+        // A tailnet that requires logs turns the node away: Turn on sends the logs and starts the node again (#787).
+        // Pairing goes on by itself when it runs, as it does after a login.
+        if (state == TailnetState.NeedsLogs) {
+            SelectionContainer {
+                Text(NeedsLogsReason, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = VeloTheme.surface.dangerText)
+            }
+            VeloButton("Turn on", { app.setTailnetSendLogs(true) }, kind = ButtonKind.Primary, tag = "pairing-send-logs-button")
+            Text(SendLogsTurnOnNote, color = VeloTheme.surface.secondary)
+        } else if (offerLogin || waiting) {
             if (waiting) {
                 VeloButton("Open the login page again", { app.reopenTailnetPage(uri) },
                     enabled = !login.wanted, kind = ButtonKind.Primary)

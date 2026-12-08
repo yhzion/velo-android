@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Settings › Tailscale has a Send logs to Tailscale switch, off by default. On, Velo's node sends Tailscale's logs and the tailnet's network flow logs to Tailscale and joins tailnets that need them.
+
 ### Changed
 
 - The rules of answering a pane from its notification — which prompts get buttons, the buttons, their keys and the app's check — now run in the core, with the same behaviour.

@@ -3227,12 +3227,20 @@ commit pinned in `native/tailscale/go.mod`, built by `native/tailscale/build.sh`
 tasks `tailscale_<abi>`, output `app/build/tailscale/jniLibs`, not committed) together with
 `native/tailscale/android.go` (an interface getter, since Android denies apps
 `net.Interfaces`, and `tailscale_setenv`). `libvelocore` loads it with `dlopen` on the
-first start. For a custom origin, `start(dir, hostname, controlUrl, logoutOnly)` calls
+first start. For a custom origin, `start(dir, hostname, controlUrl, logoutOnly, sendLogs)` calls
 `tailscale_set_control_url` before starting. Kotlin reuses the same state directory for every
 start, clearing its previous identity before a different origin can use it. The adapter
-sets `TS_LOGS_DIR=dir`, `TS_NO_LOGS_NO_SUPPORT` and
-`TS_USE_CACHED_NETMAP=false`, then calls `tailscale_start` and returns; there is no
-`tailscale_up` thread. Without the cached network map the backend says Running only once
+sets the node's environment (`NodeEnv.apply`, through `tailscale_setenv`), then calls
+`tailscale_start` and returns; there is no `tailscale_up` thread. At every start it sets
+`TS_LOGS_DIR=dir` and `TS_USE_CACHED_NETMAP=false`. `TS_NO_LOGS_NO_SUPPORT=true` it sets only
+while `sendLogs` is false, the person's switch "Send logs to Tailscale" being off: the node
+then sends nothing to Tailscale, and a tailnet with network flow logging turned on turns it
+away. With the switch on it sets the variable empty instead, which the pinned tailscale.com
+reads as none (`envknob.Bool`), so the node sends its logs and joins that tailnet. The
+environment is the library's for the life of the process, which is why a start with the
+switch on sets the variable too, and does not leave it: without it, a node that ran with the
+switch off would keep sending none until the process ended.
+Without the cached network map the backend says Running only once
 the control plane has sent the map. With a cached map the backend could report Running too
 early and let a dial leave through the system network. The node's log and process stderr go to logcat
 (`velocore`, `tailscale: …`). Every core gets `dialer()`: while the backend is Running (by a
