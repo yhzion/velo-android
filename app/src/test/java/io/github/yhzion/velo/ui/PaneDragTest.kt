@@ -30,7 +30,7 @@ class PaneDragTest {
     private val t1 = WindowInfo("t1", layout = row(leaf("a"), leaf("b")))
     private val t2 = WindowInfo("t2", layout = column(leaf("c"), leaf("d")))
 
-    /** The rectangles the real rules give [t2] in a card of the stage's size ([rex/PaneMove.zig] holds the case). */
+    /** The rectangles the real rules give [t2] in a card of the stage's size (`rex/PaneMove.zig` holds the exact case). */
     private val t2rects = listOf(PaneRect("c", 0f, 0f, 1000f, 396f), PaneRect("d", 0f, 404f, 1000f, 800f))
 
     /** The point at ([x], [y]) of the unscaled card [index] (the overview fully open, the row on card 0), in the pane area. */

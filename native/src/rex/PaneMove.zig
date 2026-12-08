@@ -522,6 +522,45 @@ test "a pane that left its card is no place, the pane that took it is" {
     try testing.expect(none.out() == null);
 }
 
+test "the column of c over d, as PaneDragTest's cards hold it" {
+    // The exact case the drag UI's tests quote: a column of c over d, ratio 0.5, in the
+    // stage's 1000x800 card with the gap 8.
+    const found = try rectsOf(split("column", 0.5, leaf("c"), leaf("d")), 1000, 800, 8, false);
+    defer found.deinit();
+    try testing.expectEqual(@as(usize, 2), found.value().len);
+    try expectRect(found.value()[0], 0, 0, 1000, 396); // c
+    try expectRect(found.value()[1], 0, 404, 1000, 800); // d
+}
+
+test "pick mode's five offers are the places a release takes" {
+    // Kotlin's `placesOf` (`ui/PaneDrag.kt`) builds pick mode's five offers from one rectangle:
+    // beside it on each side with that half for the highlight, then the swap with the whole
+    // rectangle. This property holds the core's answer to the same five — at each offer's own
+    // point the drop takes exactly the offer, so what pick mode lists is what a release does.
+    const offers = [_]struct { x: f32, y: f32, swap: bool, edge: Edge, left: f32, top: f32, right: f32, bottom: f32 }{
+        .{ .x = 110, .y = 150, .swap = false, .edge = .left, .left = 100, .top = 100, .right = 150, .bottom = 200 },
+        .{ .x = 190, .y = 150, .swap = false, .edge = .right, .left = 150, .top = 100, .right = 200, .bottom = 200 },
+        .{ .x = 150, .y = 110, .swap = false, .edge = .above, .left = 100, .top = 100, .right = 200, .bottom = 150 },
+        .{ .x = 150, .y = 190, .swap = false, .edge = .below, .left = 100, .top = 150, .right = 200, .bottom = 200 },
+        .{ .x = 150, .y = 150, .swap = true, .edge = .below, .left = 100, .top = 100, .right = 200, .bottom = 200 },
+    };
+    for (offers) |offer| {
+        var found = try placeAt(square_text, offer.x, offer.y, "t2", "zz");
+        defer found.deinit();
+        const out = found.out().?;
+        if (offer.swap) {
+            try testing.expectEqualStrings("swap", out.kind);
+            try testing.expectEqualStrings("p", out.other.?);
+        } else {
+            try testing.expectEqualStrings("beside", out.kind);
+            try testing.expectEqualStrings("p", out.anchor.?);
+            try testing.expectEqual(offer.edge, out.edge.?);
+        }
+        try testing.expectEqualStrings("t2", out.tab);
+        try expectRect(out.highlight, offer.left, offer.top, offer.right, offer.bottom);
+    }
+}
+
 test "a split narrower than the gap still walks both sides" {
     // The card is narrower than the gap: the first side gets nothing (a rectangle of no
     // width) and the second runs from past its right, as the walk always did.

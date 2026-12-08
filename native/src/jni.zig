@@ -1534,7 +1534,7 @@ fn sidebarCount(n: c.jint) u32 {
 /// remoteTap(connected: Boolean, listed: Int, needsAnswer: Boolean, removed: Boolean): Int
 /// What a tap on a remote's row does: none 0, collapse 1, select 2.
 export fn Java_io_github_yhzion_velo_SidebarNative_remoteTap(_: Env, _: c.jclass, connected: c.jboolean, listed: c.jint, needs_answer: c.jboolean, removed: c.jboolean) callconv(.c) c.jint {
-    return @backingInt(remote_tap.tap(.{
+    return @intFromEnum(remote_tap.tap(.{
         .connected = connected != 0,
         .listed = sidebarCount(listed),
         .needs_answer = needs_answer != 0,
@@ -1545,7 +1545,7 @@ export fn Java_io_github_yhzion_velo_SidebarNative_remoteTap(_: Env, _: c.jclass
 /// emptyRow(connected: Boolean, folded: Boolean, sessions: Int, listed: Int, filtering: Boolean): Int
 /// What the line under a remote's row shows when it lists no session: none 0, New Session 1, no match 2.
 export fn Java_io_github_yhzion_velo_SidebarNative_emptyRow(_: Env, _: c.jclass, connected: c.jboolean, folded: c.jboolean, sessions: c.jint, listed: c.jint, filtering: c.jboolean) callconv(.c) c.jint {
-    return @backingInt(remote_tap.emptyRow(.{
+    return @intFromEnum(remote_tap.emptyRow(.{
         .connected = connected != 0,
         .folded = folded != 0,
         .sessions = sidebarCount(sessions),
@@ -1732,7 +1732,7 @@ export fn Java_io_github_yhzion_velo_RemoteIconNative_gridColumn(_: Env, _: c.jc
 /// shows a row Move Up or Move Down moved (#334): 0 it stays, 1 its top at the view's top, 2 its
 /// bottom at the view's bottom. A row not laid out has a top of minus or plus infinity.
 export fn Java_io_github_yhzion_velo_ReorderNative_keepInView(_: Env, _: c.jclass, top: c.jfloat, height: c.jfloat, view_top: c.jfloat, view_bottom: c.jfloat) callconv(.c) c.jint {
-    return @backingInt(reorder.keepInView(top, height, view_top, view_bottom));
+    return @intFromEnum(reorder.keepInView(top, height, view_top, view_bottom));
 }
 
 // ---- io.github.yhzion.velo.KeyLayoutNative: the key bar's two layouts (input/KeyLayout.zig, #379) ----
@@ -1790,9 +1790,9 @@ export fn Java_io_github_yhzion_velo_KeyLayoutNative_usesGrid(_: Env, _: c.jclas
 
 /// group(key: String): Int  The key's group: 0 Escape, 1 Base, 2 Modifier, 3 Navigation.
 export fn Java_io_github_yhzion_velo_KeyLayoutNative_group(env: Env, _: c.jclass, key: c.jstring) callconv(.c) c.jint {
-    const text = (keyLayoutText(env, key) catch null) orelse return @backingInt(key_layout.Group.base);
+    const text = (keyLayoutText(env, key) catch null) orelse return @intFromEnum(key_layout.Group.base);
     defer gpa.free(text);
-    return @backingInt(key_layout.group(text));
+    return @intFromEnum(key_layout.group(text));
 }
 
 /// dropTarget(x: Float, y: Float, cellWidth: Float, cellHeight: Float, gap: Float, padding: Float,
@@ -2211,7 +2211,7 @@ export fn Java_io_github_yhzion_velo_GlobalTabsNative_order(env: Env, _: c.jclas
 /// GlobalTabsNative.feel(fromGroup: Int, toGroup: Int): Int  The feel of passing from a slot of
 /// one group to a slot of another: tick 0, boundary 1.
 export fn Java_io_github_yhzion_velo_GlobalTabsNative_feel(_: Env, _: c.jclass, from_group: c.jint, to_group: c.jint) callconv(.c) c.jint {
-    return @backingInt(global_tabs.feel(from_group, to_group));
+    return @intFromEnum(global_tabs.feel(from_group, to_group));
 }
 
 /// VeloCore.demandBlocks(core: Long, json: String)
@@ -2238,7 +2238,7 @@ export fn Java_io_github_yhzion_velo_GlobalTabsNative_cardWants(_: Env, _: c.jcl
 /// GlobalTabsNative.cardFace(wanted: Boolean, ready: Boolean, drawn: Boolean): Int
 /// What that card draws, as the code of global_tabs.CardFace: tile 0, covered 1, panes 2 (#511).
 export fn Java_io_github_yhzion_velo_GlobalTabsNative_cardFace(_: Env, _: c.jclass, wanted: c.jboolean, ready: c.jboolean, drawn: c.jboolean) callconv(.c) c.jint {
-    return @backingInt(global_tabs.cardFace(wanted != 0, ready != 0, drawn != 0));
+    return @intFromEnum(global_tabs.cardFace(wanted != 0, ready != 0, drawn != 0));
 }
 
 /// VeloCore.paneReady(core: Long, block: String): Boolean
@@ -2414,7 +2414,7 @@ export fn Java_io_github_yhzion_velo_ServerVersionNative_verdict(env: Env, _: c.
     defer gpa.free(lv);
     const lc = jni.stringToUtf8(gpa, env, stable_commit) catch return 0;
     defer gpa.free(lc);
-    return @backingInt(server_version_rules.verdict(sv, sc, lv, lc));
+    return @intFromEnum(server_version_rules.verdict(sv, sc, lv, lc));
 }
 
 // ---- io.github.yhzion.velo.PaneOpenNative: opening a pane from its notification (rex/PaneOpen.zig, #603) ----
@@ -2482,9 +2482,9 @@ export fn Java_io_github_yhzion_velo_PaneReplyNative_keys(env: Env, _: c.jclass,
 /// PaneReplyNative.check(input: String): Int  The app's record read against the notification, as
 /// `ReplyCheck`'s ordinal. The unknown answer for input that is not of its shape.
 export fn Java_io_github_yhzion_velo_PaneReplyNative_check(env: Env, _: c.jclass, input: c.jstring) callconv(.c) c.jint {
-    const text = jni.stringToUtf8(gpa, env, input) catch return @backingInt(pane_reply.Check.unknown);
+    const text = jni.stringToUtf8(gpa, env, input) catch return @intFromEnum(pane_reply.Check.unknown);
     defer gpa.free(text);
-    return @backingInt(pane_reply.check(text));
+    return @intFromEnum(pane_reply.check(text));
 }
 
 /// PaneReplyNative.clean(text: String): String  `text` as one line the terminal takes as typed.
@@ -2525,7 +2525,7 @@ export fn Java_io_github_yhzion_velo_FloatMoveNative_drag(_: Env, _: c.jclass, o
 /// The place the box is at, as the screen shows it, or no_place (`float_move.placeOnScreen`).
 export fn Java_io_github_yhzion_velo_FloatMoveNative_place(_: Env, _: c.jclass, position: c.jfloat, size: c.jfloat, mirrored: c.jboolean) callconv(.c) c.jint {
     const place = float_move.placeOnScreen(position, size, mirrored != 0) orelse return no_place;
-    return @backingInt(place);
+    return @intFromEnum(place);
 }
 
 /// FloatMoveNative.step(position: Float, size: Float, toFar: Boolean, mirrored: Boolean): Float
@@ -2591,7 +2591,7 @@ export fn Java_io_github_yhzion_velo_FloatResizeNative_drag(_: Env, _: c.jclass,
 /// The stop the box's moving edge is on, or no_stop (`float_resize.stopAt`).
 export fn Java_io_github_yhzion_velo_FloatResizeNative_stop(_: Env, _: c.jclass, origin: c.jfloat, size: c.jfloat, least: c.jfloat) callconv(.c) c.jint {
     const stop = float_resize.stopAt(origin, size, least) orelse return no_stop;
-    return @backingInt(stop);
+    return @intFromEnum(stop);
 }
 
 /// FloatResizeNative.step(origin: Float, size: Float, least: Float, larger: Boolean): Float
@@ -2599,7 +2599,6 @@ export fn Java_io_github_yhzion_velo_FloatResizeNative_stop(_: Env, _: c.jclass,
 export fn Java_io_github_yhzion_velo_FloatResizeNative_step(_: Env, _: c.jclass, origin: c.jfloat, size: c.jfloat, least: c.jfloat, larger: c.jboolean) callconv(.c) c.jfloat {
     return @floatCast(float_resize.step(origin, size, least, larger != 0));
 }
-
 // ---- io.github.yhzion.velo.PaneMoveNative: the geometry of a pane's move (rex/PaneMove.zig, #780) ----
 //
 // The tab's layout tree and the point cross as JSON (the shapes are in PaneMove.zig); the

@@ -271,16 +271,13 @@ class PinchLadderTest {
 
     @Test fun thePreviewsPlaceIsThePanesPlaceInTheSplitTab() {
         val zoomed = split.copy(zoomed = "b")
-        rules.rectsAnswer = listOf(PaneRect("a", 0f, 0f, 980f, 1000f), PaneRect("b", 1020f, 0f, 2000f, 1000f))
         assertBox(CardBox(1020f, 0f, 2000f, 1000f), splitPlace(zoomed, "b", 2000f, 1000f, 40f, rtl = false, rules))
         // The rules are asked with the zoom cleared, and with the direction the card is drawn with.
         assertNull(rules.askedRects.single().window.zoomed)
         assertFalse(rules.askedRects.single().rtl)
-        rules.rectsAnswer = listOf(PaneRect("a", 1020f, 0f, 2000f, 1000f), PaneRect("b", 0f, 0f, 980f, 1000f))
         assertBox(CardBox(0f, 0f, 980f, 1000f), splitPlace(zoomed, "b", 2000f, 1000f, 40f, rtl = true, rules))
         assertTrue(rules.askedRects.last().rtl)
         // A floating pane: the tiled rules answer none of it, and its own box is the place.
-        rules.rectsAnswer = listOf(PaneRect("a", 0f, 0f, 980f, 1000f), PaneRect("b", 1020f, 0f, 2000f, 1000f))
         val float = split.copy(floating = listOf(FloatingLayer("f", x = 0.1f, y = 0.2f, w = 0.5f, h = 0.5f)), zoomed = "f")
         assertBox(CardBox(200f, 200f, 1200f, 700f), splitPlace(float, "f", 2000f, 1000f, 40f, rtl = false, rules))
         assertBox(CardBox(800f, 200f, 1800f, 700f), splitPlace(float, "f", 2000f, 1000f, 40f, rtl = true, rules))
@@ -294,9 +291,7 @@ class PinchLadderTest {
         val layered = split.copy(zoomed = "y",
             floating = listOf(FloatingLayer("x", 0.1f, 0.2f, 0.3f, 0.5f, layer = "layer:s", box = box), FloatingLayer("y", 0.4f, 0.2f, 0.3f, 0.5f, layer = "layer:s", box = box)),
             floatingLayouts = listOf(FloatingLayout("layer:s", LayoutNode(dir = "row", ratio = 0.5f, first = LayoutNode(block = "x"), second = LayoutNode(block = "y")))))
-        rules.rectsAnswer = listOf(PaneRect("a", 0f, 0f, 980f, 1000f), PaneRect("b", 1020f, 0f, 2000f, 1000f), PaneRect("x", 0f, 0f, 580f, 500f), PaneRect("y", 620f, 0f, 1200f, 500f))
         assertBox(CardBox(820f, 200f, 1400f, 700f), splitPlace(layered, "y", 2000f, 1000f, 40f, rtl = false, rules))
-        rules.rectsAnswer = listOf(PaneRect("a", 1020f, 0f, 2000f, 1000f), PaneRect("b", 0f, 0f, 980f, 1000f), PaneRect("x", 620f, 0f, 1200f, 500f), PaneRect("y", 0f, 0f, 580f, 500f))
         assertBox(CardBox(600f, 200f, 1180f, 700f), splitPlace(layered, "y", 2000f, 1000f, 40f, rtl = true, rules))
     }
 }

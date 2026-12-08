@@ -341,7 +341,8 @@ fun sourceCardNote(window: WindowInfo, block: String, sourceTab: String): String
 fun newTabNote(source: WindowInfo, block: String): String? =
     "Already alone in its tab".takeUnless { canMoveToNewTab(source, block) }
 
-/** Every place the pane [rect] of [tab] offers, as pick mode lists them: beside it on each side, then the swap. */
+/** Every place the pane [rect] of [tab] offers, as pick mode lists them: beside it on each side, then the swap.
+ * The core's [PaneMoveRules.placeAt] answers the same five at each offer's own point (`rex/PaneMove.zig` holds the property). */
 fun placesOf(rect: PaneRect, tab: String): List<MovePlace> {
     val midX = (rect.left + rect.right) / 2
     val midY = (rect.top + rect.bottom) / 2
