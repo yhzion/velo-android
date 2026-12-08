@@ -8,19 +8,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import io.github.yhzion.velo.Settings
 import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.ui.theme.UiSize
+import io.github.yhzion.velo.ui.theme.VeloPalettes
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -50,22 +56,26 @@ class KeyBarSurfaceShadowTest {
 
     private val keys = Settings.DEFAULT_KEY_BAR.split(',')
     private val cells = KeyBarCells()
+    private val focus = ShadowFocus()
     private val layouts = FakeKeyLayoutRules(groups = BoardKeyGroups)
 
     /** The bar and its shadow, side by side: the shadow fed the keys' cells in the bar's own order. */
-    private fun show(keys: List<String> = this.keys, grid: KeyGrid? = null, armed: Set<String> = emptySet(), locked: Set<String> = emptySet()) {
+    private fun show(keys: List<String> = this.keys, grid: KeyGrid? = null, armed: Set<String> = emptySet(), locked: Set<String> = emptySet(), barCells: Boolean = false) {
         compose.setContent {
             CompositionLocalProvider(LocalKeyLayoutRules provides layouts) {
                 VeloTheme(UiSize.Medium) {
                     Row {
-                        KeyBar(keys, armed, Modifier.width(390.5.dp), locked = locked, upright = true, grid = grid) { _, _ -> }
-                        // The cells stand in a plain row of 92 px, one per key: their geometry is the
-                        // hosted bar's to report, and this test holds the words, not the place.
-                        val shown = grid?.cells?.filterNotNull() ?: keys
-                        cells.placed(shown.associateWith { IntRect(92 * shown.indexOf(it), 0, 92 * shown.indexOf(it) + 90, 72) },
-                            92 * shown.size, 72, false) { 0 }
+                        KeyBar(keys, armed, Modifier.width(390.5.dp), locked = locked, upright = true, grid = grid,
+                            cellRects = if (barCells) cells else null) { _, _ -> }
+                        if (!barCells) {
+                            // The cells stand in a plain row of 92 px, one per key: their geometry is
+                            // the hosted bar's to report, and this test holds the words, not the place.
+                            val shown = grid?.cells?.filterNotNull() ?: keys
+                            cells.placed(shown.associateWith { IntRect(92 * shown.indexOf(it), 0, 92 * shown.indexOf(it) + 90, 72) },
+                                92 * shown.size, 72, false) { 0 }
+                        }
                         KeyBarShadow(modifier = Modifier, cells = cells, armed = armed, locked = locked, enabled = true, spoken = ::spokenKeyName,
-                            focusedKey = null, onFocus = {}, onSend = {})
+                            focus = focus, onSend = {})
                     }
                 }
             }
@@ -120,6 +130,59 @@ class KeyBarSurfaceShadowTest {
             .map { node -> (node.config.getOrElseNullable(SemanticsProperties.TestTag) { null } ?: "").removePrefix("surface-") to node.boundsInRoot }
             .sortedWith(compareBy({ it.second.top }, { it.second.left })).map { it.first }
         assertEquals(barKeys, shadowKeys)
+    }
+
+    @Test fun theShadowsNodesAreComposedInTheBarsOwnOrderWithoutSortingThem() {
+        // The bar's own order, not the hash order of a map: the screen reader's child order and the
+        // hardware keyboard's Tab order follow the order the shadow composes its nodes in (#809). The
+        // bar itself reports the cells, and the node order is read as composed, so a HashMap that
+        // reorders them — the bar's LinkedHashMap being the fix — fails here where the sorted
+        // comparison above cannot.
+        val grid = KeyGrid(6, "Esc,Ctrl,Alt,Backspace,Up,;/,Tab,Enter,Left,Down,Right".split(',').map { it.ifEmpty { null } })
+        layouts.grid = true
+        show(grid = grid, barCells = true)
+        val composed = compose.onAllNodes(SemanticsMatcher("a shadow node") { node ->
+            node.config.getOrElseNullable(SemanticsProperties.TestTag) { null }?.startsWith("surface-") == true
+        }, useUnmergedTree = true).fetchSemanticsNodes()
+            .map { node -> (node.config.getOrElseNullable(SemanticsProperties.TestTag) { null } ?: "").removePrefix("surface-") }
+        assertEquals(grid.cells.filterNotNull().map { it.lowercase() }, composed)
+    }
+
+    @Test fun theShadowsRingLeavesWithTheFocus() {
+        // A focus that leaves the bar drops the ring (#809, P2-3): Tab away or a tap in the pane
+        // clears the node's focus, and the shadow's onFocusChanged must clear the ring with it.
+        lateinit var focusManager: FocusManager
+        compose.setContent {
+            CompositionLocalProvider(LocalKeyLayoutRules provides layouts) {
+                VeloTheme(UiSize.Medium) {
+                    focusManager = LocalFocusManager.current
+                    Row {
+                        val shown = keys
+                        cells.placed(shown.associateWith { IntRect(92 * shown.indexOf(it), 0, 92 * shown.indexOf(it) + 90, 72) },
+                            92 * shown.size, 72, false) { 0 }
+                        KeyBarShadow(modifier = Modifier, cells = cells, armed = emptySet(), locked = emptySet(), enabled = true,
+                            spoken = ::spokenKeyName, focus = focus, onSend = {})
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag(keyTestTag("Backspace", "surface"), useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.waitForIdle()
+        assertEquals("the focus lands on Backspace", "Backspace", focus.key)
+        assertTrue("the ring is drawn on Backspace", ringOnBackspace())
+        compose.runOnIdle { focusManager.clearFocus() }
+        compose.waitForIdle()
+        assertTrue("the focus left the bar", focus.key == null)
+        assertTrue("the ring is gone once the focus left", !ringOnBackspace())
+    }
+
+    /** Whether a border of the accent stands around Backspace's shadow node: the ring, drawn in the window. */
+    private fun ringOnBackspace(): Boolean {
+        val image = compose.onNodeWithTag(keyTestTag("Backspace", "surface"), useUnmergedTree = true).captureToImage().toPixelMap()
+        val accent = VeloPalettes.dark.chrome.accent
+        return (0 until image.height).any { y -> (0 until image.width).any { x -> image[x, y] == accent } }
     }
 
     @Test fun theShadowHearsTheArrowsKeyAsTheStickIsHeard() {

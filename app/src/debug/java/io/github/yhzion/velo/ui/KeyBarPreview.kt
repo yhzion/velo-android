@@ -148,13 +148,25 @@ class KeyBarPreviewActivity : ComponentActivity() {
                             // workspace's slot uses, with the board's own inputs. The measure's present
                             // fence rides the hosted bar's own surface.
                             var hostedBarSize by remember { mutableStateOf(IntSize.Zero) }
+                            var hostingFailed by remember { mutableStateOf(false) }
                             val barTaps = remember(keys, shown) { (keys + shown.cells.filterNotNull()).distinct().associateWith { ShownTap() } }
-                            KeyBarSurfaceHost(keys, armed, Modifier, enabled = !paused, locked = emptySet(),
-                                radius = VeloTheme.radii.pane, upright = with(LocalConfiguration.current) { screenHeightDp > screenWidthDp },
-                                grid = shown, uiSize = size, hapticsOn = true, taps = barTaps,
-                                onTouch = barTouch, onKey = barKey, places = null,
-                                barSize = hostedBarSize, onBarSize = { if (it != hostedBarSize) hostedBarSize = it },
-                                onHostedView = { view -> measure?.presentHostView = view })
+                            // The board has nothing that covers the bar; before the report the in-window
+                            // bar sets the slot's height and the host fills it, as in the workspace (#809).
+                            Box {
+                                if (!hostingFailed) KeyBarSurfaceHost(keys, armed,
+                                    if (hostedBarSize.height <= 0) Modifier.matchParentSize() else Modifier,
+                                    enabled = !paused, locked = emptySet(),
+                                    radius = VeloTheme.radii.pane, upright = with(LocalConfiguration.current) { screenHeightDp > screenWidthDp },
+                                    grid = shown, uiSize = size, hapticsOn = true, taps = barTaps,
+                                    onTouch = barTouch, onKey = barKey, places = null,
+                                    barSize = hostedBarSize, onBarSize = { if (it != hostedBarSize) hostedBarSize = it },
+                                    onHostedView = { view -> measure?.presentHostView = view },
+                                    onHostingFailed = { hostingFailed = true })
+                                if (hostingFailed || hostedBarSize.height <= 0)
+                                    KeyBar(keys, armed, Modifier, enabled = !paused,
+                                        upright = with(LocalConfiguration.current) { screenHeightDp > screenWidthDp },
+                                        grid = shown, onTouch = barTouch, onKey = barKey)
+                            }
                         }
                     } else if (protoBar) {
                         {

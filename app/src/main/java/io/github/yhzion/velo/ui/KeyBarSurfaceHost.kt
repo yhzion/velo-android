@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +62,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.github.yhzion.velo.KeyMacro
 import io.github.yhzion.velo.ui.theme.KeyLiftBoost
 import io.github.yhzion.velo.ui.theme.KeyTouch
+import io.github.yhzion.velo.ui.theme.LocalKeyCapRing
 import io.github.yhzion.velo.ui.theme.LocalKeyLiftBoost
 import io.github.yhzion.velo.ui.theme.NativeKeyLiftBoost
 import io.github.yhzion.velo.ui.theme.ProvideHaptics
@@ -172,8 +174,10 @@ interface KeyBarSurfaceWatcher {
  * the window but the shadow layer's focus ring: the nodes a screen reader and the hardware
  * keyboard use, laid at the exact cells the hosted bar reports ([KeyBarCells]), while the faces
  * live on the surface. Touch on the slot is forwarded to the hosted bar; while [covered] — the
- * caller's in-window bar is drawn over the host, and takes the taps itself — nothing is
- * forwarded, so one tap cannot reach both bars' pipelines.
+ * caller's in-window bar is drawn over the host, and takes the taps itself — no gesture is
+ * forwarded, and a gesture already in flight is ended when the cover arrives, so one tap cannot
+ * reach both bars' pipelines. The shadow is not composed while [covered] either: the caller's
+ * in-window bar carries the nodes then, so every key has exactly one node at any time.
  * [onHostingFailed] runs when the phone would not host the surface: the caller then keeps the
  * in-window bar, exactly as with the flag off.
  */
@@ -211,30 +215,63 @@ internal fun KeyBarSurfaceHost(
     state.macros = LocalMacroKeys.current
     state.covered = covered
 
-    var focusedKey by remember { mutableStateOf<String?>(null) }
+    val focus = remember { ShadowFocus() }
     state.onBarSize = onBarSize
     val density = LocalDensity.current
+    val hosted = remember { mutableStateOf<KeyBarSurfaceView?>(null) }
+    // A cover that arrives in the middle of a gesture ends it on the hosted bar: the rest of that
+    // gesture's events are not forwarded, so a held key's repeat stops with the cover (#809). The
+    // shadow leaves with it, so its ring goes too — the in-window bar's nodes take the focus then.
+    LaunchedEffect(covered) {
+        if (covered) {
+            hosted.value?.cancelGesture()
+            focus.key = null
+        }
+    }
 
     Box(modifier.fillMaxWidth().then(if (barSize.height > 0) Modifier.height(with(density) { barSize.height.toDp() }) else Modifier)) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
-            factory = { context -> KeyBarSurfaceView(context, state, onHostedView, onHostingFailed) },
+            factory = { context -> KeyBarSurfaceView(context, state, onHostedView, onHostingFailed).also { hosted.value = it } },
         )
-        if (barSize.height > 0) {
-            KeyBarShadow(
-                modifier = Modifier.fillMaxSize(),
-                cells = cells, armed = armed, locked = locked, enabled = enabled, spoken = spoken,
-                focusedKey = focusedKey, onFocus = { key -> focusedKey = key },
-                onSend = { key ->
-                    if (enabled) {
-                        taps[key]?.down()
-                        onKey(key, false)
-                        taps[key]?.up(null)
-                    }
-                },
-            )
-        }
+        // While covered the caller's in-window bar draws the keys and carries their nodes; the
+        // shadow stays away then, so the screen reader and the hardware keyboard see one set of
+        // nodes and not two (#809).
+        KeyBarShadowOverlay(
+            modifier = Modifier.fillMaxSize(), barSize = barSize, covered = covered,
+            cells = cells, armed = armed, locked = locked, enabled = enabled, spoken = spoken, focus = focus,
+            onSend = { key ->
+                if (enabled) {
+                    taps[key]?.down()
+                    onKey(key, false)
+                    taps[key]?.up(null)
+                }
+            },
+        )
     }
+}
+
+/**
+ * The shadow layer over the host, when there is one to draw (#809): a covered bar's nodes are the
+ * caller's in-window bar's, and before the hosted bar has reported its size the shadow has no cells
+ * to lay its nodes at. So exactly one set of nodes exists at any time.
+ */
+@Composable
+internal fun KeyBarShadowOverlay(
+    modifier: Modifier, barSize: IntSize, covered: Boolean, cells: KeyBarCells, armed: Set<String>,
+    locked: Set<String>, enabled: Boolean, spoken: (String) -> String, focus: ShadowFocus, onSend: (String) -> Unit,
+) {
+    if (barSize.height > 0 && !covered) {
+        KeyBarShadow(
+            modifier = modifier, cells = cells, armed = armed, locked = locked, enabled = enabled,
+            spoken = spoken, focus = focus, onSend = onSend,
+        )
+    }
+}
+
+/** The shadow's focus, held outside [KeyBarShadow] so that a cover can drop the ring (#809). */
+internal class ShadowFocus {
+    var key by mutableStateOf<String?>(null)
 }
 
 private fun Context.findActivity(): android.app.Activity? {
@@ -256,7 +293,8 @@ private fun Context.findActivity(): android.app.Activity? {
 internal fun KeyBarSurfaceContent(state: KeyBarSurfaceState) {
     VeloTheme(size = state.uiSize) {
         ProvideHaptics(state.hapticsOn) {
-            CompositionLocalProvider(LocalKeyLiftBoost provides state.boost, LocalMacroKeys provides state.macros) {
+            CompositionLocalProvider(LocalKeyLiftBoost provides state.boost, LocalMacroKeys provides state.macros,
+                LocalKeyCapRing provides false) {
                 // wrapContentHeight: the hosted view's own measure hands the bar its frame as fixed
                 // constraints; the bar wraps its content and the wrap tells the slot what to stand at.
                 Box(Modifier.fillMaxSize().wrapContentHeight(align = Alignment.Top)) {
@@ -286,6 +324,7 @@ internal class KeyBarSurfaceView(
     context: Context, private val state: KeyBarSurfaceState, onHostedView: (View?) -> Unit, onHostingFailed: () -> Unit,
 ) : FrameLayout(context) {
     private var host: SurfaceControlViewHost? = null
+    private val touches = SurfaceTouchRouting()
 
     init {
         val activity = context.findActivity()
@@ -320,10 +359,35 @@ internal class KeyBarSurfaceView(
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        // Covered, the caller's in-window bar takes the taps in the window; nothing reaches the
-        // hosted bar, so one tap cannot fire the same key twice.
-        if (!state.covered) hostedView()?.dispatchTouchEvent(event)
+        // Which side a gesture goes to is decided once, at its DOWN: a gesture that began uncovered
+        // keeps the hosted bar through its own UP or CANCEL, and one that began covered is the
+        // in-window bar's alone. A cover that arrives in the middle of a forwarded gesture ends it
+        // here with a cancel, so a held key's repeat stops with the cover and its UP sends nothing
+        // (#809). One tap cannot reach both bars' pipelines.
+        if (state.covered && touches.forwarding) {
+            cancelGesture()
+            return true
+        }
+        when (touches.event(event.actionMasked, state.covered)) {
+            SurfaceTouch.Forward -> hostedView()?.dispatchTouchEvent(event)
+            SurfaceTouch.Cancel -> cancelGesture()
+            SurfaceTouch.Drop -> {}
+        }
         return true
+    }
+
+    /** Ends a gesture the hosted bar is in, if there is one: it takes a synthetic CANCEL, as disposal does for a cap. */
+    fun cancelGesture() {
+        if (!touches.cancel()) return
+        hostedView()?.let { view ->
+            val now = SystemClock.uptimeMillis()
+            val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+            try {
+                view.dispatchTouchEvent(cancel)
+            } finally {
+                cancel.recycle()
+            }
+        }
     }
 
     private fun hostedView(): View? = (getChildAt(0) as? SurfaceView)?.let { surface ->
@@ -340,15 +404,7 @@ internal class KeyBarSurfaceView(
         // A gesture in flight when the slot leaves the tree (the bar hidden, the flag turned off)
         // ends here: the hosted bar takes a cancel, so its stroke pipeline lifts the face and sends
         // nothing, as composition disposal does for the in-window bar's caps (#809).
-        host?.view?.let { view ->
-            val now = SystemClock.uptimeMillis()
-            val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
-            try {
-                view.dispatchTouchEvent(cancel)
-            } finally {
-                cancel.recycle()
-            }
-        }
+        cancelGesture()
         host?.release()
         host = null
         super.onDetachedFromWindow()
@@ -356,6 +412,47 @@ internal class KeyBarSurfaceView(
 
     private companion object {
         const val Tag = "KeyBarSurface"
+    }
+}
+
+/** What the slot does with one touch event (#809): forward it to the hosted bar, drop it, or cancel the forwarded gesture. */
+internal enum class SurfaceTouch { Forward, Drop, Cancel }
+
+/**
+ * Which side a touch gesture belongs to (#809). The first DOWN decides: uncovered, the whole gesture
+ * goes to the hosted bar until its UP or CANCEL; covered, it is the in-window bar's and none of it
+ * is forwarded. A cover that arrives while a forwarded gesture runs cancels it once, so the hosted
+ * bar ends the gesture — a held key's repeat stops — and the rest of the events, its UP included,
+ * are dropped.
+ */
+internal class SurfaceTouchRouting {
+    /** Whether the gesture now running was forwarded to the hosted bar. */
+    var forwarding = false
+        private set
+
+    fun event(action: Int, covered: Boolean): SurfaceTouch = when {
+        action == MotionEvent.ACTION_DOWN -> {
+            forwarding = !covered
+            if (forwarding) SurfaceTouch.Forward else SurfaceTouch.Drop
+        }
+        action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL -> {
+            val forwarded = forwarding
+            forwarding = false
+            if (forwarded) SurfaceTouch.Forward else SurfaceTouch.Drop
+        }
+        forwarding && covered -> {
+            forwarding = false
+            SurfaceTouch.Cancel
+        }
+        forwarding -> SurfaceTouch.Forward
+        else -> SurfaceTouch.Drop
+    }
+
+    /** Ends the forwarded gesture if one runs; true when a cancel is to be sent to the hosted bar. */
+    fun cancel(): Boolean {
+        if (!forwarding) return false
+        forwarding = false
+        return true
     }
 }
 
@@ -370,9 +467,10 @@ internal class KeyBarSurfaceView(
 @Composable
 internal fun KeyBarShadow(
     modifier: Modifier, cells: KeyBarCells, armed: Set<String>, locked: Set<String>, enabled: Boolean, spoken: (String) -> String,
-    focusedKey: String?, onFocus: (String) -> Unit, onSend: (String) -> Unit,
+    focus: ShadowFocus, onSend: (String) -> Unit,
 ) {
     val macro = LocalMacroKeys.current
+    val focusedKey = focus.key
     Layout(
         modifier = modifier,
         content = {
@@ -383,7 +481,9 @@ internal fun KeyBarShadow(
                 key(cellKey) {
                     val nodeModifiers = Modifier
                         .layoutId(cellKey)
-                        .onFocusChanged { if (it.isFocused) onFocus(cellKey) }
+                        // The ring follows the focus both ways: a focus that leaves the node drops it, so
+                        // the ring goes when Tab moves off the bar or the pane takes the focus (#809).
+                        .onFocusChanged { if (it.isFocused) focus.key = cellKey else if (focus.key == cellKey) focus.key = null }
                         .then(if (focusedKey == cellKey) Modifier.border(2.dp, VeloTheme.surface.accent) else Modifier)
                         .focusable(enabled = enabled)
                         .onKeyEvent { event ->

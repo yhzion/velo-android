@@ -567,7 +567,9 @@ internal fun KeyBar(
                     var x = 0
                     var y = 0
                     val centres = if (places != null) HashMap<String, Float>() else null
-                    val rects = if (cellRects != null) HashMap<String, IntRect>() else null
+                    // The rects in the bar's own order: the shadow draws its nodes in the map's order, and the
+                    // screen reader's child order and the hardware keyboard's Tab order follow the drawing (#809).
+                    val rects = if (cellRects != null) LinkedHashMap<String, IntRect>() else null
                     for ((i, child) in children.withIndex()) {
                         if (i > 0 && i % columns == 0) { x = 0; y += rowHeight(i / columns - 1) }
                         child.placeRelative(x, y)

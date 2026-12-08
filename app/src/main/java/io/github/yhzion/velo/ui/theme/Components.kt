@@ -316,6 +316,14 @@ object NativeKeyLiftBoost : KeyLiftBoost {
 val LocalKeyLiftBoost = staticCompositionLocalOf<KeyLiftBoost> { KeyLiftBoost.None }
 
 /**
+ * Whether a cap draws the ring of a keyboard focus it has (#809): true everywhere but on the bar hosted on a
+ * surface of its own. The hosted bar's own window can take the first focus target when the keyboard leaves touch
+ * mode, and its ring would then be a second ring beside the window's shadow layer's — the one the person sees. The
+ * hosted bar's nodes are not the window's focus order; the shadow's are, so only the shadow's ring is drawn.
+ */
+val LocalKeyCapRing = staticCompositionLocalOf { true }
+
+/**
  * A cap's press: whether a finger holds it, and how far down its face is drawn once nothing holds it ([keyFaceTop]).
  * The pointer input writes both as the finger comes down, so what is drawn never waits for a composition, and starts
  * the way back up as the finger leaves. [scope] lives as long as the cap, so a way back up outlasts the pointer
@@ -492,7 +500,7 @@ fun KeyCap(
     val tone = remember(group) { { if (latchedNow.value) KeyCapColors.latched else KeyCapColors.of(group) } }
     val color = tone().legend
     val seed = label.hashCode()
-    val ring = if (focused && enabled) c.accent else null
+    val ring = if (focused && enabled && LocalKeyCapRing.current) c.accent else null
     // One modifier while nothing it draws with changes: a press and the tone, read where the cap is drawn, build nothing
     // anew. A cap a tap arms (Ctrl, Alt, Shift) keeps its latched look drawn ahead of the lift that first asks for it (#809).
     val groupTone = KeyCapColors.of(group)

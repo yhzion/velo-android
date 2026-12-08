@@ -1435,10 +1435,12 @@ internal fun Workspace(
                         // draws over it — opaque window content covers the surface's rect (the
                         // z-order evidence of the stage's design) — so every covering state looks as
                         // it always did, and no cover flip rebuilds the host, loses the slot's
-                        // height or takes the bar's nodes away (#809). The in-window bar is drawn
-                        // over the host too while the hosted bar has not yet reported its size (the
-                        // first frame or two of a mount) and when hosting failed: the slot is never
-                        // empty, and the in-window bar's own nodes stand in for the shadow's then.
+                        // height or takes the bar's nodes away (#809). When hosting fails, the host
+                        // is not composed at all and the slot is the in-window bar, exactly as with
+                        // the setting off. Before the hosted bar has reported its size, the in-window
+                        // bar sets the slot's height and the host is laid over it at that size, so
+                        // the slot never takes the column's height and the pane area below keeps
+                        // its place, at a mount or at an uncover (#809, P1-2 and P2-1).
                         var hostedBarSize by remember { mutableStateOf(IntSize.Zero) }
                         var hostingFailed by remember { mutableStateOf(false) }
                         val barCoveredNow = barCovered || hostingFailed || hostedBarSize.height <= 0
@@ -1455,14 +1457,23 @@ internal fun Workspace(
                         val barTaps = remember(s.keyBar, barGrid) { (s.keyBar + barGrid.cells.filterNotNull()).distinct().associateWith { ShownTap() } }
                         val barWatcher = LocalKeyOnsetProbe.current as? KeyBarSurfaceWatcher
                         Box(barSlot) {
-                            KeyBarSurfaceHost(s.keyBar, modifiers.latched, Modifier, enabled = barEnabled, locked = modifiers.locked,
-                                radius = radius, upright = LocalConfiguration.current.let { it.screenHeightDp > it.screenWidthDp },
-                                grid = barGrid, uiSize = s.uiSize, hapticsOn = s.haptics, taps = barTaps,
-                                onTouch = barOnTouch, onKey = barOnKey, places = keyPlaces,
-                                barSize = hostedBarSize, onBarSize = { if (it != hostedBarSize) hostedBarSize = it },
-                                onShown = barOnShown, onTwoRows = s::saveTwoRowWidth, covered = barCoveredNow,
-                                onHostedView = { view -> barWatcher?.hostedBarView(view) },
-                                onHostingFailed = { hostingFailed = true })
+                            // A hosting failure composes no host: the in-window bar below is the
+                            // slot, exactly as with the setting off (#809). Until the hosted bar
+                            // reports, the in-window bar sets the slot's height and the host fills
+                            // it, so no frame is taller than the bar.
+                            if (!hostingFailed) {
+                                KeyBarSurfaceHost(s.keyBar, modifiers.latched,
+                                    if (hostedBarSize.height <= 0) Modifier.matchParentSize() else Modifier,
+                                    enabled = barEnabled, locked = modifiers.locked,
+                                    radius = radius, upright = LocalConfiguration.current.let { it.screenHeightDp > it.screenWidthDp },
+                                    grid = barGrid, uiSize = s.uiSize, hapticsOn = s.haptics, taps = barTaps,
+                                    onTouch = barOnTouch, onKey = barOnKey, places = keyPlaces,
+                                    barSize = hostedBarSize,
+                                    onBarSize = { if (it != hostedBarSize) hostedBarSize = it },
+                                    onShown = barOnShown, onTwoRows = s::saveTwoRowWidth, covered = barCoveredNow,
+                                    onHostedView = { view -> barWatcher?.hostedBarView(view) },
+                                    onHostingFailed = { hostingFailed = true })
+                            }
                             if (barCoveredNow) {
                                 KeyBar(s.keyBar, modifiers.latched, Modifier,
                                     enabled = barEnabled, locked = modifiers.locked, radius = radius,
