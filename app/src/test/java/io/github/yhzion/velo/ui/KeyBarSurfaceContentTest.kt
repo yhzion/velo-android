@@ -1,8 +1,12 @@
 package io.github.yhzion.velo.ui
 
 import android.app.Application
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -10,11 +14,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import io.github.yhzion.velo.KeyMacro
 import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.ui.theme.KeyLiftBoost
 import io.github.yhzion.velo.ui.theme.KeyTouch
-import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloPalettes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -31,6 +36,8 @@ import org.robolectric.annotation.GraphicsMode
  * by its macro ([LocalMacroKeys], which the app's root provides around the workspace and
  * [KeyBarSurfaceContent] provides around the hosted bar — a legend never draws or speaks the id),
  * a tap on a key goes to the caller's [KeyBarSurfaceState.onKey], and a touch to its `onTouch`.
+ * Its measure reports the bar's own height even when that is taller than the window the host lays
+ * it out in, so the slot can grow as well as shrink (#809, P1-A).
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -73,6 +80,38 @@ class KeyBarSurfaceContentTest {
         compose.waitForIdle()
         assertEquals(listOf("Esc" to KeyTouch.Down, "Esc" to KeyTouch.Up), touched)
         assertEquals(listOf("Esc"), sent)
+    }
+
+    @Test
+    fun aBarTallerThanItsWindowReportsItsOwnHeight() {
+        // The slot stands at the height the bar last reported, and the host lays the bar out in a
+        // window of that height. A bar that grows from it — the two-row grid after a rotation from
+        // landscape, a larger UI size — must still report its own taller height, or the slot can
+        // never grow: the bar is measured clipped to the old height and drawn centred and cut, its
+        // shadow's nodes off the caps (#809, P1-A). The window here is one row's height and the
+        // bar is the two-row grid, as after a rotation to the upright phone.
+        val reported = mutableListOf<IntSize>()
+        val state = KeyBarSurfaceState()
+        state.keys = listOf("Esc", "Ctrl", "Alt", "Backspace", "Up", "/", "Tab", "Enter", "Left", "Down", "Right")
+        state.grid = KeyGrid(6, listOf("Esc", "Ctrl", "Alt", "Backspace", "Up", null, "/", "Tab", "Enter", "Left", "Down", "Right"))
+        state.upright = true
+        state.boost = KeyLiftBoost.None
+        state.onBarSize = { reported += it }
+        val rules = FakeKeyLayoutRules(groups = BoardKeyGroups, grid = true)
+        val oneRow = with(compose.density) { 60.dp.roundToPx() }
+        compose.setContent {
+            CompositionLocalProvider(LocalKeyLayoutRules provides rules) {
+                // The host's window: the height the slot stood at before the bar grew.
+                Box(Modifier.height(60.dp).testTag("window")) { KeyBarSurfaceContent(state) }
+            }
+        }
+        compose.waitForIdle()
+        val bar = reported.lastOrNull()
+        assertTrue("the hosted bar reported its size", bar != null)
+        assertTrue(
+            "a two-row bar in a one-row window reports its own taller height ($bar > $oneRow px), so the slot follows it",
+            bar!!.height > oneRow,
+        )
     }
 
     @Test

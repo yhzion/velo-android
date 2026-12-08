@@ -297,7 +297,12 @@ internal fun KeyBarSurfaceContent(state: KeyBarSurfaceState) {
                 LocalKeyCapRing provides false) {
                 // wrapContentHeight: the hosted view's own measure hands the bar its frame as fixed
                 // constraints; the bar wraps its content and the wrap tells the slot what to stand at.
-                Box(Modifier.fillMaxSize().wrapContentHeight(align = Alignment.Top)) {
+                // Unbounded: the slot stands at the height the bar last reported, so a bar that grows
+                // from it — the two-row grid after a rotation, a larger UI size, a larger font — must
+                // still measure its own height inside that window; bounded, its report is clipped to
+                // the old height and the slot could shrink but never grow, the bar drawn clipped with
+                // its shadow's nodes off the caps (#809).
+                Box(Modifier.fillMaxSize().wrapContentHeight(align = Alignment.Top, unbounded = true)) {
                     KeyBar(state.keys, state.armed, Modifier.fillMaxWidth().onSizeChanged { size ->
                         state.onBarSize(size)
                     },
@@ -321,12 +326,20 @@ internal fun KeyBarSurfaceContent(state: KeyBarSurfaceState) {
  * [onHostingFailed], and the caller keeps the in-window bar.
  */
 internal class KeyBarSurfaceView(
-    context: Context, private val state: KeyBarSurfaceState, onHostedView: (View?) -> Unit, onHostingFailed: () -> Unit,
+    context: Context, internal val state: KeyBarSurfaceState, private val onHostedView: (View?) -> Unit, private val onHostingFailed: () -> Unit,
+    /** What the touches go to: the hosted composition's root. A JVM test, which cannot host a surface, gives a recording view (#809). */
+    private val hostedViewForTest: View? = null,
 ) : FrameLayout(context) {
     private var host: SurfaceControlViewHost? = null
     private val touches = SurfaceTouchRouting()
 
     init {
+        // A JVM test cannot host a surface: it gives its own stand-in for the hosted view and no
+        // host is made. On a phone the host is the only source of that view.
+        if (hostedViewForTest == null) hostSurface()
+    }
+
+    private fun hostSurface() {
         val activity = context.findActivity()
         val display = activity?.display
         if (activity != null && display != null) {
@@ -362,8 +375,10 @@ internal class KeyBarSurfaceView(
         // Which side a gesture goes to is decided once, at its DOWN: a gesture that began uncovered
         // keeps the hosted bar through its own UP or CANCEL, and one that began covered is the
         // in-window bar's alone. A cover that arrives in the middle of a forwarded gesture ends it
-        // here with a cancel, so a held key's repeat stops with the cover and its UP sends nothing
-        // (#809). One tap cannot reach both bars' pipelines.
+        // here, before its next event is read: any event of that gesture — a move, the finger's up,
+        // or a second down — takes the hosted bar one cancel and is dropped itself, so a held key's
+        // repeat stops with the cover and its UP sends nothing (#809). One tap cannot reach both
+        // bars' pipelines.
         if (state.covered && touches.forwarding) {
             cancelGesture()
             return true
@@ -390,7 +405,7 @@ internal class KeyBarSurfaceView(
         }
     }
 
-    private fun hostedView(): View? = (getChildAt(0) as? SurfaceView)?.let { surface ->
+    private fun hostedView(): View? = hostedViewForTest ?: (getChildAt(0) as? SurfaceView)?.let { surface ->
         // The hosted composition's root is the only child the host was given; the package draws it.
         host?.view
     }
@@ -421,9 +436,11 @@ internal enum class SurfaceTouch { Forward, Drop, Cancel }
 /**
  * Which side a touch gesture belongs to (#809). The first DOWN decides: uncovered, the whole gesture
  * goes to the hosted bar until its UP or CANCEL; covered, it is the in-window bar's and none of it
- * is forwarded. A cover that arrives while a forwarded gesture runs cancels it once, so the hosted
- * bar ends the gesture — a held key's repeat stops — and the rest of the events, its UP included,
- * are dropped.
+ * is forwarded. A cover that arrives while a forwarded gesture runs answers [SurfaceTouch.Cancel]
+ * for that gesture's next event — its UP included, or the key would fire after the cover took the
+ * bar. The gesture stays in flight until the cancel is actually sent ([cancel]): the answer alone
+ * ends nothing, so every path that ends a gesture — this one, the view's cover branch, the cover's
+ * effect — sends exactly one cancel, whichever runs first.
  */
 internal class SurfaceTouchRouting {
     /** Whether the gesture now running was forwarded to the hosted bar. */
@@ -440,10 +457,11 @@ internal class SurfaceTouchRouting {
             forwarding = false
             if (forwarded) SurfaceTouch.Forward else SurfaceTouch.Drop
         }
-        forwarding && covered -> {
-            forwarding = false
-            SurfaceTouch.Cancel
-        }
+        // A cover that arrived while a forwarded gesture runs: the view sends the cancel, and the
+        // gesture stays in flight until it does — clearing it here made cancelGesture() send nothing
+        // (round 2's P2-A). The view's own branch answers this case before this line; a cover that
+        // arrives between two events and a hand that removes that branch both land here.
+        forwarding && covered -> SurfaceTouch.Cancel
         forwarding -> SurfaceTouch.Forward
         else -> SurfaceTouch.Drop
     }

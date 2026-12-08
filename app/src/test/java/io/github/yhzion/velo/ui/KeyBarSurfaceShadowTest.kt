@@ -83,6 +83,9 @@ class KeyBarSurfaceShadowTest {
         compose.waitForIdle()
     }
 
+    /** The bar's own tag for [key] without its prefix, as a shadow node's tag spells it: `/` is `slash`. */
+    private fun tagOf(key: String) = keyTestTag(key).removePrefix("key-")
+
     private fun bar(key: String) = compose.onNodeWithTag(keyTestTag(key), useUnmergedTree = true).onParent()
     private fun shadow(key: String) = compose.onNodeWithTag(keyTestTag(key, "surface"), useUnmergedTree = true)
     private fun words(node: androidx.compose.ui.test.SemanticsNodeInteraction): String? =
@@ -117,12 +120,12 @@ class KeyBarSurfaceShadowTest {
 
     @Test fun theShadowHasTheKeysInTheBarsOrder() {
         // The grid on the upright phone (WsClosedKeyBar): eleven keys, Up over Down, the sixth cell empty.
-        val grid = KeyGrid(6, "Esc,Ctrl,Alt,Backspace,Up,;/,Tab,Enter,Left,Down,Right".split(',').map { it.ifEmpty { null } })
+        val grid = KeyGrid(6, "Esc,Ctrl,Alt,Backspace,Up,,/,Tab,Enter,Left,Down,Right".split(',').map { it.ifEmpty { null } })
         layouts.grid = true
         show(grid = grid)
         val shown = grid.cells.filterNotNull()
         val barKeys = shown.map { it to compose.onNodeWithTag(keyTestTag(it), useUnmergedTree = true).getBoundsInRoot() }
-            .sortedWith(compareBy({ it.second.top }, { it.second.left })).map { it.first.lowercase() }
+            .sortedWith(compareBy({ it.second.top }, { it.second.left })).map { tagOf(it.first) }
         val surfaceNode = SemanticsMatcher("a shadow node") { node ->
             node.config.getOrElseNullable(SemanticsProperties.TestTag) { null }?.startsWith("surface-") == true
         }
@@ -138,14 +141,14 @@ class KeyBarSurfaceShadowTest {
         // bar itself reports the cells, and the node order is read as composed, so a HashMap that
         // reorders them — the bar's LinkedHashMap being the fix — fails here where the sorted
         // comparison above cannot.
-        val grid = KeyGrid(6, "Esc,Ctrl,Alt,Backspace,Up,;/,Tab,Enter,Left,Down,Right".split(',').map { it.ifEmpty { null } })
+        val grid = KeyGrid(6, "Esc,Ctrl,Alt,Backspace,Up,,/,Tab,Enter,Left,Down,Right".split(',').map { it.ifEmpty { null } })
         layouts.grid = true
         show(grid = grid, barCells = true)
         val composed = compose.onAllNodes(SemanticsMatcher("a shadow node") { node ->
             node.config.getOrElseNullable(SemanticsProperties.TestTag) { null }?.startsWith("surface-") == true
         }, useUnmergedTree = true).fetchSemanticsNodes()
             .map { node -> (node.config.getOrElseNullable(SemanticsProperties.TestTag) { null } ?: "").removePrefix("surface-") }
-        assertEquals(grid.cells.filterNotNull().map { it.lowercase() }, composed)
+        assertEquals(grid.cells.filterNotNull().map { tagOf(it) }, composed)
     }
 
     @Test fun theShadowsRingLeavesWithTheFocus() {

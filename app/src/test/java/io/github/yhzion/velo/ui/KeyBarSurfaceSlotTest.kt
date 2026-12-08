@@ -64,12 +64,15 @@ class KeyBarSurfaceSlotTest {
 
     @Test fun aGestureKeepsTheSideItsDownChose() {
         // Uncovered at DOWN: every event of that gesture goes to the hosted bar. A cover in the
-        // middle ends the gesture once, and its UP is dropped, so the repeat stops and nothing
-        // reaches the hosted bar after the cancel (#809, P1-1).
+        // middle answers Cancel once; the gesture stays in flight until that cancel is sent, and
+        // the UP after it is dropped, so the repeat stops and nothing reaches the hosted bar after
+        // the cancel (#809, P1-1 and P2-A).
         val routing = SurfaceTouchRouting()
         assertEquals(SurfaceTouch.Forward, routing.event(MotionEvent.ACTION_DOWN, covered = false))
         assertEquals(SurfaceTouch.Forward, routing.event(MotionEvent.ACTION_MOVE, covered = false))
         assertEquals(SurfaceTouch.Cancel, routing.event(MotionEvent.ACTION_MOVE, covered = true))
+        assertTrue("the gesture is still in flight until the cancel is sent", routing.forwarding)
+        assertTrue("the view sends the cancel", routing.cancel())
         assertEquals(SurfaceTouch.Drop, routing.event(MotionEvent.ACTION_UP, covered = true))
     }
 
