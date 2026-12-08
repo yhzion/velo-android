@@ -94,9 +94,10 @@ fn dial(_: ?*anyopaque, locator: []const u8, problem: *conn.SshProblem) anyerror
 
     var fd: c_int = -1;
     var error_json: ?[*:0]u8 = null;
-    // No time limit of the core's own: a host key or password question waits up to
-    // 120 s for the user, and the pool bounds every other step itself. A caller limit
-    // could report a connection failure while the user is still answering.
+    // No time limit of the core's own: a question waits for the user as long as its dialog is
+    // up (#786), and the pool bounds every other wait itself (five minutes for the host after a
+    // question). A caller limit could report a connection failure while the user is still
+    // answering, or cut a slow Duo push or Tailscale approval short.
     const rc = a.dial(sd, locator_z, 0, &fd, &error_json);
     defer if (error_json) |text| std.c.free(text);
     if (rc == 0) return fd;

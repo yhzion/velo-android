@@ -180,7 +180,8 @@ internal enum class QuestionExit { Cancel, Back, TapOutside }
 /**
  * What leaving the dialog of [q] by [exit] answers (ruling P10): only Cancel declines, and the
  * login stops until Reconnect. Back and a tap beside the dialog answer nothing and do nothing:
- * the question stays on screen until it is answered, canceled, or the pool drops it (120 s).
+ * the question has no time of its own (#786), and stays on screen until it is answered, canceled,
+ * or its login is closed (#630).
  */
 internal fun exitAnswer(q: SshQuestion, exit: QuestionExit): SshAnswer? =
     if (exit == QuestionExit.Cancel) sshAnswer(q, "", ok = false, useKey = false) else null
@@ -199,8 +200,8 @@ internal data class FailureNotice(val text: String, val fix: String?)
 /**
  * The failure notice of a remote that is down (the empty pane area, the rail's popover):
  * its [failure] and that failure's fix (convenience C), copied exactly as the pool gave it. A
- * login that [needsAnswer] says so instead, with no fix: the pool reports a question that went
- * unanswered for 120 s as "declined", although the user canceled nothing, and Reconnect asks again.
+ * login that [needsAnswer] says so instead, with no fix: the pool reports as "declined" a question
+ * that ended without the user's answer, although the user canceled nothing, and Reconnect asks again.
  */
 internal fun failureNotice(failure: ConnectionFailure?, needsAnswer: Boolean, remote: String): FailureNotice? = when {
     needsAnswer -> FailureNotice(needsAnswerText(remote), null)

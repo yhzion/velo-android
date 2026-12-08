@@ -635,16 +635,21 @@ func TestKeepaliveDropsADeadConnection(t *testing.T) {
 
 func TestTimingsMatchTheDesktop(t *testing.T) {
 	p := NewPool(t.TempDir(), nil, nil)
-	if p.keepaliveInterval != 15*time.Second || p.keepaliveMax != 3 || p.connectTimeout != 10*time.Second || questionTimeout != 120*time.Second {
-		t.Fatalf("keepalive %v × %d, connect %v, question %v; want 15s × 3, 10s, 120s",
-			p.keepaliveInterval, p.keepaliveMax, p.connectTimeout, questionTimeout)
+	if p.keepaliveInterval != 15*time.Second || p.keepaliveMax != 3 || p.connectTimeout != 10*time.Second {
+		t.Fatalf("keepalive %v × %d, connect %v; want 15s × 3, 10s", p.keepaliveInterval, p.keepaliveMax, p.connectTimeout)
 	}
 	if p.probeTimeout != 30*time.Second || p.channelTimeout != 30*time.Second {
 		t.Fatalf("probe %v, channel open %v; want 30s each", p.probeTimeout, p.channelTimeout)
 	}
-	// OpenSSH bounds its packet reads by ServerAliveInterval × ServerAliveCountMax.
+	// OpenSSH bounds its packet reads by ServerAliveInterval × ServerAliveCountMax; the key
+	// stage is bounded like that.
 	if p.stepTimeout != 45*time.Second {
 		t.Fatalf("login step %v, want 45s", p.stepTimeout)
+	}
+	// After a question the login waits as long as Rex's helper gives an ssh login that may
+	// ask (#786): a Duo push or a Tailscale SSH approval takes a while.
+	if p.afterQuestion != 5*time.Minute {
+		t.Fatalf("the wait for the host after a question is %v, want 5m", p.afterQuestion)
 	}
 }
 
@@ -1629,9 +1634,9 @@ func TestExpiredRefusalsPruned(t *testing.T) {
 	}
 }
 
-// An answer that races the end of its question (Kotlin answers just as the question's time
-// runs out, or as the login gives up) is either taken or refused, never both: Answer
-// reports true only when the asker got the answer.
+// An answer that races the end of its question (Kotlin answers just as its login is
+// forgotten, or as the connection ends under a Retry) is either taken or refused, never
+// both: Answer reports true only when the asker got the answer.
 func TestAnswerAfterTimeoutIsFalse(t *testing.T) {
 	q := NewQueue()
 	mismatches := 0
@@ -2343,10 +2348,11 @@ func TestDropAfterAnswerKeepsPassword(t *testing.T) {
 	}
 }
 
-// Review Focus 2: a host that leaves an answer without a reply past the step timeout (a slow
-// PAM) ends the login as closed_before_login, and the next login's question carries
-// AfterStall: Kotlin asks the user instead of sending the saved password again, and keeps it
-// (no Retry). A login that finishes clears the mark: the one after it asks plainly.
+// Review Focus 2: a host that leaves an answer without a reply past the wait after a
+// question (a slow PAM) ends the login as answer_stalled (#786), which the core does not
+// try again, and the next login's question carries AfterStall: Kotlin asks the user instead
+// of sending the saved password again, and keeps it (no Retry). A login that finishes
+// clears the mark: the one after it asks plainly.
 func TestStalledAnswerMarksNextQuestion(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
@@ -2380,12 +2386,12 @@ func TestStalledAnswerMarksNextQuestion(t *testing.T) {
 			return tc.answer, true
 		}}
 		p := newTestPool(t, "", a)
-		p.stepTimeout = 3 * time.Second // the held reply waits 10 s; production: 45 s (TestTimingsMatchTheDesktop)
+		p.afterQuestion = 3 * time.Second // the held reply waits 10 s; production: 5 min (TestALoginWithAQuestionWaitsFiveMinutesForTheHost)
 		loc := srv.locator()
 		_, err := p.Open(ctxFor(t, 10*time.Second), loc)
 		close(release)
-		if e := asError(t, err); e.Code != "closed_before_login" {
-			t.Fatalf("%s: a stalled answer: %+v, want closed_before_login", tc.name, e)
+		if e := asError(t, err); e.Code != "answer_stalled" {
+			t.Fatalf("%s: a stalled answer: %+v, want answer_stalled", tc.name, e)
 		}
 		roundTrip(t, mustOpen(t, p, loc), srv, "after the stall")
 		srv.closeConns() // the next stream logs in again, on the same target
@@ -2686,9 +2692,10 @@ func marksOf(qs []Question) (retry, afterStall []bool) {
 
 // #292: a host that closes the TCP connection after refusing an answer, late enough for the
 // login to see the refusal first and ask again. The Retry question is withdrawn as soon as
-// the connection's end is seen: it does not wait for the user (120 s) on a dead connection,
-// whose login is password_refused whatever the answer. Kotlin may not have read a question
-// that was withdrawn, so its refusal is carried to the next login.
+// the connection's end is seen: it does not wait for the user on a dead connection, whose
+// login is password_refused whatever the answer (a question has no time of its own, #786).
+// Kotlin may not have read a question that was withdrawn, so its refusal is carried to the
+// next login.
 func TestRetryOnAClosedConnectionIsWithdrawn(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -3734,7 +3741,7 @@ func TestATurnedAwayLoginClearsTheStallMark(t *testing.T) {
 			return "right", true
 		}}
 		p := newTestPool(t, "", a)
-		p.stepTimeout = 3 * time.Second // the held reply waits 10 s
+		p.afterQuestion = 3 * time.Second // the held reply waits 10 s
 		p.turnAwayPause = time.Millisecond
 		loc := srv.locator()
 		var codes []string
@@ -3745,7 +3752,7 @@ func TestATurnedAwayLoginClearsTheStallMark(t *testing.T) {
 			}
 			codes = append(codes, asError(t, err).Code)
 		}
-		if want := []string{"closed_before_login", tc.code, tc.code}; !slices.Equal(codes, want) {
+		if want := []string{"answer_stalled", tc.code, tc.code}; !slices.Equal(codes, want) {
 			t.Errorf("%s: the three logins ended %v, want %v", tc.name, codes, want)
 		}
 		var marks []bool

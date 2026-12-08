@@ -121,6 +121,7 @@ pub fn build(b: *std.Build) !void {
             \\    Java_io_github_yhzion_velo_FloatMoveNative_*;
             \\    Java_io_github_yhzion_velo_FloatResizeNative_*;
             \\    Java_io_github_yhzion_velo_EndPullNative_*;
+            \\    Java_io_github_yhzion_velo_PaneMoveNative_*;
             \\  local:
             \\    *;
             \\};
@@ -241,6 +242,30 @@ pub fn build(b: *std.Build) !void {
         const run = b.addRunArtifact(exe);
         run.addPassthruArgs();
         probe_step.dependOn(&run.step);
+    }
+
+    // ---- velocore.wasm: the terminal core velo-web loads ----
+    const wasm_step = b.step("wasm", "Build velocore.wasm for velo-web (wasm32-wasi, reactor)");
+    {
+        const wasm_target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .wasi });
+        const mod = b.createModule(.{
+            .root_source_file = b.path("src/wasm.zig"),
+            .target = wasm_target,
+            .optimize = optimize,
+            .link_libc = true,
+        });
+        mod.addImport("c", mods.c);
+        mod.linkLibrary(ghosttyDep(b, wasm_target, optimize).artifact("ghostty-vt-static"));
+        // No entry point: a reactor module velo-web initializes once and calls, not _start.
+        const wasm_exe = b.addExecutable(.{ .name = "velocore", .root_module = mod });
+        wasm_exe.entry = .disabled;
+        // Every `export fn` reaches the module's export section only with -rdynamic.
+        wasm_exe.rdynamic = true;
+        const install = b.addInstallArtifact(wasm_exe, .{
+            .dest_dir = .{ .override = .{ .custom = "wasm" } },
+            .dest_sub_path = "velocore.wasm",
+        });
+        wasm_step.dependOn(&install.step);
     }
 }
 
