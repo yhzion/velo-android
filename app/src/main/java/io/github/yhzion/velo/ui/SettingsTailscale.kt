@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import io.github.yhzion.velo.R
 import io.github.yhzion.velo.NeedsLogsReason
+import io.github.yhzion.velo.SendLogsExplanation
 import io.github.yhzion.velo.TailnetConnection
 import io.github.yhzion.velo.TailnetRelay
 import io.github.yhzion.velo.TailnetState
@@ -180,9 +181,10 @@ private fun ConnectionRow(label: String, value: String, tag: String) {
 }
 
 /**
- * Tailscale (canvas SetTailscale block): the node's card with its state and its switch, logging in
- * when it needs to; the Connection part while the node is on (#788); This node, its name with Rename, the icon of
- * the sidebar's This Device row with Change (SetDevice board, #318) and its addresses to copy; the admin console
+ * Tailscale (canvas SetTailscale block): the node's card with its state and its switch, the switch that sends the
+ * node's logs to Tailscale (#787), logging in when it needs to; the Connection part while the node is on (#788); This
+ * node, its name with Rename, the icon of the sidebar's This Device row with Change (SetDevice board, #318) and its
+ * addresses to copy; the admin console
  * for the other devices; and Log out, which asks first, as a rename does.
  */
 @Composable
@@ -214,10 +216,7 @@ internal fun DeviceSettings(host: SettingsHost) {
             }
             Box(Modifier.fillMaxWidth().height(hairline()).background(c.divider))
             NodeSwitch(s.tailnet, host::setTailnet, nodeCaption(state, host.tailnetPaused))
-            if (state == TailnetState.NeedsLogs) SelectionContainer {
-                Text(NeedsLogsReason, Modifier.fillMaxWidth().testTag("tailscale-needs-logs-text"),
-                    style = VeloTheme.type.caption.paragraph(1.45.em), color = c.secondary)
-            }
+            if (state == TailnetState.NeedsLogs) NeedsLogsRow(host)
             if (state is TailnetState.NeedsLogin || state == TailnetState.LoggedOut ||
                 !s.tailnetControlLocked && (state == TailnetState.Off || state is TailnetState.Error)) {
                 ControlLoginAction(s.tailnetControlUrl, s.tailnetControlLocked,
@@ -227,6 +226,8 @@ internal fun DeviceSettings(host: SettingsHost) {
             login.unopened?.let {
                 SelectionContainer { Text("Open in a browser: $it", style = VeloTheme.type.caption, color = c.secondary) }
             }
+            // Under the sign-in action, so under the control server's row too, and there before the first login (#787).
+            LogsSwitch(s.tailnetSendLogs, host::setTailnetSendLogs)
         }
         // What the node shows of its way to the tailnet, while it is on (#788).
         host.tailnetConnection?.let { ConnectionPart(it) }
@@ -335,20 +336,46 @@ private fun SidebarIconRow(icon: RemoteIconChoice, onChange: () -> Unit) {
 
 /** The node's switch in its card: the whole row takes the tap; the line under it says what off does, or what is wrong. */
 @Composable
-private fun NodeSwitch(on: Boolean, onChange: (Boolean) -> Unit, caption: String) {
+private fun NodeSwitch(on: Boolean, onChange: (Boolean) -> Unit, caption: String) =
+    CardSwitch(on, onChange, "Connect through Velo's own Tailscale node", caption, "tailscale-node")
+
+/** The "Send logs to Tailscale" switch (#787), off until the person turns it on; its line says what on means. */
+@Composable
+private fun LogsSwitch(on: Boolean, onChange: (Boolean) -> Unit) =
+    CardSwitch(on, onChange, "Send logs to Tailscale", SendLogsExplanation, "tailscale-send-logs")
+
+/** A switch of the node's card ([tag] names its parts): the whole row takes the tap; the line under its words says what it does. */
+@Composable
+private fun CardSwitch(on: Boolean, onChange: (Boolean) -> Unit, label: String, caption: String, tag: String) {
     val c = VeloTheme.surface
     Row(
-        Modifier.fillMaxWidth().testTag("tailscale-node-row").toggleable(on, role = Role.Switch, onValueChange = onChange),
+        Modifier.fillMaxWidth().testTag("$tag-row").toggleable(on, role = Role.Switch, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.medium(14.dp)),
     ) {
         // The words are as wide as the wider of them, as the board sets them.
         Box(Modifier.weight(1f)) {
             Column(Modifier.width(IntrinsicSize.Max), verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(3.dp))) {
-                Text("Connect through Velo's own Tailscale node", Modifier.fillMaxWidth().testTag("tailscale-node-label"), style = VeloTheme.type.body, color = c.text)
-                Text(caption, Modifier.fillMaxWidth().testTag("tailscale-node-caption"), style = VeloTheme.type.caption, color = c.secondary)
+                Text(label, Modifier.fillMaxWidth().testTag("$tag-label"), style = VeloTheme.type.body, color = c.text)
+                Text(caption, Modifier.fillMaxWidth().testTag("$tag-caption"), style = VeloTheme.type.caption, color = c.secondary)
             }
         }
-        VeloSwitch(on, Modifier.testTag("tailscale-node-switch"))
+        VeloSwitch(on, Modifier.testTag("$tag-switch"))
+    }
+}
+
+/**
+ * Why the node is held back, and the way out (#787): the reason, which stays selectable, beside **Turn on**, which
+ * turns on "Send logs to Tailscale" and starts the node again. Only while the node needs logs.
+ */
+@Composable
+private fun NeedsLogsRow(host: SettingsHost) {
+    val c = VeloTheme.surface
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.space.s12)) {
+        SelectionContainer {
+            Text(NeedsLogsReason, Modifier.weight(1f).testTag("tailscale-needs-logs-text"),
+                style = VeloTheme.type.caption.paragraph(1.45.em), color = c.secondary)
+        }
+        VeloButton("Turn on", { host.setTailnetSendLogs(true) }, kind = ButtonKind.Primary, small = true, tag = "tailscale-send-logs-turn-on")
     }
 }
 

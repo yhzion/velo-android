@@ -242,6 +242,9 @@ class Settings internal constructor(
     /** Run the app's own Tailscale node and connect through it. */
     var tailnet by mutableStateOf(prefs.getBoolean("tailnet", false))
         private set
+    /** The node sends its logs to Tailscale (#787): off until the person turns it on, as a tailnet with network flow logging requires. */
+    var tailnetSendLogs by mutableStateOf(prefs.getBoolean("tailnetSendLogs", false))
+        private set
     /** The node's name on the tailnet. */
     var tailnetName by mutableStateOf(prefs.getString("tailnetName", DEFAULT_TAILNET_NAME)!!)
         private set
@@ -364,6 +367,7 @@ class Settings internal constructor(
     fun saveDoubleTapKey(v: TapKey) { doubleTapKey = v; prefs.edit().putString("doubleTapKey", v.saved).apply() }
     fun saveTripleTapKey(v: TapKey) { tripleTapKey = v; prefs.edit().putString("tripleTapKey", v.saved).apply() }
     fun saveTailnet(v: Boolean) { tailnet = v; prefs.edit().putBoolean("tailnet", v).apply() }
+    fun saveTailnetSendLogs(v: Boolean) { tailnetSendLogs = v; prefs.edit().putBoolean("tailnetSendLogs", v).apply() }
     fun saveTailnetName(v: String) { tailnetName = v; prefs.edit().putString("tailnetName", v).apply() }
     fun saveTailnetRan(v: Boolean) { if (v != tailnetRan) { tailnetRan = v; prefs.edit().putBoolean("tailnetRan", v).apply() } }
 
@@ -864,6 +868,25 @@ class AppController(
         }
     }
 
+    /**
+     * The node sends its logs to Tailscale, or does not (#787); the choice persists. The node reads it when it
+     * starts, so turning the switch on starts the node again, as renaming it does, and its sign-in stays; turning it
+     * off changes nothing until the next start. A node that was off is switched on when the switch is turned on, as
+     * by a log in: the switch is under the node's own, and turning it on means running it. Turning it off while the
+     * node is off leaves it off.
+     */
+    fun setTailnetSendLogs(on: Boolean) {
+        settings.saveTailnetSendLogs(on)
+        when {
+            settings.tailnet -> {
+                startTailnet()
+                reconnectAll()
+            }
+            on -> setTailnet(true)
+            else -> {}
+        }
+    }
+
     /** Rename the node; a running node restarts under the new name. */
     fun setTailnetName(name: String) {
         val clean = name.trim()
@@ -897,14 +920,14 @@ class AppController(
         tailnetLogin.open(uri, page.url)
     }
 
-    /** Log out through the node without changing the switch. */
+    /** Log out through the node without changing the switch, or the logs switch. */
     fun logoutTailnet() {
         if (!settings.tailnetControlLocked) return
-        Tailnet.logout(tailnetDir, settings.tailnetName, settings.tailnetControlUrl, settings.tailnet)
+        Tailnet.logout(tailnetDir, settings.tailnetName, settings.tailnetControlUrl, settings.tailnet, settings.tailnetSendLogs)
         if (settings.tailnet) reconnectAll()
     }
 
-    private fun startTailnet() = Tailnet.start(tailnetDir, settings.tailnetName, settings.tailnetControlUrl)
+    private fun startTailnet() = Tailnet.start(tailnetDir, settings.tailnetName, settings.tailnetControlUrl, settings.tailnetSendLogs)
 
     /** The connection of the row [remote]: a saved remote's, or the removed active one's. */
     fun connectionOf(remote: Remote): HostConnection? = remotes.connectionOf(remote)

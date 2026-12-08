@@ -37,6 +37,8 @@ test {
     _ = @import("rex/PaneOpen.zig");
     // The reply rules of a pane notification, its buttons and keys (#303).
     _ = @import("rex/PaneReply.zig");
+    // The geometry of a pane's move: a tab's pane rectangles, and where a drop lands (#780).
+    _ = @import("rex/PaneMove.zig");
     // Its pure part only: the node needs the Android library.
     _ = @import("sys/tailnet.zig");
     _ = @import("rex/Tunnel.zig");

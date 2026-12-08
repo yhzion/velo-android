@@ -131,6 +131,9 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
     override val tailnetLogin = TailnetLogin(startNode = {})
     override fun logInToTailnet(uri: androidx.compose.ui.platform.UriHandler, controlUrl: String) {}
     override fun setTailnet(on: Boolean) {}
+    override fun setTailnetSendLogs(on: Boolean) { turns += on }
+    /** What [setTailnetSendLogs] was asked for, in order. */
+    val turns = mutableListOf<Boolean>()
     override fun setTailnetName(name: String) {}
     override fun logoutTailnet() {}
     /** The key tool: the test one, whose phone key is the SetSsh block's. */

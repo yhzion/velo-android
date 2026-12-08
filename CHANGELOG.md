@@ -6,6 +6,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Added
 
+- Settings › Tailscale has a Send logs to Tailscale switch, off by default. On, Velo's node sends Tailscale's logs and the tailnet's network flow logs to Tailscale and joins tailnets that need them.
 - Tailscale in Settings shows each step of connecting, the relay in use, how many devices are visible, whether UDP works and Tailscale's warnings; after 15 seconds it says Can't connect and why.
 
 ### Changed
@@ -23,10 +24,14 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Changed
 
+- The rules of answering a pane from its notification — which prompts get buttons, the buttons, their keys and the app's check — now run in the core, with the same behaviour.
+- Key bar keys ask the phone for a performance boost as your finger lifts, so a key's rise is to run as a press's does; on the LG Velvet it lifts the little cores' clock but most lifts stay late.
 - The one Links and questions from Rex switch in Settings › Remotes is gone: each remote's details has one now, off by default. Updating with it on turns on every remote saved then.
 
 ### Fixed
 
+- Notifications settings: when a Tab press scrolls to a setting, TalkBack now says its name.
+- SSH: a login waits up to 5 minutes for the computer after a question or a pending Duo push, so a slow approval works; a question stays until you answer it, and one whose approval never comes stops.
 - On the start screen, TalkBack no longer reads the current step's name twice between the step indicator and the card heading.
 - Remote Control: a link queued behind a timed-out request no longer opens after Velo is back on the screen.
 - Overview: when a card's tab is split, zoomed or a pane closed, its drawn panes no longer go back under the tile: each is covered till its surface draws, and the card waits at the panes that came.

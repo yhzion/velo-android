@@ -7,6 +7,42 @@ const c = @import("c");
 const Keys = @import("Keys.zig");
 
 pub const is_android = builtin.abi.isAndroid();
+/// velo-web's wasm32 module: no threads, no pthread, no 64-bit atomics; one pane at a time.
+pub const is_wasm = builtin.cpu.arch == .wasm32;
+/// The atomics the pane uses. wasm32's backend has no 64-bit atomics and no pthread, and the
+/// pane runs alone there, so a plain field carries the same surface.
+fn Atomic(comptime T: type) type {
+    if (is_wasm) return struct {
+        raw: T,
+        const Self = @This();
+        pub fn init(v: T) Self {
+            return .{ .raw = v };
+        }
+        pub fn load(self: *const Self, comptime order: std.builtin.AtomicOrder) T {
+            _ = order;
+            return self.raw;
+        }
+        pub fn fetchAdd(self: *Self, v: T, comptime order: std.builtin.AtomicOrder) T {
+            _ = order;
+            const old = self.raw;
+            self.raw += v;
+            return old;
+        }
+        pub fn fetchSub(self: *Self, v: T, comptime order: std.builtin.AtomicOrder) T {
+            _ = order;
+            const old = self.raw;
+            self.raw -= v;
+            return old;
+        }
+        pub fn fetchMax(self: *Self, v: T, comptime order: std.builtin.AtomicOrder) T {
+            _ = order;
+            const old = self.raw;
+            if (v > self.raw) self.raw = v;
+            return old;
+        }
+    };
+    return std.atomic.Value(T);
+}
 const Renderer = if (is_android) @import("Renderer.zig") else void;
 
 pub const BoxDraw = @import("BoxDraw.zig");
@@ -45,7 +81,7 @@ pub const GlyphSource = struct {
     /// owner may then go. The last holder to let go frees the source.
     pub const Refs = struct {
         /// Starts with the owner's reference.
-        count: std.atomic.Value(u32) = .init(1),
+        count: Atomic(u32) = .init(1),
         /// Frees the source. The last `drop` calls it once, on its own thread.
         free: *const fn (refs: *Refs) void,
 
@@ -96,7 +132,19 @@ pub const CursorStyle = enum {
 };
 
 /// pthread mutex/cond (std.Thread.Mutex is gone in Zig 0.17; libc is always linked).
-pub const Lock = struct {
+/// wasm32 has no pthread: the pane is single-threaded there, so every call is a no-op.
+pub const Lock = if (is_wasm) struct {
+    pub fn lock(_: *Lock) void {}
+    pub fn unlock(_: *Lock) void {}
+    pub fn wait(_: *Lock) void {}
+    pub fn signal(_: *Lock) void {}
+    pub fn timedWait(_: *Lock, _: u64) bool {
+        return true;
+    }
+    pub fn waitUntil(_: *Lock, _: i128) bool {
+        return true;
+    }
+} else struct {
     m: std.c.pthread_mutex_t = .{},
     cv: std.c.pthread_cond_t = .{},
 
@@ -224,7 +272,7 @@ pub const burst_wait_ns: u64 = 200 * std.time.ns_per_ms;
 
 /// Until when (`monoNow`) a stop waits `burst_wait_ns` and not `stop_wait_ns`: `stop_wait_ns`
 /// past the last give-up, in any pane of any core. Main and `velo-control` both stop panes.
-pub var give_up_until_ns: std.atomic.Value(i64) = .init(0);
+pub var give_up_until_ns: Atomic(i64) = .init(0);
 
 /// How long past its bound a pane waits for a thread inside it to leave before it says so in
 /// the log, once (`RenderLink.waitEnd`). That wait has no end of its own: a call inside the pane
@@ -633,11 +681,11 @@ pub const Pane = struct {
     search_gen: u64 = 0,
     encoder: c.GhosttyKeyEncoder = null,
     key_event: c.GhosttyKeyEvent = null,
-    gen: std.atomic.Value(u64) = .init(1),
+    gen: Atomic(u64) = .init(1),
     /// The frames the pane's surfaces have taken, each a swap of a frame that drew something
     /// new (`Renderer.present`). The same number twice is the same picture on the surface: the
     /// app keeps a still of a preview until it changes (`ui/PaneStill.kt`).
-    swaps: std.atomic.Value(u64) = .init(0),
+    swaps: Atomic(u64) = .init(0),
 
     /// The cursor shape a program that asks for none gets (Appearance › Cursor style), and
     /// whether it is kept when a program asks for another (Force style, #652).
@@ -1057,6 +1105,8 @@ pub const Pane = struct {
     /// where `link` is the thread's `RenderLink`. `startRenderer` starts `Renderer.threadMain`; the
     /// host tests start a drawing of their own. The window's reference is not touched here.
     pub fn startThread(self: *Pane, window: *anyopaque, width_px: u32, height_px: u32, comptime body: anytype, extra: anytype) StartError!void {
+        // wasm has no threads: there is no render thread to start there.
+        if (comptime is_wasm) return error.Unsupported;
         const link = try RenderLink.create(self.gpa, window, self.glyphs);
         self.lock.lock();
         self.window = window;
@@ -1081,6 +1131,12 @@ pub const Pane = struct {
     /// does, and the pane forgets it. The pane draws to no window afterwards; the reference to
     /// the one it drew to is not touched here. False when the thread was given up.
     fn stopRenderer(self: *Pane) bool {
+        // wasm has no threads: there is never a render thread to stop.
+        if (comptime is_wasm) {
+            self.thread = null;
+            self.render_link = null;
+            return true;
+        }
         var ended = true;
         if (self.thread) |t| {
             const link = self.render_link.?;

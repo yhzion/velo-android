@@ -1334,7 +1334,7 @@ internal class ErrorNote {
 private val sshSentenceCodes = setOf(
     "malformed", "no_user", "unreachable", "not_ssh", "closed_before_login", "password_refused",
     "key_refused", "host_key_changed", "declined", "not_installed", "ssh_unavailable", "ssh_not_ready",
-    "no_common_algorithm", "login_refused",
+    "no_common_algorithm", "login_refused", "answer_stalled",
 )
 
 /**
@@ -1362,10 +1362,12 @@ internal fun errorText(code: String, message: String): String = when {
  * The failures retrying cannot fix (`permanent_failures` in `native/src/rex/Core.zig`): the core
  * stops on them until the user reconnects (a `key_refused` remote also when the key list changes,
  * once), since trying again would ask the user again, pile up refused logins or probe for nothing.
+ * A host that left an answer without a reply (`answer_stalled`, #786) is one: another login would
+ * send the answer, and a second push or link with it.
  */
 private val stoppingFailures = setOf(
     "declined", "host_key_changed", "password_refused", "key_refused", "not_installed", "malformed", "no_user", "ssh_unavailable",
-    "no_common_algorithm", "login_refused",
+    "no_common_algorithm", "login_refused", "answer_stalled",
 )
 
 /**

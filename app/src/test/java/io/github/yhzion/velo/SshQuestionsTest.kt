@@ -22,33 +22,34 @@ private fun passwordQuestion(id: Long = 1, retry: Boolean = false, afterStall: B
         afterStall = afterStall)
 
 /**
- * The pool's question queue, as rexssh.Queue keeps it: each question waits 120 s on [now], then the
- * login fails as declined and the question leaves the queue. [asked] counts every question asked.
+ * The pool's question queue, as rexssh.Queue keeps it: each question waits until it is answered or the pool takes it
+ * back; none has a time of its own (#786). [asked] counts every question asked.
  */
-private class FakePool(private val now: () -> Long) : SshPool {
+private class FakePool : SshPool {
     val asked = mutableListOf<SshQuestion>()
     val answers = mutableListOf<Triple<Long, String, Boolean>>()
     val installs = mutableListOf<Pair<String, String>>()
-    /** The logins that failed because a question went unanswered. */
-    val declined = mutableListOf<String>()
-    private val waiting = LinkedHashMap<Long, Pair<SshQuestion, Long>>()
+    /** The questions the pool took back: their login ended under them. */
+    val withdrawn = mutableListOf<Long>()
+    private val waiting = LinkedHashMap<Long, SshQuestion>()
     private var last = 0L
 
     fun ask(question: SshQuestion): SshQuestion {
         val q = question.copy(id = ++last, loginId = if (question.kind == "password") last + 100 else question.loginId)
         asked += q
-        waiting[q.id] = q to now()
+        waiting[q.id] = q
         return q
     }
 
-    private fun expire() {
-        val gone = waiting.values.filter { (_, at) -> now() - at >= 120_000 }
-        for ((q, _) in gone) { waiting.remove(q.id); declined += q.target }
+    /** The login behind [id]'s question ended: the pool takes the question back, and no answer reaches it. */
+    fun withdraw(id: Long) {
+        if (waiting.remove(id) != null) withdrawn += id
     }
 
-    override fun questions(): String { expire(); return Json.encodeToString(waiting.values.map { it.first }) }
+    fun withdrawWaiting() = waiting.keys.toList().forEach(::withdraw)
+
+    override fun questions(): String = Json.encodeToString(waiting.values.toList())
     override fun answer(id: Long, answer: String, ok: Boolean): Boolean {
-        expire()
         if (waiting.remove(id) == null) return false
         answers += Triple(id, answer, ok)
         return true
@@ -108,7 +109,7 @@ class SshQuestionsTest {
 
     @Test
     fun hostNoticeShowsWithoutAnAnswerAndYieldsToRealQuestions() {
-        val pool = FakePool { 0L }
+        val pool = FakePool()
         val notices = RecordingNotices()
         val secrets = SshSecrets(FakePrefs(), FakeSealer(), FakeKeys()).also { it.savePassword(target, "saved") }
         val questions = SshQuestions(pool, secrets, notices, reconnect = { fail("a notice cannot reconnect") })
@@ -136,7 +137,7 @@ class SshQuestionsTest {
 
     @Test
     fun hostNoticeIsWithdrawnRatherThanLeftAsAnUnansweredPrompt() {
-        val questions = SshQuestions(FakePool { 0L }, SshSecrets(FakePrefs(), FakeSealer(), FakeKeys()))
+        val questions = SshQuestions(FakePool(), SshSecrets(FakePrefs(), FakeSealer(), FakeKeys()))
         val notice = SshQuestion(1, "notice", target, "Read this on your other device")
         questions.handle(listOf(notice))
         questions.handle(emptyList())
@@ -172,7 +173,7 @@ class SshQuestionsTest {
         prefs.edit().putString("ssh:hostkey:Studio.Example:2222", "ssh-ed25519 $fingerprint")
             .putString("ssh:hostkey:$hostPort", "ssh-ed25519 $other").apply()
         val secrets = SshSecrets(prefs, FakeSealer(), FakeKeys())
-        val pool = FakePool { 0L }
+        val pool = FakePool()
         val questions = SshQuestions(pool, secrets, RecordingNotices())
         for (shown in listOf(fingerprint, other, "SHA256:athirdkeyathirdkeyathirdkeyathirdkeyathird")) {
             val q = pool.ask(hostKeyQuestion().copy(fingerprint = shown))
@@ -187,7 +188,7 @@ class SshQuestionsTest {
         // One key kept under another case answers as the key of that host: the same is trusted, another is changed.
         val single = FakePrefs()
         single.edit().putString("ssh:hostkey:Studio.Example:2222", "ssh-ed25519 $fingerprint").apply()
-        val singlePool = FakePool { 0L }
+        val singlePool = FakePool()
         val singleQuestions = SshQuestions(singlePool, SshSecrets(single, FakeSealer(), FakeKeys()), RecordingNotices())
         val same = singlePool.ask(hostKeyQuestion())
         singleQuestions.poll()
@@ -254,7 +255,7 @@ class SshQuestionsTest {
         assertEquals(AutoAnswer.AskUser, autoAnswer(passwordQuestion(retry = true, afterStall = true), trusted, saved))
         assertEquals(AutoAnswer.AskUser, autoAnswer(passwordQuestion(retry = true), trusted, saved))
 
-        val pool = FakePool { 0 }
+        val pool = FakePool()
         val secrets = SshSecrets(FakePrefs(), FakeSealer(), FakeKeys())
         secrets.trustHostKey(hostPort, "ssh-ed25519 $fingerprint")
         secrets.savePassword(target, "hunter2", "ssh-ed25519 $fingerprint")
@@ -324,9 +325,8 @@ class SshQuestionsTest {
     // [SshQuestions.handle], which does what a poll that read the list itself does.
     @Test
     fun aListGivenToBeHandledDoesWhatAPollReadingItDoes() {
-        val clock = longArrayOf(0L)
-        val polled = FakePool { clock[0] }
-        val given = FakePool { clock[0] }
+        val polled = FakePool()
+        val given = FakePool()
         val polledSecrets = SshSecrets(FakePrefs(), FakeSealer(), FakeKeys()).also { it.savePassword(target, "hunter2") }
         val givenSecrets = SshSecrets(FakePrefs(), FakeSealer(), FakeKeys()).also { it.savePassword(target, "hunter2") }
         val polledNotices = RecordingNotices()
@@ -347,8 +347,9 @@ class SshQuestionsTest {
         assertEquals(polledSecrets.hasPassword(target), givenSecrets.hasPassword(target))
         assertFalse(givenSecrets.hasPassword(target))
 
-        // The pool dropped the questions unanswered: they leave the screen, and the login still waits for the user.
-        clock[0] = 120_000
+        // The pool took the questions back (their logins ended under them): they leave the screen, and the login still waits for the user.
+        polled.withdrawWaiting()
+        given.withdrawWaiting()
         byPoll.poll()
         byList.handle(parseQuestions(given.questions())!!)
 
@@ -536,8 +537,7 @@ class SshQuestionsTest {
 
     @Test
     fun theQuestionsAStoreCanAnswerNeverReachTheUser() {
-        val clock = longArrayOf(0)
-        val pool = FakePool { clock[0] }
+        val pool = FakePool()
         val secrets = SshSecrets(FakePrefs(), FakeSealer(), FakeKeys())
         secrets.trustHostKey(hostPort, "ssh-ed25519 $fingerprint")
         secrets.savePassword(target, "hunter2")
@@ -561,7 +561,7 @@ class SshQuestionsTest {
     // was refused goes, and so does one given for that login: the user is asked each time.
     @Test
     fun aRefusalCarriedToTheNextLoginForgetsTheSavedPasswordThere() {
-        val pool = FakePool { 0L }
+        val pool = FakePool()
         val secrets = SshSecrets(FakePrefs(), FakeSealer(), FakeKeys())
         secrets.trustHostKey(hostPort, "ssh-ed25519 $fingerprint")
         secrets.savePassword(target, "stale", "ssh-ed25519 $fingerprint")
@@ -591,8 +591,7 @@ class SshQuestionsTest {
 
     @Test
     fun aRefusedSavedPasswordIsForgottenAndAskedOnce() {
-        val clock = longArrayOf(0)
-        val pool = FakePool { clock[0] }
+        val pool = FakePool()
         val secrets = SshSecrets(FakePrefs(), FakeSealer(), FakeKeys())
         secrets.trustHostKey(hostPort, "ssh-ed25519 $fingerprint")
         secrets.savePassword(target, "old password", "ssh-ed25519 $fingerprint")
@@ -614,7 +613,7 @@ class SshQuestionsTest {
 
     @Test
     fun theUsersAnswerGoesToThePoolAndTrustIsRemembered() {
-        val pool = FakePool { 0 }
+        val pool = FakePool()
         val prefs = FakePrefs()
         val secrets = SshSecrets(prefs, FakeSealer(), FakeKeys())
         val notices = RecordingNotices()
@@ -650,7 +649,7 @@ class SshQuestionsTest {
     // (#581); Velo's own declines (a kind it does not know, a removed remote) send no answer.
     @Test
     fun aCanceledQuestionIsCanceledInThePool() {
-        val pool = FakePool { 0 }
+        val pool = FakePool()
         val questions = SshQuestions(pool, SshSecrets(FakePrefs(), FakeSealer(), FakeKeys()), RecordingNotices())
         val key = pool.ask(hostKeyQuestion())
         questions.poll()
@@ -673,30 +672,70 @@ class SshQuestionsTest {
 
     @Test
     fun anAnswerThatCameTooLateConnectsAgain() {
-        val clock = longArrayOf(0)
-        val pool = FakePool { clock[0] }
+        val pool = FakePool()
         val secrets = SshSecrets(FakePrefs(), FakeSealer(), FakeKeys())
         val again = mutableListOf<String>()
         val questions = SshQuestions(pool, secrets, RecordingNotices(), reconnect = { again += it })
         val key = pool.ask(hostKeyQuestion())
         questions.poll()
-        clock[0] = 120_000
-        // The dialog was still open when the pool gave up; the user's answer is still the user's.
+        // The pool took the question back (its login ended) while the dialog was still up; the user's answer is still the user's.
+        pool.withdraw(key.id)
         questions.answer(key.id, "", ok = true, savePassword = false, installKey = false)
         assertEquals("ssh-ed25519 $fingerprint", secrets.hostKey(hostPort))
         assertEquals(listOf(target), again)
     }
 
-    // Review Focus 2: nothing answered for 120 s leaves the remote in "needs your answer", and nothing asks again until Reconnect.
+    // #786: a question has no time of its own while its dialog is up. The app keeps reading the pool (every 300 ms
+    // while a question is on screen): read again and again, the question stays on screen and nothing asks a second one,
+    // until the user answers it or cancels it.
     @Test
-    fun aQuestionUnansweredFor120SecondsWaitsForTheUserWithoutASecondQuestion() {
-        val clock = longArrayOf(0)
-        val pool = FakePool { clock[0] }
+    fun aQuestionStaysOnScreenUntilItIsAnsweredOrCanceledHoweverLongTheUserTakes() {
+        val pool = FakePool()
+        val notices = RecordingNotices()
+        val questions = SshQuestions(pool, SshSecrets(FakePrefs(), FakeSealer(), FakeKeys()), notices)
+        val key = pool.ask(hostKeyQuestion())
+        questions.poll()
+        // Two thousand reads: ten minutes of them.
+        repeat(2_000) { questions.poll() }
+        assertEquals(key, questions.pending.value)
+        assertEquals(1, pool.asked.size)
+        assertEquals(setOf(target), questions.needsAnswer.value)
+        assertTrue(questions.asking)
+        assertTrue(pool.withdrawn.isEmpty())
+        assertFalse(target in notices.cleared)
+        assertTrue(pool.answers.isEmpty())
+
+        // Canceled (the one way to dismiss it): the question goes, and the login is declined as the user's.
+        questions.answer(key.id, "", ok = false, savePassword = false, installKey = false)
+        assertEquals(listOf(Triple(key.id, SSH_CANCEL, false)), pool.answers)
+        assertNull(questions.pending.value)
+        assertTrue(questions.needsAnswer.value.isEmpty())
+        assertTrue(target in notices.cleared)
+        questions.poll()
+        assertNull(questions.pending.value)
+
+        // Answered: the same.
+        val password = pool.ask(passwordQuestion())
+        questions.poll()
+        repeat(2_000) { questions.poll() }
+        assertEquals(password, questions.pending.value)
+        questions.answer(password.id, "s3cret", ok = true, savePassword = false, installKey = false)
+        assertEquals(Triple(password.id, "s3cret", true), pool.answers.last())
+        assertNull(questions.pending.value)
+        assertTrue(questions.needsAnswer.value.isEmpty())
+        assertFalse(questions.asking)
+    }
+
+    // Review Focus 2: a question the pool took back (a Retry whose connection ended after the host's refusal) can no
+    // longer be answered. The remote stays in "needs your answer", and nothing asks again until Reconnect.
+    @Test
+    fun aQuestionThePoolTookBackLeavesTheRemoteWaitingForTheUserWithoutASecondQuestion() {
+        val pool = FakePool()
         val notices = RecordingNotices()
         val questions = SshQuestions(pool, SshSecrets(FakePrefs(), FakeSealer(), FakeKeys()), notices)
         // The remote's core dials when connected again; HostConnection's stop rule decides whether a redial may.
         var stoppedOn: String? = null
-        fun dial() { pool.ask(passwordQuestion()) }
+        fun dial() { pool.ask(passwordQuestion(retry = true)) }
         fun redial() { if (mayReconnectAutomatically(stoppedOn)) dial() }
 
         dial()
@@ -705,13 +744,11 @@ class SshQuestionsTest {
         assertNotNull(asked)
         assertEquals(setOf(target), questions.needsAnswer.value)
 
-        clock[0] = 119_700
+        // The host hung up after its refusal: the pool takes the Retry question back, and the core reports the login as password_refused.
+        pool.withdraw(asked!!.id)
         questions.poll()
-        assertEquals(asked, questions.pending.value)
-        clock[0] = 120_000
-        questions.poll()
-        assertEquals(listOf(target), pool.declined)
-        stoppedOn = stoppedAfter(stoppedOn, DialEvent.Failed("declined"))
+        assertEquals(listOf(asked.id), pool.withdrawn)
+        stoppedOn = stoppedAfter(stoppedOn, DialEvent.Failed("password_refused"))
         // A command refused while it is down says nothing about why it stopped.
         stoppedOn = stoppedAfter(stoppedOn, DialEvent.Failed("not_connected"))
         // The question has gone from the pool, so no dialog can answer it; the remote still waits for the user.
@@ -721,8 +758,7 @@ class SshQuestionsTest {
 
         // The tailnet changes, time passes: nothing reconnects it, nothing asks again.
         redial()
-        clock[0] = 600_000
-        questions.poll()
+        repeat(100) { questions.poll() }
         assertEquals(1, pool.asked.size)
         assertEquals(setOf(target), questions.needsAnswer.value)
 
@@ -752,7 +788,7 @@ class SshQuestionsTest {
 
     @Test
     fun answeringTheSameQuestionTwiceSendsOneAnswer() {
-        val pool = FakePool { 0 }
+        val pool = FakePool()
         val questions = SshQuestions(pool, SshSecrets(FakePrefs(), FakeSealer(), FakeKeys()), RecordingNotices())
         val password = pool.ask(passwordQuestion())
         questions.poll()
@@ -764,7 +800,7 @@ class SshQuestionsTest {
 
     @Test
     fun aTrustedKeyAnswersTheOtherLoginsToTheSameHostAndPort() {
-        val pool = FakePool { 0 }
+        val pool = FakePool()
         val secrets = SshSecrets(FakePrefs(), FakeSealer(), FakeKeys())
         val questions = SshQuestions(pool, secrets, RecordingNotices())
         val root = "ssh://root@studio.example:2222"
@@ -788,7 +824,7 @@ class SshQuestionsTest {
 
     @Test
     fun connectedLeavesThePhoneKeyToTheBackground() {
-        val pool = FakePool { 0 }
+        val pool = FakePool()
         val keys = FakeKeys()
         val sealer = FakeSealer()
         val secrets = SshSecrets(FakePrefs(), sealer, keys)
@@ -823,7 +859,7 @@ class SshQuestionsTest {
 
     @Test
     fun aKeystoreThatFailsLeavesTheConnectionAlone() {
-        val pool = FakePool { 0 }
+        val pool = FakePool()
         val broken = object : Sealer {
             override fun seal(plain: ByteArray): ByteArray = throw java.security.KeyStoreException("busy")
             override fun open(sealed: ByteArray): ByteArray = throw java.security.KeyStoreException("busy")
@@ -946,7 +982,7 @@ class SshQuestionsTest {
 
     @Test
     fun onlyTheUsersReconnectRestartsARemoteStoppedOnAFailureRetryingCannotFix() {
-        for (code in listOf("declined", "host_key_changed", "password_refused", "key_refused", "not_installed", "malformed", "no_user", "ssh_unavailable", "no_common_algorithm", "login_refused")) {
+        for (code in listOf("declined", "host_key_changed", "password_refused", "key_refused", "not_installed", "malformed", "no_user", "ssh_unavailable", "no_common_algorithm", "login_refused", "answer_stalled")) {
             assertFalse(code, mayReconnectAutomatically(code))
         }
         for (code in listOf(null, "unreachable", "not_ssh", "closed_before_login", "ssh_not_ready", "connect_failed", "internal")) {
@@ -1416,7 +1452,7 @@ class SshQuestionsTest {
 
     @Test
     fun aRemovedRemotesQuestionIsDeclinedAndItsPasswordForgotten() {
-        val pool = FakePool { 0 }
+        val pool = FakePool()
         val secrets = SshSecrets(FakePrefs(), FakeSealer(), FakeKeys())
         secrets.savePassword(target, "hunter2")
         val notices = RecordingNotices()
@@ -1434,7 +1470,7 @@ class SshQuestionsTest {
     // Convenience A, its last step: once the phone's key has logged in, no password stays on the phone.
     @Test
     fun aLoginThatTheKeyAloneOpenedForgetsTheSavedPassword() {
-        val pool = FakePool { 0 }
+        val pool = FakePool()
         val secrets = SshSecrets(FakePrefs(), FakeSealer(), FakeKeys())
         val logged = mutableListOf<String>()
         val questions = SshQuestions(pool, secrets, RecordingNotices(), background = { it.run() }, log = { logged += it })
@@ -1468,7 +1504,7 @@ class SshQuestionsTest {
 
     @Test
     fun aLoginThatNeededThePasswordOrAPromptKeepsIt() {
-        val pool = FakePool { 0 }
+        val pool = FakePool()
         val secrets = SshSecrets(FakePrefs(), FakeSealer(), FakeKeys())
         secrets.trustHostKey(hostPort, "ssh-ed25519 $fingerprint")
         secrets.savePassword(target, "hunter2")
@@ -1500,7 +1536,7 @@ class SshQuestionsTest {
 
     @Test
     fun forgettingAPasswordAlsoDropsTheOneNotYetSaved() {
-        val pool = FakePool { 0 }
+        val pool = FakePool()
         val secrets = SshSecrets(FakePrefs(), FakeSealer(), FakeKeys())
         secrets.savePassword(target, "old")
         val questions = SshQuestions(pool, secrets, RecordingNotices())
@@ -1527,5 +1563,9 @@ class SshQuestionsTest {
         val failure = connectionFailure("not_installed", notInstalled, "rex server install $target")
         assertEquals(ConnectionFailure("not_installed", notInstalled, "rex server install $target"), failure)
         assertEquals(failure, keptFailure(failure, "error"))
+        // #786: a login that gave up after an answer says why, as the pool wrote it.
+        val stalled = "studio.example didn't answer for 5 minutes during SSH sign-in for alice. Reconnect to try again."
+        assertEquals(stalled, errorText("answer_stalled", stalled))
+        assertEquals(ConnectionFailure("answer_stalled", stalled, ""), connectionFailure("answer_stalled", stalled, ""))
     }
 }

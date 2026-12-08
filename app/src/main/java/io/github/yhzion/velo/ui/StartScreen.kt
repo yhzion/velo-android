@@ -60,6 +60,7 @@ import io.github.yhzion.velo.DiscoveredServer
 import io.github.yhzion.velo.R
 import io.github.yhzion.velo.Tailnet
 import io.github.yhzion.velo.NeedsLogsReason
+import io.github.yhzion.velo.SendLogsTurnOnNote
 import io.github.yhzion.velo.TailnetState
 import io.github.yhzion.velo.isSelfHostedControl
 import io.github.yhzion.velo.notYetRows
@@ -420,6 +421,8 @@ class StartCardModel(
     /** Stops waiting for the browser: the card asks to log in again ([TailnetLogin.cancel]). */
     val cancelWait: () -> Unit = {},
     val tryAgain: () -> Unit,
+    /** Turns on "Send logs to Tailscale", which starts the node again (#787): the NeedsLogs card's Turn on. */
+    val turnOnLogs: () -> Unit = {},
     val searchAgain: () -> Unit,
     val connect: (DiscoveredServer) -> Unit,
     /** Opens Rex's installation guide; false when no browser can, so the card shows its address instead. */
@@ -474,7 +477,7 @@ fun StartScreen(
         found = found, note = foundNote(found.size, Tailnet.paused, Tailnet.sweepsFinished), searching = Tailnet.searching,
         controlUrl = app.settings.tailnetControlUrl, controlLocked = app.settings.tailnetControlLocked,
         logIn = { app.logInToTailnet(uri, it) }, reopenLoginPage = { app.reopenTailnetPage(uri) }, cancelWait = login::cancel,
-        tryAgain = { app.setTailnet(true) }, searchAgain = { Tailnet.sweepSoon() },
+        tryAgain = { app.setTailnet(true) }, turnOnLogs = { app.setTailnetSendLogs(true) }, searchAgain = { Tailnet.sweepSoon() },
         connect = onConnect,
         getRex = { try { uri.openUri(RexInstallationUrl); true } catch (_: IllegalArgumentException) { false } },
         opening = opening?.name, openingProgress = progress, cancelOpening = onCancelOpening,
@@ -705,6 +708,7 @@ private fun StartAction(model: StartCardModel, current: Int, modifier: Modifier)
                     titleTag = "start-starting-title") { Spinner(VeloTheme.medium(28.dp), c.accent) }
                 reason?.let { CantConnectReason(it) }
             }
+            // Why the node is held back, and the way out: Turn on sends the node's logs to Tailscale and starts it again (#787).
             StartStep.NeedsLogs -> StartCard {
                 CardHeading("Log in to Tailscale") { TailscaleLogo() }
                 // After the 15 seconds the card says it can't connect, with Velo's own sentence as the reason in place
@@ -715,6 +719,8 @@ private fun StartAction(model: StartCardModel, current: Int, modifier: Modifier)
                     Text(NeedsLogsReason, Modifier.fillMaxWidth().testTag("tailscale-needs-logs-sheet-text").semantics { liveRegion = LiveRegionMode.Polite },
                         style = paragraph(16f), color = c.dangerText)
                 }
+                VeloButton("Turn on", model.turnOnLogs, Modifier.fillMaxWidth().testTag("tailscale-send-logs-button"), kind = ButtonKind.Primary)
+                Text(SendLogsTurnOnNote, Modifier.fillMaxWidth().testTag("tailscale-send-logs-note"), style = paragraph(15f), color = VeloTheme.colors.textOnRaised)
             }
             is StartStep.Failed -> StartCard {
                 CardHeading("Log in to Tailscale") { TailscaleLogo() }

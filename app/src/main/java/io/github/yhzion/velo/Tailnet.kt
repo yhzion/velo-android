@@ -36,6 +36,12 @@ import java.util.concurrent.atomic.AtomicInteger
 
 internal const val NeedsLogsReason = "This tailnet needs Tailscale's logs, and Velo does not send them."
 
+/** What the "Send logs to Tailscale" switch means (#787): the words under it. */
+internal const val SendLogsExplanation = "Tailscale's logs, and the tailnet's network flow logs, go to Tailscale."
+
+/** What turning the switch on does, under the button that turns it on where the switch itself is not in sight. */
+internal const val SendLogsTurnOnNote = "Velo then sends Tailscale's logs, and the tailnet's network flow logs, to Tailscale."
+
 private fun loggingRequired(health: JsonArray?): Boolean = health?.any {
     it is JsonPrimitive && it.isString && "tailnet requires logging to be enabled" in it.content
 } == true
@@ -116,8 +122,11 @@ object TailnetNative {
         System.loadLibrary("velocore")
     }
 
-    /** Null when the node started, else why not ("AlreadyStarted" when one runs). */
-    @JvmStatic external fun start(dir: String, hostname: String, controlUrl: String, logoutOnly: Boolean): String?
+    /**
+     * Null when the node started, else why not ("AlreadyStarted" when one runs). The node sends its logs to Tailscale
+     * while [sendLogs] is true, and so joins a tailnet that requires them (#787).
+     */
+    @JvmStatic external fun start(dir: String, hostname: String, controlUrl: String, logoutOnly: Boolean, sendLogs: Boolean): String?
     /** Returns once the node is closed. */
     @JvmStatic external fun stop()
     /** Null when logged out, else why not. */
@@ -314,15 +323,18 @@ object Tailnet {
         searching = false
     }
 
-    /** Start the node as [hostname] with its state in [dir]; a running node is restarted. */
-    fun start(dir: File, hostname: String, controlUrl: String) {
+    /**
+     * Start the node as [hostname] with its state in [dir], sending its logs to Tailscale or not ([sendLogs], the
+     * "Send logs to Tailscale" switch, #787); a running node is restarted.
+     */
+    fun start(dir: File, hostname: String, controlUrl: String, sendLogs: Boolean = false) {
         val gen = generation.incrementAndGet()
         publish(TailnetState.Starting)
         nodeRestarts()
         forgetDiscovery()
         worker.execute {
             TailnetNative.stop()
-            startStoppedNode(dir, hostname, controlUrl, gen)
+            startStoppedNode(dir, hostname, controlUrl, sendLogs, gen)
         }
     }
 
@@ -346,8 +358,11 @@ object Tailnet {
         next?.invoke()
     }
 
-    /** A temporary node never changes the switch preference or publishes Running. */
-    fun logout(dir: File, hostname: String, controlUrl: String, enabled: Boolean) {
+    /**
+     * A temporary node never changes the switch preference or publishes Running. The node, temporary or not, sends
+     * its logs to Tailscale as the person chose ([sendLogs]).
+     */
+    fun logout(dir: File, hostname: String, controlUrl: String, enabled: Boolean, sendLogs: Boolean) {
         val settings = checkNotNull(control)
         val login = settings.login ?: return
         if (settings.origin != controlUrl) return
@@ -356,7 +371,7 @@ object Tailnet {
             if (active.generation != currentGen || active.login !== login) {
                 queuedLogout = {
                     if (generation.get() == currentGen && control === settings && settings.login === login)
-                        logout(dir, hostname, controlUrl, enabled)
+                        logout(dir, hostname, controlUrl, enabled, sendLogs)
                 }
             }
             return
@@ -374,7 +389,7 @@ object Tailnet {
             val temporary = status == "{}"
             var closed = false
             val failed = try {
-                val startError = if (temporary) startForLogout(dir, hostname, controlUrl) else null
+                val startError = if (temporary) startForLogout(dir, hostname, controlUrl, sendLogs) else null
                 when {
                     startError != null -> startError
                     !logoutReady(gen, if (temporary) TailnetNative.statusJson() else status) -> LogoutFailure.Control
@@ -411,10 +426,10 @@ object Tailnet {
             if (enabled && gen == generation.get()) {
                 if (failed == null) {
                     // Closed above: the enabled node needs a new login page.
-                    startStoppedNode(dir, hostname, controlUrl, gen)
+                    startStoppedNode(dir, hostname, controlUrl, sendLogs, gen)
                 } else worker.schedule({
                     if (gen != generation.get()) return@schedule
-                    if (closed || temporary && failed == LogoutFailure.Control) startStoppedNode(dir, hostname, controlUrl, gen)
+                    if (closed || temporary && failed == LogoutFailure.Control) startStoppedNode(dir, hostname, controlUrl, sendLogs, gen)
                     else if (!temporary) readStatus(gen, controlUrl, false)
                 }, STARTING_POLL_MS, TimeUnit.MILLISECONDS)
             }
@@ -422,12 +437,12 @@ object Tailnet {
     }
 
     // Unlike a login to a new origin, logout must never clear or replace another identity's files.
-    private fun startForLogout(dir: File, hostname: String, origin: String): LogoutFailure? = try {
+    private fun startForLogout(dir: File, hostname: String, origin: String, sendLogs: Boolean): LogoutFailure? = try {
         val marker = File(dir, "control-origin")
         val savedOrigin = if (marker.exists()) marker.readText() else ""
         if (controlOrigin(origin) != origin || savedOrigin != origin) LogoutFailure.Origin
         else {
-            startPreparedNode(dir, hostname, origin, logoutOnly = true)?.let { LogoutFailure.Control }
+            startPreparedNode(dir, hostname, origin, logoutOnly = true, sendLogs)?.let { LogoutFailure.Control }
         }
     } catch (_: IOException) {
         LogoutFailure.Storage
@@ -453,19 +468,19 @@ object Tailnet {
         return false
     }
 
-    /** Worker only, after validating the origin. Both start modes use the same native setup. */
-    private fun startPreparedNode(dir: File, hostname: String, origin: String, logoutOnly: Boolean): String? {
+    /** Worker only, after validating the origin. Both start modes use the same native setup, and the same logs switch. */
+    private fun startPreparedNode(dir: File, hostname: String, origin: String, logoutOnly: Boolean, sendLogs: Boolean): String? {
         prepareTailnetDir(dir, origin)
         restoreLogoutCheckpoint(dir)
-        return TailnetNative.start(dir.path, hostname, origin, logoutOnly)
+        return TailnetNative.start(dir.path, hostname, origin, logoutOnly, sendLogs)
     }
 
     /** On the serial worker with the old node closed. Invalid saved settings fail closed. */
-    private fun startStoppedNode(dir: File, hostname: String, controlUrl: String, gen: Int) {
+    private fun startStoppedNode(dir: File, hostname: String, controlUrl: String, sendLogs: Boolean, gen: Int) {
         if (gen != generation.get()) return
         val origin = controlOrigin(controlUrl)
         val failed = if (origin == null) ControlUrlError else try {
-            startPreparedNode(dir, hostname, origin, logoutOnly = false)?.let { "Could not start the node." }
+            startPreparedNode(dir, hostname, origin, logoutOnly = false, sendLogs)?.let { "Could not start the node." }
         } catch (_: IOException) {
             "Could not prepare the node's state directory."
         }

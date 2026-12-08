@@ -262,6 +262,9 @@ private fun SettingsLayout(
 ) {
     val sizes = VeloTheme.sizes
 
+    // The page's saying is provided here, so the page and the line beside its scroll read one holder, however the
+    // page is composed (#220 review).
+    CompositionLocalProvider(LocalPageSaying provides remember { PageSaying() }) {
     Box(Modifier.fillMaxSize().testTag("screen-settings")) {
         if (expanded) SettingsPanelSurface(
             Modifier.align(Alignment.Center).padding(VeloTheme.space.s8).widthIn(max = sizes.sheetWidth).fillMaxSize().testTag("settings-sheet"),
@@ -276,9 +279,16 @@ private fun SettingsLayout(
                         ) { CategoryList(nav, chevrons = false, Modifier.width(sizes.sheetList).verticalScroll(rememberScrollState())) }
                     }
                     val top: @Composable () -> Unit = { PageTitle(title, above, back) }
-                    page(top, Modifier.weight(1f).fillMaxHeight().testTag("settings-detail").padding(horizontal = VeloTheme.space.s24)) { modifier, content ->
+                    page(top, Modifier.weight(1f).fillMaxHeight().padding(horizontal = VeloTheme.space.s24)) { modifier, content ->
                         val scroll = rememberPageScroll()
-                        Column(modifier.pageScroll(scroll)) { CompositionLocalProvider(LocalPageScroll provides scroll) { content() } }
+                        // The page's spoken line is composed beside the scroll and not inside it: Compose sends a
+                        // node's coming through its parent, and a parent inside the scroll is no live region (#220).
+                        Box(modifier) {
+                            Column(Modifier.fillMaxSize().testTag("settings-detail").pageScroll(scroll)) {
+                                CompositionLocalProvider(LocalPageScroll provides scroll) { content() }
+                            }
+                            PageSayingLine()
+                        }
                     }
                 }
             }
@@ -294,11 +304,16 @@ private fun SettingsLayout(
                         }
                     } else page({}, Modifier.testTag("settings-detail").padding(start = VeloTheme.space.s16, end = VeloTheme.space.s16, top = VeloTheme.space.s4)) { modifier, content ->
                         val scroll = rememberPageScroll()
-                        Column(Modifier.fillMaxSize().pageScroll(scroll)) { Column(modifier) { CompositionLocalProvider(LocalPageScroll provides scroll) { content() } } }
+                        // The page's spoken line beside the scroll, as in the unfolded layout above (#220).
+                        Box(Modifier.fillMaxSize()) {
+                            Column(Modifier.fillMaxSize().pageScroll(scroll)) { Column(modifier) { CompositionLocalProvider(LocalPageScroll provides scroll) { content() } } }
+                            PageSayingLine()
+                        }
                     }
                 }
             }
         }
+    }
     }
 }
 
@@ -324,8 +339,9 @@ private fun SettingsPageContent(
     top: @Composable () -> Unit, modifier: Modifier, scrolls: @Composable (Modifier, @Composable () -> Unit) -> Unit,
     openLevel: (SettingsLevel) -> Unit, openLicense: (String) -> Unit,
 ) {
-    if (level == SettingsLevel.Font) TerminalFontSettings(host, modifier, top)
-    else if (licensed != null) LicenseDetail(licensed, open = openLicense, modifier = modifier, host = host, top = top)
+    // The pages that scroll themselves take the modifier untagged; the tag travels with it for both widths (#220).
+    if (level == SettingsLevel.Font) TerminalFontSettings(host, modifier.testTag("settings-detail"), top)
+    else if (licensed != null) LicenseDetail(licensed, open = openLicense, modifier = modifier.testTag("settings-detail"), host = host, top = top)
     else scrolls(modifier) {
         top()
         if (level == SettingsLevel.Device) DeviceSettings(host)

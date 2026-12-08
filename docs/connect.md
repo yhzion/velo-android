@@ -26,6 +26,8 @@ To join Headscale or another self-hosted tailnet, open **Advanced** on the sign-
 
 A self-hosted control server issues no HTTPS certificates, so on such a tailnet Velo finds a Rex server at its tailnet listener. Start the server with `rex server run --extra-listen tailnet://:7297`; it serves plain HTTP inside the tailnet. With Tailscale's own control server nothing changes: a server is found at its `https:` address only.
 
+**Send logs to Tailscale** is off: Velo's node sends no logs to Tailscale. A tailnet with network flow logging turned on turns such a node away, and Velo says that the tailnet needs Tailscale's logs. To join it, turn the switch on. It is in **Settings → Remotes → Tailscale**, under the sign-in button, also before the first login; beside the reason there is **Turn on** too, on the start screen, in Settings and on the screen that adds a server. The node then starts again and keeps its sign-in, and sends Tailscale's logs and the tailnet's network flow logs to Tailscale. Turning the switch either way starts the node again.
+
 ## By address
 
 On the start screen, choose **Add by QR code or address**; later, choose **Add Remote…**. Type the address and tap **Add**.

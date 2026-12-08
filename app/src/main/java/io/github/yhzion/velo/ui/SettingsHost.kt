@@ -117,6 +117,8 @@ internal interface SettingsHost {
     val tailnetLogin: TailnetLogin
     fun logInToTailnet(uri: UriHandler, controlUrl: String)
     fun setTailnet(on: Boolean)
+    /** The node sends its logs to Tailscale while `on` is true (#787); turning it starts the node again. */
+    fun setTailnetSendLogs(on: Boolean)
     fun setTailnetName(name: String)
     fun logoutTailnet()
 
@@ -200,6 +202,7 @@ internal class AppSettingsHost(private val app: AppController, context: Context)
     override val tailnetLogin get() = app.tailnetLogin
     override fun logInToTailnet(uri: UriHandler, controlUrl: String) = app.logInToTailnet(uri, controlUrl)
     override fun setTailnet(on: Boolean) = app.setTailnet(on)
+    override fun setTailnetSendLogs(on: Boolean) = app.setTailnetSendLogs(on)
     override fun setTailnetName(name: String) = app.setTailnetName(name)
     override fun logoutTailnet() = app.logoutTailnet()
     override val sshSecrets get() = app.sshSecrets
