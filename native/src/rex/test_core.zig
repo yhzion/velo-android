@@ -1550,8 +1550,9 @@ test "DataStream: after a WELCOME, a stream the server closes waits the first ga
 
     // Three failures, with gaps of 1 s, 2 s and 4 s between them, then a dial that is welcomed
     // and closed with 1011: the next dial comes after the first gap (1 s), not after the 8 s
-    // the three failures before it had earned.
-    _ = try fake.waitEntered(4, 8000);
+    // the three failures before it had earned. The fourth dial comes 7 s after the first, so it
+    // has 10 s: a loaded machine must not fail the test before the dial that decides.
+    _ = try fake.waitEntered(4, 10_000);
     _ = try fake.waitEntered(5, 2500);
     stream.stop();
     try owner.waitExited(5000);
