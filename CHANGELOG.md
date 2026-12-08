@@ -12,7 +12,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - A card of another session in the tab overview no longer blanks for a moment when the row is rebuilt around another tab.
 - In the tab overview, cards you are looking at no longer jump a line when tabs change on another device while your cards stand one per line (small text).
-- Overview: when a card's tab is split, zoomed or a pane closed on the desktop, its pane places never go bare - each pane is covered till it draws again, and the card waits at the panes that came alone.
+- Overview: when a card's tab is split, zoomed or a pane closed, its drawn panes no longer go back under the tile: each is covered till its surface draws, and the card waits at the panes that came.
 
 ## 2.32.0 - 2026-12-07
 
