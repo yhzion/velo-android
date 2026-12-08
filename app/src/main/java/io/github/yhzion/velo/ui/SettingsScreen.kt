@@ -262,6 +262,9 @@ private fun SettingsLayout(
 ) {
     val sizes = VeloTheme.sizes
 
+    // The page's saying is provided here, so the page and the line beside its scroll read one holder, however the
+    // page is composed (#220 review).
+    CompositionLocalProvider(LocalPageSaying provides remember { PageSaying() }) {
     Box(Modifier.fillMaxSize().testTag("screen-settings")) {
         if (expanded) SettingsPanelSurface(
             Modifier.align(Alignment.Center).padding(VeloTheme.space.s8).widthIn(max = sizes.sheetWidth).fillMaxSize().testTag("settings-sheet"),
@@ -311,6 +314,7 @@ private fun SettingsLayout(
             }
         }
     }
+    }
 }
 
 /** A line along the end of what this draws: the border between the categories and the page. */
@@ -335,8 +339,9 @@ private fun SettingsPageContent(
     top: @Composable () -> Unit, modifier: Modifier, scrolls: @Composable (Modifier, @Composable () -> Unit) -> Unit,
     openLevel: (SettingsLevel) -> Unit, openLicense: (String) -> Unit,
 ) {
-    if (level == SettingsLevel.Font) TerminalFontSettings(host, modifier, top)
-    else if (licensed != null) LicenseDetail(licensed, open = openLicense, modifier = modifier, host = host, top = top)
+    // The pages that scroll themselves take the modifier untagged; the tag travels with it for both widths (#220).
+    if (level == SettingsLevel.Font) TerminalFontSettings(host, modifier.testTag("settings-detail"), top)
+    else if (licensed != null) LicenseDetail(licensed, open = openLicense, modifier = modifier.testTag("settings-detail"), host = host, top = top)
     else scrolls(modifier) {
         top()
         if (level == SettingsLevel.Device) DeviceSettings(host)

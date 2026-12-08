@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -66,6 +67,7 @@ import io.github.yhzion.velo.ui.theme.groupInset
 import io.github.yhzion.velo.ui.theme.saidBy
 import io.github.yhzion.velo.ui.theme.saidElsewhere
 import io.github.yhzion.velo.ui.theme.textAt
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -124,21 +126,21 @@ internal class ScrollFocusSpeech(private val uptimeMillis: () -> Long) {
     /** When Compose last sent a TYPE_VIEW_FOCUSED of its own, on [uptimeMillis]'s clock; 0 before its first. */
     private var composeSaidAt = 0L
 
-    /** Whether any stop of the page has had focus yet: the first focus into the page is not a move between stops. */
-    private var everFocused = false
+    /** The parent whose delegate watches, with the delegate it set and the one that was there before, for [unwatch]. */
+    private var watched: Triple<ViewGroup, View.AccessibilityDelegate, View.AccessibilityDelegate?>? = null
 
-    /** The parent whose delegate watches, with the delegate that was there before, for [unwatch] to restore. */
-    private var watched: Pair<ViewGroup, View.AccessibilityDelegate?>? = null
+    /** Whether the watch is on: without it the page hears no event of Compose's, so it says nothing, as on main. */
+    private var watching = false
 
     /**
      * Watches [view]'s accessibility events at dispatch time, as the tests' LiveSpeech.attach does: the delegate rides
-     * on [view]'s parent and chains to the one that was there, so every watcher sees every event.
+     * on [view]'s parent and chains to the one that was there, so every watcher sees every event. Where the parent is
+     * no ViewGroup the watch stays off and the page keeps main's silence rather than speak over Compose.
      */
     fun watch(view: View) {
-        if (watched != null) return
         val parent = view.parent as? ViewGroup ?: return
         val previous = parent.accessibilityDelegate
-        parent.accessibilityDelegate = object : View.AccessibilityDelegate() {
+        val own = object : View.AccessibilityDelegate() {
             override fun onRequestSendAccessibilityEvent(host: ViewGroup, child: View, event: AccessibilityEvent): Boolean {
                 if (child === view && event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED) {
                     composeSaidAt = uptimeMillis()
@@ -147,33 +149,39 @@ internal class ScrollFocusSpeech(private val uptimeMillis: () -> Long) {
                     ?: super.onRequestSendAccessibilityEvent(host, child, event)
             }
         }
-        watched = parent to previous
+        parent.accessibilityDelegate = own
+        watched = Triple(parent, own, previous)
+        watching = true
     }
 
-    /** Takes the watch off, restoring the delegate the parent had before. */
+    /** Takes the watch off, restoring the delegate the parent had before, and only if it is still the watch's own. */
     fun unwatch() {
-        watched?.let { (parent, previous) -> parent.accessibilityDelegate = previous }
+        watched?.let { (parent, own, previous) ->
+            if (parent.accessibilityDelegate === own) parent.accessibilityDelegate = previous
+        }
         watched = null
+        watching = false
     }
 
     /** The focus stop [key]'s modifier: when the stop takes focus, its move opens the window of a page's saying. */
-    fun stop(key: String, name: String): Modifier = Modifier.onFocusChanged { state ->
-        if (state.isFocused) {
-            // The first focus into the page is not a move between stops, and Compose sends no event for it: a page's
-            // first focus is to stay unsaid (#220 probe).
-            if (everFocused) move = Move(key, name, uptimeMillis())
-            everFocused = true
-        } else if (move?.key == key) {
-            move = null
+    @Composable
+    fun stop(key: String, name: String): Modifier = remember(key, name) {
+        Modifier.onFocusChanged { state ->
+            if (state.isFocused) {
+                move = Move(key, name, uptimeMillis())
+            } else if (move?.key == key) {
+                move = null
+            }
         }
     }
 
     /**
      * Says [move]'s stop once a check and a frame have passed with no TYPE_VIEW_FOCUSED since the focus landed: a move
      * Compose stayed silent on is the page's to say. A second move within the window replaces this one, and a move
-     * Compose spoke cancels the saying.
+     * Compose spoke cancels the saying. Unwatched, the page says nothing, as on main.
      */
     suspend fun sayWhenComposeStaysQuiet() {
+        if (!watching) return
         val m = move ?: return
         delay(ComposeCheckMs)
         withFrameNanos { }
@@ -182,9 +190,9 @@ internal class ScrollFocusSpeech(private val uptimeMillis: () -> Long) {
         move = null
     }
 
-    /** Empties the announcement out; the page's line calls this once its while is over. */
-    fun clear() {
-        announced = null
+    /** Empties the announcement [said] out, and only while it is the one out now; the page's line calls this. */
+    fun clear(said: Announced) {
+        if (announced === said) announced = null
     }
 }
 
@@ -205,18 +213,21 @@ internal fun NotificationSettings(host: SettingsHost, uptimeMillis: () -> Long =
     val speech = remember(uptimeMillis) { ScrollFocusSpeech(uptimeMillis) }
     // The line reads the saying from outside the page's scroll, where Compose sends a node's coming to itself (#220).
     val saying = LocalPageSaying.current
-    DisposableEffect(speech) {
+    DisposableEffect(speech, saying) {
         saying.speech = speech
         onDispose { saying.speech = null }
     }
     // The watch rides on the Compose view's parent while the page is composed: it sees every event Compose sends.
     val view = LocalView.current
-    DisposableEffect(view) {
+    DisposableEffect(speech, view) {
         speech.watch(view)
         onDispose { speech.unwatch() }
     }
-    // A move's stop is said once a check and a frame have passed with no focus event from Compose.
-    LaunchedEffect(speech.move) { speech.sayWhenComposeStaysQuiet() }
+    // A move's stop is said once a check and a frame have passed with no focus event from Compose. The watching is
+    // collected here rather than read in the body, so a key move does not recompose the page (#220 review).
+    LaunchedEffect(speech) {
+        snapshotFlow { speech.move }.collectLatest { speech.sayWhenComposeStaysQuiet() }
+    }
     var blocked by remember { mutableStateOf(emptyList<PaneAlertKind>()) }
     fun refresh() {
         system.createChannels()
@@ -259,7 +270,7 @@ internal fun NotificationSettings(host: SettingsHost, uptimeMillis: () -> Long =
         Column(Modifier.fillMaxWidth().testTag("notifications-alerts"), verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(10.dp))) {
             for (kind in PaneAlertKind.entries) AlertSettings(host, kind, speech)
         }
-        }
+    }
 }
 
 /**
@@ -276,9 +287,9 @@ internal fun PageSayingLine() {
     val said = speech.announced ?: return
     LaunchedEffect(said) {
         delay(MOVED_NOTE_MS)
-        speech.clear()
+        speech.clear(said)
     }
-    DisposableEffect(Unit) { onDispose { speech.clear() } }
+    DisposableEffect(Unit) { onDispose { speech.clear(said) } }
     key(said.id) {
         Box(
             Modifier.size(1.dp).testTag("notifications-focus-speech")

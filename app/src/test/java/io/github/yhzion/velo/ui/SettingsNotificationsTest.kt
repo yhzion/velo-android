@@ -6,13 +6,18 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusManager
@@ -22,6 +27,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -35,11 +41,16 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.yhzion.velo.PaneAlertKind
 import io.github.yhzion.velo.fidelity.CorePackage
+import io.github.yhzion.velo.fidelity.ScanWidth
 import io.github.yhzion.velo.fidelity.FakeSettingsHost
 import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.fidelity.LiveSpeech
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.Speech
+import io.github.yhzion.velo.ui.LocalKeyLayoutRules
+import io.github.yhzion.velo.ui.LocalRemoteIconRules
+import io.github.yhzion.velo.ui.LocalReorderRules
+import io.github.yhzion.velo.ui.LocalTypingFeelRules
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import org.junit.Assert.assertEquals
@@ -77,6 +88,8 @@ class SettingsNotificationsTest {
     private val compose = createComposeRule()
     @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
     private val live = LiveSpeech(compose)
+    private val manager = ApplicationProvider.getApplicationContext<Application>()
+        .getSystemService(AccessibilityManager::class.java)
 
     private lateinit var host: FakeSettingsHost
     private lateinit var focus: FocusManager
@@ -94,6 +107,9 @@ class SettingsNotificationsTest {
 
     /** The speech's clock, held still and moved move by move, so a move's window is a known span (#220). */
     private var now = 10_000L
+
+    /** Which instance of the page is composed: bumped to replace the page the way another category does. */
+    private var pageInstance by mutableStateOf(0)
 
     /** A screen reader is on before anything is composed: Compose sends its events only then. */
     @Before fun screenReaderOn() = live.enableScreenReader()
@@ -129,8 +145,13 @@ class SettingsNotificationsTest {
             VeloTheme(UiSize.Medium) {
                 CompositionLocalProvider(LocalPageSaying provides remember { PageSaying() }) {
                     Box(Modifier.fillMaxWidth().height(320.dp)) {
+                        // The harness's stand-in for the product's header and category list: a stop outside the
+                        // page's subtree that keeps the focus while the page is replaced, as the product's does.
+                        Box(Modifier.fillMaxWidth().height(320.dp).testTag("harness-outside").focusable())
                         Column(Modifier.fillMaxWidth().height(320.dp).pageScroll(page)) {
-                            CompositionLocalProvider(LocalPageScroll provides page) { NotificationSettings(host, uptimeMillis = { now }) }
+                            key(pageInstance) {
+                                CompositionLocalProvider(LocalPageScroll provides page) { NotificationSettings(host, uptimeMillis = { now }) }
+                            }
                         }
                         PageSayingLine()
                     }
@@ -138,12 +159,21 @@ class SettingsNotificationsTest {
             }
         }
         compose.runOnIdle { inputMode.requestInputMode(InputMode.Keyboard) }
+        // The setting focus (a RequestFocus action): whatever is heard for it is pinned, and its while is waited
+        // out, so every move of a walk starts with no line out (#220 review).
+        val settingFocus = live.mark()
         compose.onNodeWithTag("notifications-background-row").performSemanticsAction(SemanticsActions.RequestFocus)
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(1_000)
         compose.waitForIdle()
         assertEquals("the first row has the focus", "notifications-background-row", focusedTag())
-        assertNoLine("before any move")
+        // Measured: the row is in view with a copy from the composition's check, so a setting focus is Compose's
+        // own event and the page says nothing for it (#220 review).
+        assertEquals("a setting focus gets compose's own focus event", 1, focusEvents(settingFocus))
+        assertEquals("nothing is said by the page for a setting focus", emptyList<List<String>>(), spoken(settingFocus))
+        compose.mainClock.advanceTimeBy(MOVED_NOTE_MS)
+        compose.waitForIdle()
+        assertNoLine("after the setting focus's announcement has had its while")
     }
 
     /** Where every stop of the page lies now, as its tag with its top and its height in the window. */
@@ -172,14 +202,14 @@ class SettingsNotificationsTest {
      * wait after the move runs the check Compose posted for the focus change — on a phone the main looper runs it at
      * its next pass, well inside the saying's window, and the pump is the test's way to let it run in order.
      */
-    private fun move(direction: FocusDirection, ms: Long = StepMs): Move {
+    private fun move(direction: FocusDirection, ms: Long = StepMs, advanceMs: Long = 1_000L): Move {
         val before = stops()
         val scrollWas = scroll.value
         now += ms
         val from = live.mark()
         assertTrue("the move moves", compose.runOnIdle { focus.moveFocus(direction) })
         compose.waitForIdle()
-        compose.mainClock.advanceTimeBy(1_000)
+        compose.mainClock.advanceTimeBy(advanceMs)
         compose.waitForIdle()
         val tag = checkNotNull(focusedTag()) { "the move left no stop focused" }
         val place = checkNotNull(before[tag]) { "the move focused an unknown stop $tag" }
@@ -212,8 +242,10 @@ class SettingsNotificationsTest {
             val name = checkNotNull(expected[step.tag]) { "move $index focused an unknown stop ${step.tag}" }
             if (step.wasOff) {
                 scrolled++
+                // The event count is asserted first: when a Compose update starts sending the event, the failure is
+                // compose's to name, not the page's saying (#220 review).
+                assertEquals("compose sends move $index no focus event itself", 0, step.focusEvents)
                 assertEquals("move $index says the stop it scrolled in, once", listOf(listOf(name)), step.said)
-                assertEquals("move $index sends no focus event of its own", 0, step.focusEvents)
                 // The line is of the least size, so it covers no row and takes no touch, while its words are out.
                 val line = checkNotNull(speechLine()) { "move $index's saying has no line to carry it" }
                 val bounds = android.graphics.Rect()
@@ -272,6 +304,8 @@ class SettingsNotificationsTest {
         // nothing, and the page says the menu once, where round two's judgment said nothing at all (#220 review).
         for (index in 1..13) move(FocusDirection.Next)
         val pushedOff = move(FocusDirection.Next)
+        assertEquals("the push-off move lands on the work-failed sound row", "alert-work-failed-sound-row", pushedOff.tag)
+        assertTrue("the push-off move scrolled the page", pushedOff.scrolled)
         compose.mainClock.advanceTimeBy(MOVED_NOTE_MS)
         compose.waitForIdle()
         assertNoLine("after move 14's announcement has had its while")
@@ -279,7 +313,7 @@ class SettingsNotificationsTest {
         for (index in 1..4) back = move(FocusDirection.Previous, ms = 14L)
         assertEquals("the walk lands back on the pushed-off menu", "alert-needs-response-sound-menu", back.tag)
         assertTrue("the pushed-off menu is wholly off the page's view", back.wasOff)
-        assertEquals("no focus event of the page's making", 0, back.focusEvents)
+        assertEquals("compose sends the move no focus event itself", 0, back.focusEvents)
         assertEquals("the page says the menu, once, when compose stayed silent", listOf(listOf("Sound: Attention")), back.said)
     }
 
@@ -298,7 +332,7 @@ class SettingsNotificationsTest {
         for (index in 1..4) back = move(FocusDirection.Previous, ms = 14L)
         assertEquals("the walk lands back on the pushed-off menu", "alert-needs-response-sound-menu", back.tag)
         assertTrue("the pushed-off menu is wholly off the page's view", back.wasOff)
-        assertEquals("no focus event of the page's making", 0, back.focusEvents)
+        assertEquals("compose sends the move no focus event itself", 0, back.focusEvents)
         assertEquals("the page says the menu, once", listOf(listOf("Sound: Attention")), back.said)
     }
 
@@ -320,27 +354,167 @@ class SettingsNotificationsTest {
         }
         assertTrue("the walk reached a move the page said", said)
         val target = checkNotNull(previousTag) { "the move the page said has a stop before it" }
-        val viewRect = checkNotNull(page.view) { "the page's view is placed" }
-        val viewTop = viewRect.boundsInRoot().top
-        // Bring the target fully into view and let a check keep its copy, then push half of it over the top edge.
-        val place = checkNotNull(stops()[target]) { "the target stop $target is on the page" }
-        val up = (viewTop - place.first).coerceAtLeast(0f)
-        compose.runOnIdle { scroll.dispatchRawDelta(-up) }
-        compose.waitForIdle()
-        compose.mainClock.advanceTimeBy(200)
-        compose.waitForIdle()
-        val raised = checkNotNull(stops()[target]) { "the target stop $target is on the page" }
-        val push = raised.first - viewTop + raised.second * 0.35f
-        compose.runOnIdle { scroll.dispatchRawDelta(push) }
-        compose.waitForIdle()
-        val straddled = checkNotNull(stops()[target]) { "the target stop $target is on the page" }
-        assertTrue("the target straddles the view's top edge: ${straddled.first} to ${straddled.first + straddled.second}, top $viewTop",
-            straddled.first < viewTop && straddled.first + straddled.second > viewTop)
+        straddleTopEdge(target)
+        assertNotNull("the line still has words at the moment of the move", speechLine())
         val step = move(FocusDirection.Previous)
         assertEquals("the move lands on the straddled stop", target, step.tag)
         assertTrue("the straddled stop is not wholly off the page's view", !step.wasOff)
         assertTrue("the move scrolls, and the scroll is Compose's own", step.scrolled)
         assertEquals("compose speaks the move itself", 1, step.focusEvents)
         assertEquals("nothing is said by the scroll while the line still has words", emptyList<List<String>>(), step.said)
+    }
+
+    /** Pushes [tag] half over the view's top edge, letting a check keep its copy while it is fully in view first. */
+    private fun straddleTopEdge(tag: String) {
+        val viewRect = checkNotNull(page.view) { "the page's view is placed" }
+        val viewTop = viewRect.boundsInRoot().top
+        val place = checkNotNull(stops()[tag]) { "the stop $tag is on the page" }
+        val up = (viewTop - place.first).coerceAtLeast(0f)
+        compose.runOnIdle { scroll.dispatchRawDelta(-up) }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(200)
+        compose.waitForIdle()
+        val raised = checkNotNull(stops()[tag]) { "the stop $tag is on the page" }
+        val push = raised.first - viewTop + raised.second * 0.35f
+        compose.runOnIdle { scroll.dispatchRawDelta(push) }
+        compose.waitForIdle()
+        val straddled = checkNotNull(stops()[tag]) { "the stop $tag is on the page" }
+        assertTrue("the stop straddles the view's top edge: ${straddled.first} to ${straddled.first + straddled.second}, top $viewTop",
+            straddled.first < viewTop && straddled.first + straddled.second > viewTop)
+    }
+
+    @Test fun `the first tab into a page recomposed while scrolled is said by the page`() {
+        show()
+        // The product's page keeps its scroll across a recomposition (SaveableStateProvider), while the page's
+        // speech is remembered anew; the product's first focus always comes from a key move, nothing requests it.
+        // So a first tab on the recomposed page lands on the page's first stop, which the last check has no copy
+        // of, and it is the page's to say, once (#220 review).
+        for (index in 1..6) move(FocusDirection.Next)
+        // The focus moves to the stop outside the page, as it sits on the category list in the product, and holds
+        // there while the page is replaced.
+        compose.onNodeWithTag("harness-outside").performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        compose.runOnIdle { pageInstance += 1 }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        val step = move(FocusDirection.Next)
+        assertEquals("the first tab lands on the page's first stop", "notifications-background-row", step.tag)
+        assertTrue("the stop was wholly off the page's view", step.wasOff)
+        assertEquals("compose sends the move no focus event itself", 0, step.focusEvents)
+        assertEquals("the page says the stop, once", listOf(listOf("Show background notifications")), step.said)
+    }
+
+    @Test fun `a second saying of the same words within the while is a new node and is heard`() {
+        show()
+        // Walk until the page has said a move's stop, whose words stay out; the stop before it, straddling the
+        // view's top edge, is compose's to say, so the line keeps its words; and the tab back onto the said stop,
+        // pushed wholly below the view by then, is the page's to say again, with the same words inside the while:
+        // a new node, heard again, as the rail's second move within the window is (#220 review).
+        var saidTag: String? = null
+        var saidWords: String? = null
+        var previousTag: String? = null
+        for (index in 1..12) {
+            val step = move(FocusDirection.Next)
+            if (step.said.isNotEmpty()) {
+                saidTag = step.tag
+                saidWords = step.said.single().single()
+                break
+            }
+            previousTag = step.tag
+        }
+        val said = checkNotNull(saidTag) { "the walk reached a move the page said" }
+        val words = checkNotNull(saidWords) { "the saying's words" }
+        val target = checkNotNull(previousTag) { "the move the page said has a stop before it" }
+        straddleTopEdge(target)
+        val back = move(FocusDirection.Previous, advanceMs = 300)
+        assertEquals("the move lands on the straddled stop", target, back.tag)
+        assertEquals("compose speaks the move itself, so the line's words stay out", 1, back.focusEvents)
+        assertEquals("nothing is said by the move", emptyList<List<String>>(), back.said)
+        assertNotNull("the line still has its words when the next move comes", speechLine())
+        // Push the said stop wholly below the view, so its copy is gone and the tab back onto it is the page's.
+        val place = checkNotNull(stops()[said]) { "the said stop $said is on the page" }
+        val viewBottom = checkNotNull(page.view) { "the page's view is placed" }.boundsInRoot().bottom
+        compose.runOnIdle { scroll.dispatchRawDelta(place.first - viewBottom - place.second * 0.5f) }
+        compose.waitForIdle()
+        val pushed = checkNotNull(stops()[said]) { "the said stop $said is on the page" }
+        assertTrue("the said stop is wholly below the view's bottom: $pushed, bottom $viewBottom",
+            pushed.first >= viewBottom)
+        val again = move(FocusDirection.Next, advanceMs = 300)
+        assertEquals("the move lands back on the said stop", said, again.tag)
+        assertTrue("the said stop was wholly off the page's view", again.wasOff)
+        assertEquals("compose sends the move no focus event itself", 0, again.focusEvents)
+        assertEquals("the same words are said again, once, by a new node", listOf(listOf(words)), again.said)
+    }
+
+    /** Where a move in the product's own layout landed: whether it scrolled (a TYPE_VIEW_SCROLLED event), what was said, and Compose's focus events. */
+    private class ProductMove(val tag: String, val scrolled: Boolean, val said: List<List<String>>, val focusEvents: Int)
+
+    /** One Next move in the product's own layout; the product's own scroll tells the scroll from its event. */
+    private fun productMove(): ProductMove {
+        val from = live.mark()
+        assertTrue("the move moves", compose.runOnIdle { focus.moveFocus(FocusDirection.Next) })
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        val types = shadowOf(manager).sentAccessibilityEvents.drop(from).map { it.eventType }
+        return ProductMove(
+            checkNotNull(focusedTag()) { "the move left no stop focused" },
+            AccessibilityEvent.TYPE_VIEW_SCROLLED in types,
+            spoken(from),
+            types.count { it == AccessibilityEvent.TYPE_VIEW_FOCUSED },
+        )
+    }
+
+    /** The product's own settings screen at [width], nothing provided or composed by the harness (#220 review). */
+    private fun productLayout(width: ScanWidth) {
+        width.apply()
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        compose.setContent {
+            host = remember { FakeSettingsHost(InstrumentationRegistry.getInstrumentation().targetContext) }
+            focus = LocalFocusManager.current
+            inputMode = LocalInputModeManager.current
+            view = live.attach(LocalView.current)
+            VeloTheme(UiSize.Medium) {
+                CompositionLocalProvider(
+                    LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                    LocalTypingFeelRules provides FakeTypingFeelRules(), LocalKeyLayoutRules provides host.keyLayoutRules,
+                    LocalReorderRules provides FakeReorderRules(),
+                ) {
+                    SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Notifications))
+                }
+            }
+        }
+        compose.runOnIdle { inputMode.requestInputMode(InputMode.Keyboard) }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+    }
+
+    @Test fun `the product's own layout says a scrolled move once, at the phone width`() = productSaysOnce(ScanWidth.Phone)
+
+    @Test fun `the product's own layout says a scrolled move once, at the unfolded width`() = productSaysOnce(ScanWidth.Unfolded)
+
+    private fun productSaysOnce(width: ScanWidth) {
+        productLayout(width)
+        // The walk goes from the header into the page, as the product's first focus does; the first move the page
+        // says is the move under test: it scrolled the page, it is heard once, with the focused stop's own words,
+        // and Compose sent no event for it (#220 review).
+        var step: ProductMove? = null
+        for (index in 1..24) {
+            val move = productMove()
+            if (move.said.isNotEmpty()) {
+                step = move
+                break
+            }
+        }
+        val said = checkNotNull(step) { "no move in the walk was said by the page" }
+        assertTrue("the said move scrolled the page", said.scrolled)
+        assertEquals("the said move is said once", 1, said.said.size)
+        assertEquals("compose sends the said move no focus event itself", 0, said.focusEvents)
+        assertEquals("the saying carries the focused stop's own words",
+            listOf(listOf(checkNotNull(names()[said.tag]) { "the said stop ${said.tag} is known" })), said.said)
     }
 }
