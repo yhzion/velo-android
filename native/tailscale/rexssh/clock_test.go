@@ -523,3 +523,64 @@ func TestAQuestionWaitsForTheUserAsLongAsItsLoginLives(t *testing.T) {
 	t.Cleanup(func() { (*stream).Close() })
 	roundTrip(t, *stream, srv, "an hour after the question")
 }
+
+// #786, review of round 1, P1-2 and P2-1: a host that speaks and then holds the login is
+// Tailscale's check mode, which sends its approval link as a banner right after the key
+// exchange and then blocks on the verdict. That hold gets the wait after a question, 5
+// minutes, and one that never comes ends as answer_stalled (a second login would send a
+// second link), not as a stall the core retries into one.
+func TestACheckModeHoldWaitsFiveMinutes(t *testing.T) {
+	const sentence = "127.0.0.1 didn't answer for 5 minutes during SSH sign-in for rex. Reconnect to try again."
+	const link = "To authenticate, visit: https://login.example/a/abc123"
+	entered, hold := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	defer release()
+	var once sync.Once
+	var calls atomic.Int32
+	srv := newTestServer(t)
+	srv.install("rex")
+	srv.set(func(s *testServer) {
+		s.configureAuth = func(cfg *ssh.ServerConfig) {
+			cfg.BannerCallback = func(ssh.ConnMetadata) string { return link } // the link, after the host key
+			cfg.NoClientAuthCallback = func(ssh.ConnMetadata) (*ssh.Permissions, error) {
+				if calls.Add(1) > 1 { // the Reconnect's login: the person approved the first one's link
+					return nil, nil
+				}
+				once.Do(func() { close(entered) })
+				<-hold // the verdict, which takes the person minutes
+				return nil, errors.New("held")
+			}
+		}
+	})
+	a := trusting()
+	p := newTestPool(t, "", a)
+	clock := newMovedClock()
+	clock.take(p)
+	loc := srv.locator()
+	_, done := openApart(p, ctxFor(t, 10*time.Second), loc)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the hold never began")
+	}
+	// The link is a banner, not a question: the asker answered the host key's question and was
+	// asked nothing else while the host held the login.
+	if kinds := kindsOf(a.questions()); len(kinds) != 0 {
+		t.Fatalf("the password and prompt questions of the held login: %v, want none", kinds)
+	}
+	// The link is the banner; the host holds the login from it. The wait after a question then
+	// starts, where the 45 s of the host key's rest stood.
+	waitFor(t, 5*time.Second, "the hold's wait to start", func() bool { return clock.left() == afterQuestionTimeout })
+	clock.advance(afterQuestionTimeout)
+	if e := asError(t, <-done); e.Code != "answer_stalled" || e.Sentence != sentence {
+		t.Fatalf("a check-mode hold nobody approved: %+v\nwant answer_stalled %q", e, sentence)
+	}
+	if n := srv.Logins(); n != 1 {
+		t.Errorf("the pool opened %d connections for the target, want the one login", n)
+	}
+	release()
+	roundTrip(t, mustOpen(t, p, loc), srv, "after Reconnect")
+	if n := srv.Logins(); n != 2 {
+		t.Errorf("the Reconnect opened %d connections, want its own", n)
+	}
+}

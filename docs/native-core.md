@@ -3159,9 +3159,9 @@ adds none:
 - After a password or a prompt the login waits `afterQuestionTimeout`, 5 minutes, for the
   host, and so does it at two places where a host holds a login without asking anything: the
   method after the keys (pam_duo's push sends nothing in its first keyboard-interactive round
-  until the person approves) and after a banner that follows the host key question
-  (Tailscale's check mode sends its link so and then blocks on the approval). The key stage
-  itself keeps the short wait.
+  until the person approves) and after a banner, before any answer (Tailscale's check mode
+  sends its link so and then blocks on the approval; a regular sshd's Banner counts too, and a
+  host that sends one and then stalls is waited for). The key stage itself keeps the short wait.
 - The key stage keeps `loginStepTimeout`, 45 s (OpenSSH's `ServerAliveInterval ×
   ServerAliveCountMax`): nothing is asked while the keys go out. A stream's channel open
   has `channelTimeout`, 30 s.
