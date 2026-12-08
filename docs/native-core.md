@@ -748,7 +748,8 @@ Behaviour:
 - An ssh connection that fails gets the note of the SSH pool: its code and sentence, and
   `fix` for `onError` (otherwise `connect_failed`, fix ""). Codes retrying cannot fix
   (`declined`, `host_key_changed`, `password_refused`, `key_refused`, `not_installed`,
-  `malformed`, `no_user`, `ssh_unavailable`, `no_common_algorithm`, `login_refused`) **stop** the core: the note goes out even
+  `malformed`, `no_user`, `ssh_unavailable`, `no_common_algorithm`, `login_refused`,
+  `answer_stalled`: the host left an answer without a reply until the login gave up, #786) **stop** the core: the note goes out even
   after a first connection, status `error`, no backoff, and no data stream dials
   (`DataStream.Owner.may_dial` is false) until `connect` (Reconnect), `disconnect` or
   `destroy` changes the epoch. The stop is recorded with the note, before `onError` runs. Other codes (`unreachable`, `not_ssh`,
@@ -3130,8 +3131,9 @@ Package rexssh in `libtailscale.so` (`native/tailscale/ssh.go`), one pool per pr
 loaded with `dlopen` on first use (the library `sys/tailnet.zig` loads). Every core gets
 `dialer()`: `rexssh_dial(sd, locator, 0, …)` with the tailnet node's handle while it is
 Running (`tailnet.runningNode()`), else -1, and no time limit of the core's own (a
-question waits up to 120 s; the pool bounds every other step). `explain(gpa, rc, json,
-failed_init, problem)` is the pure mapping of a failed dial, host-tested in the same file;
+question waits for the user as long as its dialog is up; the pool bounds every other wait
+itself, below). `explain(gpa, rc, json, failed_init, problem)` is the pure mapping of a
+failed dial, host-tested in the same file;
 `failed_init` is what the last `SshNative.init` left (`initDone`: any result but 0 and
 `EEXIST` is a failure):
 
@@ -3143,6 +3145,27 @@ failed_init, problem)` is the pure mapping of a failed dial, host-tested in the 
 | `EPERM` after an init that failed | `SshUnavailable` | `ssh_unavailable`, "SSH couldn't start on this phone. Restart Velo to try again." |
 | other errno | `SshDialFailed` | `internal`, "The phone could not open the SSH connection (error N)." |
 | library or symbol missing | `SshUnavailable` | `ssh_unavailable`, "SSH needs the app's native library." |
+
+The waits of a login are the pool's own (`native/tailscale/rexssh/pool.go`), and the core
+adds none:
+
+- The TCP connect, the banner and the key exchange end within `connectTimeout`, 10 s, and
+  never get less than `handshakeFloor`, 5 s.
+- A question has no time of its own (#786): the host key's, a password's and a prompt's wait
+  for the user until answered or declined, and end when the app closes the login (`Forget`:
+  a Disconnect, a removed remote). A Retry question is withdrawn when its connection ended.
+- After a question the login waits `afterQuestionTimeout`, 5 minutes, for the host: a Duo
+  push or a Tailscale SSH approval that takes a while still works. Tailscale's holds the login
+  right after the key exchange, before anything else is asked, so the wait follows the host
+  key question too, which the phone answers from its store.
+- The key stage keeps `loginStepTimeout`, 45 s (OpenSSH's `ServerAliveInterval ×
+  ServerAliveCountMax`): nothing is asked while the keys go out. A stream's channel open
+  has `channelTimeout`, 30 s.
+- A host that leaves an answer without a reply until the login gives up ends it as
+  `answer_stalled`, which the core does not retry: a second login would send the answer, and
+  a second push or link with it. The remote shows the pool's sentence with Reconnect, and the
+  login that follows asks its password and prompt questions with `after_stall`, so Kotlin
+  asks the user instead of sending a saved password.
 
 JNI (`SshNative`): `init(stateDir): Int`, `questions(): String?`, `answer(id: Long,
 answer: String, ok: Boolean): Boolean`, `setIdentities(pems: Array<String>): Int` (in

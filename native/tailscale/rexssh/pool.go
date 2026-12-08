@@ -25,9 +25,15 @@ const (
 	handshakeFloor    = 5 * time.Second
 	keepaliveInterval = 15 * time.Second
 	keepaliveMax      = 3
-	// loginStepTimeout bounds each wait for the host once the login is past a question,
-	// as OpenSSH bounds its packet reads by ServerAliveInterval × ServerAliveCountMax.
+	// loginStepTimeout bounds the key stage, and the wait for the next question after it:
+	// waits for the host that no question ends, so they stay short, as OpenSSH bounds its
+	// packet reads by ServerAliveInterval × ServerAliveCountMax.
 	loginStepTimeout = keepaliveInterval * keepaliveMax
+	// afterQuestionTimeout bounds each wait for the host once the login has asked a question,
+	// the host key's included: a Duo push or a Tailscale SSH approval takes a while, and
+	// Tailscale's holds the login right after the key exchange, before anything else is asked
+	// (#786). Rex's helper gives a login that may ask as much.
+	afterQuestionTimeout = 5 * time.Minute
 	// channelTimeout bounds the opening of a stream's channel (the forward, or dial-stdio's
 	// exec channel and its start): a host that keeps the connection alive but never answers
 	// the open would hold the dial for good. No question is asked meanwhile.
@@ -110,8 +116,8 @@ type Pool struct {
 	ask   Asker
 	store *endpointStore
 
-	// The constants above (stepTimeout is loginStepTimeout) and probeTimeout, channelTimeout;
-	// tests shorten them.
+	// The constants above (stepTimeout is loginStepTimeout, afterQuestion is
+	// afterQuestionTimeout) and probeTimeout, channelTimeout; tests shorten them.
 	turnAwayPause     time.Duration
 	keepaliveInterval time.Duration
 	keepaliveMax      int
@@ -119,7 +125,12 @@ type Pool struct {
 	probeTimeout      time.Duration
 	channelTimeout    time.Duration
 	stepTimeout       time.Duration
-	now               func() time.Time
+	afterQuestion     time.Duration
+	// The pool's clock: now, which the store and the counts of a target's logins read, and
+	// afterFunc, which arms a timer that runs f once d has passed (time.AfterFunc: the login's
+	// watchdog). Tests move both (#786).
+	now       func() time.Time
+	afterFunc func(d time.Duration, f func()) timer
 
 	mu          sync.Mutex
 	identities  []identity // in the order logins offer them; SetIdentities replaces the slice whole
@@ -144,12 +155,20 @@ func NewPool(stateDir string, dial DialFunc, ask Asker) *Pool {
 		probeTimeout:      probeTimeout,
 		channelTimeout:    channelTimeout,
 		stepTimeout:       loginStepTimeout,
+		afterQuestion:     afterQuestionTimeout,
 		now:               time.Now,
+		afterFunc:         timeAfterFunc,
 		targets:           map[string]*target{},
 	}
 	p.store = newEndpointStore(stateDir, func() time.Time { return p.now() })
 	return p
 }
+
+// timer is what the pool's clock arms (Pool.afterFunc): time.AfterFunc's, or a test's.
+type timer interface{ Stop() bool }
+
+// timeAfterFunc is time.AfterFunc as the pool's clock arms a timer; a test's pool has its own.
+func timeAfterFunc(d time.Duration, f func()) timer { return time.AfterFunc(d, f) }
 
 // SetIdentities sets the keys logins offer, in order: the phone key first, then imported
 // keys in the order they were imported, as OpenSSH offers its identities. A login offers
@@ -426,9 +445,10 @@ type target struct {
 	login     *flight[*sshConn]
 	probe     *flight[route]
 	candidate string // the rex that answered the probe, while this process runs
-	// What a login leaves for the next. afterStall: a host left an answer without a reply for
-	// stepTimeout, or closed after a password answerCloses times, so the next logins' password
-	// and prompt questions carry AfterStall until a login finishes. keyCloses: the logins in
+	// What a login leaves for the next. afterStall: a host left an answer without a reply until
+	// the login gave up (afterQuestion; answer_stalled), or closed after a password answerCloses
+	// times, so the next logins' password and prompt questions carry AfterStall until a login
+	// finishes. keyCloses: the logins in
 	// a row the host closed during the key stage. turnAways, keyTurnAways: the logins the host
 	// turned away after a right password, and after a key it took (see turnAwayCount).
 	// retryNext: a login ended with the refusal of a password that no Retry question told
@@ -869,7 +889,7 @@ type login struct {
 	dropped       bool
 	droppedInKeys bool
 	// stalled: the step watchdog closed the connection while the host owed the reply to an
-	// answer.
+	// answer: the login gave up (answer_stalled, Pool.ended).
 	stalled bool
 	// pastKeys: the login got past the key stage (the host refused the keys, or there were
 	// none to offer).
@@ -923,7 +943,7 @@ func (p *Pool) login(tg *target) (*sshConn, error) {
 	// A carried refusal of an answer the user gave makes this login the user's as well.
 	afterStall, retryCarried := tg.afterStall || tg.retryNext && tg.retryKeep, tg.retryNext
 	tg.mu.Unlock()
-	l := &login{id: loginID, p: p, tg: tg, t: t, ctx: tg.ctx, ids: ids, conn: &sniffConn{Conn: raw}, watch: &watchdog{conn: raw},
+	l := &login{id: loginID, p: p, tg: tg, t: t, ctx: tg.ctx, ids: ids, conn: &sniffConn{Conn: raw}, watch: &watchdog{conn: raw, after: p.afterFunc},
 		afterStall: afterStall, retryCarried: retryCarried}
 	// The banner and key exchange, within what is left of the connect timeout, but never
 	// less than handshakeFloor: a slow connect is a slow network, not a host that says nothing.
@@ -952,7 +972,9 @@ func (p *Pool) login(tg *target) (*sshConn, error) {
 }
 
 // ended is the error of a login whose handshake failed with err, and records what it
-// leaves for the target's next login. A stalled answer marks the target; a host that
+// leaves for the target's next login. A stalled answer marks the target, and ends the login
+// as answer_stalled (#786), which the core does not try again: another login would send the
+// answer, and a second push or link with it; a host that
 // answered (refused the answer or the keys) clears the mark. A login the host closed
 // during the key stage counts, and the keyStageCloses-th in a row stops as key_refused
 // (the count starts over then); a login past the key stage resets the count.
@@ -1144,6 +1166,10 @@ func (l *login) failure() *Error {
 	// may get through.
 	case l.dropped:
 		return errClosedBeforeLogin(l.t)
+	// The login gave up waiting for the host's reply to an answer (login.stalled): its wait
+	// after the question ended, and the host had said nothing since the answer went out.
+	case l.stalled:
+		return errAnswerStalled(l.t)
 	// The host hung up in reply to an answer, as OpenSSH's sshd does once a wrong one is its
 	// MaxAuthTries-th failure (after refused keys, the first answer may be): a refusal, which
 	// the core does not retry, so a saved password the host no longer takes is not sent
@@ -1170,7 +1196,7 @@ func (l *login) failure() *Error {
 	return errClosedBeforeLogin(l.t)
 }
 
-// ask puts q to the Asker; the login's stall timer waits with it. withdrawn: the question
+// ask puts q to the Asker; the login's watchdog waits with it. withdrawn: the question
 // was not asked, or was taken back unanswered, because the connection has ended.
 //
 // That happens only once the host has refused an answer in this login. The login then ends
@@ -1179,6 +1205,10 @@ func (l *login) failure() *Error {
 // that closes right after its refusal left a Retry dialog up for a dead connection). A
 // first question stays when its connection ends: the login has refused nothing, and Kotlin
 // may keep the answer for the next login.
+//
+// A question has no time of its own (#786): it waits for the user as long as its login
+// lives, and ends when the target is forgotten or the pool closed. Answered, it starts the
+// login's wait for the host (Pool.afterQuestion).
 func (l *login) ask(q Question) (answer string, ok, withdrawn bool) {
 	q.Target = l.t.String()
 	q.LoginID = l.id
@@ -1186,11 +1216,11 @@ func (l *login) ask(q Question) (answer string, ok, withdrawn bool) {
 		return "", false, false
 	}
 	l.watch.pause()
-	defer l.watch.arm(l.p.stepTimeout)
-	ctx, cancel := context.WithTimeout(l.ctx, questionTimeout)
+	defer l.watch.arm(l.p.afterQuestion)
+	ctx, cancel := context.WithCancel(l.ctx)
 	defer cancel()
 	if !l.refused {
-		answer, ok = l.p.ask.Ask(ctx, q)
+		answer, ok = l.p.ask.Ask(l.ctx, q)
 		return answer, ok, false
 	}
 	if l.conn.failed() {
@@ -1368,6 +1398,9 @@ func (l *login) nextAuth(ac *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
 			signers[i] = id.signer
 		}
 		l.keysTrying = true
+		// The key stage keeps its own bound: the wait after a question (Pool.afterQuestion)
+		// is not for it, and nothing is asked until the keys are answered.
+		l.watch.arm(l.p.stepTimeout)
 		return ssh.PublicKeys(signers...), nil
 	}
 	l.pastKeys = true // the host refused the keys, or there were none to offer
@@ -1567,12 +1600,13 @@ func (c *sniffConn) sawSSH() bool {
 }
 
 // watchdog closes the connection when the host keeps the login waiting: a server that
-// never sends its banner, or a login that stalls between two answers. It pauses while a
-// question waits for the user.
+// never sends its banner, a login the host leaves without the reply to an answer, or a key
+// stage the host does not answer. It pauses while a question waits for the user.
 type watchdog struct {
 	conn  net.Conn
+	after func(d time.Duration, f func()) timer // the pool's clock (Pool.afterFunc); nil: time.AfterFunc
 	mu    sync.Mutex
-	timer *time.Timer
+	timer timer
 	done  bool
 	fired bool // it closed the connection
 }
@@ -1586,7 +1620,11 @@ func (w *watchdog) arm(d time.Duration) {
 	if w.timer != nil {
 		w.timer.Stop()
 	}
-	w.timer = time.AfterFunc(d, func() {
+	after := w.after
+	if after == nil {
+		after = timeAfterFunc
+	}
+	w.timer = after(d, func() {
 		w.mu.Lock()
 		w.fired = true
 		w.mu.Unlock()

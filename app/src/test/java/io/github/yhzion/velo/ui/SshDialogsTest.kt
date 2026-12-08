@@ -1,11 +1,16 @@
 package io.github.yhzion.velo.ui
 
 import io.github.yhzion.velo.ConnectionFailure
+import io.github.yhzion.velo.DialEvent
 import io.github.yhzion.velo.SshKey
 import io.github.yhzion.velo.SshKeyProblem
 import io.github.yhzion.velo.SshQuestion
 import io.github.yhzion.velo.SshSecrets
+import io.github.yhzion.velo.connectionFailure
 import io.github.yhzion.velo.core.UiState
+import io.github.yhzion.velo.errorText
+import io.github.yhzion.velo.mayReconnectAutomatically
+import io.github.yhzion.velo.stoppedAfter
 import io.github.yhzion.velo.core.sshHostPort
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -237,7 +242,7 @@ class SshDialogsTest {
 
     @Test
     fun aLoginWaitingForTheUserNeedsAnAnswerNotACancel() {
-        // The pool gave up after 120 s and says "declined", though the user canceled nothing.
+        // The pool says "declined" (no answer came), though the user canceled nothing.
         val timedOut = ConnectionFailure("declined", declined, "")
         assertEquals(FailureNotice("workstation needs your answer to connect.", null), failureNotice(timedOut, needsAnswer = true, remote = "workstation"))
         assertEquals("workstation needs your answer to connect.", errorNotice(declined, timedOut, needsAnswer = true, remote = "workstation"))
@@ -256,6 +261,29 @@ class SshDialogsTest {
         assertEquals("connection failed", remoteRowNote("error", removed = false, needsAnswer = false))
         // Reconnect stays: it is what asks again (SshQuestions.retry).
         assertEquals(EmptyAction.Reconnect, emptyActions(UiState(status = "error"), removed = false, sidebar = true, copyCommand = false).single())
+    }
+
+    // #786: the pool gives up on a host that left an answer without a reply for five minutes (answer_stalled). The remote
+    // says why in the pool's words, with no command to copy and Reconnect to try again; nothing reconnects it by itself.
+    @Test
+    fun aLoginThatGaveUpAfterAnAnswerShowsItsReasonWithReconnect() {
+        val stalled = "studio.example didn't answer for 5 minutes during SSH sign-in for alice. Reconnect to try again."
+        val failure = ConnectionFailure("answer_stalled", stalled, "")
+        // The pool's sentence as it is, not "code: message".
+        assertEquals(stalled, errorText("answer_stalled", stalled))
+        assertEquals(failure, connectionFailure("answer_stalled", stalled, ""))
+        // The empty pane area and the rail's popover say why, with no Copy command; Reconnect stays.
+        assertEquals(FailureNotice(stalled, null), failureNotice(failure, needsAnswer = false, remote = "studio"))
+        assertEquals(stalled, errorNotice(stalled, failure, needsAnswer = false, remote = "studio"))
+        assertEquals(listOf(EmptyAction.Reconnect, EmptyAction.ShowRemotes), emptyActions(UiState(status = "error"), removed = false, sidebar = false, copyCommand = failure.fix.isNotEmpty()))
+        assertEquals(EmptyAction.Reconnect, emptyActions(UiState(status = "error"), removed = false, sidebar = true, copyCommand = false).single())
+        assertEquals("connection failed", remoteRowNote("error", removed = false, needsAnswer = false))
+        // Only the user's Reconnect dials again: the stop ends with it, or with a connection.
+        assertFalse(mayReconnectAutomatically("answer_stalled"))
+        assertEquals("answer_stalled", stoppedAfter(null, DialEvent.Failed("answer_stalled")))
+        assertEquals("answer_stalled", stoppedAfter("answer_stalled", DialEvent.Failed("unreachable")))
+        assertNull(stoppedAfter("answer_stalled", DialEvent.UserReconnect))
+        assertNull(stoppedAfter("answer_stalled", DialEvent.Connected))
     }
 
     @Test
