@@ -228,9 +228,9 @@ data class KeyStroke(val key: String, val group: KeyCapGroup, val moment: KeyMom
  * the one that draws the face they moved, planned from that frame's time. A held key's repeats are told as they come,
  * each on the hold's beat: the n-th one is due n repeat intervals after the first, however late it is told. A click
  * with no finger is due as it is told. On any other phone every moment is told at once, with no time of its own.
- * [barSurface] says the bar these strokes are told of draws on a surface of its own (#809): a lift is planned at the
- * press's display time, which is what its frame then takes. [nanoTime] is [System.nanoTime] unless a test gives its
- * own; [probe] sees each moment as it is told.
+ * [barSurface] says, for the key it is asked about, that this key's lift is drawn on a surface of its own (#809) and
+ * may be planned at the press's display time ([surfaceLiftOnTime]); the bar passes the key. [nanoTime] is
+ * [System.nanoTime] unless a test gives its own; [probe] sees each moment as it is told.
  */
 class KeyStrokes(
     private val rules: () -> KeyStrokeRules,
@@ -238,7 +238,7 @@ class KeyStrokes(
     private val frames: () -> KeyFrames? = { null },
     private val nanoTime: () -> Long = System::nanoTime,
     private val probe: () -> KeyOnsetProbe? = { null },
-    private val barSurface: () -> Boolean = { false },
+    private val barSurface: (String) -> Boolean = { false },
 ) {
     /** Each key's state; a key not here is idle. */
     private val states = HashMap<String, Int>()
@@ -267,16 +267,19 @@ class KeyStrokes(
         val shown = KeyShown.of(moment)
         when {
             shown != KeyShown.None -> clock.next { frame ->
-                tell(stroke.at(r.onset(shown, frame.nowNanos, frame.timeNanos, 0, clock.periodNanos, barSurface())), frame)
+                // A lift's surface rule is asked per key: a modifier's lift frame on the bar's surface is still the
+                // latch redraw's, one frame late for most of its taps, so the bar leaves it out (#419, [surfaceLiftOnTime]).
+                val surface = shown == KeyShown.Lift && barSurface(key)
+                tell(stroke.at(r.onset(shown, frame.nowNanos, frame.timeNanos, 0, clock.periodNanos, surface)), frame)
             }
             moment == KeyMoment.Repeat -> {
                 val now = nanoTime()
                 val run = runs.getOrPut(key) { Run(now) }
-                tell(stroke.at(r.onset(KeyShown.None, now, run.firstNanos, run.count++, clock.periodNanos, barSurface())), null)
+                tell(stroke.at(r.onset(KeyShown.None, now, run.firstNanos, run.count++, clock.periodNanos, false)), null)
             }
             else -> {
                 val now = nanoTime()
-                tell(stroke.at(r.onset(KeyShown.None, now, now, 0, clock.periodNanos, barSurface())), null)
+                tell(stroke.at(r.onset(KeyShown.None, now, now, 0, clock.periodNanos, false)), null)
             }
         }
     }
@@ -301,10 +304,11 @@ class KeyStrokes(
 /**
  * The strokes of the key bar's keys, told to each of [outputs] ([KeyStrokes]), with [LocalKeyStrokeRules], planned in
  * the frames of [LocalKeyFrames] (the display's unless a test gives its own) and seen by [LocalKeyOnsetProbe].
- * [barSurface]: whether this bar draws on a surface of its own (#809), read as each moment is planned.
+ * [barSurface]: whether the bar draws on a surface of its own (#809), asked per key as each lift is planned; the bar
+ * leaves its sticky modifiers out ([surfaceLiftOnTime], [KeyBar.kt]).
  */
 @Composable
-fun rememberKeyStrokes(vararg outputs: (KeyStroke) -> Unit, barSurface: () -> Boolean = { false }): KeyStrokes {
+fun rememberKeyStrokes(vararg outputs: (KeyStroke) -> Unit, barSurface: (String) -> Boolean = { false }): KeyStrokes {
     val now by rememberUpdatedState(outputs.toList())
     val rules by rememberUpdatedState(LocalKeyStrokeRules.current)
     val given = LocalKeyFrames.current
@@ -312,6 +316,6 @@ fun rememberKeyStrokes(vararg outputs: (KeyStroke) -> Unit, barSurface: () -> Bo
     val display = remember(view) { ChoreographerFrames(view.display?.refreshRate ?: 60f) }
     val frames by rememberUpdatedState(given ?: display)
     val probe by rememberUpdatedState(LocalKeyOnsetProbe.current)
-    val surfaceNow = rememberUpdatedState(barSurface)
-    return remember { KeyStrokes({ rules }, { now }, { frames }, probe = { probe }, barSurface = { surfaceNow.value() }) }
+    val surfaceOf = rememberUpdatedState(barSurface)
+    return remember { KeyStrokes({ rules }, { now }, { frames }, probe = { probe }, barSurface = { surfaceOf.value(it) }) }
 }

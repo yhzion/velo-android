@@ -768,11 +768,16 @@ internal fun Workspace(
     val keySounds = app.keySounds
     val keySound = remember(keySounds, keyPlaces) { { stroke: KeyStroke -> keySounds.stroke(stroke, keyPlaces.of(stroke.key)) } }
     // The key bar on a surface of its own (#809): the debugging flag wins while it is set, else the Keyboard
-    // settings' switch, else the phone's own default — the LG Velvet on, every other device off. The strokes
-    // plan each lift by it too: on the surface, a lift's first frame is on time at the press's display time.
+    // settings' switch, else the phone's own default — the LG Velvet on, every other device off. A lift is planned
+    // by the bar that drew it and by the key: on the surface every key's lift frame is on time at the press's
+    // display time but a sticky modifier's, whose frame carries the latch's recomposition and keeps the measured
+    // 51 ms (#419); in the window (covered, hosting failed, or the setting off) the measured late frame stands for
+    // every key. The slot says which bar draws, right below, at each composition.
     val surfaceBarFlag = rememberSurfaceKeyBarFlag()
     val surfaceBarNow = { surfaceKeyBarOn(surfaceBarFlag.value, s.keyBarSurface, Build.DEVICE) }
-    val keyStrokes = rememberKeyStrokes(rememberKeyFeel(s.haptics, s.keyFeelPreset), keySound, barSurface = surfaceBarNow)
+    val surfaceDrewBar = remember { mutableStateOf(false) }
+    val keyStrokes = rememberKeyStrokes(rememberKeyFeel(s.haptics, s.keyFeelPreset), keySound,
+        barSurface = { k -> surfaceLiftOnTime(k, surfaceDrewBar.value) })
 
     composer?.let { target ->
         key(target) {
@@ -1418,6 +1423,9 @@ internal fun Workspace(
                         }
                     }
                     if (!surfaceBarOn) {
+                        // The in-window bar draws here: its lifts are the window's, planned at its measured late
+                        // frame (#419). Told at each composition, before a touch on the bar is planned.
+                        SideEffect { surfaceDrewBar.value = false }
                         KeyBar(s.keyBar, modifiers.latched, barSlot,
                             enabled = barEnabled, locked = modifiers.locked, radius = radius,
                             grid = barGrid, onTwoRows = s::saveTwoRowWidth, onShown = barOnShown,
@@ -1434,6 +1442,13 @@ internal fun Workspace(
                         var hostedBarSize by remember { mutableStateOf(IntSize.Zero) }
                         var hostingFailed by remember { mutableStateOf(false) }
                         val barCoveredNow = barCovered || hostingFailed || hostedBarSize.height <= 0
+                        // Which bar a lift's frame is drawn by (#809): the surface's while it shows, the
+                        // in-window bar's while the in-window bar is over it (covered, not yet reporting,
+                        // hosting failed). The strokes plan a lift by it — every key's at the press's
+                        // display time on the surface, a sticky modifier's at its measured 51 ms, and all
+                        // of them at the window's measured late frame here — so a covered lift keeps the
+                        // window's number and its sound never comes before its face (#419).
+                        SideEffect { surfaceDrewBar.value = !barCoveredNow }
                         // The surface bar's shadow nodes carry a shown press for a click that was no
                         // finger: the screen reader's and the hardware keyboard's, drawn by the
                         // surface with the cap's own release (#402's way).

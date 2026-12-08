@@ -12,6 +12,7 @@ import io.github.yhzion.velo.ui.theme.KeyTouch
 import io.github.yhzion.velo.ui.theme.nextRepeat
 import io.github.yhzion.velo.ui.theme.repeatWait
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -107,7 +108,7 @@ class KeyOnsetTest {
         hapticsOn: Boolean = true,
         soundsOn: Boolean = true,
         feelRules: FakeKeyFeelRules = FakeKeyFeelRules(),
-        barSurface: () -> Boolean = { false },
+        barSurface: (String) -> Boolean = { false },
     ) {
         var clock = 0L
         val frames = ManualFrames()
@@ -295,20 +296,38 @@ class KeyOnsetTest {
     }
 
     @Test
-    fun aBarOnItsSurfaceTellsTheRuleSoWithEveryMomentItPlans() {
-        // #809: the workspace's bar on its surface plans a lift at the press's display time, so the
-        // rule must be told which bar draws. In the window, it is told nothing of the surface.
+    fun aBarOnItsSurfaceTellsTheRuleSoWithEveryLiftItPlansAndOnlyForTheKeysItNames() {
+        // #809: the workspace's bar on its surface plans a lift at the press's display time, so the rule must be told
+        // which bar draws and which key. A sticky modifier is left out there (its lift frame still carries the latch's
+        // recomposition and keeps the measured 51 ms); a press is never a lift and is told false either way.
         val rules = AlignedRules()
-        val surface = Bar(rules, barSurface = { true })
+        val surface = Bar(rules, barSurface = { it == "Tab" })
         surface.touch("Tab", KeyTouch.Down)
         surface.frames.frame(8_000 * Ms, 8_001 * Ms)
         surface.touch("Tab", KeyTouch.Up)
         surface.frames.frame(8_100 * Ms, 8_101 * Ms)
-        assertEquals(listOf(true, true), rules.asked.map { it.barSurface })
+        // The press (false: only a lift takes the surface rule) and the lift of the key the marker names.
+        assertEquals(listOf(false, true), rules.asked.map { it.barSurface })
+        // A sticky modifier's lift on the same surface bar: the marker says no, and the rule keeps 51 ms.
+        surface.touch("Ctrl", KeyTouch.Down)
+        surface.frames.frame(8_200 * Ms, 8_201 * Ms)
+        surface.touch("Ctrl", KeyTouch.Up)
+        surface.frames.frame(8_300 * Ms, 8_301 * Ms)
+        assertEquals(listOf(false, false), rules.asked.drop(2).map { it.barSurface })
+        // The bar in the window: nothing is told of the surface.
         val window = Bar(rules)
         window.touch("Tab", KeyTouch.Down)
-        window.frames.frame(8_200 * Ms, 8_201 * Ms)
-        assertEquals(listOf(true, true, false), rules.asked.map { it.barSurface })
+        window.frames.frame(8_400 * Ms, 8_401 * Ms)
+        assertEquals(false, rules.asked.last().barSurface)
+    }
+
+    @Test
+    fun aStickyModifierKeepsTheMeasuredLiftDelayOnTheSurfaceAndEveryOtherKeyDoesNot() {
+        // The rule the workspace and the preview pass to [rememberKeyStrokes] (#809): every key of a surface bar but
+        // its sticky modifiers plans its lift at the press's display time; off the surface (or with no bar) none does.
+        assertTrue(surfaceLiftOnTime("Tab", barSurface = true))
+        for (key in listOf("Ctrl", "Alt", "Shift")) assertFalse("$key keeps its measured lift", surfaceLiftOnTime(key, barSurface = true))
+        for (key in listOf("Tab", "Ctrl")) assertFalse(surfaceLiftOnTime(key, barSurface = false))
     }
 
     @Test

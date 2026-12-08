@@ -132,8 +132,10 @@ class KeyBarPreviewActivity : ComponentActivity() {
                     onDispose { heard?.barShown(bar, false) }
                 }
                 // The feel first, then the sound, as on the workspace. The board's bar on its surface
-                // plans a lift at the press's display time (#809), as the workspace's does.
-                val strokes = rememberKeyStrokes(feel, { stroke -> heard?.stroke(stroke, 0.5f) }, { Log.d(FeelTag, "$it") }, barSurface = { surfaceBar })
+                // plans a lift at the press's display time for every key but a sticky modifier, as the
+                // workspace's does (#809).
+                val strokes = rememberKeyStrokes(feel, { stroke -> heard?.stroke(stroke, 0.5f) }, { Log.d(FeelTag, "$it") },
+                    barSurface = { key -> surfaceLiftOnTime(key, surfaceBar) })
                 val barTouch: (String, KeyTouch) -> Unit = { key, touch -> strokes.touch(key, rules.group(key), touch, key in REPEAT_KEYS, key in armed) }
                 val barKey: (String, Boolean) -> Unit = { key, repeated ->
                     strokes.sent(key, rules.group(key), repeated, key in REPEAT_KEYS, key in armed)
