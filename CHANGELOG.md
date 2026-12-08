@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Iosevka is a new bundled terminal font, with its regular, bold, italic and bold italic faces; Hangul still comes from D2Coding.
+
 ### Changed
 
 - The rules of answering a pane from its notification — which prompts get buttons, the buttons, their keys and the app's check — now run in the core, with the same behaviour.

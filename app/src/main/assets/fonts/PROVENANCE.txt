@@ -85,6 +85,22 @@ licenses/fonts/openmono-nerd/ and beside the faces here, so the index's licenses
 names each icon set's code points, copyright line, source commit and license, and the files hold the license texts. The
 icons are the Nerd Fonts patcher's modified versions of each icon font, as NERD-FONTS.md says. Preserve all seventeen files.
 
+Iosevka-{Regular,Bold,Italic,BoldItalic}.ttf — Iosevka 34.9.2, the plain family at its default spacing, the hinted TTFs.
+https://github.com/be5invis/Iosevka/releases/download/v34.9.2/PkgTTF-Iosevka-34.9.2.zip (tag commit 81f991a8e4bae8c973f070dc3c4e593df0b195ea)
+Archive SHA-256: 76620515a293be7f7ea389d2e95c7d88c8ff3bebeb32222a8390867f338ac37a (matches the GitHub release digest)
+Archive members: Iosevka-{Regular,Bold,Italic,BoldItalic}.ttf
+TTF SHA-256:
+  a5bd5e6d986b8be6a05b42092ac87b81535fe91a0cf02182444c7f6ad73a7a24  Iosevka-Regular.ttf
+  9f6a3dd596081ef5248fd512ecb101d21ac2a8e2fb58573d9512d3611224be9f  Iosevka-Bold.ttf
+  3b186ae9b166c65edcec326ac57d0ab107296b1318764ed59caba3570d254f06  Iosevka-Italic.ttf
+  50b17de83d8a25d7bf00610f0996f8e8235b0b3cfc40cd801b04517203b2fd9b  Iosevka-BoldItalic.ttf
+Iosevka-OFL.txt is LICENSE.md at tag v34.9.2 (SIL Open Font License 1.1), Copyright (c) 2015-2026, Renzhi Li (aka. Belleve Invis).
+Git blob: a6234602b285cb351feaa2a3abd5c5f5797dba98 (verified against upstream). It declares no Reserved Font Name.
+Iosevka's 'M' is 500 of 1000 units, as D2Coding's. 646 glyphs up to U+27FF are two cells wide, among them all 112 arrows U+2190
+to U+21FF, the em dash, the ellipsis and 94 of the 96 geometric shapes U+25A0 to U+25FF; box drawing and block elements are one
+cell wide. The rasterizer scales a glyph wider than its cells down to fit. The font has no Hangul. It is not a Nerd Fonts build;
+it carries the basic Powerline slots as upstream ships them.
+
 Powerline Symbols 1.000 (2013), glyphs by Fabrizio Schiavi:
 https://github.com/powerline/powerline/tree/c1bf60dbcea9029be7e1eb492b570aaa248acf41/font
 https://github.com/powerline/powerline/blob/develop/docs/source/license-and-credits.rst

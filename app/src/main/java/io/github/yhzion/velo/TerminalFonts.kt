@@ -38,8 +38,11 @@ data class TerminalFont(
             assets = files("OpenMono", "Regular", "Bold", "Italic", "BoldItalic"))
         val OPENMONO_NERD = TerminalFont("openmono-nerd", "OpenMono Nerd", true,
             assets = files("OpenMonoNerd", "Regular", "Bold", "Italic", "BoldItalic"))
+        // Iosevka, like OpenMono (a build of it), draws arrows, the em dash, the ellipsis and the geometric shapes two
+        // cells wide; the rasterizer scales a glyph wider than its cells down to fit. It has no Hangul.
+        val IOSEVKA = TerminalFont("iosevka", "Iosevka", true, assets = files("Iosevka", "Regular", "Bold", "Italic", "BoldItalic"))
         val SYSTEM = TerminalFont("system", "System monospace", true)
-        val bundled = listOf(JETBRAINS, FIRA_CODE, CASCADIA_CODE, D2CODING, OPENMONO, OPENMONO_NERD, SYSTEM)
+        val bundled = listOf(JETBRAINS, FIRA_CODE, CASCADIA_CODE, D2CODING, OPENMONO, OPENMONO_NERD, IOSEVKA, SYSTEM)
 
         internal fun bundledFor(id: String?): TerminalFont? =
             if (id == "jetendard") D2CODING else bundled.firstOrNull { it.id == id }
