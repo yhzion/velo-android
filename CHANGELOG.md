@@ -4,10 +4,6 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
-### Fixed
-
-- Overview: when a card's tab is split, zoomed or a pane closed, its drawn panes no longer go back under the tile: each is covered till its surface draws, and the card waits at the panes that came.
-
 ## 2.32.0 - 2026-12-07
 
 ### Added
@@ -21,6 +17,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Fixed
 
+- Overview: when a card's tab is split, zoomed or a pane closed, its drawn panes no longer go back under the tile: each is covered till its surface draws, and the card waits at the panes that came.
 - A card of another session in the tab overview no longer blanks for a moment when the row is rebuilt around another tab.
 - In the tab overview, cards you are looking at no longer jump a line when tabs change on another device while your cards stand one per line (small text).
 - On a rail whose free strip has no room for a title — a short phone in landscape, or the keyboard up — the window wheel no longer draws a clipped-off title or lens there.
