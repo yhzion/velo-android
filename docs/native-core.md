@@ -2763,9 +2763,11 @@ that declared no action too. So `Core.performRequested` answers every request:
     empty, and the gate opens, when such a mark is
     answered with no request since. A server that sends the next request without a
     `client_performed` does not tell (`Gate.told`): with it the mark follows each such
-    request at once, and after a request refused while Velo was away on such a link one
-    request more is refused whatever its count (`Gate.once`, #563), for the one that waited
-    behind it is made after any mark.
+    request at once, and after a refusal on that branch — whether Velo was away or back on
+    screen — one request more is refused whatever its count (`Gate.once`, #563, #766), for
+    the one that waited behind it may be made after the mark sent back to back with the
+    refusal. While Velo is on screen, the refusal of that one extra request does not arm
+    `once` again, so fresh requests open after its mark settles.
   - A request read before the link is ready, before the bootstrap's answer, can be neither
     answered nor handed on. Its answer is kept (`Core.url_reply_held`) and sent once the link
     is (`Core.applyBootstrap`), so its caller does not wait out its limit (#563). The mark
@@ -2825,10 +2827,10 @@ that declared no action too. So `Core.performRequested` answers every request:
       refusal itself: when the next request arrives before the one before's end, the core
       reads it while it still waits for that end, `read` marks the server as one that does
       not tell it (`told` false), and — while Velo is on the screen — the core refuses that
-      request and sends the mark right after its answer (`owed`, `again`); away from the
-      screen the gate arms `once` instead and sends no mark. The server usually answers
-      such a mark before it makes the request behind it: with the branch not taken, 10 of
-      10 on 1.0.1 (2026-12-08) and 20 of 20 on 1.0.0-snapshot.2913 (2026-12-05, the work of
+      request, sends the mark right after its answer (`owed`, `again`), and arms `once`
+      (#766) just as it does away from the screen (where no mark goes out). The server usually
+      answers such a mark before it makes the request behind it: with the branch not taken, 10
+      of 10 on 1.0.1 (2026-12-08) and 20 of 20 on 1.0.0-snapshot.2913 (2026-12-05, the work of
       #559); on the branch taken, 12 of 12 in the run below and 10 of 12 in the run before
       it. The two exceptions of that earlier run are the safe way: the request behind was
       made before the mark was read, its count came at or below the answer, and `there`
@@ -2838,23 +2840,24 @@ that declared no action too. So `Core.performRequested` answers every request:
       measurement's own relay; 12 rounds, a rule step for each of the three answers a
       round): the mark sent back to back with the second request's refusal was answered
       before the server made the third, 12 of 12 on 1.0.1, and the third request's count
-      came above the mark's answer every run. Through the gate as coded, whether that third
-      request opens depends on the order at the client: the mark sits unsettled
-      (`settling`) until its answer is read, and the core handles what arrives in order —
-      if the third request arrives after the mark's answer, it passes `there` and its link
-      opens; if it arrives first, the gate refuses it while it waits for the answer. The
-      run saw the answer first once, in its round 0: that once, with Velo on the screen,
-      the third request opens; in the other 11 it arrived first and was refused. The
-      gate-side verdict is traced through `Gate` and `Core`, not run on a phone; whether
-      the code changes is the owner's decision (the branch is #563's). Were the server to
+      came above the mark's answer every run. Before #766 (`once` armed only while away),
+      whether that third request opened depended on the order at the client: if the third
+      request arrived after the mark's answer (observed in round 0 of 12, and 3 of 24 held
+      rounds across three runs), it passed `there` and opened; if it arrived first, the gate
+      refused it while it waited for the answer (`settling`). Since #766, `Gate.refused` arms
+      `once` on the `told` false branch while Velo is on screen too, so that third request is
+      refused either way; if the late `client_performed` of the first request has restored
+      `told`, that refusal starts a drain as any refused request does and its end reopens the
+      gate, and otherwise `once` is not armed again on the refusal of that one extra request,
+      so fresh requests open once the following mark settles. Were the server to
       read the end's mark first and make the next request only after it, that request's
       count would come above the mark's answer the same way: asked while Velo was away, it
       would pass `there` as a fresh one, and its link would open — here too the gate fails
       open, for `ended` has already cleared the drain and set `told` true again. The
-      one-refusal-more road — `once`, armed by the gate only after a refusal while Velo is
-      away, and when Velo leaves with a request unfinished (`Gate.told`, #563) — is its
-      answer to a server that never sends `client_performed`, which refuses one request
-      more instead.
+      one-refusal-more road — `once`, armed by the gate after a refusal on the `told` false
+      branch and when Velo leaves with a request unfinished (`Gate.told`, #563, #766) — covers
+      a server that never sends `client_performed` and the late-end race on screen by refusing
+      one request more instead.
     - A request's `client_performed` reaches the client that was asked when the request times
       out. The page (the same three versions) writes the event for a call that ends "whether
       or not the client performed the action", with an outcome of `timeout`, to connections

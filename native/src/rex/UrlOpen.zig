@@ -265,9 +265,11 @@ pub const Pace = struct {
 ///   line is empty when a mark is answered with no request since. Velo leaving with a request
 ///   unfinished, which the core keeps or the person is asked about, drains the line the same
 ///   way (`left`): the request behind it is made once it ends.
-/// - A server that does not tell (`told` false) sends no such end. After a request refused
-///   while Velo was away on such a link, one request more is refused whatever its count
-///   (`once`): the one that waited behind it is made after any mark (#563).
+/// - A server that does not tell (`told` false) sends no such end, and a request arriving
+///   before the previous one's end enters the same branch. After a refusal on that branch
+///   one request more is refused whatever its count (`once`): the one that waited behind it
+///   is made after the mark sent back to back with the refusal, whether Velo was away or
+///   back on the screen (#563, #766).
 /// - A request that would open a link stays with the core, which sends a mark after it
 ///   (`check`). When the events up to the count of the mark's answer are read (`answered`,
 ///   `caught`) and none said the request ended, its caller still waited when the server read
@@ -298,9 +300,11 @@ pub const Gate = struct {
     /// The event count of the request the gate drains, or of the unfinished request Velo left
     /// with (`left`). An end with a lower count is another request's (#563).
     drained: i64 = 0,
-    /// A request was refused while Velo was not there, on a link whose server does not tell
-    /// when a request ends (#563): the next request is refused whatever its count, for the one
-    /// that waited behind it in the server's line is made after any mark.
+    /// A request was refused on the `told` false branch (either while Velo was away, or back
+    /// on screen when a mark goes out back to back with the refusal, #563, #766): the next
+    /// request is refused whatever its count, for the one that waited behind it in the
+    /// server's line may be made after that mark. Armed once per refusal chain while on screen
+    /// so the refusal of that one request does not keep refusing fresh ones.
     once: bool = false,
     /// The request being read is that one.
     once_now: bool = false,
@@ -333,7 +337,7 @@ pub const Gate = struct {
     }
 
     /// The request the server made as its event `seq` was asked of a phone with Velo on its
-    /// screen, and is not the one request refused after a refusal while Velo was away (`once`).
+    /// screen, and is not the one request refused after a refusal on the `told` false branch (`once`).
     pub fn there(self: Gate, seq: i64) bool {
         return self.open() and seq > self.floor and !self.once_now;
     }
@@ -341,7 +345,7 @@ pub const Gate = struct {
     /// The core reads a request: the one before it ended. A server that did not say so does
     /// not tell (`told`), and this request was next in its line: it is refused as well, and a
     /// mark follows it. A request kept before is over: the server sends one at a time. The one
-    /// request refused after a refusal while Velo was away is this one (`once_now`).
+    /// request refused after a refusal on the `told` false branch is this one (`once_now`).
     pub fn read(self: *Gate) void {
         if (self.draining) {
             self.told = false;
@@ -355,18 +359,21 @@ pub const Gate = struct {
 
     /// The request the server made as its event `seq` was read while Velo could not see it. The
     /// next one in the server's line is made when this one ends, so the gate stays shut until
-    /// the server says so (`ended`). With a server that does not tell, a mark is owed now
-    /// (`again`): what is read before its answer is refused. Read while Velo was away, with no
-    /// word of its end coming, one request more is refused whatever its count (`once`): the one
-    /// that waited behind it in the line may be made after any mark.
+    /// the server says so (`ended`). With a server that does not tell, or when the next request
+    /// arrived before the previous one's end (`told` false), a mark is owed now (`again`) while
+    /// Velo is on screen, and one request more is refused whatever its count (`once`, #563, #766):
+    /// the request behind it in the line may be made after the mark sent back to back with this
+    /// refusal. When this refusal is itself that one extra request (`already_once`) and Velo is
+    /// on screen, `once` is not armed again so fresh requests can open after the mark settles.
     pub fn refused(self: *Gate, seq: i64) void {
+        const already_once = self.once_now;
         self.drained = seq;
         self.once_now = false;
         if (self.told) {
             self.draining = true;
         } else {
             self.owed = self.shown;
-            if (!self.shown) self.once = true;
+            if (!self.shown or !already_once) self.once = true;
         }
     }
 
@@ -1081,34 +1088,47 @@ test "UrlOpen: with a server that does not say when a request ends, the mark fol
     try testing.expectEqual(Gate.Answer.settled, gate.answered(came, 0, 0));
     try testing.expect(!gate.there(1));
     // The next request, and no word of the one before: this server does not tell. The request
-    // was next in the line, so it is refused as well, and a mark follows it.
+    // was next in the line, so it is refused as well, a mark follows it, and one request more
+    // is refused in case it waited behind this one after the mark (#766).
     gate.read();
     try testing.expect(!gate.told);
     try testing.expect(!gate.there(1));
     gate.refused(2);
     const follow = gate.again().?;
     try testing.expectEqual(Gate.Answer.settled, gate.answered(follow, 0, 0));
+    gate.read();
+    try testing.expect(!gate.there(1));
+    gate.refused(3);
+    const after_once = gate.again().?;
+    try testing.expectEqual(Gate.Answer.settled, gate.answered(after_once, 0, 0));
+    gate.read();
     try testing.expect(gate.there(1));
     // From here on a request read while Velo is not there is followed by a mark at once.
     _ = gate.screen(false, true);
     const back = gate.screen(true, true).?;
     gate.read();
     try testing.expect(!gate.there(1));
-    gate.refused(3);
+    gate.refused(4);
     const mark = gate.again().?;
     try testing.expect(mark > back);
     try testing.expectEqual(Gate.Answer.none, gate.answered(back, 0, 0));
     try testing.expect(!gate.there(1));
-    // No request before its answer: the gate opens, and does not wait for a word that never comes.
+    // No request before its answer: the gate settles, refuses the one queued slot, then opens.
     try testing.expectEqual(Gate.Answer.settled, gate.answered(mark, 0, 0));
+    gate.read();
+    try testing.expect(!gate.there(1));
+    gate.refused(5);
+    const next = gate.again().?;
+    try testing.expectEqual(Gate.Answer.settled, gate.answered(next, 0, 0));
+    gate.read();
     try testing.expect(gate.there(1));
     // Read while Velo is away: no mark, for none can be answered in time to matter.
     _ = gate.screen(false, true);
     gate.read();
-    gate.refused(4);
+    gate.refused(6);
     try testing.expectEqual(@as(?u64, null), gate.again());
     // The server tells after all.
-    try testing.expectEqual(@as(?u64, null), gate.ended(5));
+    try testing.expectEqual(@as(?u64, null), gate.ended(7));
     try testing.expect(gate.told);
 }
 
@@ -1173,12 +1193,115 @@ test "UrlOpen: Velo leaving with a request unfinished drains the server's line f
     other.read();
     try testing.expect(!other.there(7));
     other.refused(7);
-    // The word comes late: it is not the end of the request the gate drains now.
+    // The word comes late: it is not the end of the request the gate drains now, and `once`
+    // stays armed from the `told` false refusal so a request queued behind 7 is still refused (#766).
     try testing.expectEqual(@as(?u64, null), other.ended(6));
     const mark = other.again().?;
     try testing.expectEqual(Gate.Answer.settled, other.answered(mark, 7, 7));
     other.read();
-    try testing.expect(other.there(8));
+    try testing.expect(!other.there(8));
+    other.refused(8);
+    // `ended(6)` restored `told`, so the gate drains 8 normally and opens once 8 ends.
+    const mark2 = other.ended(9).?;
+    try testing.expectEqual(Gate.Answer.settled, other.answered(mark2, 9, 9));
+    other.read();
+    try testing.expect(other.there(10));
+}
+
+test "UrlOpen: a request behind one that arrived before the previous end is refused even while Velo is on screen (#766)" {
+    // 1) Rex 1.0.1 timeout race: R1 (10) refused while settling, R2 (12) arrives before R1's end (13).
+    // The back-to-back mark is answered at 13 before R3 (14) is made, and R1's end arrives meanwhile.
+    var gate: Gate = .{};
+    const came = gate.screen(true, true).?;
+    gate.read();
+    try testing.expect(!gate.there(10));
+    gate.refused(10);
+    try testing.expectEqual(Gate.Answer.settled, gate.answered(came, 10, 10));
+    // R2 arrives before R1's end: `told` flips false, R2 is refused, `once` is armed, mark goes out.
+    gate.read();
+    try testing.expect(!gate.told);
+    try testing.expect(!gate.there(12));
+    gate.refused(12);
+    const follow = gate.again().?;
+    // R1's late timeout end (13) restores `told` without clearing `once`.
+    try testing.expectEqual(@as(?u64, null), gate.ended(13));
+    try testing.expect(gate.told);
+    try testing.expectEqual(Gate.Answer.settled, gate.answered(follow, 13, 13));
+    // R3 (14 > floor 13) arrives after the mark's answer and is still refused by `once`.
+    gate.read();
+    try testing.expect(!gate.there(14));
+    gate.refused(14);
+    // `told` is true again, so R3's end drains the line and a fresh R4 opens.
+    const after_r3 = gate.ended(15).?;
+    try testing.expectEqual(Gate.Answer.settled, gate.answered(after_r3, 15, 15));
+    gate.read();
+    try testing.expect(gate.there(16));
+
+    // 2) Server that never sends `client_performed` (`told` stays false): the refusal of R3
+    // (`already_once`) does not arm `once` again while Velo is on screen, so R4 opens.
+    var silent: Gate = .{};
+    const s_came = silent.screen(true, true).?;
+    silent.read();
+    silent.refused(10);
+    try testing.expectEqual(Gate.Answer.settled, silent.answered(s_came, 10, 10));
+    silent.read();
+    try testing.expect(!silent.told);
+    silent.refused(12);
+    const s_m2 = silent.again().?;
+    try testing.expectEqual(Gate.Answer.settled, silent.answered(s_m2, 12, 12));
+    // R3 (14) refused once, mark answered, then R4 (16) passes.
+    silent.read();
+    try testing.expect(!silent.there(14));
+    silent.refused(14);
+    const s_m3 = silent.again().?;
+    try testing.expectEqual(Gate.Answer.settled, silent.answered(s_m3, 14, 14));
+    silent.read();
+    try testing.expect(silent.there(16));
+
+    // 3) If Velo left the screen before that `once` request was read, `once` arms again for the
+    // request behind it while away.
+    var left_again: Gate = .{};
+    const l_came = left_again.screen(true, true).?;
+    left_again.read();
+    left_again.refused(1);
+    try testing.expectEqual(Gate.Answer.settled, left_again.answered(l_came, 1, 1));
+    left_again.read();
+    left_again.refused(2);
+    _ = left_again.screen(false, true);
+    left_again.read();
+    try testing.expect(!left_again.there(3));
+    left_again.refused(3);
+    const l_back = left_again.screen(true, true).?;
+    try testing.expectEqual(Gate.Answer.settled, left_again.answered(l_back, 3, 3));
+    left_again.read();
+    try testing.expect(!left_again.there(4));
+    left_again.refused(4);
+    const l_after = left_again.again().?;
+    try testing.expectEqual(Gate.Answer.settled, left_again.answered(l_after, 4, 4));
+    left_again.read();
+    try testing.expect(left_again.there(5));
+
+    // 4) `once` armed and no request behind it comes: however late the next one is, and
+    // whatever its count, it is the one refused — the gate keeps no time — and the one
+    // after it opens.
+    var stale: Gate = .{};
+    const st_came = stale.screen(true, true).?;
+    stale.read();
+    stale.refused(10);
+    try testing.expectEqual(Gate.Answer.settled, stale.answered(st_came, 10, 10));
+    stale.read();
+    try testing.expect(!stale.told);
+    stale.refused(12);
+    const st_mark = stale.again().?;
+    try testing.expectEqual(Gate.Answer.settled, stale.answered(st_mark, 12, 12));
+    // Nothing follows the mark. A request made long after pays the armed `once`.
+    stale.read();
+    try testing.expect(!stale.there(900));
+    stale.refused(900);
+    const st_next = stale.again().?;
+    try testing.expectEqual(Gate.Answer.settled, stale.answered(st_next, 900, 900));
+    stale.read();
+    try testing.expect(stale.there(901));
 }
 
 test "UrlOpen: with a server that does not tell, one request more is refused after a refusal while Velo was away (#563)" {
