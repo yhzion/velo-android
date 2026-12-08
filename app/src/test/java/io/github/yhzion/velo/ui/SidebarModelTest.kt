@@ -701,6 +701,12 @@ class SidebarModelTest {
         // The pane beside a working lead pane waits or failed: the tab says so.
         assertEquals(TabIndicator.Permission, mark(working, BlockInfo(program = "claude", activity = "blocked", kind = "permission", since = 9_000)))
         assertEquals(TabIndicator.Error, mark(working, BlockInfo(program = "pytest", activity = "error", since = 9_000)))
+        // A pane that waits and one that failed in one tab: waiting is the worse, whichever is the lead pane and reported first.
+        val failed = BlockInfo(program = "pytest", activity = "error", since = 4_000)
+        val permission = BlockInfo(program = "claude", activity = "blocked", kind = "permission", since = 9_000)
+        fun reportOf(lead: BlockInfo, beside: BlockInfo) = listed(split(lead, beside)).tileReport.let { listOf(it.block, it.mark) }
+        assertEquals(listOf("block:two", TabIndicator.Permission), reportOf(failed, permission))
+        assertEquals(listOf("block:lead", TabIndicator.Permission), reportOf(permission, failed))
         // Work outranks a finish. The lead pane's finish not yet seen is the tile's mark until it is read, as before; read, the work beside it shows.
         val finished = listed(split(BlockInfo(program = "make", activity = "done", since = 4_000), working))
         val read = ActivityReadState()
@@ -729,9 +735,10 @@ class SidebarModelTest {
 
     @Test
     fun aTabWhosePanesAreAllIdleShowsWhatItShowedBefore() {
-        // A shell beside the lead pane, one that reported it is idle, and a minimized htop: the tile shows the lead pane's own report and nothing else.
+        // A shell beside the lead pane, one that reported it is idle, with a time the core does not send (idle never replaces
+        // another pane's report), and a minimized htop: the tile shows the lead pane's own report and nothing else.
         for (lead in listOf(shell, BlockInfo(program = "node", reportedIdle = true))) {
-            val row = listed(split(lead, BlockInfo(program = "node", reportedIdle = true), minimized = BlockInfo(program = "htop")))
+            val row = listed(split(lead, BlockInfo(program = "node", reportedIdle = true, since = 5_000), minimized = BlockInfo(program = "htop")))
             assertNull(row.worst)
             assertEquals(TileReport("block:lead", lead.activity, lead.since, lead.kind, lead.progress, row.indicator), row.tileReport)
             assertEquals(listOf(if (lead.reportedIdle) TabIndicator.Idle else null, null, row.progress),
@@ -800,6 +807,15 @@ class SidebarModelTest {
         withRecord.activity(row, connected = true).let {
             assertEquals(listOf(TabIndicator.Working, null, 9_000L, "block:two"), listOf(it.indicator, it.badge, it.since, it.block))
         }
+    }
+
+    @Test
+    fun ofTwoPanesInTheSameStateThatReportedAtTheSameTimeTheLeadPaneStaysTheTabsReport() {
+        // The same time is not an earlier one: the fold stays with the lead pane's report, the first it takes.
+        val row = listed(split(BlockInfo(program = "make", activity = "working", since = 5_000, progress = 30),
+            BlockInfo(program = "make", activity = "working", since = 5_000, progress = 60)))
+        assertNull(row.worst)
+        assertEquals(listOf("block:lead", 30), listOf(tile(row).block, tabTile(row, tile(row)).progress))
     }
 
     @Test
@@ -993,6 +1009,22 @@ class SidebarModelTest {
         }
         assertEquals("Compiling", message(split(shell, BlockInfo(program = "make", activity = "working", since = 5_000, statusSummary = "Compiling"))))
         assertEquals("Compiling", message(split(shell.copy(program = "make", activity = "working", since = 5_000, statusSummary = "Compiling"), shell)))
+    }
+
+    @Test
+    fun offlineATabWhoseLeadPaneRunsCodexJoinsWorkingAsOneWhoseOtherPaneDoes() {
+        // Codex's spinner is work without a report, offline too, in the lead pane as in the pane beside it.
+        val codex = BlockInfo(program = "codex", title = "⠋ Fix login")
+        for (row in listOf(listed(split(codex, shell)), listed(split(shell, codex)))) {
+            assertEquals(ActivityPriority.Working, activityPriority(row, ActivityReadState().activity(row, connected = false)))
+        }
+    }
+
+    @Test
+    fun aFilterForActiveTabsListsATabWhosePaneBesideTheLeadOneWorks() {
+        // The sessions' own filter lists a tab as soon as one of its panes reports work, a wait or a failure, as Activity does.
+        assertEquals(1, groups(split(shell, BlockInfo(program = "make", activity = "working", since = 5_000)), activityOnly = true).size)
+        assertEquals(0, groups(split(shell, shell), activityOnly = true).size)
     }
 
     @Test

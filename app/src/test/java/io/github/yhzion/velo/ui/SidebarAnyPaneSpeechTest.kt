@@ -68,11 +68,13 @@ class SidebarAnyPaneSpeechTest {
         ),
     )
 
-    private fun show(ui: UiState, activity: Boolean) {
+    /** Shows the scene [scene], built as the first composition runs, as a fidelity scene's is: its report's age counts from there. */
+    private fun show(scene: () -> UiState, activity: Boolean) {
         val read = ActivityReadState()
         // The working dots and a running capsule never rest: the clock moves only when the test moves it.
         compose.mainClock.autoAdvance = false
         compose.setContent {
+            val ui = remember { scene() }
             CompositionLocalProvider(
                 LocalRemoteTapRules provides FakeRemoteTapRules(tap = RemoteTap.Collapse),
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
@@ -101,7 +103,7 @@ class SidebarAnyPaneSpeechTest {
     private fun times(says: List<String>, word: String): Int = says.joinToString().split(word).size - 1
 
     @Test fun aRowSaysTheWorkOfAPaneBesideItsLeadPaneOnceWithTheDotsBeside() {
-        show(split(progress = null), activity = false)
+        show({ split(progress = null) }, activity = false)
         compose.onNodeWithTag("tab-working-w", useUnmergedTree = true).assertExists()
         compose.onNodeWithTag("tab-tile-w-logo", useUnmergedTree = true).assertExists()
         // The tile says the two panes' programs and the row its name, as for any split; the second line says the work and
@@ -113,7 +115,7 @@ class SidebarAnyPaneSpeechTest {
     }
 
     @Test fun aProgressPieOfTheWorkingPaneTakesTheDotsPlaceAndItsPercentIsSaidOnce() {
-        show(split(progress = 30), activity = false)
+        show({ split(progress = 30) }, activity = false)
         compose.onNodeWithTag("tab-tile-w-pie", useUnmergedTree = true).assertExists()
         compose.onNodeWithTag("tab-working-w", useUnmergedTree = true).assertDoesNotExist()
         val said = said("tab-row-w")
@@ -123,7 +125,7 @@ class SidebarAnyPaneSpeechTest {
     }
 
     @Test fun activityListsTheTabUnderWorkingAndSaysTheWorkingPanesWordsOnce() {
-        show(split(progress = null, words = "Compiling"), activity = true)
+        show({ split(progress = null, words = "Compiling") }, activity = true)
         // The group's title says it works. The row of the shown tab says it is selected, then the tile's words, the tab,
         // its session, its age and the words of the pane that works, once.
         compose.onNodeWithTag("activity-group-Working").assertExists()

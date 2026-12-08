@@ -430,11 +430,12 @@ fun shownTabId(state: UiState): String? {
  * tabs, a tab with several panes as one row. A session whose tabs are not known, or that has
  * none, is its header alone. A row is the shown one only on the [active] remote, in the session
  * and tab its panes show ([shownTabId]). A session in [collapsed] keeps its header and shows no
- * rows. While [activityOnly] or [query] is on, a row shows only when its pane works or waits
- * and when its name or folder holds the query, and a session without such a row hides.
+ * rows. While [activityOnly] or [query] is on, a row shows only when a pane of the tab works or waits, by the tab's
+ * report ([TabRow.tileReport]) unless [activeReport] says otherwise, and when its name or folder holds the query, and
+ * a session without such a row hides.
  */
 fun sessionGroups(state: UiState, active: Boolean, collapsed: Set<String>, activityOnly: Boolean, query: String,
-    activeReport: (TabRow) -> Boolean = { it.activity != "idle" || it.indicator == TabIndicator.CodexActive },
+    activeReport: (TabRow) -> Boolean = { it.tileReport.activity != "idle" || it.tileReport.mark == TabIndicator.CodexActive },
 ): List<SessionGroup> {
     val text = query.trim()
     val filtering = activityOnly || text.isNotEmpty()

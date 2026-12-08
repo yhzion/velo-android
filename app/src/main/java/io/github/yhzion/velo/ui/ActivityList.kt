@@ -19,7 +19,7 @@ enum class ActivityPriority(val title: String) { Blocked("Blocked"), Failed("Fai
  * works, waits or failed is in while it does so. A finished tab and one whose program reported that it is idle are
  * in Done, seen or not, the shown tab too (#247: Rex for Mac 2185, unlike 2077, keeps them). A tab with no report,
  * a shell's, is left out. Without a mark (the remote is offline) the tab's report decides, the worst of its panes'
- * ([TabRow.tileReport], #790).
+ * ([TabRow.tileReport], #790), Codex's spinner being work in the lead pane as in any other.
  */
 internal fun activityPriority(row: TabRow, activity: TabActivity): ActivityPriority? {
     val report = row.tileReport
@@ -33,7 +33,11 @@ internal fun activityPriority(row: TabRow, activity: TabActivity): ActivityPrior
             "blocked" -> ActivityPriority.Blocked
             "error" -> ActivityPriority.Failed
             "done" -> ActivityPriority.Done
-            else -> ActivityPriority.Done.takeIf { report.mark == TabIndicator.Idle }
+            else -> when (report.mark) {
+                TabIndicator.CodexActive -> ActivityPriority.Working
+                TabIndicator.Idle -> ActivityPriority.Done
+                else -> null
+            }
         }
     }
 }
