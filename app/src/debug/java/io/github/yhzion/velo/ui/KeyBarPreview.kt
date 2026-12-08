@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import android.view.MotionEvent
+import android.view.SurfaceControl
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -70,7 +71,10 @@ internal const val KeyBarBoardGrid = "Esc,Ctrl,Alt,Backspace,Up,;/,Tab,Enter,Lef
  * `-e grid "Esc,Ctrl;Tab,"` (the two-row grid as saved: rows by `;`, cells by `,`, an empty cell empty; the boards' by
  * default), `-e armed Ctrl`, `-e size small|medium|large`, `-e paused true` for the bar while the panes' input is
  * paused. The core decides which layout shows, as on the workspace.
- * A tap arms or takes back a modifier and sends nothing. Each key is felt as on the workspace (#384), and
+ * A tap arms or takes back a modifier and sends nothing. `-e surface true` draws the bar's caps on a
+ * surface of their own ([KeySurfaceBar], #809, a Stage A prototype: no screen reader nodes, no insets
+ * handling), with the measurement's present fence on that surface; the board's frame stays as it is.
+ * Each key is felt as on the workspace (#384), and
  * `-e feel press=0.8,release=0.4,catch_tick=0.6,latch_delay=40` tries other strengths of the key feel table by name
  * ([parseFeelTuning]); `-e preset blue` feels as a key feel preset does (#401: hand, water, felt, red, blue, domes;
  * Pebbles in hand by default). Each moment and what it played is logged under the tag `VeloKeyFeel`.
@@ -93,6 +97,9 @@ class KeyBarPreviewActivity : ComponentActivity() {
     private var preset by mutableStateOf(KeyFeelPreset.Default)
     /** Each sense at once, as a phone the core does not align ([KeyStrokeRules.aligns]). */
     private var alignOff by mutableStateOf(false)
+    /** The bar's caps drawn on a surface of their own (`-e surface true`, #809), with its [SurfaceControl] once it exists. */
+    private var surfaceBar by mutableStateOf(false)
+    private var barControl by mutableStateOf<SurfaceControl?>(null)
     /** While measuring: the probe, and the key sounds it hears through the silent core. */
     private var measure by mutableStateOf<KeyOnsetMeasure?>(null)
     private var sounds by mutableStateOf<KeySounds?>(null)
@@ -118,11 +125,21 @@ class KeyBarPreviewActivity : ComponentActivity() {
                 }
                 // The feel first, then the sound, as on the workspace.
                 val strokes = rememberKeyStrokes(feel, { stroke -> heard?.stroke(stroke, 0.5f) }, { Log.d(FeelTag, "$it") })
-                KeyBarBoard(keys, armed, size, enabled = !paused, grid = shown,
-                    onTouch = { key, touch -> strokes.touch(key, rules.group(key), touch, key in REPEAT_KEYS, key in armed) }) { key, repeated ->
+                val barTouch: (String, KeyTouch) -> Unit = { key, touch -> strokes.touch(key, rules.group(key), touch, key in REPEAT_KEYS, key in armed) }
+                val barKey: (String, Boolean) -> Unit = { key, repeated ->
                     strokes.sent(key, rules.group(key), repeated, key in REPEAT_KEYS, key in armed)
                     if (key in StickyKeys) armed = if (key in armed) armed - key else armed + key
                 }
+                KeyBarBoard(keys, armed, size, enabled = !paused, grid = shown,
+                    bar = if (surfaceBar) {
+                        {
+                            KeySurfaceBar(grid = shown, armed = armed, size = size, enabled = !paused,
+                                onTouch = barTouch, onKey = barKey,
+                                onSurfaceControl = { control -> barControl = control },
+                                onCommitted = { frameTime, commit -> measure?.barFrameCommitted(frameTime, commit) })
+                        }
+                    } else null,
+                    onTouch = barTouch, onKey = barKey)
             }
         }
     }
@@ -157,7 +174,10 @@ class KeyBarPreviewActivity : ComponentActivity() {
         stopMeasuring()
         KeySoundNative.measure(true)
         sounds = KeySounds(this, TimedKeySoundCore, enabled = { true }).also { if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) it.foreground(true) }
-        measure = KeyOnsetMeasure(this, mode).also { it.start() }
+        measure = KeyOnsetMeasure(this, mode).also {
+            it.barSurfaceMode = surfaceBar
+            it.start()
+        }
         // A run of presses outlasts the screen's timeout: the screen stays on while measuring, and only then.
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
@@ -192,6 +212,7 @@ class KeyBarPreviewActivity : ComponentActivity() {
         if (named != null && named != preset.setting) Log.w(FeelTag, "preset: cannot read \"$named\", ${preset.setting} instead")
         Log.i(FeelTag, "preset: ${preset.setting}")
         alignOff = intent.getStringExtra("align") == "off"
+        surfaceBar = intent.getStringExtra("surface") == "true"
         when (intent.getStringExtra("measure")) {
             "on" -> startMeasuring(if (alignOff) "off" else "on")
             "report" -> measure?.report()
@@ -222,6 +243,7 @@ private fun keyboardHeight(w: Int, h: Int) = when {
 @Composable
 internal fun KeyBarBoard(
     keys: List<String>, armed: Set<String>, size: UiSize = UiSize.Medium, enabled: Boolean = true, grid: KeyGrid? = null,
+    bar: (@Composable () -> Unit)? = null,
     onTouch: (String, KeyTouch) -> Unit = { _, _ -> }, onKey: (String, Boolean) -> Unit = { _, _ -> },
 ) {
     val window = LocalConfiguration.current
@@ -243,7 +265,8 @@ internal fun KeyBarBoard(
                         Box(Modifier.size(14.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFFE07B53)))
                         Text("datamaker vm · work", style = textAt(13f), color = Color(0xFFB4B4BA), maxLines = 1)
                     }
-                    KeyBar(keys, armed, Modifier, enabled = enabled, upright = h > w, grid = grid, onTouch = onTouch, onKey = onKey)
+                    if (bar != null) bar() // The caller's bar in the same slot: the surface prototype's (#809).
+                    else KeyBar(keys, armed, Modifier, enabled = enabled, upright = h > w, grid = grid, onTouch = onTouch, onKey = onKey)
                 }
                 Column(
                     Modifier.width(56.dp).fillMaxHeight().clip(RoundedCornerShape(28.dp)).background(Color(0xFF0B0C0E)).padding(top = 10.dp),

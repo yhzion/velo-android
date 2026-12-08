@@ -64,6 +64,17 @@ internal class KeyOnsetMeasure(private val activity: Activity, private val mode:
     private var lastUp = 0L
     private var sequence = 0
 
+    /**
+     * Whether the bar's frames tell their own present (#809, the surface prototype): the bar's view
+     * stamps each frame as the display shows it ([barFramePresented], the renderer's commit callback
+     * with `waitForPresent`), and the window's fence is not waited for, since a cap's change no
+     * longer draws the window at all. Set before the presses of a run.
+     */
+    @Volatile var barSurfaceMode: Boolean = false
+
+    /** The display's frame period, the step the bar surface's present stamps are counted in. */
+    private val framePeriodNanos = (activity.display?.refreshRate?.takeIf { it > 1f } ?: 60f).let { (1e9 / it).toLong() }
+
     /** One moment measured. Written on the main thread and the fence thread, read on the worker once all is in. */
     private class Row(val id: Int, val stroke: KeyStroke, val told: Long, val touch: Long) {
         @Volatile var frame = 0L
@@ -134,18 +145,40 @@ internal class KeyOnsetMeasure(private val activity: Activity, private val mode:
 
     /** When the display shows the frame drawn next: the present fence of a transaction applied with its draw. */
     private fun presentOf(row: Row) {
+        if (barSurfaceMode) return // The bar's view stamps the present itself (#809); the window does not draw this frame.
         if (Build.VERSION.SDK_INT < 34) return
         val surface = activity.window.decorView.rootSurfaceControl ?: return
         val t = SurfaceControl.Transaction()
-        t.addTransactionCompletedListener(fences) { stats ->
-            val fence = stats.presentFence
-            try {
-                if (fence.await(Duration.ofMillis(FenceWaitMillis))) row.present = fence.signalTime
-            } finally {
-                fence.close()
-            }
-        }
+        t.addTransactionCompletedListener(fences) { stats -> fenceOf(row, stats) }
         surface.applyTransactionOnDraw(t)
+    }
+
+    /** The present fence of [stats], waited out for [row]; the fence thread closes it either way. */
+    private fun fenceOf(row: Row, stats: SurfaceControl.TransactionStats) {
+        val fence = stats.presentFence
+        try {
+            if (fence.await(Duration.ofMillis(FenceWaitMillis))) row.present = fence.signalTime
+        } finally {
+            fence.close()
+        }
+    }
+
+    /**
+     * The bar surface's frame that draws at [frameTimeNanos] was rendered and posted, stamped
+     * [commitNanos] ([System.nanoTime]'s clock) by the renderer's commit callback. The display
+     * shows a buffer posted in a frame's budget at the vsync after its commit boundary: the
+     * present is stamped at the first whole frame period past [commitNanos], plus one for the
+     * scanout — the pipeline every on-time frame rides on here (about 32 ms; #419). A commit past
+     * a boundary counts the vsync it lands in too, one step late as the display is; the trace of
+     * the run is what says whether the steps held. On the main thread.
+     */
+    fun barFrameCommitted(frameTimeNanos: Long, commitNanos: Long) {
+        if (!barSurfaceMode) return
+        val row = open.lastOrNull { it.frame == frameTimeNanos && it.present == 0L } ?: return
+        val after = (commitNanos - frameTimeNanos).coerceAtLeast(0L)
+        val vsyncs = (after + framePeriodNanos - 1) / framePeriodNanos + 1
+        row.present = frameTimeNanos + vsyncs * framePeriodNanos
+        Log.i(FenceTag, "bar commit row=${row.id} frame=$frameTimeNanos commit=$commitNanos present=${row.present}")
     }
 
     override fun onSensorChanged(event: SensorEvent) {
@@ -240,6 +273,7 @@ internal class KeyOnsetMeasure(private val activity: Activity, private val mode:
 
     private companion object {
         const val Tag = "VeloKeyOnset"
+        const val FenceTag = "VeloKeyFence"
         const val Header = "mode,id,key,group,moment,touch_ns,frame_ns,told_ns,present_ns,onset_ns,vibration_asked_ns,motor_start_ns," +
             "sound_asked_ns,sound_heard_ns,seen_ms,felt_ms,heard_ms,spread_ms,sound_first,display_ms,motor_ms,audio_ms"
         /** About 16 s at 500 Hz. */
