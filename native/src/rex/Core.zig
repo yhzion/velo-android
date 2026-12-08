@@ -6479,6 +6479,13 @@ pub const Core = struct {
                     const entry = self.shownEntry(model.str(model.get(payload, "block_id")) orelse return) orelse return;
                     self.requestEntryTitle(entry);
                 }
+                // A `ports_changed` the server dropped is a change of the followed pane's list too (#799): the list is read
+                // again, as it is for the event itself. One of another pane asks nothing.
+                if (std.mem.eql(u8, model.str(model.get(payload, "event_type")) orelse "", "block_event") and
+                    std.mem.eql(u8, model.str(model.get(payload, "block_event_name")) orelse "", "ports_changed"))
+                {
+                    self.portsChanged(model.str(model.get(payload, "block_id")) orelse return);
+                }
             } else if (self.follows.get(session.?)) |follow| {
                 self.requestFollowView(follow);
                 const block = model.str(model.get(payload, "block_id")) orelse "";

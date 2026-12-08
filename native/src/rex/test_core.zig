@@ -18598,6 +18598,44 @@ test "Core: a read of a followed pane's ports that is lost says nothing and is m
     try testing.expect((try pendingId(core, .ports_follow)) == null);
 }
 
+/// An `event_dropped` of a `block_event` named `name` of `block`, a pane of the shown session.
+fn droppedBlockEvent(core: *Core, block: []const u8, name: []const u8) !void {
+    try receiveFmt(core,
+        \\{{"type":"event","seq":60,"payload":{{"type":"event_dropped","payload":{{"event_type":"block_event",
+        \\"session_id":"session:a","block_id":"{s}","block_event_name":"{s}","size":70000}}}}}}
+    , .{ block, name });
+}
+
+test "Core: a ports_changed of the followed pane that the server dropped has its list read again, and one of another pane asks nothing" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const none = "{\"status\":\"ok\",\"ports\":[],\"processes\":[]}";
+    const python = "{\"status\":\"ok\",\"ports\":[{\"port\":8765,\"address\":\"127.0.0.1\",\"protocol\":\"tcp\",\"pid\":1}],\"processes\":[{\"pid\":1,\"name\":\"python3\"}]}";
+
+    // Until the app asks for a pane's ports, a dropped change in any pane asks for no list.
+    try droppedBlockEvent(core, term_block, "ports_changed");
+    try testing.expectEqual(@as(usize, 0), queued(core, ports_method));
+
+    const first = try askPorts(core, none);
+    defer testing.allocator.free(first);
+
+    // A dropped event of another pane of the shown session is not the pane the app asked about.
+    try droppedBlockEvent(core, other_block, "ports_changed");
+    try testing.expectEqual(@as(usize, 1), queued(core, ports_method));
+    try testing.expectEqual(@as(usize, 0), recorder.reports.items.len);
+
+    // The pane's own change, dropped: the list is read again as the event itself has it, and told the same way.
+    try droppedBlockEvent(core, term_block, "ports_changed");
+    try testing.expectEqual(@as(usize, 2), queued(core, ports_method));
+    try expectRequest(core, ports_method, "{\"session_id\":\"session:a\",\"block_id\":\"block:t\"}");
+    try answer(core, (try pendingId(core, .ports_follow)).?, python);
+    try testing.expectEqual(@as(usize, 1), recorder.reports.items.len);
+    try testing.expect(std.mem.endsWith(u8, recorder.reports.items[0], "\"total\":1,\"read\":2}}}"));
+    try testing.expect((try pendingId(core, .ports_follow)) == null);
+}
+
 test "ports inventory over the scan limit does not offer an unchecked prefix" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();

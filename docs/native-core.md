@@ -619,7 +619,8 @@ stored whole copy is not read with `blob_read`). Only a complete inventory yield
 
 From its ask on, the pane is followed (`Core.ports_watch`, #799) until the intent `portsUnfollow{}`, which the
 dialog sends when it goes (`HostConnection.unfollowPorts`), until another pane is asked for, and when the link
-goes: nothing is asked while none is followed. Each `ports_changed` of the pane (`block_event`, its `name`) has
+goes: nothing is asked while none is followed. Each `ports_changed` of the pane (`block_event`, its `name`, and one
+the server reports as dropped, `event_dropped` of that event) has
 the control thread read the list again (`requestFollowedPorts`: the event carries the list too, but a reply is
 never cut, and replies are read the one way). One read is on its way at a time, timed as a lead's read is
 (`sendAwaited`); an event that comes meanwhile is read after its answer, a read that is lost says nothing, and
