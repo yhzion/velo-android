@@ -14,26 +14,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -43,8 +42,10 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import android.view.View
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityEvent
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.yhzion.velo.ActivitySound
 import io.github.yhzion.velo.NotificationAccess
@@ -83,96 +84,102 @@ fun volumeValue(volume: Float): String = "${(volume * 100).roundToInt()}%"
 /** How much may pass between Compose's change-event checks, whose kept copy of a stop decides its move's own event (#220). */
 private const val ComposeCheckMs = 100L
 
+/** Where a page's saying is read: the page sets [speech]; the line beside the page's scroll (SettingsScreen) reads it. */
+internal class PageSaying {
+    var speech by mutableStateOf<ScrollFocusSpeech?>(null)
+}
+
+/** Where the page's saying is held, so the line can be composed outside what the page scrolls (#220 review). */
+internal val LocalPageSaying = compositionLocalOf { PageSaying() }
+
 /**
- * Says where a key moved focus to when the page had to scroll the control in first (#220). Compose keeps the nodes it
- * compares for change events from those on the screen at its last check, which runs at most every [ComposeCheckMs] ms:
- * a node wholly outside the page's view then has no copy when it takes focus, so its focus is never compared and
- * TalkBack is sent no TYPE_VIEW_FOCUSED for the move that scrolls it in. So the page judges a move by what the page
- * showed of the stop one check back, not by what it shows now: each placement of a stop keeps whether the page showed
- * it and when, and the judgment reads those placements backwards to the check's time — a stop in view then is
- * Compose's to say, so nothing is said twice; a stop off then, or never placed in view, is said once the scroll shows
- * it (#220 review). The saying is the page's line's words, which empty again after a while, so the page keeps no
- * speaking stop between moves.
+ * Says where a key moved focus to when the page had to scroll the control in first (#220). Compose UI 1.13.0 sends no
+ * TYPE_VIEW_FOCUSED for a node wholly outside the page's view when it takes focus — its change-event walk compares
+ * each node with the copy it kept at its last check, which runs at most every [ComposeCheckMs] ms, and keeps no copy
+ * of a node that was off the screen then — so TalkBack is sent nothing for that move. The page does not guess when
+ * Compose's check ran or what it kept: it watches the events Compose really sends, through a View.AccessibilityDelegate
+ * on the Compose view's parent — every Compose event reaches the parent by ViewParent.requestSendAccessibilityEvent, so
+ * a delegate there sees each one before any service does (#220 review). A move's stop is said once a check and a frame
+ * have passed with no TYPE_VIEW_FOCUSED since the focus landed: what Compose said itself is not said again, and a move
+ * Compose stays silent on is said here, once, when the scroll has shown the stop. When a Compose update starts sending
+ * the event — the canary [io.github.yhzion.velo.OffscreenFocusEventTest] fails with it — the watch sees it and the page
+ * goes quiet by itself, and this class is to be removed with the fix.
  */
-private class ScrollFocusSpeech(private val page: PageScroll?, private val uptimeMillis: () -> Long) {
+internal class ScrollFocusSpeech(private val uptimeMillis: () -> Long) {
     /** The words of the announcement out now, or null between announcements. */
     class Announced(val id: Long, val words: String)
 
-    /** One placement of a stop: whether the page showed it, at [at]. */
-    private class Seen(val at: Long, val shown: Boolean)
+    /** One key move to say: the stop's key, the words a screen reader would call it, and when its focus landed. */
+    class Move(val key: String, val name: String, val at: Long)
 
-    /** The placements of each stop, oldest first, those older than a few checks dropped as they pile up. */
-    private val placed = mutableMapOf<String, MutableList<Seen>>()
-    /** The words a screen reader calls each stop, for the announcement of a stop the scroll shows. */
-    private val names = mutableMapOf<String, String>()
-    /** The stop that took focus off the page's view one check ago, to be said once the scroll shows it. */
-    var pending by mutableStateOf<String?>(null)
-        private set
-    /** The announcement out now, or null between announcements; the page's line empties it after a while. */
+    /** The announcement out now, or null between announcements; the line is composed only while it is not null. */
     var announced by mutableStateOf<Announced?>(null)
         private set
     private var nextId = 1L
 
-    /** The page's view in the root, or null while it has not been placed. */
-    private fun view(): Rect? = page?.view?.boundsInRoot()
+    /** The move whose window is open, or null: the next move replaces it, its stop losing focus cancels it. */
+    var move by mutableStateOf<Move?>(null)
+        private set
 
-    private fun shows(row: Rect?, inView: Rect): Boolean = row != null && row.bottom > inView.top && row.top < inView.bottom
+    /** When Compose last sent a TYPE_VIEW_FOCUSED of its own, on [uptimeMillis]'s clock; 0 before its first. */
+    private var composeSaidAt = 0L
 
-    /**
-     * Whether Compose sends the move's own event: the check whose kept copy decides it ran at most [ComposeCheckMs] ms
-     * ago, so the question is what the page showed of the stop then, its placements read backwards to that time. A
-     * stop with no placement that old was either off the page's view then — the page places what it clips out with no
-     * bounds at all, and Compose keeps no copy of it — or is a stop of a page composed within the check, which Compose's
-     * check kept as it lies now.
-     */
-    private fun composeSays(key: String): Boolean {
-        val placements = placed[key] ?: return false
-        val before = uptimeMillis() - ComposeCheckMs
-        for (seen in placements.asReversed()) {
-            if (seen.at <= before) return seen.shown
-        }
-        return placements.last().shown
-    }
+    /** Whether any stop of the page has had focus yet: the first focus into the page is not a move between stops. */
+    private var everFocused = false
 
-    /** The focus stop [key]'s modifier: a screen reader would call that stop [name]. */
-    fun stop(key: String, name: String): Modifier {
-        names[key] = name
-        return Modifier.onGloballyPositioned { coords ->
-            // What the page shows of the stop now: one the page clips out is placed with no bounds at all. The
-            // one-check-back judgment reads these placements backwards, and a stop placed in view with [pending] on
-            // it is the stop the scroll has just shown: said.
-            val bounds = coords.boundsInRoot()
-            val inView = view()
-            val shown = coords.isAttached && !bounds.isEmpty && inView != null && shows(bounds, inView)
-            placed.getOrPut(key) { mutableListOf() }.apply {
-                val at = uptimeMillis()
-                add(Seen(at, shown))
-                removeAll { it.at < at - 6 * ComposeCheckMs }
-            }
-            if (shown && pending == key) say(names.getValue(key))
-        }.onFocusChanged { state ->
-            if (!state.isFocused) {
-                if (pending == key) pending = null
-            } else {
-                pending = if (composeSays(key)) null else key
-            }
-        }
-    }
-
-    private fun say(name: String) {
-        pending = null
-        announced = Announced(nextId++, name)
-    }
+    /** The parent whose delegate watches, with the delegate that was there before, for [unwatch] to restore. */
+    private var watched: Pair<ViewGroup, View.AccessibilityDelegate?>? = null
 
     /**
-     * Says [pending] once a check's time has passed with no scroll to show it first: a stop already in view when its
-     * move lands is the page's to say, and no placement of it will come to say it.
+     * Watches [view]'s accessibility events at dispatch time, as the tests' LiveSpeech.attach does: the delegate rides
+     * on [view]'s parent and chains to the one that was there, so every watcher sees every event.
      */
-    suspend fun sayPendedAfterACheck() {
-        val key = pending ?: return
+    fun watch(view: View) {
+        if (watched != null) return
+        val parent = view.parent as? ViewGroup ?: return
+        val previous = parent.accessibilityDelegate
+        parent.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onRequestSendAccessibilityEvent(host: ViewGroup, child: View, event: AccessibilityEvent): Boolean {
+                if (child === view && event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED) {
+                    composeSaidAt = uptimeMillis()
+                }
+                return previous?.onRequestSendAccessibilityEvent(host, child, event)
+                    ?: super.onRequestSendAccessibilityEvent(host, child, event)
+            }
+        }
+        watched = parent to previous
+    }
+
+    /** Takes the watch off, restoring the delegate the parent had before. */
+    fun unwatch() {
+        watched?.let { (parent, previous) -> parent.accessibilityDelegate = previous }
+        watched = null
+    }
+
+    /** The focus stop [key]'s modifier: when the stop takes focus, its move opens the window of a page's saying. */
+    fun stop(key: String, name: String): Modifier = Modifier.onFocusChanged { state ->
+        if (state.isFocused) {
+            // The first focus into the page is not a move between stops, and Compose sends no event for it: a page's
+            // first focus is to stay unsaid (#220 probe).
+            if (everFocused) move = Move(key, name, uptimeMillis())
+            everFocused = true
+        } else if (move?.key == key) {
+            move = null
+        }
+    }
+
+    /**
+     * Says [move]'s stop once a check and a frame have passed with no TYPE_VIEW_FOCUSED since the focus landed: a move
+     * Compose stayed silent on is the page's to say. A second move within the window replaces this one, and a move
+     * Compose spoke cancels the saying.
+     */
+    suspend fun sayWhenComposeStaysQuiet() {
+        val m = move ?: return
         delay(ComposeCheckMs)
-        val placements = placed[key] ?: return
-        if (pending == key && placements.last().shown) say(names.getValue(key))
+        withFrameNanos { }
+        if (move != m || composeSaidAt >= m.at) return
+        announced = Announced(nextId++, m.name)
+        move = null
     }
 
     /** Empties the announcement out; the page's line calls this once its while is over. */
@@ -186,7 +193,8 @@ private class ScrollFocusSpeech(private val page: PageScroll?, private val uptim
  * plays sounds, at what volume; staying connected in the background and the battery it needs; and
  * for each kind of alert its notification and its sound. Turning notifications on where Android
  * holds them back offers to allow them, or opens Android's settings. A key move the page has to
- * scroll for is said by [ScrollFocusSpeech]'s line (#220).
+ * scroll for is said by [ScrollFocusSpeech]'s line ([PageSayingLine]), which SettingsScreen hosts
+ * beside the page's scroll (#220).
  */
 @Composable
 internal fun NotificationSettings(host: SettingsHost, uptimeMillis: () -> Long = SystemClock::uptimeMillis) {
@@ -194,18 +202,21 @@ internal fun NotificationSettings(host: SettingsHost, uptimeMillis: () -> Long =
     val context = LocalContext.current
     val system = host.notifications
     val space = VeloTheme.space
-    val page = LocalPageScroll.current
-    val speech = remember(page) { ScrollFocusSpeech(page, uptimeMillis) }
-    // A stop already in view when its move lands is said once a check has passed, with no scroll to show it first.
-    LaunchedEffect(speech.pending) { speech.sayPendedAfterACheck() }
-    // The announcement empties after its while, so the page keeps no speaking stop between moves.
-    val announced = speech.announced
-    LaunchedEffect(announced) {
-        if (announced != null) {
-            delay(MOVED_NOTE_MS)
-            speech.clear()
-        }
+    val speech = remember(uptimeMillis) { ScrollFocusSpeech(uptimeMillis) }
+    // The line reads the saying from outside the page's scroll, where Compose sends a node's coming to itself (#220).
+    val saying = LocalPageSaying.current
+    DisposableEffect(speech) {
+        saying.speech = speech
+        onDispose { saying.speech = null }
     }
+    // The watch rides on the Compose view's parent while the page is composed: it sees every event Compose sends.
+    val view = LocalView.current
+    DisposableEffect(view) {
+        speech.watch(view)
+        onDispose { speech.unwatch() }
+    }
+    // A move's stop is said once a check and a frame have passed with no focus event from Compose.
+    LaunchedEffect(speech.move) { speech.sayWhenComposeStaysQuiet() }
     var blocked by remember { mutableStateOf(emptyList<PaneAlertKind>()) }
     fun refresh() {
         system.createChannels()
@@ -213,53 +224,65 @@ internal fun NotificationSettings(host: SettingsHost, uptimeMillis: () -> Long =
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
     LifecycleResumeEffect(Unit) { refresh(); onPauseOrDispose { } }
-    Box(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().testTag("notifications-content").padding(bottom = space.s24)) {
-            GroupHeader("Program activity", Modifier.testTag("notifications-activity-header"), first = true)
-            GroupCard(Modifier.testTag("notifications-activity-group")) {
-                SwitchRow("Show background notifications", settings.activityNotices, settings::saveActivityNotices, tag = "notifications-background",
-                    modifier = speech.stop("notifications-background", "Show background notifications"))
-                if (settings.activityNotices && blocked.isNotEmpty()) {
-                    val kind = blocked.first()
-                    Column(Modifier.padding(end = space.s4, bottom = space.s12), verticalArrangement = Arrangement.spacedBy(space.s8)) {
-                        if (Build.VERSION.SDK_INT >= 33 && system.access(kind) == NotificationAccess.RequestPermission) {
-                            VeloButton("Allow notifications", { permission.launch(Manifest.permission.POST_NOTIFICATIONS) },
-                                Modifier.fillMaxWidth().then(speech.stop("notifications-allow", "Allow notifications")), row = true, tag = "notifications-allow")
-                        }
-                        VeloButton("Open Android settings", { context.startActivity(system.settingsIntent(kind)) },
-                            Modifier.fillMaxWidth().then(speech.stop("notifications-android-settings", "Open Android settings")), row = true,
-                            tag = "notifications-android-settings")
+    Column(Modifier.fillMaxWidth().testTag("notifications-content").padding(bottom = space.s24)) {
+        GroupHeader("Program activity", Modifier.testTag("notifications-activity-header"), first = true)
+        GroupCard(Modifier.testTag("notifications-activity-group")) {
+            SwitchRow("Show background notifications", settings.activityNotices, settings::saveActivityNotices, tag = "notifications-background",
+                modifier = speech.stop("notifications-background", "Show background notifications"))
+            if (settings.activityNotices && blocked.isNotEmpty()) {
+                val kind = blocked.first()
+                Column(Modifier.padding(end = space.s4, bottom = space.s12), verticalArrangement = Arrangement.spacedBy(space.s8)) {
+                    if (Build.VERSION.SDK_INT >= 33 && system.access(kind) == NotificationAccess.RequestPermission) {
+                        VeloButton("Allow notifications", { permission.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                            Modifier.fillMaxWidth().then(speech.stop("notifications-allow", "Allow notifications")), row = true, tag = "notifications-allow")
                     }
+                    VeloButton("Open Android settings", { context.startActivity(system.settingsIntent(kind)) },
+                        Modifier.fillMaxWidth().then(speech.stop("notifications-android-settings", "Open Android settings")), row = true,
+                        tag = "notifications-android-settings")
                 }
+            }
+            GroupDivider()
+            SwitchRow("Play activity sounds", settings.activitySounds, settings::saveActivitySounds, tag = "notifications-sounds",
+                modifier = speech.stop("notifications-sounds", "Play activity sounds"))
+            if (settings.activitySounds) {
                 GroupDivider()
-                SwitchRow("Play activity sounds", settings.activitySounds, settings::saveActivitySounds, tag = "notifications-sounds",
-                    modifier = speech.stop("notifications-sounds", "Play activity sounds"))
-                if (settings.activitySounds) {
-                    GroupDivider()
-                    VolumeSetting(settings.activityVolume, settings::saveActivityVolume, speech.stop("notifications-volume", VolumeName))
-                }
-            }
-            GroupHeader("Background", Modifier.testTag("notifications-connection-header"))
-            GroupCard(Modifier.testTag("notifications-connection-group")) {
-                BackgroundSettings(host,
-                    speech.stop("notifications-stay-connected", "Stay connected in the background"),
-                    speech.stop("notifications-battery-row", "Allow background running"))
-            }
-            GroupHeader("Alerts", Modifier.testTag("notifications-alerts-header"))
-            Column(Modifier.fillMaxWidth().testTag("notifications-alerts"), verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(10.dp))) {
-                for (kind in PaneAlertKind.entries) AlertSettings(host, kind, speech)
+                VolumeSetting(settings.activityVolume, settings::saveActivityVolume, speech.stop("notifications-volume", VolumeName))
             }
         }
-        // Pinned to the page's view by the page's scroll, so its change is not dropped as off the screen. Of the least
-        // size, so it covers no row and takes no touch, and empty between announcements, so it is no stop of its own
-        // then; its words empty again after their while.
-        Text(
-            announced?.words ?: "",
-            Modifier.align(Alignment.TopStart).offset { IntOffset(0, page?.state?.value ?: 0) }.width(1.dp)
-                .testTag("notifications-focus-speech").alpha(0f)
-                .semantics { liveRegion = LiveRegionMode.Polite },
-            style = VeloTheme.type.caption,
-            maxLines = 1,
+        GroupHeader("Background", Modifier.testTag("notifications-connection-header"))
+        GroupCard(Modifier.testTag("notifications-connection-group")) {
+            BackgroundSettings(host,
+                speech.stop("notifications-stay-connected", "Stay connected in the background"),
+                speech.stop("notifications-battery-row", "Allow background running"))
+        }
+        GroupHeader("Alerts", Modifier.testTag("notifications-alerts-header"))
+        Column(Modifier.fillMaxWidth().testTag("notifications-alerts"), verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(10.dp))) {
+            for (kind in PaneAlertKind.entries) AlertSettings(host, kind, speech)
+        }
+        }
+}
+
+/**
+ * The page's spoken line (#220): there only while an announcement is out, a new node per announcement
+ * ([key], as the rail's moved note is), of the least size at the page's view's top-left corner, where it covers no
+ * row and takes no touch. It is composed here, beside the page's scroll and not inside it: Compose sends a node's
+ * coming as a change of its nearest semantics parent, and a parent inside the scroll is no live region, so a line
+ * inside the scroll would come in unheard (probe, #220 review); a scroll of the page cannot re-place it here, so
+ * no scroll says its old words again while they are still out.
+ */
+@Composable
+internal fun PageSayingLine() {
+    val speech = LocalPageSaying.current.speech ?: return
+    val said = speech.announced ?: return
+    LaunchedEffect(said) {
+        delay(MOVED_NOTE_MS)
+        speech.clear()
+    }
+    DisposableEffect(Unit) { onDispose { speech.clear() } }
+    key(said.id) {
+        Box(
+            Modifier.size(1.dp).testTag("notifications-focus-speech")
+                .semantics { liveRegion = LiveRegionMode.Polite; contentDescription = said.words },
         )
     }
 }

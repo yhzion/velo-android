@@ -276,9 +276,16 @@ private fun SettingsLayout(
                         ) { CategoryList(nav, chevrons = false, Modifier.width(sizes.sheetList).verticalScroll(rememberScrollState())) }
                     }
                     val top: @Composable () -> Unit = { PageTitle(title, above, back) }
-                    page(top, Modifier.weight(1f).fillMaxHeight().testTag("settings-detail").padding(horizontal = VeloTheme.space.s24)) { modifier, content ->
+                    page(top, Modifier.weight(1f).fillMaxHeight().padding(horizontal = VeloTheme.space.s24)) { modifier, content ->
                         val scroll = rememberPageScroll()
-                        Column(modifier.pageScroll(scroll)) { CompositionLocalProvider(LocalPageScroll provides scroll) { content() } }
+                        // The page's spoken line is composed beside the scroll and not inside it: Compose sends a
+                        // node's coming through its parent, and a parent inside the scroll is no live region (#220).
+                        Box(modifier) {
+                            Column(Modifier.fillMaxSize().testTag("settings-detail").pageScroll(scroll)) {
+                                CompositionLocalProvider(LocalPageScroll provides scroll) { content() }
+                            }
+                            PageSayingLine()
+                        }
                     }
                 }
             }
@@ -294,7 +301,11 @@ private fun SettingsLayout(
                         }
                     } else page({}, Modifier.testTag("settings-detail").padding(start = VeloTheme.space.s16, end = VeloTheme.space.s16, top = VeloTheme.space.s4)) { modifier, content ->
                         val scroll = rememberPageScroll()
-                        Column(Modifier.fillMaxSize().pageScroll(scroll)) { Column(modifier) { CompositionLocalProvider(LocalPageScroll provides scroll) { content() } } }
+                        // The page's spoken line beside the scroll, as in the unfolded layout above (#220).
+                        Box(Modifier.fillMaxSize()) {
+                            Column(Modifier.fillMaxSize().pageScroll(scroll)) { Column(modifier) { CompositionLocalProvider(LocalPageScroll provides scroll) { content() } } }
+                            PageSayingLine()
+                        }
                     }
                 }
             }
