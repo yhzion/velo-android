@@ -23,6 +23,9 @@
 -keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.KeyLayoutNative {
     native <methods>;
 }
+-keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.KeyBoostNative {
+    native <methods>;
+}
 -keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.KeyFeelNative {
     native <methods>;
 }
@@ -54,6 +57,14 @@
 -keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.GlobalTabsNative {
     native <methods>;
 }
+# A session or a tab from a home-screen shortcut (#545): ShortcutNative entry points are looked up by name.
+-keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.ShortcutNative {
+    native <methods>;
+}
+# A remote's server version (#620): ServerVersionNative entry points are looked up by name.
+-keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.ServerVersionNative {
+    native <methods>;
+}
 # Moving a floating pane (#567): FloatMoveNative entry points are looked up by name.
 -keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.FloatMoveNative {
     native <methods>;
@@ -64,6 +75,10 @@
 }
 # Opening a pane from its notification (#603): PaneOpenNative entry points are looked up by name.
 -keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.PaneOpenNative {
+    native <methods>;
+}
+# The pane's reply buttons (#303): PaneReplyNative entry points are looked up by name.
+-keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.PaneReplyNative {
     native <methods>;
 }
 # A pull past an end (#524): EndPullNative entry points are looked up by name.

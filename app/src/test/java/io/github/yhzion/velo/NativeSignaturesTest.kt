@@ -15,7 +15,9 @@ import java.io.File
  * as `core: c.jlong` — are held. The objects are found in the sources, so a new one is held the day it is written
  * instead of the day someone remembers a test. The library's version script (`native/build.zig`) is held too: it must
  * export every object's prefix, since a prefix it omits makes the object's functions local symbols of `libvelocore.so`
- * and the first call dies with an `UnsatisfiedLinkError` (#524, where `EndPullNative` was). Everything is read as
+ * and the first call dies with an `UnsatisfiedLinkError` (#524, where `EndPullNative` was). The app's keep rules are
+ * held as well: every exported object needs its `native <methods>` rule in `proguard-rules.pro`, or R8 may rename the
+ * names the library looks its entry points up by (#816, where four objects had none). Everything is read as
  * text: reading it loads no library.
  */
 class NativeSignaturesTest {
@@ -71,6 +73,23 @@ class NativeSignaturesTest {
             !build.contains("Java_io_github_yhzion_velo_${if (obj == VELO_CORE) "core_" else ""}${obj}_*;")
         }
         assertTrue("objects the version script does not export: $missing", missing.isEmpty())
+    }
+
+    @Test fun everyExportedObjectHasItsKeepRule() {
+        // R8 shrinks the dex, but the library looks an entry point up by the class's and the method's names: every
+        // object the version script exports needs its keep rule in `proguard-rules.pro`, whatever the build's default
+        // rules happen to keep today (#816, where four objects had none and survived by luck). The names are the
+        // sources' and the version script's, so the next object written without a rule fails here the day it is written.
+        val build = buildScript()
+        val keep = proguardRules()
+        val exported = (kotlinObjects().keys + VELO_CORE).filter { obj ->
+            build.contains("Java_io_github_yhzion_velo_${if (obj == VELO_CORE) "core_" else ""}${obj}_*;")
+        }
+        val counts = exported.associateWith { obj -> Regex(Regex.escape(keepRule(obj))).findAll(keep).count() }
+        val missing = counts.filterValues { it == 0 }.keys
+        val doubled = counts.filterValues { it > 1 }.keys
+        assertTrue("objects without their keep rule in proguard-rules.pro: $missing", missing.isEmpty())
+        assertTrue("objects whose keep rule is written more than once: $doubled", doubled.isEmpty())
     }
 
     @Test fun theReaderHoldsWhatItReads() {
@@ -275,6 +294,13 @@ class NativeSignaturesTest {
 
     /** The library's build: its version script names every prefix the .so exports. */
     private fun buildScript() = listOf(File("../native/build.zig"), File("native/build.zig")).first { it.isFile }.readText()
+
+    /** The app's ProGuard rules: the names the library looks up survive R8 by them. */
+    private fun proguardRules() = listOf(File("proguard-rules.pro"), File("app/proguard-rules.pro")).first { it.isFile }.readText()
+
+    /** The keep rule of one object, as `proguard-rules.pro` writes it. */
+    private fun keepRule(obj: String) =
+        "-keepclasseswithmembernames,includedescriptorclasses class ${if (obj == VELO_CORE) VELO_CORE_PACKAGE else PACKAGE}.$obj {\n    native <methods>;\n}"
 
     private companion object {
         /** The ten that had a test of their own (#545 to #620), the eight that had none (#623, #419) and `VeloCore` (#305). */
