@@ -403,10 +403,10 @@ internal const val LATEST_STABLE = "Latest Stable"
 
 /** The saved remote's switch that lets its Rex users open links on this phone and lets Rex actions ask questions (#557, where #546 had one for every remote; named as #657 named it). */
 internal const val REMOTE_OPEN_LINKS = "Links and questions from Rex"
-/** What the switch lets this remote do (#546, #657), and what still asks: the forward question of a localhost link. */
+/** What the switch lets this remote do (#546, #657), and what still asks: the forward question of a localhost link, and the question before a file of the remote or a mail link opens (#791). */
 internal const val REMOTE_OPEN_LINKS_LINE =
     "The rex open command on this remote opens web links on this phone, and Rex actions may ask questions on it. " +
-        "Velo asks before it forwards a port for a localhost link."
+        "Velo asks before it forwards a port for a localhost link, and before it opens a file of this remote or a mail link."
 
 /** When [epochMs] was, as the phone says a past time ("2 days ago"); "just now" within the last minute. */
 internal fun agoText(epochMs: Long, now: Long = System.currentTimeMillis()): String =
