@@ -308,9 +308,11 @@ fun startStepNumber(step: StartStep, opening: Boolean = false): Int = when {
     else -> 1
 }
 
-/** What the step indicator says to TalkBack: one description, so its labels are not read (or tapped) as controls. */
-fun startStepsDescription(current: Int): String =
-    "Step $current of ${StartSteps.size}: ${StartSteps[current - 1].first}"
+/**
+ * What the step indicator says to TalkBack: only which step the user is on, as one description, so its labels are not
+ * read (or tapped) as controls and the current step's name is not said again before the card's heading (#761).
+ */
+fun startStepsDescription(current: Int): String = "Step $current of ${StartSteps.size}"
 
 /** The line above the card: "Step 2 of 3 · Pick a computer". */
 fun startStepLine(current: Int): String = "Step $current of ${StartSteps.size} · ${StartSteps[current - 1].first}"
@@ -645,7 +647,7 @@ private fun StepDisc(number: Int, marker: StepMarker, modifier: Modifier) {
 private fun StartAction(model: StartCardModel, current: Int, modifier: Modifier) {
     val c = VeloTheme.surface
     CssColumn(VeloTheme.medium(12.dp), modifier.testTag("start-action")) {
-        // The steps' description says the same to TalkBack.
+        // The steps list says the step number and the card's heading names it, so this visual line stays quiet (#761).
         val stepLine = startStepLine(current)
         LineText(stepLine, 13f, c.secondary, Modifier.fillMaxWidth().testTag("start-step-line")
             .saidElsewhere(stepLine).padding(horizontal = VeloTheme.medium(4.dp)))

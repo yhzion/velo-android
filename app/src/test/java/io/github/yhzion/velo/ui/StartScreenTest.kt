@@ -284,7 +284,8 @@ class StartScreenTest {
         assertEquals(3, startStepNumber(StartStep.Found, opening = true))
         for (step in listOf(StartStep.LogIn(null), StartStep.LogIn("https://login.example/1"), StartStep.Starting, StartStep.Failed("x")))
             assertEquals(step.toString(), 1, startStepNumber(step))
-        assertEquals("Step 1 of 3: Log in to Tailscale", startStepsDescription(1))
-        assertEquals("Step 2 of 3: Pick a computer", startStepsDescription(2))
+        assertEquals("Step 1 of 3", startStepsDescription(1))
+        assertEquals("Step 2 of 3", startStepsDescription(2))
+        assertEquals("Step 3 of 3", startStepsDescription(3))
     }
 }
