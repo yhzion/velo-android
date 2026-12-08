@@ -4,8 +4,13 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Tailscale in Settings shows each step of connecting, the relay in use, how many devices are visible, whether UDP works and Tailscale's warnings; after 15 seconds it says Can't connect and why.
+
 ### Changed
 
+- The start screen's first step says Can't connect with the same reason after the same 15 seconds, so a stuck node no longer looks like one about to connect.
 - The rules of answering a pane from its notification — which prompts get buttons, the buttons, their keys and the app's check — now run in the core, with the same behaviour.
 - Key bar keys ask the phone for a performance boost as your finger lifts, so a key's rise is to run as a press's does; on the LG Velvet it lifts the little cores' clock but most lifts stay late.
 

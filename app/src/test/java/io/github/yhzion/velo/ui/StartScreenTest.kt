@@ -1,6 +1,7 @@
 package io.github.yhzion.velo.ui
 
 import io.github.yhzion.velo.DiscoveredServer
+import io.github.yhzion.velo.NeedsLogsReason
 import io.github.yhzion.velo.TailnetState
 import androidx.compose.runtime.saveable.SaverScope
 import org.junit.Assert.assertEquals
@@ -307,5 +308,23 @@ class StartScreenTest {
         assertFalse(headingNamesTheStep(StartStep.LogIn(page), waitingFor = page, opening = null))
         assertFalse(headingNamesTheStep(StartStep.Starting, waitingFor = null, opening = null))
         assertFalse(headingNamesTheStep(StartStep.Found, waitingFor = null, opening = "studio-mac"))
+    }
+
+    // #788: the first step's cards say "Can't connect" with the node's reason, once the 15 seconds have passed.
+
+    @Test fun everyFirstStepCardThatDoesNotSayTheReasonItselfCarriesIt() {
+        val reason = "the relay is unreachable"
+        // The cards of the first step say it, in each state it is shown in.
+        for (step in listOf(StartStep.Starting, StartStep.LogIn(null), StartStep.LogIn(page), StartStep.NeedsLogs, StartStep.Failed("the node is stopped")))
+            assertEquals(step.toString(), reason, startStepCantConnect(step, reason))
+        // Nothing is said while the node still has time, and the picker of a node that is on says no failure.
+        assertNull(startStepCantConnect(StartStep.Starting, null))
+        assertNull(startStepCantConnect(StartStep.Found, reason))
+        // A card that already writes the same words says them alone (#761): a second copy would be said twice.
+        assertNull(startStepCantConnect(StartStep.Failed(reason), reason))
+        assertNull(startStepCantConnect(StartStep.NeedsLogs, NeedsLogsReason))
+        // Another reason on those cards is said, under their own words.
+        assertEquals(reason, startStepCantConnect(StartStep.NeedsLogs, reason))
+        assertEquals("the node is stopped", startStepCantConnect(StartStep.Failed(reason), "the node is stopped"))
     }
 }

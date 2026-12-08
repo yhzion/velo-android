@@ -57,6 +57,10 @@ import io.github.yhzion.velo.HostStore
 import io.github.yhzion.velo.Settings
 import io.github.yhzion.velo.SshSecrets
 import io.github.yhzion.velo.TailnetState
+import io.github.yhzion.velo.TailnetConnection
+import io.github.yhzion.velo.TailnetRelay
+import io.github.yhzion.velo.TailnetStep
+import io.github.yhzion.velo.TailnetUdp
 import io.github.yhzion.velo.TerminalFont
 import io.github.yhzion.velo.openSshPem
 import io.github.yhzion.velo.core.ForwardInfo
@@ -122,6 +126,8 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
     @Composable override fun RemoteDetails(remote: Remote, onDismiss: () -> Unit) {}
     override var tailnetState: TailnetState = TailnetState.Off
     override val tailnetPaused = false
+    /** What the node shows of its connection (#788); the board sample's node is on the tailnet. */
+    override var tailnetConnection: TailnetConnection? = null
     override val tailnetLogin = TailnetLogin(startNode = {})
     override fun logInToTailnet(uri: androidx.compose.ui.platform.UriHandler, controlUrl: String) {}
     override fun setTailnet(on: Boolean) {}
@@ -190,6 +196,17 @@ private val SampleRelease = AppRelease(
     ),
 )
 
+/** Two warnings as tailscale.com v1.104.1 writes them (health/warnings.go): no relay was reached, and an unstable version. */
+internal const val NoRelayWarning = "Tailscale could not connect to any relay server. Check your Internet connection."
+internal const val UnstableVersionWarning =
+    "This is an unstable version of Tailscale meant for testing and development purposes. Please report any issues to Tailscale."
+
+/** A node on the tailnet that finds no relay, 15 seconds on (#788): the part says why, and lists the other warning. */
+internal val CantConnect = TailnetConnection(
+    step = TailnetStep.FindingRelay, relay = TailnetRelay.None, visible = 2, udp = TailnetUdp.Unknown,
+    warnings = listOf(NoRelayWarning, UnstableVersionWarning), cantConnect = NoRelayWarning,
+)
+
 /** The boards' sample data: the remotes, the node, the switches as the boards draw them, and a release found but not yet seen. */
 private fun FakeSettingsHost.boardSample(context: Context) {
     saved = listOf(
@@ -198,6 +215,8 @@ private fun FakeSettingsHost.boardSample(context: Context) {
         Remote("build-server", "build-server", "ssh://dev@build-server.example.ts.net"),
     )
     tailnetState = TailnetState.Running("velo-phone", listOf("100.101.12.7", "fd7a:115c:a1e0::4501:c07"))
+    // The board predates the Connection part (#788): the app draws it for a node that is on, so the canvas follows it.
+    tailnetConnection = TailnetConnection(TailnetStep.Connected, TailnetRelay.Region("fra"), visible = 2, udp = TailnetUdp.Works, warnings = emptyList())
     settings.saveTailnet(true)
     settings.saveTailnetName("velo-phone")
     settings.saveTapGestures(true)
@@ -315,6 +334,10 @@ internal val SettingsScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
         SettingsScene(SettingsRoute(SettingsCategory.Remotes, open = SettingsOpen(addingRemote = draft))) { sshSecrets.publicLine() }
     },
     "settings-tailscale" to { SettingsScene(SettingsRoute(SettingsCategory.Remotes, SettingsLevel.Device)) },
+    // No board draws a node that can't connect (#788): the Connection part says why, for the scans.
+    "settings-tailscale-cant-connect" to {
+        SettingsScene(SettingsRoute(SettingsCategory.Remotes, SettingsLevel.Device)) { tailnetConnection = CantConnect }
+    },
     "settings-ssh" to {
         SettingsScene(SettingsRoute(SettingsCategory.Remotes, SettingsLevel.SshKey)) {
             sshSecrets.publicLine()
