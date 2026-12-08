@@ -169,7 +169,7 @@ internal fun OverviewState.startPaneMove(windows: List<WindowInfo>, connected: B
 /** A place under the finger and where it is drawn: the half or the pane it takes, or the New Tab card. */
 data class StagePlace(val place: MovePlace, val box: CardBox)
 
-/** [rect], in the coordinates of an unscaled card ([paneRects]), on the card that stands at [card]. */
+/** [rect], in the coordinates of an unscaled card ([PaneMoveRules.paneRects]), on the card that stands at [card]. */
 fun onStage(rect: PaneRect, card: CardBox, stage: Stage): CardBox {
     val scale = (card.right - card.left) / stage.width
     return CardBox(card.left + rect.left * scale, card.top + rect.top * scale, card.left + rect.right * scale, card.top + rect.bottom * scale)
@@ -179,11 +179,12 @@ fun onStage(rect: PaneRect, card: CardBox, stage: Stage): CardBox {
  * What a release at ([x], [y]) would do while [block] is moved. [cards] are the windows of the row's cards in their
  * order, as the cards draw them ([cardWindow]); the New Tab card follows them, laid out by the same transform, and
  * takes the pane when [newTab]. The row stands as [anchor], [progress] and [scroll] place it. The point is taken
- * into the unscaled card under it, whose tiled panes are laid out with [gap] and [rtl], and [placeAt] chooses there.
+ * into the unscaled card under it, whose tiled panes are laid out with [gap] and [rtl], and [PaneMoveRules.placeAt] chooses there.
  */
 fun stagePlaceAt(
     x: Float, y: Float, cards: List<WindowInfo>, block: String, newTab: Boolean,
     anchor: Int, progress: Float, scroll: Float, stage: Stage, gap: Float, rtl: Boolean,
+    rules: PaneMoveRules = NativePaneMoveRules,
 ): StagePlace? {
     val index = cardAt(x, y, cards.size + 1, anchor, progress, scroll, stage) ?: return null
     val box = cardBox(index, anchor, progress, scroll, stage)
@@ -191,7 +192,7 @@ fun stagePlaceAt(
     val scale = (box.right - box.left) / stage.width
     if (scale <= 0f) return null
     val window = cards[index]
-    val place = placeAt(paneRects(window, stage.width, stage.height, gap, rtl), (x - box.left) / scale, (y - box.top) / scale, window.id, block)
+    val place = rules.placeAt(rules.paneRects(window, stage.width, stage.height, gap, rtl), (x - box.left) / scale, (y - box.top) / scale, window.id, block)
     val rect = when (place) {
         is MovePlace.Beside -> place.highlight
         is MovePlace.Swap -> place.highlight
@@ -389,6 +390,8 @@ internal class PaneMoves(
     private val overview: OverviewState,
     val gap: () -> Float,
     val rtl: () -> Boolean,
+    /** The geometry of the move (`native/src/rex/PaneMove.zig`), read once in composition. */
+    val rules: PaneMoveRules,
     private val exploring: () -> Boolean,
     private val onMoved: (block: String, place: MovePlace, before: List<WindowInfo>) -> Unit,
 ) {
@@ -453,7 +456,7 @@ internal class PaneMoves(
         val source = conn.state.windows.firstOrNull { it.id == move.sourceTab } ?: return null
         return stagePlaceAt(
             at.x, at.y, cards(move), move.block, canMoveToNewTab(source, move.block),
-            overview.drawnAnchor, overview.progress, overview.scroll, stage, gap(), rtl(),
+            overview.drawnAnchor, overview.progress, overview.scroll, stage, gap(), rtl(), rules,
         )
     }
 
@@ -532,7 +535,7 @@ internal class PaneMoves(
         val source = before.firstOrNull { it.id == move.sourceTab }
         if (!conn.connected || source == null || move.block !in tabBlocks(source) ||
             place == MovePlace.NewTab && !canMoveToNewTab(source, move.block)) return cancel()
-        conn.sendMove(move.block, place, rtl())
+        conn.sendMove(move.block, place, rtl(), rules)
         onMoved(move.block, place, before)
         overview.endPaneMove()
         // The core focuses the moved pane once the move lands, which makes its tab the active one, a new tab too.
@@ -557,8 +560,11 @@ internal fun rememberPaneMoves(conn: HostConnection, overview: OverviewState, ga
     val moved by rememberUpdatedState(onMoved)
     val context = LocalContext.current
     val access = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
+    val rules = LocalPaneMoveRules.current
     return remember(conn, overview) {
-        PaneMoves(conn, overview, { gapPx }, { rtl }, { access?.isTouchExplorationEnabled == true }) { block, place, before -> moved(block, place, before) }
+        PaneMoves(conn, overview, { gapPx }, { rtl }, rules, { access?.isTouchExplorationEnabled == true }) { block, place, before ->
+            moved(block, place, before)
+        }
     }
 }
 
@@ -694,7 +700,7 @@ private fun PlaceOutlines(
             if (!inView(card, stage)) continue
             val corner = CornerRadius(radius.toPx() * (card.right - card.left) / stage.width)
             if (roles.getOrElse(index) { PaneRole.Detached } == PaneRole.Detached) {
-                for (rect in paneRects(window, stage.width, stage.height, moves.gap(), moves.rtl())) {
+                for (rect in moves.rules.paneRects(window, stage.width, stage.height, moves.gap(), moves.rtl())) {
                     val box = onStage(rect, card, stage)
                     drawRoundRect(colors.glassEdge.copy(alpha = p), box.topLeft, box.size, corner, Stroke(edge))
                     label(name(rect.block), box, p)
@@ -702,7 +708,7 @@ private fun PlaceOutlines(
             }
             val original = windows.firstOrNull { it.id == window.id } ?: continue
             sourceCardNote(original, move.block, move.sourceTab)?.let { label(it, card, p) }
-            for (rect in floatOutlines(original, move.block, stage.width, stage.height, moves.gap(), moves.rtl())) {
+            for (rect in floatOutlines(original, move.block, stage.width, stage.height, moves.gap(), moves.rtl(), moves.rules)) {
                 val box = onStage(rect, card, stage)
                 drawRoundRect(colors.surface.copy(alpha = FloatingAlpha * p), box.topLeft, box.size, corner)
                 drawRoundRect(colors.glassEdge.copy(alpha = FloatingAlpha * p), box.topLeft, box.size, corner, Stroke(edge))
@@ -719,7 +725,10 @@ private fun PlaceOutlines(
  * touch. Without [moved], which left the tab, and without the zoomed pane, which the tab draws whole. In [rtl] every
  * box is mirrored, as the tab's panes are.
  */
-internal fun floatOutlines(window: WindowInfo, moved: String, width: Float, height: Float, gap: Float, rtl: Boolean): List<PaneRect> {
+internal fun floatOutlines(
+    window: WindowInfo, moved: String, width: Float, height: Float, gap: Float, rtl: Boolean,
+    rules: PaneMoveRules = NativePaneMoveRules,
+): List<PaneRect> {
     val lifted = liftedWindow(window, moved)
     val rects = floatDraws(lifted, drawnFloating(lifted)).flatMap { d ->
         when (d) {
@@ -727,7 +736,7 @@ internal fun floatOutlines(window: WindowInfo, moved: String, width: Float, heig
             is FloatTree -> {
                 val left = d.box.x * width
                 val top = d.box.y * height
-                paneRects(WindowInfo(lifted.id, layout = d.layout), d.box.w * width, d.box.h * height, gap, rtl = false)
+                rules.paneRects(WindowInfo(lifted.id, layout = d.layout), d.box.w * width, d.box.h * height, gap, rtl = false)
                     .map { PaneRect(it.block, left + it.left, top + it.top, left + it.right, top + it.bottom) }
             }
         }
@@ -834,7 +843,7 @@ private fun PickNodes(
     for (index in inSight) {
         val window = cards.getOrNull(index) ?: continue
         key(window.id) {
-            for (rect in paneRects(window, stage.width, stage.height, moves.gap(), moves.rtl())) key(rect.block) {
+            for (rect in moves.rules.paneRects(window, stage.width, stage.height, moves.gap(), moves.rtl())) key(rect.block) {
                 val actions = placesOf(rect, window.id).map { place ->
                     CustomAccessibilityAction(placeCaption(place, name, tabName, closingTab(source, move.block, place))) {
                         moves.commit(place)
@@ -935,8 +944,8 @@ private fun BoxScope.Capsule(overview: OverviewState, moves: PaneMoves, caption:
 }
 
 /** Sends the move of [block] to [place] ([moveOp]); the overview's places and the pane menu move a pane alike. */
-internal fun HostConnection.sendMove(block: String, place: MovePlace, rtl: Boolean) {
-    val (name, args) = moveOp(place, block, rtl)
+internal fun HostConnection.sendMove(block: String, place: MovePlace, rtl: Boolean, rules: PaneMoveRules) {
+    val (name, args) = moveOp(place, block, rtl, rules)
     op(name, *args.toTypedArray())
 }
 

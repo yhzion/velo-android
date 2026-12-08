@@ -29,6 +29,7 @@ import androidx.core.view.descendants
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.ShadowEndPullNative
+import io.github.yhzion.velo.fakeEvenPaneRects
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.SessionInfo
 import io.github.yhzion.velo.core.TabInfo
@@ -40,6 +41,7 @@ import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.fakeConnection
 import io.github.yhzion.velo.fidelity.publish
 import io.github.yhzion.velo.ui.theme.UiSize
+import io.github.yhzion.velo.ui.LocalPaneMoveRules
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -212,7 +214,8 @@ class OverviewPointerScrollTest {
             val context = LocalContext.current
             input = remember(context) { TerminalInputView(context) }
             overview = rememberOverviewState(c, remember { OverviewCarry() }, source) {}
-            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalReorderRules provides FakeReorderRules()) {
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalReorderRules provides FakeReorderRules(),
+                LocalPaneMoveRules provides fakeEvenPaneRects()) {
                 VeloTheme(UiSize.Medium) {
                     wheelRecorder {
                         val now = c.state

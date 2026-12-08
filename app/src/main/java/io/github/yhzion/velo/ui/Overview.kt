@@ -2430,6 +2430,8 @@ internal fun TabStage(
     val previewEdge = VeloTheme.paneFocus
     val scrim = VeloTheme.colors.scrim
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    // The geometry of a pane's move (`native/src/rex/PaneMove.zig`): read in composition for the pinch's preview.
+    val paneMoveRules = LocalPaneMoveRules.current
     val sizes = VeloTheme.sizes
     val serverTabs = state.windows.map { it.id }
     // A tab this overview moved stays where it was put until the server's order agrees ([OverviewState.orderHold]).
@@ -2798,7 +2800,7 @@ internal fun TabStage(
             val share = overview.previewShare
             if (share <= 0f) return
             val window = state.windows.firstOrNull { it.id == look.tab } ?: return
-            val split = splitPlace(window, look.block, stage.width, stage.height, gap.toPx(), rtl) ?: return
+            val split = splitPlace(window, look.block, stage.width, stage.height, gap.toPx(), rtl, paneMoveRules) ?: return
             val reach = overview.previewReach * share
             val box = previewBox(look.toward, split, stage.width, stage.height, reach)
             val corner = CornerRadius(radius.toPx())

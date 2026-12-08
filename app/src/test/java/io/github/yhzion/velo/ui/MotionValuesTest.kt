@@ -4,6 +4,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import io.github.yhzion.velo.FakePaneMoveRules
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.WindowInfo
 import org.junit.Assert.assertEquals
@@ -195,6 +196,18 @@ class MotionValuesTest {
     /** Tab t1 holds a beside b; tab t2 holds c over d, as in [PaneDragTest]. */
     private val t1 = WindowInfo("t1", layout = LayoutNode(dir = "row", ratio = 0.5f, first = LayoutNode(block = "a"), second = LayoutNode(block = "b")))
     private val t2 = WindowInfo("t2", layout = LayoutNode(dir = "column", ratio = 0.5f, first = LayoutNode(block = "c"), second = LayoutNode(block = "d")))
+    private val rules = FakePaneMoveRules().apply {
+        rectsBy = { ask ->
+            if (ask.window.id == "t1") listOf(PaneRect("a", 0f, 0f, 1000f, 800f), PaneRect("b", 0f, 0f, 1000f, 800f))
+            else listOf(PaneRect("c", 0f, 0f, 1000f, 396f), PaneRect("d", 0f, 404f, 1000f, 800f))
+        }
+        // The test's own table: which half of the asked card the point is on, and none past its right edge.
+        placeBy = { ask -> ask.rects.firstOrNull { ask.x < it.right }?.let { rect ->
+            val left = ask.x < (rect.left + rect.right) / 2
+            MovePlace.Beside(ask.tab, rect.block, if (left) PaneEdge.Left else PaneEdge.Right,
+                if (left) rect.copy(right = (rect.left + rect.right) / 2) else rect.copy(left = (rect.left + rect.right) / 2))
+        } }
+    }
 
     @Test fun aMovedPanesPlaceAndCancelInvalidateTheOverlayOnlyWhenTheyChange() {
         // As PaneMoveOverlay reads the place under the finger ([PaneMoves.target]) and whether the finger is on pick mode's
@@ -209,7 +222,7 @@ class MotionValuesTest {
             drawn = Rect(900f, 40f, 1100f, 120f)
             press(pick = true)
         }
-        fun place() = finger.value?.let { stagePlaceAt(it.x, it.y, listOf(t1, t2), "zz", true, 0, values.progress, values.scroll, row, 8f, false) }?.place
+        fun place() = finger.value?.let { stagePlaceAt(it.x, it.y, listOf(t1, t2), "zz", true, 0, values.progress, values.scroll, row, 8f, false, rules) }?.place
         fun onCancel() = cancel.contains(finger.value)
         fun read() = values.decided(Place) { place() } to values.decided(Other) { onCancel() }
         var read = reads { read() }
