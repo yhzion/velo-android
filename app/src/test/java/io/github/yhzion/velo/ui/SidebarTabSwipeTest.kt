@@ -301,7 +301,7 @@ class SidebarTabSwipeTest {
         closedLogsInTheSidebar.assertIsDisplayed()
         compose.onNodeWithText(UndoCloseCommand).performClick()
         settle()
-        assertEquals(listOf("""{"op":"undoClose","request":42}"""), ShadowVeloCore.commands.filter { "undoClose" in it })
+        assertEquals(listOf("""{"op":"undoClose","request":42}"""), ShadowVeloCore.commands.filter { "\"op\":\"undoClose\"" in it })
         closedLogs.assertDoesNotExist()
         compose.onNodeWithTag("sidebar").assertIsDisplayed()
     }

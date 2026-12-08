@@ -363,6 +363,11 @@ data class PaletteUnits(
     val session: Boolean,
     /** Undo Close can be asked for now: the server holds what a person closed last (#631). */
     val canUndoClose: Boolean = false,
+    /**
+     * Undo Close belongs in the palette at all: with Undo Close lasts at Off no close is held, so the command is not
+     * listed (#793). Elsewhere it is listed, greyed out while nothing is held.
+     */
+    val undoCloseOffered: Boolean = true,
     val tab: Boolean,
     val pane: Boolean,
     /** The server has tunnel blocks, which `Forward Port…` needs as a forward does. */
@@ -553,7 +558,7 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
         listOf(MenuItem(PaletteAction.PreviousPlace, "Previous place", u.previousPlace), MenuItem(PaletteAction.NextPlace, "Next place", u.nextPlace)) +
         CapsuleCorner.entries.map { MenuItem<PaletteAction>(PaletteAction.MoveCapsules(it), moveCornerLabel(it), it != u.capsuleCorner) } + listOf<MenuItem<PaletteAction>?>(
         if (u.paneCount != 1) MenuItem(PaletteAction.ClosePane, "Close Pane", pane && u.paneCount > 1) else null,
-        MenuItem(PaletteAction.UndoClose, UndoCloseCommand, u.canUndoClose),
+        if (u.undoCloseOffered) MenuItem(PaletteAction.UndoClose, UndoCloseCommand, u.canUndoClose) else null,
         MenuItem(PaletteAction.CopyMode, "Copy Mode", pane),
         MenuItem(PaletteAction.InsertPhoto, InsertPhotoCommand, pane),
         MenuItem(PaletteAction.InsertFile, InsertFileCommand, pane),

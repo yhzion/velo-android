@@ -72,6 +72,15 @@ internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
                     optionTag = { "appearance-last-tab-${it.saved}-option" }, onPick = s::saveLastTabClose)
             }
             GroupDivider()
+            SettingRow("Undo Close lasts", tag = "appearance-undo-close") {
+                VeloSegmented(UndoCloseLasts.entries, s.undoCloseLasts, { it.label }, Modifier.testTag("appearance-undo-close-options"),
+                    optionTag = { "appearance-undo-close-${it.saved}-option" }) { lasts ->
+                    s.saveUndoCloseLasts(lasts)
+                    // Every remote's core hears it: the next close anywhere is held for that time.
+                    host.pushSetting(UNDO_CLOSE_SETTING, lasts.secs)
+                }
+            }
+            GroupDivider()
             SwitchRow("Balance splits after opening or closing", s.autoBalanceSplits, { on ->
                 s.saveAutoBalanceSplits(on)
                 // Every remote's core hears it: the core balances after this phone's own split or close.
@@ -109,7 +118,14 @@ internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
     }
 }
 
+/**
+ * The core setting that carries how long a close is held for Undo Close (#793): the seconds of
+ * [UndoCloseLasts], 0 for Off.
+ */
+internal const val UNDO_CLOSE_SETTING = "undoCloseSecs"
+
 internal const val TEXT_CONTRAST = "Improve text contrast"
+
 /** What the switch does: the core's rule for a cell's text against its background (#653). */
 internal const val TEXT_CONTRAST_LINE =
     "Text whose color is too close to its background is lightened or darkened until it reads."

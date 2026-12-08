@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Appearance has Undo Close lasts: Off, 30 seconds, 1 minute (the default), 2 minutes or 5 minutes. With Off a close shows no notice and Undo Close leaves the command palette.
+
 ### Changed
 
 - The rules of answering a pane from its notification — which prompts get buttons, the buttons, their keys and the app's check — now run in the core, with the same behaviour.

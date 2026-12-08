@@ -685,6 +685,9 @@ const KeptClose = struct {
     /// The request of `client.undo_close` sent for this close, once asked; 0 before. Asked for
     /// no more, whatever its answer.
     undo_request: u64 = 0,
+    /// How long this close is held: the seconds it asked the server for, plus `undo_hold_grace_ms`
+    /// for the close's way there (#631). Kept with the close, as the setting may change meanwhile.
+    hold_ms: i64,
     invalid: bool = false, // Its blocks or session went before the close answer.
 
     fn deinit(self: *KeptClose, gpa: Allocator) void {
@@ -698,10 +701,10 @@ const KeptClose = struct {
 /// whole session (no block is followed).
 const Closed = union(enum) { pane: model.Id, tab: model.Id, session };
 
-/// How long the server holds a close for an undo (#631): 60 s measured on 1.0.1 and 1.0.2-preview.1,
-/// and a second for the close's way there. Where nothing says the hold ended (a destroyed session,
-/// a tab whose blocks the core does not know) the kept close ends by it.
-pub const undo_hold_ms: i64 = 61_000;
+/// A second added to the hold a close asks for (#631): the close's way to the server. Where
+/// nothing says the hold ended (a destroyed session, a tab whose blocks the core does not know)
+/// the kept close ends by its own hold and this.
+pub const undo_hold_grace_ms: i64 = 1_000;
 
 /// An undo asked for, the pending entry of its request (`Pending.undo_close`): all its answer
 /// needs, whatever became of the close it is for (#631). A close made after it replaces the kept
@@ -1691,6 +1694,10 @@ pub const Core = struct {
     /// The person has the tab balanced after a split or a close made on this phone (setting
     /// `autoBalanceSplits`, #666). Off, nothing is balanced but by Balance Splits.
     balance_after: bool = false,
+    /// How long a close a person makes here is held for an undo: the seconds the setting
+    /// `undoCloseSecs` asks for (#793), 60 until it says otherwise and 0 for Off, which asks
+    /// the server for no hold and offers no undo.
+    undo_close_secs: u16 = 60,
     /// The splits and closes of this device that wait to be balanced (`settleBalance`).
     balance_notes: std.ArrayList(BalanceNote) = .empty,
     /// This connection declared the client's actions (`declareActions`).
@@ -4591,6 +4598,13 @@ pub const Core = struct {
             // splits and closes on their way are balanced no more.
             self.balance_after = model.boolean(value) orelse return;
             if (!self.balance_after) self.forgetBalance();
+        } else if (std.mem.eql(u8, name, "undoCloseSecs")) {
+            // How long the next close is held for an undo (#793). The server reads 0 to 600
+            // seconds; Off decodes to 0 and asks it for no hold. A close already kept keeps
+            // the hold it was sent with.
+            const secs = model.int(value) orelse return;
+            if (secs < 0 or secs > 600) return;
+            self.undo_close_secs = @intCast(secs);
         }
     }
 
@@ -5306,15 +5320,16 @@ pub const Core = struct {
     }
 
     fn closeHold(self: *const Core) protocol.CloseHold {
-        return .negotiated(self.control_api_revision);
+        return .negotiated(self.control_api_revision, self.undo_close_secs);
     }
 
     /// Older connections still close normally, without an unknown payload field or an undo offer.
     fn sendClose(self: *Core, session: []const u8, method: []const u8, payload: Allocator.Error![]u8, pending: Pending, closed: Closed) void {
-        if (self.closeHold() == .none) return self.sendFor(session, method, payload, pending);
+        const hold = self.closeHold();
+        if (hold.isNone()) return self.sendFor(session, method, payload, pending);
         const text = payload catch return;
         const request = self.next_id;
-        if (self.sendForText(session, method, text, pending)) self.keptForUndo(request, session, closed) catch {
+        if (self.sendForText(session, method, text, pending)) self.keptForUndo(request, session, closed, hold.secs) catch {
             // The wire call is already queued. If we cannot track it, no older close is safe.
             self.clearPendingCloses();
             self.endUndoClose();
@@ -6379,8 +6394,9 @@ pub const Core = struct {
     // undo can be asked for now (`undoCloseAvailable`); Velo offers no redo.
 
     /// Capture the target while the view still contains it. Queueing the request suspends Undo;
-    /// it does not commit the close or discard the previous successful hold.
-    fn keptForUndo(self: *Core, request: u64, session: []const u8, closed: Closed) Allocator.Error!void {
+    /// it does not commit the close or discard the previous successful hold. `hold_secs` is what
+    /// the close asked the server to keep it for, which sets how long the core keeps it.
+    fn keptForUndo(self: *Core, request: u64, session: []const u8, closed: Closed, hold_secs: u16) Allocator.Error!void {
         const gpa = self.gpa;
         const owner = try gpa.dupe(u8, session);
         errdefer gpa.free(owner);
@@ -6410,6 +6426,7 @@ pub const Core = struct {
             .destroyed = destroyed,
             .shown = destroyed and self.isSelected(session),
             .sent_ms = ds.nowMs(self.io),
+            .hold_ms = @as(i64, hold_secs) * 1_000 + undo_hold_grace_ms,
             .selects = self.explicit_selects,
         });
         self.last_close_sent = request;
@@ -6465,16 +6482,21 @@ pub const Core = struct {
 
     /// The hold on the kept close is over at `now` and nothing else ended it: a destroyed
     /// session and a tab of unknown blocks send no `block_closed` (#631). It is let go, and
-    /// the state says so.
+    /// the state says so. Each close ends by the hold it was sent with (#793).
     fn undoHoldOver(self: *Core, now: i64) bool {
         var ended = false;
-        if (self.kept_close) |k| if (now - k.sent_ms >= undo_hold_ms) {
+        if (self.kept_close) |k| if (now - k.sent_ms >= k.hold_ms) {
             self.endUndoClose();
             ended = true;
         };
-        // Entries are in send order: by this deadline all older fallback holds expired too.
-        while (self.pending_closes.items.len != 0 and now - self.pending_closes.items[0].sent_ms >= undo_hold_ms) {
-            var expired = self.pending_closes.orderedRemove(0);
+        var i: usize = 0;
+        while (i < self.pending_closes.items.len) {
+            const waiting = self.pending_closes.items[i];
+            if (now - waiting.sent_ms < waiting.hold_ms) {
+                i += 1;
+                continue;
+            }
+            var expired = self.pending_closes.orderedRemove(i);
             expired.deinit(self.gpa);
             self.dirty = true;
             ended = true;
@@ -6482,10 +6504,16 @@ pub const Core = struct {
         return ended;
     }
 
+    /// How long the writer waits for the next hold to end, among the one kept and the ones
+    /// still waiting; null when nothing is held.
     fn undoHoldLeft(self: *const Core, now: i64) ?i64 {
-        const oldest = if (self.pending_closes.items.len > 0) self.pending_closes.items[0].sent_ms else std.math.maxInt(i64);
-        const start = if (self.kept_close) |k| @min(k.sent_ms, oldest) else oldest;
-        return if (start == std.math.maxInt(i64)) null else @max(0, start + undo_hold_ms - now);
+        var left: ?i64 = null;
+        if (self.kept_close) |k| left = k.sent_ms + k.hold_ms - now;
+        for (self.pending_closes.items) |k| {
+            const one = k.sent_ms + k.hold_ms - now;
+            left = if (left) |old| @min(old, one) else one;
+        }
+        return if (left) |l| @max(0, l) else null;
     }
 
     fn closeAnswered(self: *Core, request: u64, success: bool) void {
