@@ -4,11 +4,6 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
-### Fixed
-
-- On the start screen, TalkBack no longer reads the current step's name twice between the step indicator and the card heading.
-- Remote Control: a link queued behind a timed-out request no longer opens after Velo is back on the screen.
-
 ## 2.32.0 - 2026-12-07
 
 ### Added
@@ -22,6 +17,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Fixed
 
+- On the start screen, TalkBack no longer reads the current step's name twice between the step indicator and the card heading.
+- Remote Control: a link queued behind a timed-out request no longer opens after Velo is back on the screen.
 - Overview: when a card's tab is split, zoomed or a pane closed, its drawn panes no longer go back under the tile: each is covered till its surface draws, and the card waits at the panes that came.
 - A card of another session in the tab overview no longer blanks for a moment when the row is rebuilt around another tab.
 - In the tab overview, cards you are looking at no longer jump a line when tabs change on another device while your cards stand one per line (small text).
