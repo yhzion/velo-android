@@ -333,6 +333,11 @@ class PaneSurfaceView(
     internal var arrivalSwaps = -1L
         private set
 
+    /** Whether the view holds a surface now: a wait for the pane's frames on it is void without one, and the surface's
+     *  next arrival tells the wait anew ([arrivalSwaps], #532). */
+    internal val surfacePresent: Boolean
+        get() = attached
+
     /** Told when [arrivalSwaps] is set, so the pane's cover can wait for a frame that went to this surface. */
     internal var onArrivalSwaps: (Long) -> Unit = {}
 

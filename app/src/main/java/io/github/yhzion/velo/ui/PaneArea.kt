@@ -576,9 +576,14 @@ private fun PaneCard(
     // The frames the pane had drawn as this pane card was composed (#532): a view made anew while the pane had drawn
     // holds a surface with none of those frames, so the pane's own cover stands until the core presents there again —
     // from the frame the view was made — and lifts with no view made anew. A pane that had drawn nothing when this
-    // card was made is waited for under the tile or the card's cover instead. [arrivedAt] is the frames the view's
-    // own surface arrived with, told by the view when its surface comes.
+    // card was made is waited for under the tile or the card's cover instead. The cover stands on a card born a
+    // preview only ([bornPreview]): this composable draws the shown tab's panes in the workspace and in the overview
+    // alike, and a card born shown there would flash a cover over its drawn surface on the frame the overview makes
+    // the pane a preview; a card born shown whose view is made anew while the overview stands is born again, a
+    // preview, with the tree the split makes. [arrivedAt] is the frames the view's own surface arrived with, told by
+    // the view when its surface comes.
     val bornSwaps = remember { conn.swaps(block) }
+    val bornPreview = remember { preview }
     var presented by remember { mutableStateOf(conn.swaps(block) > bornSwaps) }
     var arrivedAt by remember { mutableStateOf(-1L) }
     // Each pane card is a traversal group so its terminal surface and Move button stay paired, surface first (#337).
@@ -627,18 +632,22 @@ private fun PaneCard(
         // The cover lifts when the core presents past what the view's own surface arrived with
         // (#532): the frames the pane's last surface took while it died count in the arrival, so
         // the wait is for a frame that went to this view's surface — and one frame more, so that
-        // frame is on the screen before the cover goes: the lift may be late, never bare.
-        LaunchedEffect(paneView, conn, block, preview, bornSwaps) {
+        // frame is on the screen before the cover goes: the lift may be late, never bare. The
+        // wait ends while no surface is there to wait for — a pane whose surface went is drawn no
+        // more, and the next surface restarts this through [arrivedAt] — so the app's background,
+        // where every surface goes, polls nothing.
+        LaunchedEffect(paneView, conn, block, preview, bornSwaps, arrivedAt) {
             val v = paneView ?: return@LaunchedEffect
-            if (!preview || bornSwaps <= 0L) return@LaunchedEffect
-            while (arrivedAt < 0L) delay(RENEWING_POLL_MS)
-            while (conn.swaps(block) <= arrivedAt) delay(RENEWING_POLL_MS)
+            if (!preview || !bornPreview || bornSwaps <= 0L) return@LaunchedEffect
+            if (!v.surfacePresent) return@LaunchedEffect
+            while (arrivedAt < 0L || conn.swaps(block) <= arrivedAt) delay(RENEWING_POLL_MS)
             withFrameNanos { }
             presented = true
         }
         // The pane's own cover while its surface holds no frame of a pane that had drawn (#532), under the still of
-        // it: the stream draws underneath all the while, and the cover lifts without a view made anew.
-        if (preview && !presented && bornSwaps > 0L) {
+        // it: the stream draws underneath all the while, and the cover lifts without a view made anew. Born shown, it
+        // never stands — [bornPreview].
+        if (preview && bornPreview && !presented && bornSwaps > 0L) {
             Box(Modifier.matchParentSize().clip(rounded(radius)).background(VeloTheme.surface.glass).testTag("pane-renewing-$block"))
         }
         if (card != null) PaneStillOver(paneView, preview, card)

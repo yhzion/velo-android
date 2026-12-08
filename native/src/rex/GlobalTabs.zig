@@ -107,10 +107,11 @@ pub fn cardLook(was: CardLook, all_ready: bool, remade: bool, came: bool, lost: 
     if (came) return if (was.drawn or was.keeping) .{ .ready = true, .keeping = true } else .{ .ready = true };
     if (was.keeping and !advanced) return .{ .ready = true, .keeping = true };
     // A pane the card counts holds no screen: the wait goes on, with drawn down, so the face is
-    // the tile's again while it waits. No keeping look reaches here, for it returned above. The
-    // other way in, `advanced` with a pane that holds no screen, rests on this: a pane puts no
-    // frame on a surface before its stream holds a screen, so that can only be a tab that holds
-    // no pane at all, which is never ready (all_ready, #511) — the wait has nothing to wait for.
+    // the tile's again while it waits — a keeping look with nothing yet advanced returned above.
+    // A look here with `advanced` can only be a tab that holds no pane at all: the card counts a
+    // pane as drawn only while it holds its screen (#532), so advanced over panes that are means
+    // they all hold their screens, and all_ready stands with them. Such a tab is never ready
+    // (all_ready, #511) — the wait has nothing to wait for.
     if (!all_ready) return if (advanced) .{} else .{ .ready = true, .drawn = false };
     return .{ .ready = true, .drawn = was.drawn or advanced };
 }
@@ -531,6 +532,23 @@ test "a tab that holds no pane is never ready, whatever it drew" {
     // A pane that the card waits for has yet to hold its first screen: the keeping goes on,
     // for the screen it will hold is a real one to wait for.
     try testing.expectEqual(waits, cardLook(waits, false, false, false, false, false));
+}
+
+test "a pane that drew before its stream was restored is waited for, not a tile" {
+    // The card drew its panes, a pane came, and the card waits for it: keeping.
+    const waits = CardLook{ .ready = true, .keeping = true };
+    // The pane that came put its first frame up before its stream was restored — the render
+    // thread draws as soon as the surface arrives, the snapshot is restored later — and the
+    // card counts a pane as drawn only while it holds its screen (#532): this look comes with
+    // `advanced` false, so the keeping goes on, the panes that stay keep what they drew, and
+    // the pane's screen, when it comes, makes no view anew.
+    try testing.expectEqual(waits, cardLook(waits, false, false, false, false, false));
+    // The same look with `advanced` true can only be a tab with no pane at all (a counted pane
+    // is counted as drawn only while it holds its screen): never ready, the tile.
+    try testing.expectEqual(CardLook{}, cardLook(waits, false, false, false, false, true));
+    // A card that has drawn nothing yet waits the same way under the tile, with drawn down.
+    const first = CardLook{ .ready = true };
+    try testing.expectEqual(CardLook{ .ready = true, .drawn = false }, cardLook(first, false, false, false, false, false));
 }
 
 test "a pane made anew that has drawn no frame yet is fresh all the same" {
