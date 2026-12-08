@@ -2765,9 +2765,11 @@ that declared no action too. So `Core.performRequested` answers every request:
     `client_performed` does not tell (`Gate.told`): with it the mark follows each such
     request at once, and after a refusal on that branch — whether Velo was away or back on
     screen — one request more is refused whatever its count (`Gate.once`, #563, #766), for
-    the one that waited behind it may be made after the mark sent back to back with the
-    refusal. While Velo is on screen, the refusal of that one extra request does not arm
-    `once` again, so fresh requests open after its mark settles.
+    the one that waited behind it may be made after a mark: away from the screen, after any
+    mark (the one sent when Velo comes back included — no mark goes out with a refusal made
+    away); on the screen, after the mark sent back to back with the refusal. While Velo is
+    on screen, the refusal of that one extra request does not arm `once` again, so fresh
+    requests open after its mark settles.
   - A request read before the link is ready, before the bootstrap's answer, can be neither
     answered nor handed on. Its answer is kept (`Core.url_reply_held`) and sent once the link
     is (`Core.applyBootstrap`), so its caller does not wait out its limit (#563). The mark

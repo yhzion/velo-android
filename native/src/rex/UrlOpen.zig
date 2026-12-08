@@ -267,9 +267,10 @@ pub const Pace = struct {
 ///   way (`left`): the request behind it is made once it ends.
 /// - A server that does not tell (`told` false) sends no such end, and a request arriving
 ///   before the previous one's end enters the same branch. After a refusal on that branch
-///   one request more is refused whatever its count (`once`): the one that waited behind it
-///   is made after the mark sent back to back with the refusal, whether Velo was away or
-///   back on the screen (#563, #766).
+///   one request more is refused whatever its count (`once`, #563, #766): the one that
+///   waited behind it may be made after a mark — away from the screen, after any mark (the
+///   one sent when Velo comes back included, for none goes out with a refusal made away);
+///   on the screen, after the mark sent back to back with the refusal.
 /// - A request that would open a link stays with the core, which sends a mark after it
 ///   (`check`). When the events up to the count of the mark's answer are read (`answered`,
 ///   `caught`) and none said the request ended, its caller still waited when the server read
@@ -303,7 +304,9 @@ pub const Gate = struct {
     /// A request was refused on the `told` false branch (either while Velo was away, or back
     /// on screen when a mark goes out back to back with the refusal, #563, #766): the next
     /// request is refused whatever its count, for the one that waited behind it in the
-    /// server's line may be made after that mark. Armed once per refusal chain while on screen
+    /// server's line may be made after a mark — away, after any mark (none goes out with a
+    /// refusal made away); on screen, after the mark sent back to back with the refusal.
+    /// Armed once per refusal chain while on screen
     /// so the refusal of that one request does not keep refusing fresh ones.
     once: bool = false,
     /// The request being read is that one.
@@ -361,8 +364,10 @@ pub const Gate = struct {
     /// next one in the server's line is made when this one ends, so the gate stays shut until
     /// the server says so (`ended`). With a server that does not tell, or when the next request
     /// arrived before the previous one's end (`told` false), a mark is owed now (`again`) while
-    /// Velo is on screen, and one request more is refused whatever its count (`once`, #563, #766):
-    /// the request behind it in the line may be made after the mark sent back to back with this
+    /// Velo is on screen, and one request more is refused whatever its count (`once`, #563,
+    /// #766): the request behind it in the line may be made after a mark — away from the
+    /// screen, after any mark (the one sent when Velo comes back included, for none goes out
+    /// with a refusal made away); on the screen, after the mark sent back to back with this
     /// refusal. When this refusal is itself that one extra request (`already_once`) and Velo is
     /// on screen, `once` is not armed again so fresh requests can open after the mark settles.
     pub fn refused(self: *Gate, seq: i64) void {
