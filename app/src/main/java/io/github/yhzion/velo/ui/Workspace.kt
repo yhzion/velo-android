@@ -287,9 +287,17 @@ internal fun Workspace(
         if (linkQuestion != null || forwardPort != null) return
         conn.steady.session?.let { ForwardTarget(conn.linkGeneration, it, block) }?.takeIf(::current)?.let { forwardPort = it }
     }
+    val fileContext = LocalContext.current
+    val files = remember { RemoteFileOpener.of(fileContext) }
     // The links Rex users ask this phone to open (`rex open`, #546), while this workspace is on screen: a web link
-    // opens at once, and one to the remote's loopback asks with the forward question, as a tap on one does.
-    val urlOpens = remember(conn) { UrlOpens(question = { linkQuestionOnScreen(linkQuestion, forwardPort) }, ask = { linkQuestion = it }) }
+    // opens at once, one to the remote's loopback asks with the forward question, as a tap on one does, and a file
+    // of the remote or a mail link asks first too (#791). The file dialogs are questions as well: a request that comes
+    // while the question before an app package or a download's dialog waits is answered `busy` (#791).
+    val urlOpens = remember(conn) {
+        UrlOpens(question = { linkQuestionOnScreen(linkQuestion, forwardPort) }, ask = { linkQuestion = it },
+            files = RexFileOpener { block, path, why, done -> files.open(conn, block, path, why = why, done = done) },
+            fileDialog = { files.question != null || files.download?.shown == true })
+    }
     val urlContext = LocalContext.current
     // A port chosen in Forward Port… goes to its page as a tapped loopback link does, through the link question above.
     val forwardPortContext by rememberUpdatedState(urlContext)
@@ -310,7 +318,6 @@ internal fun Workspace(
     // The remote went away under a request's question: the server answered for it, and nothing can be forwarded.
     val urlLinked = conn.connected
     LaunchedEffect(urlLinked) { if (!urlLinked) urlOpens.linkLost(conn.urlOpenLink) }
-    val fileContext = LocalContext.current
     // Whether the home screen app pins shortcuts (#545). The default home screen app changes only while Velo is in the
     // background, so it is asked again each time Velo comes back: the menus never offer what the new one refuses.
     var homeScreen by remember(fileContext) { mutableStateOf(HomeShortcuts.supported(fileContext)) }
@@ -318,7 +325,6 @@ internal fun Workspace(
         homeScreen = HomeShortcuts.supported(fileContext)
         onPauseOrDispose { }
     }
-    val files = remember { RemoteFileOpener.of(fileContext) }
     DisposableEffect(fileContext) {
         val activity = fileContext as? android.app.Activity
         files.activity = activity
@@ -1746,9 +1752,8 @@ internal fun Workspace(
             destructive = true, text = "$got$of")
     }
     files.question?.let { q ->
-        VeloDialog("Install ${q.file.name}?", { files.question = null }, confirmText = "Open", focusCancel = true,
-            text = "A program in the terminal printed this path. Opening an app package starts installing it.",
-            onConfirm = { files.answer(q) })
+        VeloDialog("Install ${q.file.name}?", { files.dismiss(q) }, confirmText = "Open", focusCancel = true,
+            text = "${q.why} Opening an app package starts installing it.", onConfirm = { files.answer(q) })
     }
     linkQuestion?.let { q ->
         VeloDialog(q.title, { if (linkQuestion === q) { linkQuestion = null; q.dismissed() } }, confirmText = q.confirm, focusCancel = true,
