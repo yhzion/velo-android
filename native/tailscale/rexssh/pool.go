@@ -25,14 +25,17 @@ const (
 	handshakeFloor    = 5 * time.Second
 	keepaliveInterval = 15 * time.Second
 	keepaliveMax      = 3
-	// loginStepTimeout bounds the key stage, and the wait for the next question after it:
-	// waits for the host that no question ends, so they stay short, as OpenSSH bounds its
-	// packet reads by ServerAliveInterval × ServerAliveCountMax.
+	// loginStepTimeout bounds the key stage, and the wait for the host right after the host
+	// key question: while the keys go out nothing is asked, and a host that says nothing
+	// after its key is a stall of the login, not a hold on the person (#786), so the wait
+	// stays short, as OpenSSH bounds its packet reads by ServerAliveInterval ×
+	// ServerAliveCountMax.
 	loginStepTimeout = keepaliveInterval * keepaliveMax
-	// afterQuestionTimeout bounds each wait for the host once the login has asked a question,
-	// the host key's included: a Duo push or a Tailscale SSH approval takes a while, and
-	// Tailscale's holds the login right after the key exchange, before anything else is asked
-	// (#786). Rex's helper gives a login that may ask as much.
+	// afterQuestionTimeout bounds each wait for the host once the login has asked a password
+	// or a prompt, or once it has reached the method after the keys (pam_duo's push sends
+	// nothing in its first round until the person approves), or once the host has spoken after
+	// the host key question and then holds the login without a word (Tailscale's check mode
+	// sends its link so) (#786). Rex's helper gives a login that may ask as much.
 	afterQuestionTimeout = 5 * time.Minute
 	// channelTimeout bounds the opening of a stream's channel (the forward, or dial-stdio's
 	// exec channel and its start): a host that keeps the connection alive but never answers
@@ -889,8 +892,14 @@ type login struct {
 	dropped       bool
 	droppedInKeys bool
 	// stalled: the step watchdog closed the connection while the host owed the reply to an
-	// answer: the login gave up (answer_stalled, Pool.ended).
+	// answer, or while it held the login after its own words (Tailscale's check mode, #786):
+	// the login gave up (answer_stalled, Pool.ended). A host that said nothing at all is no
+	// hold: its login ends as closed_before_login, which the core retries.
 	stalled bool
+	// hold: the host sent a banner after the host key question, before any answer: Tailscale's
+	// check mode sends its link so and then holds the login. A wait that ends after it is a
+	// hold that gave up, not a network that stalled.
+	hold bool
 	// pastKeys: the login got past the key stage (the host refused the keys, or there were
 	// none to offer).
 	pastKeys   bool
@@ -1101,6 +1110,14 @@ func (l *login) banner(message string) error {
 	if l.answered || l.keysTrying {
 		l.said = hostWords(message)
 	}
+	// A host that speaks after the host key question and then goes silent is holding the
+	// login (Tailscale's check mode): the person answers elsewhere, and that takes minutes.
+	// The wait after the question is not for the rest of the key exchange, which says nothing
+	// (#786).
+	if l.hostKey != nil && !l.answered && !l.keysTrying {
+		l.hold = true
+		l.watch.arm(l.p.afterQuestion)
+	}
 	return nil
 }
 
@@ -1166,8 +1183,11 @@ func (l *login) failure() *Error {
 	// may get through.
 	case l.dropped:
 		return errClosedBeforeLogin(l.t)
-	// The login gave up waiting for the host's reply to an answer (login.stalled): its wait
-	// after the question ended, and the host had said nothing since the answer went out.
+	// The host gave up waiting for the host's reply to an answer (login.stalled): its wait
+	// after the question ended, and the host had said nothing since the answer went out, held
+	// the login after its own words (Tailscale's check mode, login.hold), or stood in the
+	// first round of a method that waits for an approval (pam_duo's push, login.kbdTrying).
+	// Another login would send the answer, and a second push or link with it.
 	case l.stalled:
 		return errAnswerStalled(l.t)
 	// The host hung up in reply to an answer, as OpenSSH's sshd does once a wrong one is its
@@ -1216,7 +1236,17 @@ func (l *login) ask(q Question) (answer string, ok, withdrawn bool) {
 		return "", false, false
 	}
 	l.watch.pause()
-	defer l.watch.arm(l.p.afterQuestion)
+	// The host key question is no hold: what follows it is the rest of the key exchange and
+	// the first method, which a network that went away ends. Only a host that speaks and then
+	// holds the login (a banner, Tailscale's check mode) gets the wait after a question
+	// (#786, login.banner); a password or a prompt does.
+	defer func() {
+		if q.Kind == "hostkey" {
+			l.watch.arm(l.p.stepTimeout)
+			return
+		}
+		l.watch.arm(l.p.afterQuestion)
+	}()
 	ctx, cancel := context.WithCancel(l.ctx)
 	defer cancel()
 	if !l.refused {
@@ -1326,8 +1356,13 @@ func (l *login) nextAuth(ac *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
 	if l.ctx.Err() != nil || l.watch.expired() {
 		// The pool closed the connection (x/crypto goes on after such an error): the
 		// attempt that just ended was cut off, not refused, and nothing more is asked. The
-		// step watchdog closing it while an answer waited for its reply is a stalled answer.
-		l.stalled = l.answered && l.ctx.Err() == nil
+		// step watchdog closing it while an answer waited for its reply, while the host held the
+		// login after its own words (Tailscale's check mode, login.hold), or while a method that
+		// may push or link waited for its first round (pam_duo, login.kbdTrying) is a stalled
+		// wait: a login tried again by itself would send a second push or link (#786). A login
+		// the host left without a word is no hold: it ends as closed_before_login, which the
+		// core retries.
+		l.stalled = l.ctx.Err() == nil && !keysEnded && (l.answered || l.hold || l.kbdTrying)
 		l.answered, l.pwAnswered, l.lastPw, l.bannerSince, l.wordsRound = false, false, false, false, false
 		return nil, errLoginClosed
 	}
@@ -1404,6 +1439,10 @@ func (l *login) nextAuth(ac *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
 		return ssh.PublicKeys(signers...), nil
 	}
 	l.pastKeys = true // the host refused the keys, or there were none to offer
+	// The method that follows waits as one after a question: pam_duo's push, when the keys
+	// went out and the host asks nothing else. The host key question came first, and nothing is
+	// asked of the user until the host answers here.
+	l.watch.arm(l.p.afterQuestion)
 	secrets := used("keyboard-interactive") + used("password")
 	if l.kbdEmpty {
 		secrets-- // that attempt asked nothing

@@ -11,7 +11,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Fixed
 
-- SSH: a login waits up to 5 minutes for the computer after a question, not 45 seconds, so a slow Duo push or Tailscale approval works; a question waits for you, and a silent host for Reconnect.
+- SSH: a login waits up to 5 minutes for the computer after a question or a pending Duo push, so a slow approval works; a question stays until you answer it, and one whose approval never comes stops.
 
 ## 2.32.0 - 2026-12-07
 

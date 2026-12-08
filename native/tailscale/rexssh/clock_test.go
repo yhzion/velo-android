@@ -268,7 +268,10 @@ func TestALoginWithAQuestionWaitsFiveMinutesForTheHost(t *testing.T) {
 
 // #786: the wait after a question is not for the key stage. The keys go out and nothing is
 // asked until the host has answered them, so that wait keeps loginStepTimeout, 45 s: a host
-// that says nothing there ends the login as closed_before_login, as before.
+// that says nothing there ends the login as closed_before_login, as before. A host that says
+// nothing after its host key is no hold either (review of round 1: that is a network that went
+// away, and the person has answered nothing): the rest of the key exchange and the first method
+// wait 45 s too, not afterQuestionTimeout.
 func TestTheKeyStageKeepsItsStepTimeout(t *testing.T) {
 	srv := newTestServer(t)
 	srv.install("rex")
@@ -311,6 +314,165 @@ func TestTheKeyStageKeepsItsStepTimeout(t *testing.T) {
 	}
 	if n := srv.Logins(); n != 1 {
 		t.Errorf("the pool opened %d connections, want the one login", n)
+	}
+
+	// The host key question: the phone answers from its store, and the host's "none" attempt
+	// then waits without a word, as a network that went away after the key exchange does.
+	quiet, holdRest := make(chan struct{}), make(chan struct{})
+	releaseRest := sync.OnceFunc(func() { close(holdRest) })
+	defer releaseRest()
+	var quietOnce sync.Once
+	srv = newTestServer(t)
+	srv.install("rex")
+	srv.set(func(s *testServer) {
+		s.configureAuth = func(cfg *ssh.ServerConfig) {
+			cfg.NoClientAuthCallback = func(ssh.ConnMetadata) (*ssh.Permissions, error) {
+				quietOnce.Do(func() { close(quiet) }) // the key was answered: the rest says nothing
+				<-holdRest
+				return nil, errors.New("held")
+			}
+		}
+	})
+	p = newTestPool(t, "", trusting())
+	clock = newMovedClock()
+	clock.take(p)
+	_, done = openApart(p, ctxFor(t, 10*time.Second), srv.locator())
+	select {
+	case <-quiet:
+	case err := <-done:
+		t.Fatalf("the login ended before the host key was answered: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the login never got past the host key")
+	}
+	if left := clock.left(); left != loginStepTimeout {
+		t.Fatalf("a host that says nothing after its key is waited for %v, want %v", left, loginStepTimeout)
+	}
+	clock.advance(loginStepTimeout - time.Second)
+	stillWaiting(t, "a second before the wait after the host key ends", done)
+	clock.advance(time.Second)
+	releaseRest()
+	if e := asError(t, <-done); e.Code != "closed_before_login" {
+		t.Fatalf("a host that says nothing after its key: %+v, want closed_before_login", e)
+	}
+	if n := srv.Logins(); n != 1 {
+		t.Errorf("the pool opened %d connections, want the one login", n)
+	}
+}
+
+// #786, review of round 1, P1-1: the method after the keys is another wait. pam_duo's push
+// goes out in the first keyboard-interactive round, which sends nothing again until the person
+// approves, and that round comes after the key stage's 45 s. So it gets the wait after a
+// question, 5 minutes: an approval that takes a while still logs in, and one that never comes
+// ends as answer_stalled (another login would push again), not as a stall the core retries
+// into a second push.
+func TestThePushAfterTheKeysWaitsFiveMinutes(t *testing.T) {
+	const sentence = "127.0.0.1 didn't answer for 5 minutes during SSH sign-in for rex. Reconnect to try again."
+	answer := &asker{fn: func(q Question) (string, bool) {
+		if q.Kind == "hostkey" {
+			return "trust", true
+		}
+		return "1", true // the code, once the push is approved
+	}}
+	pems, _, _ := newKeys(t, 1)
+	pemKey := pems[0]
+
+	// Approved four minutes in: the round's answer goes out, and the login works.
+	srv := newTestServer(t)
+	srv.install("rex")
+	entered, hold := make(chan struct{}), make(chan struct{})
+	closePush := sync.OnceFunc(func() { close(hold) })
+	defer closePush()
+	var rounds atomic.Int32
+	var once sync.Once
+	srv.set(func(s *testServer) {
+		s.configureAuth = func(cfg *ssh.ServerConfig) {
+			cfg.NoClientAuth = false
+			cfg.PublicKeyCallback = func(ssh.ConnMetadata, ssh.PublicKey) (*ssh.Permissions, error) {
+				return nil, &ssh.PartialSuccessError{Next: ssh.ServerAuthCallbacks{KeyboardInteractiveCallback: func(_ ssh.ConnMetadata, ask ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+					rounds.Add(1)
+					once.Do(func() { close(entered) }) // the push starts, and nothing comes until it is approved
+					<-hold
+					if _, err := ask("", "", []string{"Passcode or option (1-1): "}, []bool{true}); err != nil {
+						return nil, err
+					}
+					return nil, nil
+				}}}
+			}
+		}
+	})
+	p := newTestPool(t, "", answer)
+	if err := p.SetIdentities([][]byte{pemKey}); err != nil {
+		t.Fatal(err)
+	}
+	clock := newMovedClock()
+	clock.take(p)
+	stream, done := openApart(p, ctxFor(t, 10*time.Second), srv.locator())
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the keys never reached the host")
+	}
+	if left := clock.left(); left != afterQuestionTimeout {
+		t.Fatalf("the push after the keys is waited for %v, want %v", left, afterQuestionTimeout)
+	}
+	clock.advance(4 * time.Minute)
+	closePush()
+	if err := <-done; err != nil {
+		t.Fatalf("a push approved after four minutes: %v", err)
+	}
+	t.Cleanup(func() { (*stream).Close() })
+	roundTrip(t, *stream, srv, "approved after four minutes")
+
+	// Never approved: the login gives up at five minutes as answer_stalled, and a Reconnect
+	// asks another round, which is another push.
+	srv = newTestServer(t)
+	srv.install("rex")
+	entered, hold = make(chan struct{}), make(chan struct{})
+	releaseQuiet := sync.OnceFunc(func() { close(hold) })
+	defer releaseQuiet()
+	rounds = atomic.Int32{}
+	var onceQuiet sync.Once
+	srv.set(func(s *testServer) {
+		s.configureAuth = func(cfg *ssh.ServerConfig) {
+			cfg.NoClientAuth = false
+			cfg.PublicKeyCallback = func(ssh.ConnMetadata, ssh.PublicKey) (*ssh.Permissions, error) {
+				return nil, &ssh.PartialSuccessError{Next: ssh.ServerAuthCallbacks{KeyboardInteractiveCallback: func(_ ssh.ConnMetadata, ask ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+					rounds.Add(1)
+					onceQuiet.Do(func() { close(entered) })
+					if rounds.Load() == 1 {
+						<-hold
+					}
+					if _, err := ask("", "", []string{"Passcode or option (1-1): "}, []bool{true}); err != nil {
+						return nil, err
+					}
+					return nil, nil
+				}}}
+			}
+		}
+	})
+	p = newTestPool(t, "", answer)
+	if err := p.SetIdentities([][]byte{pemKey}); err != nil {
+		t.Fatal(err)
+	}
+	clock = newMovedClock()
+	clock.take(p)
+	_, done = openApart(p, ctxFor(t, 10*time.Second), srv.locator())
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the keys never reached the host")
+	}
+	clock.advance(afterQuestionTimeout)
+	if e := asError(t, <-done); e.Code != "answer_stalled" || e.Sentence != sentence {
+		t.Fatalf("a push nobody approved: %+v\nwant answer_stalled %q", e, sentence)
+	}
+	if n := srv.Logins(); n != 1 {
+		t.Errorf("the pool opened %d connections for the target, want the one login", n)
+	}
+	releaseQuiet()
+	roundTrip(t, mustOpen(t, p, srv.locator()), srv, "after Reconnect")
+	if n := rounds.Load(); n != 2 {
+		t.Errorf("the Reconnect made %d rounds, want its own push", n)
 	}
 }
 

@@ -3150,22 +3150,29 @@ The waits of a login are the pool's own (`native/tailscale/rexssh/pool.go`), and
 adds none:
 
 - The TCP connect, the banner and the key exchange end within `connectTimeout`, 10 s, and
-  never get less than `handshakeFloor`, 5 s.
+  never get less than `handshakeFloor`, 5 s. What follows the host key question, the rest of
+  the key exchange and the first method, waits `loginStepTimeout` (below): the host key
+  question is no hold of the person's, so it does not start the longer wait.
 - A question has no time of its own (#786): the host key's, a password's and a prompt's wait
   for the user until answered or declined, and end when the app closes the login (`Forget`:
   a Disconnect, a removed remote). A Retry question is withdrawn when its connection ended.
-- After a question the login waits `afterQuestionTimeout`, 5 minutes, for the host: a Duo
-  push or a Tailscale SSH approval that takes a while still works. Tailscale's holds the login
-  right after the key exchange, before anything else is asked, so the wait follows the host
-  key question too, which the phone answers from its store.
+- After a password or a prompt the login waits `afterQuestionTimeout`, 5 minutes, for the
+  host, and so does it at two places where a host holds a login without asking anything: the
+  method after the keys (pam_duo's push sends nothing in its first keyboard-interactive round
+  until the person approves) and after a banner that follows the host key question
+  (Tailscale's check mode sends its link so and then blocks on the approval). The key stage
+  itself keeps the short wait.
 - The key stage keeps `loginStepTimeout`, 45 s (OpenSSH's `ServerAliveInterval ×
   ServerAliveCountMax`): nothing is asked while the keys go out. A stream's channel open
   has `channelTimeout`, 30 s.
-- A host that leaves an answer without a reply until the login gives up ends it as
-  `answer_stalled`, which the core does not retry: a second login would send the answer, and
-  a second push or link with it. The remote shows the pool's sentence with Reconnect, and the
+- A login that gives up at `afterQuestionTimeout` ends as `answer_stalled`, which the core
+  does not retry: a second login would send the answer, and a second push or link with it. So
+  do a login that held the login after its own banner and one that waited for the first round
+  of the method after the keys. The remote shows the pool's sentence with Reconnect, and the
   login that follows asks its password and prompt questions with `after_stall`, so Kotlin
-  asks the user instead of sending a saved password.
+  asks the user instead of sending a saved password. A host that went silent without saying
+  anything, after its key or during the keys, ends as `closed_before_login`, which the core
+  retries (the network may have gone away).
 
 JNI (`SshNative`): `init(stateDir): Int`, `questions(): String?`, `answer(id: Long,
 answer: String, ok: Boolean): Boolean`, `setIdentities(pems: Array<String>): Int` (in
