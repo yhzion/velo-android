@@ -329,6 +329,39 @@ class TailnetSendLogsTest {
         } finally { RecordingNode.statusOverride = null; end(app) }
     }
 
+    @Test fun turnOnOnThePairScreenOpensTheScannedHostEvenWhenAnotherHostWasActive() {
+        prefs.edit().putBoolean("tailnet", true).apply()
+        RecordingNode.statusOverride = stoppedForLogging
+        val app = controller()
+        try {
+            awaitNode { Tailnet.state == TailnetState.NeedsLogs && RecordingNode.starts.size == 1 }
+            val remote = "https://fixture.example.ts.net"
+            val other = "https://first.example.ts.net"
+            // Another host is the active one: the scanned host is saved, and is not the one drawn.
+            app.addRemote("First", other)
+            assertNull(app.pairRemote("", remote))
+            val target = checkNotNull(app.savedConnection(checkNotNull(app.pairingRemoteId)))
+            target.onError(unreachable.code, unreachable.text, "")
+            compose.setContent { VeloTheme(size = UiSize.Medium) { PairingConnection(app, target, app::finishPairing) } }
+            compose.onNodeWithTag("pairing-send-logs-button").performClick()
+            assertTrue(app.settings.tailnetSendLogs)
+            awaitNode { RecordingNode.sendLogsStarts.size == 2 }
+            assertEquals(listOf(false, true), RecordingNode.sendLogsStarts.toList())
+            assertEquals(other, app.active?.url)
+
+            // The node runs and the scanned host connects: Turn on was asked for on this screen to reach that host, so
+            // it is opened, as after a login (#787).
+            RecordingNode.running = true
+            RecordingNode.statusOverride = null
+            awaitNode { Tailnet.state is TailnetState.Running }
+            compose.runOnIdle { target.publish(UiState(status = "connected")) }
+            compose.waitForIdle()
+            assertEquals(remote, app.active?.url)
+            assertNull(app.pairingRemoteId)
+            assertEquals(2, app.saved.size)
+        } finally { RecordingNode.statusOverride = null; end(app) }
+    }
+
     @Test fun pairingOffersNoTurnOnWhileTheTailnetRequiresNoLogs() {
         val app = controller()
         try {
