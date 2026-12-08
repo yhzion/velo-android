@@ -1,9 +1,10 @@
 //! The key bar's Arrows key (#669): one key for the four arrows, held like a joystick. Where the
 //! finger lands on the key is the stick's centre, and while the finger stays within the dead zone
 //! around that point nothing is sent. Slid out of it, the finger points to the arrow of the larger
-//! axis of its offset. Held there, the key sends that arrow as a held arrow key does: once a
-//! long-press timeout after the finger left the dead zone, then once each repeat interval
-//! (`KeyOnset.repeat_interval_ms`, the beat of every held key). Slid to another arrow, it sends
+//! axis of its offset. Held there, the key sends that arrow as a held arrow key does: once the
+//! hold's delay after the finger left the dead zone, then once each interval, and Up and Down and
+//! Left and Right have their own (#792, the settings' Repeat delay and intervals; the 60 ms of
+//! every held key until the person chooses). Slid to another arrow, it sends
 //! that one from the next place on the beat; back in the dead zone, it stops, and the next slide
 //! out of it is a new hold. A finger that lifts outside the dead zone sends the arrow it lifts
 //! toward, once, as a tap of that arrow key sends it, unless that arrow is the last one the hold
@@ -17,12 +18,35 @@
 //! Pure, std only, no state of its own: the caller keeps its key's `State` and passes it back with
 //! each event (as it crosses JNI, `pack`), with the finger's offset from where it landed and the
 //! dead zone's radius in px on one scale, the time in ms on a clock that only goes forward, and the
-//! long-press timeout (Android's `ViewConfiguration`). While the finger points to an arrow, a step
-//! names when to tell `due` if nothing else comes first (`Step.wake`).
+//! hold's delay and its two intervals in ms (the settings' Joystick part, #792; until the person
+//! chooses, Android's long-press timeout and the 60 ms of every held key). While the finger points
+//! to an arrow, a step names when to tell `due` if nothing else comes first (`Step.wake`).
 const std = @import("std");
 
-/// The hold's beat: the 60 ms of every held key of the bar, which its sounds and haptics follow.
+/// The interval the key bar gives a hold until the person chooses another (#792): the 60 ms of every
+/// held key of the bar, which its sounds and haptics follow. The settings' default is this.
 pub const repeat_interval_ms = @import("KeyOnset.zig").repeat_interval_ms;
+
+/// The hold's timing, in ms: how long after the finger leaves the dead zone the first arrow goes,
+/// and then how far apart the arrows go, Up and Down apart from Left and Right (#792). The settings'
+/// Joystick part gives them; until the person chooses, `delay_ms` is Android's long-press timeout and
+/// both intervals are `repeat_interval_ms`.
+pub const Timing = struct {
+    /// From the finger's leaving the dead zone to the first send: the settings' Repeat delay.
+    delay_ms: i64,
+    /// From each send to the next while the finger points up or down: the settings' Up and Down interval.
+    vertical_ms: i64,
+    /// The same while it points left or right: the settings' Left and Right interval.
+    horizontal_ms: i64,
+
+    /// The interval of `arrow`'s axis.
+    pub fn interval(self: Timing, arrow: Arrow) i64 {
+        return switch (arrow) {
+            .up, .down => self.vertical_ms,
+            .left, .right => self.horizontal_ms,
+        };
+    }
+};
 
 /// An arrow the key sends. Codes cross JNI as these numbers, 0 for none.
 pub const Arrow = enum(u3) {
@@ -57,8 +81,8 @@ pub const State = struct {
     /// The last arrow the hold sent since the finger last left the dead zone: a lift toward it sends
     /// nothing more, a lift toward another sends that one.
     last: ?Arrow = null,
-    /// When the hold sends next, in ms, if the finger points to an arrow then: one long-press
-    /// timeout after the finger left the dead zone, then one repeat interval after each send.
+    /// When the hold sends next, in ms, if the finger points to an arrow then: the hold's delay after
+    /// the finger left the dead zone, then one interval after each send.
     due_ms: i64 = 0,
 };
 
@@ -93,8 +117,8 @@ pub fn toward(dx: f32, dy: f32, slop: f32) ?Arrow {
 }
 
 /// What `event` on the key in state `s` makes happen, at `now_ms`, the finger `dx`, `dy` px from
-/// where it landed, with a dead zone of `slop` px and a long-press timeout of `hold_ms`.
-pub fn step(s: State, event: Event, dx: f32, dy: f32, slop: f32, now_ms: i64, hold_ms: i64) Step {
+/// where it landed, with a dead zone of `slop` px and the hold's `timing`.
+pub fn step(s: State, event: Event, dx: f32, dy: f32, slop: f32, now_ms: i64, timing: Timing) Step {
     switch (event) {
         // A landing with a touch still on the key (its end never told) ends that touch's run.
         .down => return .{ .state = .{ .touching = true }, .stop = running(s) },
@@ -108,7 +132,7 @@ pub fn step(s: State, event: Event, dx: f32, dy: f32, slop: f32, now_ms: i64, ho
         .move => {
             if (!s.touching) return .{ .state = s };
             const to = toward(dx, dy, slop);
-            if (to == s.toward) return holdSends(s, now_ms);
+            if (to == s.toward) return holdSends(s, now_ms, timing);
             var next = s;
             next.toward = to;
             next.running = false;
@@ -116,16 +140,16 @@ pub fn step(s: State, event: Event, dx: f32, dy: f32, slop: f32, now_ms: i64, ho
                 // Back in the dead zone: the hold stops, and the next slide out is a new one.
                 next.last = null;
             } else if (s.toward == null) {
-                // Out of the dead zone: a new hold, which sends one long-press timeout from now.
-                next.due_ms = now_ms +| @max(hold_ms, 0);
+                // Out of the dead zone: a new hold, which sends the delay from now.
+                next.due_ms = now_ms +| @max(timing.delay_ms, 0);
             }
             // From one arrow to another, the hold goes on: the new arrow is sent when the old one
             // would have been.
-            var out = holdSends(next, now_ms);
+            var out = holdSends(next, now_ms, timing);
             out.stop = running(s);
             return out;
         },
-        .due => return if (s.touching) holdSends(s, now_ms) else .{ .state = s },
+        .due => return if (s.touching) holdSends(s, now_ms, timing) else .{ .state = s },
     }
 }
 
@@ -134,16 +158,18 @@ fn running(s: State) ?Arrow {
     return if (s.running) s.toward else null;
 }
 
-/// The hold sends the arrow the finger points to if its time came. A send within one repeat
-/// interval of its time keeps the beat; a later one (the finger came to an arrow after its time
-/// went by, or the caller was late) starts the beat anew from now: the places missed are skipped,
-/// never sent all at once.
-fn holdSends(s: State, now_ms: i64) Step {
+/// The hold sends the arrow the finger points to if its time came. A send within one interval of
+/// its time keeps the beat; a later one (the finger came to an arrow after its time went by, or the
+/// caller was late) starts the beat anew from now: the places missed are skipped, never sent all at
+/// once. The interval is the one of the arrow sent: a turn from Right to Up goes on at Up and Down's.
+fn holdSends(s: State, now_ms: i64, timing: Timing) Step {
     const arrow = s.toward orelse return .{ .state = s };
     if (now_ms < s.due_ms) return .{ .state = s };
-    const place = if (now_ms -| s.due_ms < repeat_interval_ms) s.due_ms else now_ms;
+    // A beat of no length would ask to be told again at once, for ever: the least is 1 ms.
+    const interval = @max(timing.interval(arrow), 1);
+    const place = if (now_ms -| s.due_ms < interval) s.due_ms else now_ms;
     var next = s;
-    next.due_ms = place +| repeat_interval_ms;
+    next.due_ms = place +| interval;
     next.running = true;
     next.last = arrow;
     return .{ .state = next, .send = arrow };
@@ -193,10 +219,10 @@ pub fn unpack(code: i64) State {
 }
 
 /// `step` on values as they cross JNI: an unknown event changes nothing and tells nothing.
-pub fn stepCode(state: i64, event: i32, dx: f32, dy: f32, slop: f32, now_ms: i64, hold_ms: i64) i64 {
+pub fn stepCode(state: i64, event: i32, dx: f32, dy: f32, slop: f32, now_ms: i64, delay_ms: i64, vertical_ms: i64, horizontal_ms: i64) i64 {
     const s = unpack(state);
     const e = std.enums.fromInt(Event, event) orelse return pack(.{ .state = s });
-    return pack(step(s, e, dx, dy, slop, now_ms, hold_ms));
+    return pack(step(s, e, dx, dy, slop, now_ms, .{ .delay_ms = delay_ms, .vertical_ms = vertical_ms, .horizontal_ms = horizontal_ms }));
 }
 
 // ---- Tests ----
@@ -205,19 +231,23 @@ const testing = std.testing;
 
 /// The dead zone the tests use: Android's touch dead_zone of 8 dp at 420 dpi (2.625 px per dp).
 const dead_zone: f32 = 21;
-/// The long-press timeout the tests use: Android's default.
+/// The long-press timeout the tests use: Android's default, which is the settings' Repeat delay until it is changed.
 const hold: i64 = 400;
+/// The hold the tests use unless one gives its own: the long-press timeout, and the 60 ms of every held key both ways.
+const default_timing: Timing = .{ .delay_ms = hold, .vertical_ms = repeat_interval_ms, .horizontal_ms = repeat_interval_ms };
 
 /// One key told events as a bar tells them, keeping what it sent.
 const Stick = struct {
     state: State = .{},
+    /// The hold's timing; the tests' default unless a test gives its own.
+    timing: Timing = default_timing,
     sends: [64]Arrow = undefined,
     times: [64]i64 = undefined,
     flicks: usize = 0,
     n: usize = 0,
 
     fn at(self: *Stick, event: Event, dx: f32, dy: f32, now: i64) Step {
-        const out = step(self.state, event, dx, dy, dead_zone, now, hold);
+        const out = step(self.state, event, dx, dy, dead_zone, now, self.timing);
         self.state = out.state;
         if (out.send) |a| {
             self.sends[self.n] = a;
@@ -461,7 +491,7 @@ test "ArrowStick: a step crosses JNI whole, in the bits the app reads" {
     var k: Stick = .{};
     _ = k.at(.down, 0, 0, 1000);
     _ = k.at(.move, 50, 0, 1000);
-    const first = step(k.state, .due, 0, 0, dead_zone, 1000 + hold, hold);
+    const first = step(k.state, .due, 0, 0, dead_zone, 1000 + hold, default_timing);
     const code = pack(first);
     try testing.expectEqual(first.state, unpack(code));
     // Right (4) last sent in bits 5-7 and sent now in bits 8-10, no flick, no stop, and a wake at the
@@ -473,20 +503,87 @@ test "ArrowStick: a step crosses JNI whole, in the bits the app reads" {
     try testing.expectEqual(@as(i64, 1), (code >> 15) & 1);
     try testing.expectEqual(@as(i64, 1000 + hold + repeat_interval_ms), code >> 16);
     // The same through the codes, from the state packed before it.
-    try testing.expectEqual(code, stepCode(pack(.{ .state = k.state }), @intFromEnum(Event.due), 0, 0, dead_zone, 1000 + hold, hold));
+    try testing.expectEqual(code, stepCode(pack(.{ .state = k.state }), @intFromEnum(Event.due), 0, 0, dead_zone, 1000 + hold, hold, repeat_interval_ms, repeat_interval_ms));
     // A flick up (1) lifted: bit 11, and nothing to wake for.
-    const flick = stepCode(stepCode(stepCode(0, 0, 0, 0, dead_zone, 0, hold), 1, 0, -50, dead_zone, 10, hold), 2, 0, -50, dead_zone, 20, hold);
+    const flick = stepCode(stepCode(stepCode(0, 0, 0, 0, dead_zone, 0, hold, repeat_interval_ms, repeat_interval_ms), 1, 0, -50, dead_zone, 10, hold, repeat_interval_ms, repeat_interval_ms), 2, 0, -50, dead_zone, 20, hold, repeat_interval_ms, repeat_interval_ms);
     try testing.expectEqual(@as(i64, 1), (flick >> 8) & 7);
     try testing.expectEqual(@as(i64, 1), (flick >> 11) & 1);
     try testing.expectEqual(@as(i64, 0), (flick >> 15) & 1);
     // A run ended: Left (3) in bits 12-14.
-    const left = stepCode(pack(.{ .state = .{ .touching = true, .toward = .left, .running = true, .last = .left, .due_ms = 500 } }), 3, 0, 0, dead_zone, 480, hold);
+    const left = stepCode(pack(.{ .state = .{ .touching = true, .toward = .left, .running = true, .last = .left, .due_ms = 500 } }), 3, 0, 0, dead_zone, 480, hold, repeat_interval_ms, repeat_interval_ms);
     try testing.expectEqual(@as(i64, 3), (left >> 12) & 7);
     // An unknown event changes nothing and tells nothing.
     const held = pack(.{ .state = k.state });
-    try testing.expectEqual(held, stepCode(held, 9, 80, 0, dead_zone, 99_999, hold));
-    try testing.expectEqual(held, stepCode(held, -1, 80, 0, dead_zone, 99_999, hold));
+    try testing.expectEqual(held, stepCode(held, 9, 80, 0, dead_zone, 99_999, hold, repeat_interval_ms, repeat_interval_ms));
+    try testing.expectEqual(held, stepCode(held, -1, 80, 0, dead_zone, 99_999, hold, repeat_interval_ms, repeat_interval_ms));
     // Times before 0 cross too; times past 48 bits are kept at its end.
     try testing.expectEqual(@as(i64, -5), unpack(pack(.{ .state = .{ .due_ms = -5 } })).due_ms);
     try testing.expectEqual(max_time, unpack(pack(.{ .state = .{ .due_ms = std.math.maxInt(i64) } })).due_ms);
+}
+
+test "ArrowStick: another delay and another interval move the whole hold (#792)" {
+    // A delay of 250 ms and an interval of 120 ms: the first send, then one each 120 ms.
+    var k: Stick = .{ .timing = .{ .delay_ms = 250, .vertical_ms = 120, .horizontal_ms = 120 } };
+    _ = k.at(.down, 0, 0, 0);
+    const out = k.at(.move, 50, 0, 10);
+    try testing.expectEqual(@as(?i64, 10 + 250), out.wake());
+    k.wait(10 + 250);
+    try testing.expectEqual(@as(usize, 1), k.n);
+    try testing.expectEqual(@as(i64, 10 + 250), k.times[0]);
+    k.wait(10 + 250 + 3 * 120);
+    try testing.expectEqualSlices(Arrow, &.{ .right, .right, .right, .right }, k.sent());
+    for (1..k.n) |i| try testing.expectEqual(@as(i64, 120), k.times[i] - k.times[i - 1]);
+    // A timer a little late keeps its place on the beat; one a whole interval late starts it anew.
+    const next = k.times[k.n - 1] + 120;
+    _ = k.at(.due, 0, 0, next + 10);
+    try testing.expectEqual(@as(?i64, next + 120), k.wake());
+    _ = k.at(.due, 0, 0, next + 120 + 130);
+    try testing.expectEqual(@as(?i64, next + 120 + 130 + 120), k.wake());
+    try testing.expectEqual(@as(usize, 6), k.n);
+}
+
+test "ArrowStick: each axis keeps its own interval, and a turn goes on at the new axis's (#792)" {
+    // Up and Down 120 ms apart, Left and Right 200: the hold sends Right each 200 ms, then Up each 120 ms from the next
+    // place of the beat it turned on.
+    var k: Stick = .{ .timing = .{ .delay_ms = 400, .vertical_ms = 120, .horizontal_ms = 200 } };
+    _ = k.at(.down, 0, 0, 0);
+    try testing.expectEqual(@as(?i64, 400), k.at(.move, 50, 0, 0).wake());
+    k.wait(400 + 2 * 200);
+    try testing.expectEqualSlices(Arrow, &.{ .right, .right, .right }, k.sent());
+    for (1..k.n) |i| try testing.expectEqual(@as(i64, 200), k.times[i] - k.times[i - 1]);
+    // Up, at the next place of the beat: Right's run ends there, and Up's own interval starts from the send after it.
+    const turn = k.at(.move, 0, -50, 400 + 2 * 200 + 10);
+    try testing.expectEqual(@as(?Arrow, .right), turn.stop);
+    try testing.expectEqual(@as(?i64, 400 + 3 * 200), turn.wake());
+    k.wait(400 + 3 * 200 + 2 * 120);
+    try testing.expectEqualSlices(Arrow, &.{ .right, .right, .right, .up, .up, .up }, k.sent());
+    try testing.expectEqual(@as(i64, 400 + 3 * 200), k.times[3]);
+    for (4..k.n) |i| try testing.expectEqual(@as(i64, 120), k.times[i] - k.times[i - 1]);
+    // And Left and Right's interval is not Up and Down's either: back to Right, each 200 ms again.
+    _ = k.at(.move, 50, 0, 400 + 3 * 200 + 2 * 120 + 5);
+    k.wait(400 + 3 * 200 + 2 * 120 + 2 * 200);
+    try testing.expectEqualSlices(Arrow, &.{ .right, .right, .right, .up, .up, .up, .right, .right }, k.sent());
+}
+
+test "ArrowStick: with a slow interval a due sends one arrow, and a late one skips the places it missed (#792)" {
+    // The slowest interval the settings offer, 200 ms: a list must move one item for each send, never more, so a due
+    // sends exactly one arrow and the next is a whole interval ahead — after a busy stretch, not at the places it
+    // could not send, which would burst the list past the item the finger was on.
+    var k: Stick = .{ .timing = .{ .delay_ms = 900, .vertical_ms = 200, .horizontal_ms = 200 } };
+    _ = k.at(.down, 0, 0, 0);
+    try testing.expectEqual(@as(?i64, 100 + 900), k.at(.move, 0, 50, 100).wake());
+    // On time: one send, the next a whole interval on.
+    _ = k.at(.due, 0, 0, 1_000);
+    try testing.expectEqual(@as(usize, 1), k.n);
+    try testing.expectEqual(@as(?i64, 1_200), k.wake());
+    // 100 ms late, within the interval: still one send, and the beat keeps its place.
+    _ = k.at(.due, 0, 0, 1_300);
+    try testing.expectEqual(@as(usize, 2), k.n);
+    try testing.expectEqual(@as(?i64, 1_400), k.wake());
+    // 500 ms late, past whole places: one send, and the beat starts anew from now; the places 1600 and 1800 are not sent.
+    _ = k.at(.due, 0, 0, 1_900);
+    try testing.expectEqual(@as(usize, 3), k.n);
+    try testing.expectEqual(@as(?i64, 2_100), k.wake());
+    try testing.expectEqual(@as(i64, 1_900), k.times[2]);
+    try testing.expectEqualSlices(Arrow, &.{ .down, .down, .down }, k.sent());
 }

@@ -1352,53 +1352,62 @@ internal fun Workspace(
                         viewLocal = { localView = it })
                 }
                 if (keyBarShown) {
+                    // The Arrows key's hold is the settings' (#792); the choice that keeps the phone's own long-press
+                    // timeout takes the one the view is configured with, as Android's accessibility can lengthen it.
+                    val holdMillis = LocalViewConfiguration.current.longPressTimeoutMillis
+                    val chosenTiming = remember(s.joystickDelay, s.joystickVerticalInterval, s.joystickHorizontalInterval, holdMillis) {
+                        s.joystickTiming(holdMillis)
+                    }
                     // The key sounds' stream is open only while a key bar is on screen (#385).
                     DisposableEffect(keySounds, keyPlaces) {
                         keySounds.barShown(keyPlaces, true)
                         onDispose { keySounds.barShown(keyPlaces, false) }
                     }
                     // Where the one row breaks into two on an upright window, the bar shows the two-row grid, and tells its width to the
-                    // Keyboard settings' two-row preview (#380).
-                    KeyBar(s.keyBar, modifiers.latched, keyBarSlot(gap, keyBarClearance(compactStyle, outerY, sizes.gapCompact)).onPlaced { keyBarBox.value = it.boundsInParent() },
-                        enabled = !paused && activeSearch == null && pendingSearch == null, locked = modifiers.locked, radius = radius,
-                        grid = rememberKeyBarGrid(s), onTwoRows = s::saveTwoRowWidth,
-                        // A modifier armed on one layout and missing from the one now shown lets go, so that it does not
-                        // reach the next key unseen (#380).
-                        onShown = { shown ->
-                            val armed = modifiers.latched
-                            if (armed.isNotEmpty()) keyRules.keepArmed(armed, shown)?.let { kept ->
-                                modifiers.only(kept)
-                                input.stickyMeta = stickyMeta(modifiers.latched)
-                            }
-                        },
-                        // A key is felt and heard as the finger lands and as it leaves; a modifier's catch as it latches or
-                        // locks, its release as it lets go (#384, #385, #654).
-                        onTouch = { k, touch -> keyStrokes.touch(k, keyGroup(k), touch, k in REPEAT_KEYS, modifiers.touched(k, touch)) },
-                        places = keyPlaces) { k, repeated ->
-                        // A modifier's tap as the core answers it, at the time its finger left.
-                        val tap = if (k in StickyKeys) modifiers.tapped(k) else null
-                        keyStrokes.sent(k, keyGroup(k), repeated, k in REPEAT_KEYS, tap != null && k !in tap.latched)
-                        if (k.startsWith("Macro.")) {
-                            // Reserve the namespace even when a stale layout still contains a deleted macro.
-                            if (!repeated) s.macros.firstOrNull { it.id == k }?.let { macro ->
-                                io.github.yhzion.velo.parseMacro(macro.source)?.let { steps ->
-                                    if (input.sendMacro(conn, steps)) modifiers.state = modifierRules.intervened(modifiers.state)
+                    // Keyboard settings' two-row preview (#380). The Arrows key's hold is the settings' (#792): a change reaches the
+                    // next hold, and one already on the key keeps its timing.
+                    CompositionLocalProvider(LocalJoystickTiming provides chosenTiming) {
+                        KeyBar(s.keyBar, modifiers.latched, keyBarSlot(gap, keyBarClearance(compactStyle, outerY, sizes.gapCompact)).onPlaced { keyBarBox.value = it.boundsInParent() },
+                            enabled = !paused && activeSearch == null && pendingSearch == null, locked = modifiers.locked, radius = radius,
+                            grid = rememberKeyBarGrid(s), onTwoRows = s::saveTwoRowWidth,
+                            // A modifier armed on one layout and missing from the one now shown lets go, so that it does not
+                            // reach the next key unseen (#380).
+                            onShown = { shown ->
+                                val armed = modifiers.latched
+                                if (armed.isNotEmpty()) keyRules.keepArmed(armed, shown)?.let { kept ->
+                                    modifiers.only(kept)
+                                    input.stickyMeta = stickyMeta(modifiers.latched)
                                 }
+                            },
+                            // A key is felt and heard as the finger lands and as it leaves; a modifier's catch as it latches or
+                            // locks, its release as it lets go (#384, #385, #654).
+                            onTouch = { k, touch -> keyStrokes.touch(k, keyGroup(k), touch, k in REPEAT_KEYS, modifiers.touched(k, touch)) },
+                            places = keyPlaces) { k, repeated ->
+                            // A modifier's tap as the core answers it, at the time its finger left.
+                            val tap = if (k in StickyKeys) modifiers.tapped(k) else null
+                            keyStrokes.sent(k, keyGroup(k), repeated, k in REPEAT_KEYS, tap != null && k !in tap.latched)
+                            if (k.startsWith("Macro.")) {
+                                // Reserve the namespace even when a stale layout still contains a deleted macro.
+                                if (!repeated) s.macros.firstOrNull { it.id == k }?.let { macro ->
+                                    io.github.yhzion.velo.parseMacro(macro.source)?.let { steps ->
+                                        if (input.sendMacro(conn, steps)) modifiers.state = modifierRules.intervened(modifiers.state)
+                                    }
+                                }
+                            } else if (tap != null) {
+                                modifiers.applyTap(tap, input)
+                            } else if (k == PasteKey) {
+                                // The clipboard into the pane that takes the keys, as the pane menu's Paste puts it (#219):
+                                // a file as its upload, text through the paste question. An armed modifier waits for a key.
+                                val block = input.target()
+                                if (block != null && input.connection === conn && input.workspaceAcceptsInput && conn.connected)
+                                    pasteClipboardIntoPane(fileContext, input, conn, block)
+                            } else if (!input.finishBarComposition()) {
+                                // A composition that was a paste waits for its question; the key waits with it, unsent.
+                                val code = KEY_CODES[k]
+                                // Shift+Tab is Tab with Shift; an armed Ctrl or Alt joins it ([TerminalInputView.sendKey]).
+                                if (code != null) input.sendKey(code, keyMeta(k), barKeyChar(code)) else input.sendText(k)
                             }
-                        } else if (tap != null) {
-                            modifiers.applyTap(tap, input)
-                        } else if (k == PasteKey) {
-                            // The clipboard into the pane that takes the keys, as the pane menu's Paste puts it (#219):
-                            // a file as its upload, text through the paste question. An armed modifier waits for a key.
-                            val block = input.target()
-                            if (block != null && input.connection === conn && input.workspaceAcceptsInput && conn.connected)
-                                pasteClipboardIntoPane(fileContext, input, conn, block)
-                        } else if (!input.finishBarComposition()) {
-                            // A composition that was a paste waits for its question; the key waits with it, unsent.
-                            val code = KEY_CODES[k]
-                            // Shift+Tab is Tab with Shift; an armed Ctrl or Alt joins it ([TerminalInputView.sendKey]).
-                            if (code != null) input.sendKey(code, keyMeta(k), barKeyChar(code)) else input.sendText(k)
-                        }
+                    }
                     }
                 }
             }

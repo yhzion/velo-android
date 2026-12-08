@@ -25,6 +25,9 @@ import io.github.yhzion.velo.core.hostKey
 import io.github.yhzion.velo.core.isSshLocator
 import io.github.yhzion.velo.ui.CapsuleCorner
 import io.github.yhzion.velo.ui.FUNCTION_KEY_CODES
+import io.github.yhzion.velo.ui.JoystickDelay
+import io.github.yhzion.velo.ui.JoystickInterval
+import io.github.yhzion.velo.ui.JoystickTiming
 import io.github.yhzion.velo.ui.KeyFeelPreset
 import io.github.yhzion.velo.ui.CursorStyle
 import io.github.yhzion.velo.ui.PaneHighlight
@@ -239,6 +242,22 @@ class Settings internal constructor(
     /** The key a triple tap sends while [tapGestures] is on; [TapKey.None] lets a double tap go at once. */
     var tripleTapKey by mutableStateOf(TapKey.parse(prefs.getString("tripleTapKey", null), TapKey.Enter))
         private set
+    /** How long the Arrows key waits before its first arrow (Settings › Keyboard › Joystick, #792): Android's long-press timeout until chosen. */
+    var joystickDelay by mutableStateOf(JoystickDelay.parse(prefs.getString("joystickDelay", null)))
+        private set
+    /** How far apart the Arrows key's sends are toward Up or Down (Settings › Keyboard › Joystick, #792): the bar's 60 ms until chosen. */
+    var joystickVerticalInterval by mutableStateOf(JoystickInterval.parse(prefs.getString("joystickVerticalInterval", null)))
+        private set
+    /** The same toward Left or Right (Settings › Keyboard › Joystick, #792). */
+    var joystickHorizontalInterval by mutableStateOf(JoystickInterval.parse(prefs.getString("joystickHorizontalInterval", null)))
+        private set
+    /**
+     * The Arrows key's hold as the core's rule takes it, from the three settings above; [systemDelayMillis] is the
+     * phone's own long-press timeout (`ViewConfiguration`), which [JoystickDelay.System] keeps.
+     */
+    fun joystickTiming(systemDelayMillis: Long) = JoystickTiming(
+        joystickDelay.millis ?: systemDelayMillis, joystickVerticalInterval.millis, joystickHorizontalInterval.millis,
+    )
     /** Run the app's own Tailscale node and connect through it. */
     var tailnet by mutableStateOf(prefs.getBoolean("tailnet", false))
         private set
@@ -363,6 +382,9 @@ class Settings internal constructor(
     fun saveTapGestures(v: Boolean) { tapGestures = v; prefs.edit().putBoolean("tapGestures", v).apply() }
     fun saveDoubleTapKey(v: TapKey) { doubleTapKey = v; prefs.edit().putString("doubleTapKey", v.saved).apply() }
     fun saveTripleTapKey(v: TapKey) { tripleTapKey = v; prefs.edit().putString("tripleTapKey", v.saved).apply() }
+    fun saveJoystickDelay(v: JoystickDelay) { joystickDelay = v; prefs.edit().putString("joystickDelay", v.saved).apply() }
+    fun saveJoystickVerticalInterval(v: JoystickInterval) { joystickVerticalInterval = v; prefs.edit().putString("joystickVerticalInterval", v.saved).apply() }
+    fun saveJoystickHorizontalInterval(v: JoystickInterval) { joystickHorizontalInterval = v; prefs.edit().putString("joystickHorizontalInterval", v.saved).apply() }
     fun saveTailnet(v: Boolean) { tailnet = v; prefs.edit().putBoolean("tailnet", v).apply() }
     fun saveTailnetName(v: String) { tailnetName = v; prefs.edit().putString("tailnetName", v).apply() }
     fun saveTailnetRan(v: Boolean) { if (v != tailnetRan) { tailnetRan = v; prefs.edit().putBoolean("tailnetRan", v).apply() } }

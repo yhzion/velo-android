@@ -2008,8 +2008,8 @@ The key bar's Arrows key (#669): one key for the four arrows, held like a joysti
 finger lands is the stick's centre, and within the dead zone around it (the caller passes
 Android's touch slop) nothing is sent. Slid out of it, the finger points to the arrow of the larger
 axis of its offset, sideways on a diagonal itself. Held there, the key sends that arrow one
-long-press timeout after the finger left the dead zone, then once each repeat interval
-(`KeyOnset.repeat_interval_ms`, 60 ms), as a held arrow key does. Slid to another arrow, it sends
+hold's delay after the finger left the dead zone, then once each interval, as a held arrow key does;
+Up and Down and Left and Right have their own intervals (#792). Slid to another arrow, it sends
 that one from the next place on the beat; back in the dead zone it stops, and the next slide out is
 a new hold. A finger that lifts outside the dead zone sends the arrow it lifts toward, once, unless
 that arrow is the last one the hold sent since the finger left the dead zone: before the hold sent
@@ -2020,13 +2020,20 @@ own. Its tests are in the file (`zig build test -Dtest-filter=ArrowStick`).
 
 - `Arrow` (`enum(u3)`): `up` 1, `down` 2, `left` 3, `right` 4, with 0 for none. `Event`
   (`enum(u3)`): `down` 0, `move` 1, `up` 2, `cancel` 3, `due` 4 (the time a step named came).
-- `step(state, event, dx, dy, slop, now_ms, hold_ms) Step`: the next state, the arrow to `send` and
+- `Timing`: `delay_ms` from the finger's leaving the dead zone to the first send, then
+  `vertical_ms` between sends toward Up or Down and `horizontal_ms` between sends toward Left or
+  Right (`interval(arrow)` gives the one of the arrow's axis). The settings' Joystick part gives
+  them (#792); until the person chooses, the delay is Android's long-press timeout and both
+  intervals are the 60 ms of every held key.
+- `step(state, event, dx, dy, slop, now_ms, timing) Step`: the next state, the arrow to `send` and
   whether it is sent as a tap (`flick`), the arrow whose run of sends ends (`stop`), and `wake()`,
-  when to tell `due` if nothing else comes first.
+  when to tell `due` if nothing else comes first. A send within one interval of its place keeps the
+  beat; a later one starts it anew, so the places missed are not sent all at once.
 - `toward(dx, dy, slop) ?Arrow`: the arrow an offset from the landing point points to.
 
 JNI (on `object VeloCore`, in `jni.zig`; it needs no core): `arrowStick(state: Long, event: Int,
-dx: Float, dy: Float, slop: Float, nowMillis: Long, holdMillis: Long): Long`. A step crosses as
+dx: Float, dy: Float, slop: Float, nowMillis: Long, delayMillis: Long, verticalMillis: Long,
+horizontalMillis: Long): Long`. A step crosses as
 `pack` gives it: the arrow pointed to in bits 0-2, a finger on the key in bit 3, the hold's run in
 bit 4, the last arrow it sent in bits 5-7, the arrow to send in bits 8-10, sent as a tap in bit 11,
 the arrow whose sends end in bits 12-14, whether there is a wake in bit 15, and the hold's next
@@ -2034,7 +2041,8 @@ send in ms from bit 16 (signed, 48 bits). `ui.KeyBar` gives the Arrows cap its o
 (`ArrowStickRules`, `NativeArrowStickRules`, `LocalArrowStickRules`, `ArrowStep`, `ArrowStickEvent`):
 it takes the finger in the first pass, so the cap sees no tap and the bar no scroll, times each event on
 `LocalUptimeMillis`, waits for the wake, and sends the arrows through `onKey`, a hold's as repeats
-and a lift's as a tap. A screen reader hears the cap by its name with Up, Down, Left and Right as
+and a lift's as a tap. The hold's timing is `LocalJoystickTiming`'s (`ui.JoystickRepeat`): the
+settings' `joystickTiming`, or the phone's long-press timeout and 60 ms in a preview (#792). A screen reader hears the cap by its name with Up, Down, Left and Right as
 its actions, and no click. A JVM test passes `FakeArrowStickRules` with the answers it chooses.
 
 ## `input/ModifierLock.zig` (Input)

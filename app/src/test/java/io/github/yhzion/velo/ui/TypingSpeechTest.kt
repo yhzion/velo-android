@@ -73,7 +73,7 @@ class TypingSpeechTest {
 
     @Test fun thePhonePutOnVibrateIsSaidOnceUnderKeySoundsAndOnceUnderTheBar() {
         // The group under Typing at the view's bottom: the note, as it comes, pushes the bar's line down and not out.
-        show(inView = "keyboard-tap-gestures-group")
+        show(inView = "keyboard-joystick-group")
         val from = live.mark()
         // The gate hears of the ringer, the group asks the rules again, and their answer names the phone's state.
         sounds.ringerMode = AudioManager.RINGER_MODE_VIBRATE

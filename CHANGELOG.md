@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Settings › Keyboard has a Joystick part: set how long the Arrows key waits before its first arrow, and how far apart its arrows go toward Up and Down and toward Left and Right.
+
 ### Changed
 
 - The rules of answering a pane from its notification — which prompts get buttons, the buttons, their keys and the app's check — now run in the core, with the same behaviour.

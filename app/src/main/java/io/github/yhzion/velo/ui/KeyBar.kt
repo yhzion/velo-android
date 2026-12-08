@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -175,16 +176,18 @@ enum class ArrowStickEvent(val code: Int) {
 interface ArrowStickRules {
     /**
      * The Arrows key after [event] at [nowMillis] (uptime ms), [state] the step before it: the finger [dx], [dy] px from
-     * where it landed, a dead zone of [slop] px around that point, and a hold that sends [holdMillis] after the finger
-     * left it, then every repeat interval.
+     * where it landed, a dead zone of [slop] px around that point, and the hold's [timing] (the settings' Joystick part,
+     * #792, or [JoystickTiming.Default]): its delay from the finger's leaving the dead zone to the first send, then its
+     * interval for the arrow held.
      */
-    fun step(state: ArrowStep, event: ArrowStickEvent, dx: Float, dy: Float, slop: Float, nowMillis: Long, holdMillis: Long): ArrowStep
+    fun step(state: ArrowStep, event: ArrowStickEvent, dx: Float, dy: Float, slop: Float, nowMillis: Long, timing: JoystickTiming): ArrowStep
 }
 
 /** The core's rule of the Arrows key ([VeloCore.arrowStick]). */
 object NativeArrowStickRules : ArrowStickRules {
-    override fun step(state: ArrowStep, event: ArrowStickEvent, dx: Float, dy: Float, slop: Float, nowMillis: Long, holdMillis: Long) =
-        ArrowStep(VeloCore.arrowStick(state.code, event.code, dx, dy, slop, nowMillis, holdMillis))
+    override fun step(state: ArrowStep, event: ArrowStickEvent, dx: Float, dy: Float, slop: Float, nowMillis: Long, timing: JoystickTiming) =
+        ArrowStep(VeloCore.arrowStick(state.code, event.code, dx, dy, slop, nowMillis,
+            delayMillis = timing.delayMillis, verticalMillis = timing.verticalMillis, horizontalMillis = timing.horizontalMillis))
 }
 
 val LocalArrowStickRules = staticCompositionLocalOf<ArrowStickRules> { NativeArrowStickRules }
@@ -585,9 +588,10 @@ private enum class KeyBarSlot { Labels, Keys }
  * The Arrows key's touch (#669): the finger's way on the key, told to the core's rule ([ArrowStickRules]), which names the
  * arrows to send. It goes before the cap's own pointer input, in the first pass, and takes every change of the finger that
  * landed on the key: the cap sees no tap, and the bar no slide to scroll by. The finger's offset is counted from where it
- * landed, in px; the dead zone is the touch slop and the hold waits the long-press timeout, both Android's
- * ([androidx.compose.ui.platform.ViewConfiguration]). Each event is timed as it comes on [LocalUptimeMillis], the clock the
- * wait for the hold's next send is counted on while the finger holds still. [shown] draws the cap held while the finger is on.
+ * landed, in px; the dead zone is the touch slop ([androidx.compose.ui.platform.ViewConfiguration]), and the hold's delay
+ * and intervals are the settings' ([LocalJoystickTiming], #792), with the phone's long-press timeout where none are chosen. Each
+ * event is timed as it comes on [LocalUptimeMillis], the clock the wait for the hold's next send is counted on while the
+ * finger holds still. [shown] draws the cap held while the finger is on.
  *
  * The finger's landing and leaving are the Arrows key's own ([onTouch]). A hold's sends are told to [onKey] as repeats, its
  * first one too, so that each is heard and felt as a held arrow key's repeat; the arrow whose run of sends ends is told
@@ -599,21 +603,25 @@ private enum class KeyBarSlot { Labels, Keys }
 @Composable
 private fun arrowStick(shown: ShownTap, spoken: (String) -> String, onTouch: (String, KeyTouch) -> Unit, onKey: (String, Boolean) -> Unit): Modifier {
     val rules = LocalArrowStickRules.current
+    // A change of the settings mid-hold is the next hold's: the one on the key keeps the timing it began with. A bar with
+    // no settings behind it (a preview) holds the key as it always has.
+    val chosen = LocalJoystickTiming.current
+    val longPressMillis = LocalViewConfiguration.current.longPressTimeoutMillis
+    val timing = chosen ?: JoystickTiming(longPressMillis, JoystickInterval.Standard.millis, JoystickInterval.Standard.millis)
     val now by rememberUpdatedState(LocalUptimeMillis.current)
     val touch by rememberUpdatedState(onTouch)
     val send by rememberUpdatedState(onKey)
     val actions = remember(spoken) { ArrowKeys.map { arrow -> CustomAccessibilityAction(spoken(arrow)) { send(arrow, false); true } } }
-    return Modifier.clearAndSetSemantics { contentDescription = spoken(ArrowsKey); customActions = actions }.pointerInput(rules, shown) {
+    return Modifier.clearAndSetSemantics { contentDescription = spoken(ArrowsKey); customActions = actions }.pointerInput(rules, shown, timing) {
         awaitEachGesture {
             val down = awaitFirstDown(pass = PointerEventPass.Initial)
             if (down.type == PointerType.Mouse && !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
             down.consume()
             val slop = viewConfiguration.touchSlop
-            val holdMillis = viewConfiguration.longPressTimeoutMillis
             var step = ArrowStep.Idle
             var at = down.position
             fun ask(event: ArrowStickEvent, position: Offset = at): ArrowStep =
-                rules.step(step, event, position.x - down.position.x, position.y - down.position.y, slop, now(), holdMillis).also { step = it }
+                rules.step(step, event, position.x - down.position.x, position.y - down.position.y, slop, now(), timing).also { step = it }
             fun tell(told: ArrowStep) {
                 told.stop?.let { touch(it, KeyTouch.Cancel) }
                 val arrow = told.send ?: return

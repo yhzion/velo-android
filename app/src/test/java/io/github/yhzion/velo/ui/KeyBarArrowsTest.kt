@@ -98,10 +98,10 @@ class KeyBarArrowsTest {
     }
 
     /** The bar alone, [width] wide and lying down (one row), timed on the test's clock. */
-    private fun show(width: Dp = 390.5.dp, keys: List<String> = row) {
+    private fun show(width: Dp = 390.5.dp, keys: List<String> = row, hold: JoystickTiming = timing) {
         compose.setContent {
             CompositionLocalProvider(LocalKeyLayoutRules provides layouts, LocalArrowStickRules provides stick,
-                LocalUptimeMillis provides { compose.mainClock.currentTime }) {
+                LocalJoystickTiming provides hold, LocalUptimeMillis provides { compose.mainClock.currentTime }) {
                 VeloTheme(UiSize.Medium) {
                     KeyBar(keys, emptySet(), Modifier.width(width), enabled = enabled, upright = false,
                         onTouch = { key, touch -> touched += key to touch }) { key, repeated -> sent += key to repeated }
@@ -118,7 +118,14 @@ class KeyBarArrowsTest {
 
     /** Android's touch slop in px, the dead zone the bar gives the rule, and its long-press timeout. */
     private val slop get() = ViewConfiguration.get(ApplicationProvider.getApplicationContext()).scaledTouchSlop.toFloat()
-    private val holdMillis get() = ViewConfiguration.getLongPressTimeout().toLong()
+    /** The timing the settings give until one is chosen: Android's long-press timeout, and the bar's 60 ms both ways (#792). */
+    private val timing get() = JoystickTiming(ViewConfiguration.getLongPressTimeout().toLong(), 60, 60)
+
+    @Test fun theSettingsFirstChoicesAreAndroidLongPressTimeoutAndTheBarsSixtyMillis() {
+        assertEquals(ViewConfiguration.getLongPressTimeout().toLong(), timing.delayMillis)
+        assertEquals(60L, timing.verticalMillis)
+        assertEquals(60L, timing.horizontalMillis)
+    }
 
     /** Well past the dead zone: three slops. */
     private val far get() = 3 * slop
@@ -137,7 +144,26 @@ class KeyBarArrowsTest {
         assertEquals(listOf(0f, 0f, 0f), stick.asked.map { it.dx })
         assertEquals(listOf(0f, -far, -far), stick.asked.map { it.dy })
         assertEquals(setOf(slop), stick.asked.map { it.slop }.toSet())
-        assertEquals(setOf(holdMillis), stick.asked.map { it.holdMillis }.toSet())
+        assertEquals(setOf(timing), stick.asked.map { it.timing }.toSet())
+    }
+
+    @Test fun theJoystickSettingsAreTheTimingTheBarGivesTheRule() {
+        // The settings' own delay and two intervals reach every event the bar tells the rule (#792).
+        val chosen = JoystickTiming(delayMillis = 250, verticalMillis = 120, horizontalMillis = 30)
+        stick.answer = FakeArrowStickRules.hold("Down")
+        show(hold = chosen)
+        compose.mainClock.autoAdvance = false
+        key(ArrowsKey).performTouchInput { down(center); moveBy(Offset(0f, far)) }
+        compose.mainClock.advanceTimeBy(1_000)
+        key(ArrowsKey).performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(setOf(ArrowStickEvent.Down, ArrowStickEvent.Move, ArrowStickEvent.Due, ArrowStickEvent.Up), stick.asked.map { it.event }.toSet())
+        assertEquals(setOf(chosen), stick.asked.map { it.timing }.toSet())
+        // Down's sends are the Up and Down interval apart, from the chosen delay: not the bar's 60 ms, not Left and Right's.
+        val times = stick.sends.map { it.first }
+        assertEquals(times.first(), stick.asked.last { it.event == ArrowStickEvent.Move }.nowMillis + 250)
+        assertEquals(List(times.size - 1) { 120L }, times.zipWithNext { a, b -> b - a })
     }
 
     @Test fun aTapOnTheKeySendsNothing() {
@@ -162,11 +188,11 @@ class KeyBarArrowsTest {
     /** What the hold sent: Right at the long-press timeout after the finger slid, then one each 60 ms, each a repeat. */
     private fun assertTheHoldRepeatedRight(slid: Long) {
         // In the second held: the first send, and one each 60 ms after it.
-        val places = (1_000 - holdMillis) / FakeArrowStickRules.RepeatIntervalMillis
+        val places = (1_000 - timing.delayMillis) / timing.horizontalMillis
         assertTrue("$sent", sent.size >= places && sent.all { it == ("Right" to true) })
         val times = stick.sends.map { it.first }
-        assertEquals(slid + holdMillis, times.first())
-        assertEquals(List(times.size - 1) { FakeArrowStickRules.RepeatIntervalMillis }, times.zipWithNext { a, b -> b - a })
+        assertEquals(slid + timing.delayMillis, times.first())
+        assertEquals(List(times.size - 1) { timing.horizontalMillis }, times.zipWithNext { a, b -> b - a })
     }
 
     @Test fun aHoldToTheRightRepeatsRightAndStopsWhenTheFingerComesBackToTheCentre() {
