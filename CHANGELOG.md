@@ -4,8 +4,14 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- When the tab overview shows its row of cards (not the grid), a mouse wheel or sideways scroll moves through them a notch a card, a trackpad's too while its scroll comes as a wheel's.
+
 ### Fixed
 
+- A card of another session in the tab overview no longer blanks for a moment when the row is rebuilt around another tab.
+- In the tab overview, cards you are looking at no longer jump a line when tabs change on another device while your cards stand one per line (small text).
 - Overview: when a card's tab is split, zoomed or a pane closed on the desktop, its pane places never go bare - each pane is covered till it draws again, and the card waits at the panes that came alone.
 
 ## 2.32.0 - 2026-12-07
