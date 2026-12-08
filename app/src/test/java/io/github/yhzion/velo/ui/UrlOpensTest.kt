@@ -336,7 +336,7 @@ class UrlOpensTest {
         val conn = Link()
         opens.take(conn, notes, shown = true, remote = "workstation", browser)
         val asked = question!!
-        assertEquals(FILE_QUESTION_TITLE, asked.title)
+        assertEquals("Open file?", asked.title)
         assertEquals("Open", asked.confirm)
         assertEquals(
             "/home/u/my notes.pdf\n\nRex on workstation asked Velo to open this file. Velo downloads it from workstation and opens it on this phone.",
@@ -405,7 +405,7 @@ class UrlOpensTest {
         val conn = Link()
         opens.take(conn, mail, shown = true, remote = "workstation", browser)
         val asked = question!!
-        assertEquals(MAIL_QUESTION_TITLE, asked.title)
+        assertEquals("Open mail link?", asked.title)
         assertEquals("Open", asked.confirm)
         assertEquals("mailto:a@b.c?subject=hi\n\nRex on workstation asked Velo to open this link. It opens another app on this phone.", asked.text)
         // Nothing is opened or answered until the person answers.
