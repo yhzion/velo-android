@@ -34,6 +34,7 @@ import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.FakeKeySoundCore
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.PaneNotificationLaunches
+import io.github.yhzion.velo.fakeEvenPaneRects
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.SessionInfo
 import io.github.yhzion.velo.core.TabInfo
@@ -46,6 +47,7 @@ import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.fakeConnection
 import io.github.yhzion.velo.fidelity.publish
 import io.github.yhzion.velo.ui.theme.UiSize
+import io.github.yhzion.velo.ui.LocalPaneMoveRules
 import io.github.yhzion.velo.ui.theme.Feel
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.feelConstant
@@ -158,7 +160,8 @@ class OverviewGlobalRowTest {
             val context = LocalContext.current
             val input = remember(context) { TerminalInputView(context) }
             overview = rememberOverviewState(c, remember { OverviewCarry().also { it.next = arrival } }, source) {}
-            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalReorderRules provides FakeReorderRules()) {
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalReorderRules provides FakeReorderRules(),
+                LocalPaneMoveRules provides fakeEvenPaneRects()) {
                 VeloTheme(UiSize.Medium) {
                     Box(Modifier.fillMaxSize()) {
                         val now = c.state
@@ -809,7 +812,8 @@ class OverviewGlobalRowTest {
             view = LocalView.current
             val active = checkNotNull(app.active)
             CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalReorderRules provides FakeReorderRules(),
-                LocalKeyLayoutRules provides UneditedKeyLayoutRules(), LocalRemoteTapRules provides FakeRemoteTapRules()) {
+                LocalKeyLayoutRules provides UneditedKeyLayoutRules(), LocalRemoteTapRules provides FakeRemoteTapRules(),
+                LocalPaneMoveRules provides fakeEvenPaneRects()) {
                 VeloTheme(UiSize.Medium) {
                     Workspace(app, active, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
                         settingsOpen = false, onSettings = {}, onTailscale = {})

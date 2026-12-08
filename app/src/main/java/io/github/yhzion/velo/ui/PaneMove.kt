@@ -1,15 +1,23 @@
 package io.github.yhzion.velo.ui
 
+import androidx.compose.runtime.staticCompositionLocalOf
+import io.github.yhzion.velo.PaneMoveNative
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.WindowInfo
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
 
 /*
- * Pure rules for moving a pane by dragging it across the tab overview: where it would land,
- * what the capsule says about it, and how to reverse it. Nothing here touches Compose or
- * Android, so every rule has a unit test; the drag UI only feeds in points and draws results.
+ * Rules for moving a pane by dragging it across the tab overview: where it would land, what the
+ * capsule says about it, and how to reverse it. The geometry itself — the rectangles of a tab's
+ * panes and what a release at a point would do — runs in the core (`native/src/rex/PaneMove.zig`,
+ * #780) through [PaneMoveRules]; what stays here touches no numbers: a window's copies, the undo
+ * of a move, the requests and the words TalkBack reads. Nothing here touches Compose or Android
+ * beyond the rules' bridge, so every rule has a unit test; the drag UI only feeds in points.
  */
 
-/** A side of a pane as the user sees it on screen. In RTL the server's `left` and `right` are the opposite ones, see [wireDir]. */
+/** A side of a pane as the user sees it on screen. In RTL the server's `left` and `right` are the opposite ones, see [PaneMoveRules.wireDir]. */
 enum class PaneEdge { Left, Right, Above, Below }
 
 /** A pane's rectangle in the coordinates of its card. */
@@ -55,84 +63,117 @@ fun liftedWindow(window: WindowInfo, block: String): WindowInfo = window.copy(
 )
 
 /**
- * The rectangles of a tab's tiled panes in a card of [width] by [height], by the rule `LayoutTree` draws with:
- * the first side gets `(size - gap) * ratio` (the ratio clamped to 0.05..0.95), then the gap, then the rest.
- * A zoomed tab draws only the zoomed pane, so it gives one full rectangle. `LayoutTree` uses a Compose `Row`,
- * which places the first child on the right in RTL, so [rtl] mirrors every x. Floating panes have no rectangle:
- * they are no place to drop on.
+ * The geometry of a pane's move (`native/src/rex/PaneMove.zig`): a tree and numbers in, rectangles
+ * and a place out. The app uses [NativePaneMoveRules]; a JVM test, which cannot load the core, a fake.
  */
-fun paneRects(window: WindowInfo, width: Float, height: Float, gap: Float, rtl: Boolean): List<PaneRect> {
-    val layout = window.layout ?: return emptyList()
-    val zoomed = window.zoomed
-    val out = mutableListOf<PaneRect>()
-    if (zoomed != null) {
-        if (zoomed in layout.blocks()) out += PaneRect(zoomed, 0f, 0f, width, height)
-    } else {
-        fun walk(node: LayoutNode, left: Float, top: Float, right: Float, bottom: Float) {
-            val block = node.block
-            if (block != null) {
-                out += PaneRect(block, left, top, right, bottom)
-                return
-            }
-            val a = node.first
-            val b = node.second
-            if (a == null || b == null) {
-                (a ?: b)?.let { walk(it, left, top, right, bottom) }
-                return
-            }
-            val ratio = node.ratio.coerceIn(0.05f, 0.95f)
-            if (node.dir == "column") {
-                val firstSize = ((bottom - top - gap).coerceAtLeast(0f)) * ratio
-                walk(a, left, top, right, top + firstSize)
-                walk(b, left, top + firstSize + gap, right, bottom)
-            } else {
-                val firstSize = ((right - left - gap).coerceAtLeast(0f)) * ratio
-                walk(a, left, top, left + firstSize, bottom)
-                walk(b, left + firstSize + gap, top, right, bottom)
-            }
+interface PaneMoveRules {
+    /**
+     * The rectangles of [window]'s tiled panes in a card of [width] by [height], [gap] between them,
+     * by the rule `LayoutTree` draws with: the first side gets `(size - gap) * ratio` (the ratio
+     * clamped to 0.05..0.95), then the gap, then the rest; [rtl] mirrors every x, as `LayoutTree`'s
+     * Compose `Row` places the first child on the right then. A zoomed tab draws only the zoomed
+     * pane, so it gives one full rectangle; floating panes have none: they are no place to drop on.
+     */
+    fun paneRects(window: WindowInfo, width: Float, height: Float, gap: Float, rtl: Boolean): List<PaneRect>
+
+    /**
+     * What a release at ([x], [y]) in [tab] would do over [rects], the visual rectangles. A point in
+     * the central box of a pane is a swap; elsewhere the edge with the smallest distance relative to
+     * the pane's size wins, so a narrow pane is not always "left"; ties go to left, right, above,
+     * below in that order. The [dragged] pane and the gaps are no place; null for nowhere.
+     */
+    fun placeAt(rects: List<PaneRect>, x: Float, y: Float, tab: String, dragged: String): MovePlace?
+
+    /** The server's direction word for a screen [edge]. Left and right exchange in [rtl], because the layout is drawn mirrored. */
+    fun wireDir(edge: PaneEdge, rtl: Boolean): String
+}
+
+/** Read where no rules are passed in, as the workspace's composables do; a JVM test provides a fake. */
+val LocalPaneMoveRules = staticCompositionLocalOf<PaneMoveRules> { NativePaneMoveRules }
+
+private val paneMoveJson = Json { ignoreUnknownKeys = true }
+
+@Serializable
+private data class PaneRectsIn(
+    val layout: LayoutNode?, val zoomed: String?, val width: Float, val height: Float, val gap: Float, val rtl: Boolean,
+)
+
+@Serializable
+private data class PaneRectWire(val block: String, val left: Float, val top: Float, val right: Float, val bottom: Float)
+
+@Serializable
+private data class PaneRectsWire(val rects: List<PaneRectWire> = emptyList())
+
+@Serializable
+private data class PanePlaceIn(val rects: List<PaneRectWire>, val x: Float, val y: Float, val tab: String, val dragged: String)
+
+@Serializable
+private data class PanePlaceWire(
+    val kind: String, val tab: String, val anchor: String? = null, val other: String? = null, val edge: String? = null,
+    val highlight: PaneRectWire,
+)
+
+private fun PaneRect.wire() = PaneRectWire(block, left, top, right, bottom)
+
+/** The screen's word for [edge], as `PaneMove.Edge` names it. */
+private val PaneEdge.wire: String
+    get() = when (this) {
+        PaneEdge.Left -> "left"
+        PaneEdge.Right -> "right"
+        PaneEdge.Above -> "above"
+        PaneEdge.Below -> "below"
+    }
+
+/** The [PaneEdge] a wire [edge] names; null for one that is none of the four. */
+private fun edgeOf(edge: String): PaneEdge? = when (edge) {
+    "left" -> PaneEdge.Left
+    "right" -> PaneEdge.Right
+    "above" -> PaneEdge.Above
+    "below" -> PaneEdge.Below
+    else -> null
+}
+
+/** The core's rules (`native/src/rex/PaneMove.zig`) through [PaneMoveNative]. */
+object NativePaneMoveRules : PaneMoveRules {
+    override fun paneRects(window: WindowInfo, width: Float, height: Float, gap: Float, rtl: Boolean): List<PaneRect> {
+        val input = paneMoveJson.encodeToString(
+            PaneRectsIn.serializer(),
+            PaneRectsIn(window.layout, window.zoomed, width, height, gap, rtl),
+        )
+        // Only the answer's decoding is guarded: a native failure — a library that cannot load — must show
+        // where it happens, not come back as rectangles of none.
+        val out = try {
+            paneMoveJson.decodeFromString(PaneRectsWire.serializer(), PaneMoveNative.rects(input))
+        } catch (e: SerializationException) {
+            return emptyList()
+        } catch (e: IllegalArgumentException) {
+            return emptyList()
         }
-        walk(layout, 0f, 0f, width, height)
+        return out.rects.map { PaneRect(it.block, it.left, it.top, it.right, it.bottom) }
     }
-    return if (rtl) out.map { PaneRect(it.block, width - it.right, it.top, width - it.left, it.bottom) } else out
-}
 
-/** The central box, as a share of a pane's width and height, where a drop swaps instead of splitting. */
-private const val SwapFrom = 0.3f
-private const val SwapTo = 0.7f
-
-/**
- * What a release at ([x], [y]) in [tab] would do. A point in the central box of a pane is a swap; elsewhere
- * the edge with the smallest distance relative to the pane's size wins, so a narrow pane is not always
- * "left". Ties go to left, right, above, below in that order. The [dragged] pane and the gaps are no place.
- * The rectangles are the visual ones, so in RTL the left edge is the screen's left: [wireDir] maps it.
- */
-fun placeAt(rects: List<PaneRect>, x: Float, y: Float, tab: String, dragged: String): MovePlace? {
-    val r = rects.firstOrNull { x >= it.left && x < it.right && y >= it.top && y < it.bottom } ?: return null
-    if (r.block == dragged || r.width <= 0f || r.height <= 0f) return null
-    val fx = (x - r.left) / r.width
-    val fy = (y - r.top) / r.height
-    if (fx in SwapFrom..SwapTo && fy in SwapFrom..SwapTo) return MovePlace.Swap(tab, r.block, r)
-    val left = fx
-    val right = 1f - fx
-    val above = fy
-    val below = 1f - fy
-    val nearest = minOf(left, right, above, below)
-    val midX = (r.left + r.right) / 2
-    val midY = (r.top + r.bottom) / 2
-    return when (nearest) {
-        left -> MovePlace.Beside(tab, r.block, PaneEdge.Left, r.copy(right = midX))
-        right -> MovePlace.Beside(tab, r.block, PaneEdge.Right, r.copy(left = midX))
-        above -> MovePlace.Beside(tab, r.block, PaneEdge.Above, r.copy(bottom = midY))
-        else -> MovePlace.Beside(tab, r.block, PaneEdge.Below, r.copy(top = midY))
+    override fun placeAt(rects: List<PaneRect>, x: Float, y: Float, tab: String, dragged: String): MovePlace? {
+        val input = paneMoveJson.encodeToString(
+            PanePlaceIn.serializer(),
+            PanePlaceIn(rects.map { it.wire() }, x, y, tab, dragged),
+        )
+        val text = PaneMoveNative.placeAt(input) ?: return null
+        val out = try {
+            paneMoveJson.decodeFromString(PanePlaceWire.serializer(), text)
+        } catch (e: SerializationException) {
+            return null
+        } catch (e: IllegalArgumentException) {
+            return null
+        }
+        val highlight = with(out.highlight) { PaneRect(block, left, top, right, bottom) }
+        return when (out.kind) {
+            "beside" -> out.anchor?.let { anchor -> edgeOf(out.edge ?: return null)?.let { edge -> MovePlace.Beside(out.tab, anchor, edge, highlight) } }
+            "swap" -> out.other?.let { MovePlace.Swap(out.tab, it, highlight) }
+            else -> null
+        }
     }
-}
 
-/** The server's direction word for a screen [edge]. Left and right exchange in RTL, because the layout is drawn mirrored. */
-fun wireDir(edge: PaneEdge, rtl: Boolean): String = when (edge) {
-    PaneEdge.Left -> if (rtl) "right" else "left"
-    PaneEdge.Right -> if (rtl) "left" else "right"
-    PaneEdge.Above -> "above"
-    PaneEdge.Below -> "below"
+    override fun wireDir(edge: PaneEdge, rtl: Boolean): String = PaneMoveNative.wireDir(edge.wire, rtl)
 }
 
 /** Every pane a tab holds, tiled, floating or minimized. */
@@ -282,10 +323,10 @@ fun undoCaption(undo: MovePlace, block: String, name: (String) -> String): Strin
 
 /**
  * The core op that moves [block] to [place] and its arguments, as `HostConnection.op` takes them. The places are
- * drawn as the user sees them, so in [rtl] a side is the server's other side ([wireDir]).
+ * drawn as the user sees them, so in [rtl] a side is the server's other side ([PaneMoveRules.wireDir]).
  */
-fun moveOp(place: MovePlace, block: String, rtl: Boolean): Pair<String, List<Pair<String, Any?>>> = when (place) {
-    is MovePlace.Beside -> "movePane" to listOf("block" to block, "anchor" to place.anchor, "dir" to wireDir(place.edge, rtl))
+fun moveOp(place: MovePlace, block: String, rtl: Boolean, rules: PaneMoveRules): Pair<String, List<Pair<String, Any?>>> = when (place) {
+    is MovePlace.Beside -> "movePane" to listOf("block" to block, "anchor" to place.anchor, "dir" to rules.wireDir(place.edge, rtl))
     is MovePlace.Swap -> "swapPanes" to listOf("block" to block, "other" to place.other)
     MovePlace.NewTab -> "moveToNewTab" to listOf("block" to block)
 }

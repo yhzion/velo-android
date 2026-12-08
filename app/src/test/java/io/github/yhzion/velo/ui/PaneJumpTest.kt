@@ -21,6 +21,7 @@ import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.FakeKeySoundCore
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.PaneNotificationLaunches
+import io.github.yhzion.velo.FakePaneMoveRules
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.PaneJump
 import io.github.yhzion.velo.core.UiState
@@ -30,6 +31,7 @@ import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.fakeConnection
 import io.github.yhzion.velo.ui.theme.UiSize
+import io.github.yhzion.velo.ui.LocalPaneMoveRules
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -82,7 +84,7 @@ class PaneJumpTest {
         ShadowVeloCore.events.clear()
         compose.setContent {
             val view = LocalView.current
-            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalReorderRules provides FakeReorderRules(),
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalPaneMoveRules provides FakePaneMoveRules(), LocalReorderRules provides FakeReorderRules(),
                 LocalKeyLayoutRules provides UneditedKeyLayoutRules()) {
                 VeloTheme(UiSize.Medium) {
                     Box(Modifier.semantics { testTagsAsResourceId = true }) {
