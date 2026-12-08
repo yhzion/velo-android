@@ -380,9 +380,12 @@ test "edges win by relative distance, ties in left, right, above, below" {
         .{ .x = 120, .y = 110, .edge = .above },
         // An exact tie goes left, right, above, below in that order: a point as far from the
         // left edge as from the top reads beside the left half, one as far from the right edge
-        // as from the top beside the right half.
+        // as from the top beside the right half; the same for the bottom, where the last step
+        // of the order decides.
         .{ .x = 125, .y = 125, .edge = .left },
         .{ .x = 175, .y = 125, .edge = .right },
+        .{ .x = 125, .y = 175, .edge = .left },
+        .{ .x = 175, .y = 175, .edge = .right },
         .{ .x = 110, .y = 120, .edge = .left },
         .{ .x = 180, .y = 110, .edge = .above },
         .{ .x = 190, .y = 120, .edge = .right },
