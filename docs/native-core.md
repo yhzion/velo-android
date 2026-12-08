@@ -641,6 +641,56 @@ error message; `not_found` means the pane has gone. Both flags expire when the l
 Tests: `zig build test -Dtest-filter=647`; set `VELO_URL` to a disposable server to run the
 Clear and Reset live tests as well.
 
+### What resumes after a restart (#800)
+
+Rex's Program Resume: a program reports with OSC 7577 how to start it again once its terminal
+restarts, and the next bootstrap shows the restored sessions. Velo reads whether a pane's terminal
+holds such a record, to say so on the pane's row.
+
+Measured on a Rex Server 1.0.2-preview.2 (commit `08104eed`, API revision 37) on the loopback,
+2026-12-08:
+
+- `block_creator.list` lists `program_resume_records` under the terminal creator's `api.methods`
+  and `program_resume_changed` under its `api.events`. Rex Server 1.0.1 (API revision 31) lists
+  both, with the same record.
+- The method is `com.superlogical.terminal.program_resume_records`
+  (`protocol.methods.terminalResumeRecords`), a block method: it takes `session_id`, `block_id` and
+  its own arguments under `args`, and has none (`{"type":"object","additionalProperties":false}`).
+  Sent with `blockCall` (`session_id` and `block_id`, no `args`), it answered as below.
+- A terminal with a record answered
+  `{"records":[{"owner":{"pid":3497780,"name":"bash"},"program":"claude","cwd":"/tmp/800-resume","reported_at":"2026-12-08T11:56:43Z","chosen":true,"untrusted_reason":"no_rule","command":["claude","--resume","demo-session"]}]}`;
+  a terminal with none, `{"records":[]}`. The records come newest report first, and `chosen` marks
+  the one a restart would use. Always there: `owner` (`pid`, `name`), `program`, `reported_at` and
+  `command`. Optional: `cwd`, `chosen`, `trusted`, `rule`, `source`, `untrusted_reason`, `env` and
+  `reported_command`. The server's own description says that a command and a variable can hold a
+  secret, such as a token passed as a flag, and `program` is "the last element of the command's
+  program, such as claude", to name the record by.
+- A block the server does not know: `not_found` (404).
+- The event is a block event inside `session_event`, as every block event is:
+  `{"block_id":…,"creator_name":"com.superlogical.terminal","name":"program_resume_changed","payload":{"records":[…],"reason":…}}`.
+  Its `records` are the whole list without each `command` and `env`. `reason` was `report` for a
+  program's report, `clear` for its clear, and `owner_exited` some seconds after the process that
+  owned a record exited in a terminal that stayed open. One event came for each of the three.
+- A server started with `--restore=false` (it logs that it neither restores nor saves sessions)
+  gave none of the blocks made in it `OSC7577_TOKEN`, started in three ways, so nothing in them
+  could report; one that saves sessions gave it to the blocks made in it.
+
+The core asks the method for a pane when the pane is made or the link returns (`requestBlockInfo`),
+and again at each `program_resume_changed` of its block (`handleBlockEvent`), as it reads a status
+change: the event says that the records changed, and the method is read. Only a server whose
+terminal creator lists the method is asked (`resume_records_offered`, from the `creators` answer;
+a pane made before that answer asks at it, `requestAllResume`). `tab_meta.resumeProgram` reads the
+answer: the `program` of the record marked `chosen`, else of the first; "" for none. Nothing else of
+a record is kept. It is the pane's `resume_program` (pending `resume_records`), written into the
+state's block record as `"resume"` when it is not empty (`model.BlockInfo.resume_program`). A
+minimized pane of the selected session is read the same way (`Lead.resume_program`, pending
+`lead_resume`, timed as its other reads are, and read again when an event comes meanwhile or its
+answer is lost), since its row is a pane's row; a followed session's tab and a block beside its
+lead are not asked. The app says it on a pane's row (`BlockInfo.resume`, `resumeLine` in
+`ui/SidebarModel.kt`): "<program> resumes after a restart".
+
+Tests: `zig build test -Dtest-filter=resume`.
+
 ## `rex/StreamFilter.zig` (Model)
 
 Splits a terminal data stream into the Ghostty snapshot, program bytes and Rex messages.

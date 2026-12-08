@@ -2891,6 +2891,10 @@ fn awaitedBroken(core: *Core) ?[]const u8 {
                 const r = if (p == .lead_process) lead.process else lead.status;
                 if (!r.inflight) return "a time of a lead's read answered or given up";
             },
+            .lead_resume => |serial| {
+                const lead = leadWithSerial(core, serial) orelse return "a time of a read of a lead gone";
+                if (!lead.resume_refresh.inflight) return "a time of a lead's resume records read answered or given up";
+            },
             .lead_title => |q| {
                 const lead = leadWithSerial(core, q.serial) orelse return "a time of a title read of a lead gone";
                 if (!lead.title_refresh.inflight) return "a time of a lead's title read answered or given up";
@@ -2925,6 +2929,7 @@ fn awaitedBroken(core: *Core) ?[]const u8 {
             if (lead.process.inflight and timesOf(core, .lead_process, lead.serial) != 1) return "a lead's process read without its one time";
             if (lead.status.inflight and timesOf(core, .lead_status, lead.serial) != 1) return "a lead's status read without its one time";
             if (lead.title_refresh.inflight and timesOf(core, .lead_title, lead.serial) != 1) return "a lead's title read without its one time";
+            if (lead.resume_refresh.inflight and timesOf(core, .lead_resume, lead.serial) != 1) return "a lead's resume records read without its one time";
         }
     }
     var follows = core.follows.valueIterator();
@@ -21308,4 +21313,199 @@ fn liveClearTerminal(core: *Core, desk: *Live, made: Live.Created, shell: i64) !
     const reply = try waitQuiet(core, made.block);
     defer gpa.free(reply);
     try testing.expect(std.mem.indexOf(u8, reply, expected) != null);
+}
+
+// ------------------------------------------------------- resume records (#800)
+
+const resume_method = protocol.methods.terminalResumeRecords;
+
+/// What a server answers whose terminal lists its blocks' resume records (the shape of Preview
+/// 1.0.2-preview.2's `block_creator.list`, shortened).
+const creators_with_resume =
+    \\{"creators":[{"name":"com.superlogical.terminal","title":"Terminal","api":{"events":{},"methods":{"title":{},"program_resume_records":{"description":"List the commands that programs in the terminal reported with OSC 7577."}}}}]}
+;
+
+/// One record, as Rex Server 1.0.2-preview.2 answered a program that reported with OSC 7577.
+const resume_record =
+    \\{"records":[{"owner":{"pid":3497780,"name":"bash"},"program":"claude","cwd":"/tmp/800-resume","reported_at":"2026-12-08T11:56:43Z","chosen":true,"untrusted_reason":"no_rule","command":["claude","--resume","demo-session"]}]}
+;
+
+/// The newest state the core published, as its JSON text.
+fn lastStateText(recorder: *Recorder) []const u8 {
+    recorder.lock.lock();
+    defer recorder.lock.unlock();
+    return recorder.states.items[recorder.states.items.len - 1];
+}
+
+test "Core: a pane's resume record is read from program_resume_records once the server says its terminals list them (#800)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    // Until the server's answer says its terminals list the records, a pane is not asked.
+    try testing.expectEqual(@as(usize, 0), queued(core, resume_method));
+    try testing.expect(model.get(try blockOf(&recorder, a, term_block), "resume") == null);
+    try answer(core, (try pendingId(core, .creators)).?, creators_with_resume);
+    // The pane was made before that answer: it asks now, for its session and block alone.
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resume_method, term_block));
+    try answer(core, try requestId(core, resume_method, "\"session_id\":\"session:a\",\"block_id\":\"block:t\""), resume_record);
+    // Only the program is kept: a record's command can hold a secret.
+    try testing.expectEqualStrings("claude", field(try blockOf(&recorder, a, term_block), "resume"));
+    try testing.expect(std.mem.indexOf(u8, lastStateText(&recorder), "demo-session") == null);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a server whose terminals do not list resume records is asked for none (#800)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // A terminal without the method, no terminal creator, no answer of that shape.
+    for ([_][]const u8{ creators_without_reset, "{\"creators\":[]}", "{}" }) |creators| {
+        const core = try withTerminal(&recorder, me);
+        defer core.destroy();
+        try answer(core, (try pendingId(core, .creators)).?, creators);
+        try testing.expectEqual(@as(usize, 0), queued(core, resume_method));
+        // The event of a record names a method this server does not have: it asks nothing either.
+        try blockEvent(core, "session:a", term_block, "program_resume_changed", "{\"records\":[],\"reason\":\"report\"}");
+        try testing.expectEqual(@as(usize, 0), queued(core, resume_method));
+        try testing.expect(model.get(try blockOf(&recorder, a, term_block), "resume") == null);
+    }
+    // A server without `block_creator.list` at all.
+    {
+        const core = try withTerminal(&recorder, me);
+        defer core.destroy();
+        try answerError(core, (try pendingId(core, .creators)).?, "method_not_found");
+        try blockEvent(core, "session:a", term_block, "program_resume_changed", "{\"records\":[],\"reason\":\"report\"}");
+        try testing.expectEqual(@as(usize, 0), queued(core, resume_method));
+    }
+}
+
+test "Core: a program_resume_changed event has the pane's resume records read again (#800)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    try answer(core, (try pendingId(core, .creators)).?, creators_with_resume);
+    try answer(core, try requestId(core, resume_method, "\"block:t\""), resume_record);
+    try testing.expectEqualStrings("claude", field(try blockOf(&recorder, a, term_block), "resume"));
+
+    // The event carries the list without each command, as the server sent a program's clear:
+    // the method is read again, and an empty list takes the line away.
+    try blockEvent(core, "session:a", term_block, "program_resume_changed", "{\"records\":[],\"reason\":\"clear\"}");
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, resume_method, term_block));
+    try testing.expectEqualStrings("claude", field(try blockOf(&recorder, a, term_block), "resume"));
+    try answer(core, try requestId(core, resume_method, "\"block:t\""), "{\"records\":[]}");
+    try testing.expect(model.get(try blockOf(&recorder, a, term_block), "resume") == null);
+
+    // A report brings one back.
+    try blockEvent(core, "session:a", term_block, "program_resume_changed",
+        \\{"records":[{"owner":{"pid":3513885,"name":"bash"},"program":"htop","reported_at":"2026-12-08T11:58:43Z"}],"reason":"report"}
+    );
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, resume_method, term_block));
+    try answer(core, try requestId(core, resume_method, "\"block:t\""),
+        \\{"records":[{"owner":{"pid":3513885,"name":"bash"},"program":"htop","reported_at":"2026-12-08T11:58:43Z","command":["htop"]}]}
+    );
+    try testing.expectEqualStrings("htop", field(try blockOf(&recorder, a, term_block), "resume"));
+
+    // An event of a block the core does not show asks nothing, and no other method is asked.
+    const others = [_][]const u8{ process_method, protocol.methods.terminalProgramStatus, protocol.methods.terminalTitle };
+    for (others) |method| {
+        const before = queued(core, method);
+        try blockEvent(core, "session:a", "block:elsewhere", "program_resume_changed", "{\"records\":[],\"reason\":\"report\"}");
+        try testing.expectEqual(before, queued(core, method));
+    }
+    try testing.expectEqual(@as(usize, 3), queued(core, resume_method));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a minimized pane's resume record is read as a pane's is, and follows its event (#800)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withStashed(&recorder, true);
+    defer core.destroy();
+    try answer(core, (try pendingId(core, .creators)).?, creators_with_resume);
+    // Both the pane and the minimized pane ask, once each; the minimized one has no pane.
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resume_method, term_block));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resume_method, "block:m"));
+    try testing.expect(core.entries.get("block:m") == null);
+    try answer(core, try requestId(core, resume_method, "\"block:m\""), resume_record);
+    try testing.expectEqualStrings("claude", field(try blockOf(&recorder, a, "block:m"), "resume"));
+
+    try blockEvent(core, "session:a", "block:m", "program_resume_changed", "{\"records\":[],\"reason\":\"owner_exited\"}");
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, resume_method, "block:m"));
+    try answer(core, try requestId(core, resume_method, "\"block:m\""), "{\"records\":[]}");
+    try testing.expect(model.get(try blockOf(&recorder, a, "block:m"), "resume") == null);
+    // The pane's read is not asked again for the minimized pane's event.
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resume_method, term_block));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a pane minimized and shown again keeps what resumes, and minimizing it asks nothing (#800)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withStashed(&recorder, false);
+    defer core.destroy();
+    try answer(core, (try pendingId(core, .creators)).?, creators_with_resume);
+    // Both panes were made before the server said its terminals list the records: each asks once.
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resume_method, "block:m"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resume_method, "block:t"));
+    const methods = [_][]const u8{ process_method, protocol.methods.terminalProgramStatus, protocol.methods.terminalTitle };
+    const answers = [_][]const u8{ "{\"foreground\":{\"name\":\"bash\"}}", "{\"records\":[]}", "{\"title\":\"\"}" };
+    for (methods, answers) |method, payload| try answer(core, try requestId(core, method, "\"block:m\""), payload);
+    try answer(core, try requestId(core, resume_method, "\"block:m\""), resume_record);
+    try answer(core, try requestId(core, resume_method, "\"block:t\""), "{\"records\":[]}");
+    try testing.expectEqualStrings("claude", field(try blockOf(&recorder, a, "block:m"), "resume"));
+
+    // Minimized: it has no pane now and goes on saying what resumes; the change asks nothing.
+    try stashedUpdate(core, 2, true);
+    try testing.expect(core.entries.get("block:m") == null);
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resume_method, "block:m"));
+    try testing.expectEqualStrings("claude", field(try blockOf(&recorder, a, "block:m"), "resume"));
+
+    // Shown again: its pane starts from what the capsule said, and asks as a new pane does.
+    try stashedUpdate(core, 3, false);
+    try testing.expect(core.entries.get("block:m") != null);
+    try testing.expectEqualStrings("claude", field(try blockOf(&recorder, a, "block:m"), "resume"));
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, resume_method, "block:m"));
+    // What that read says replaces it, with nothing when the record is gone.
+    try answer(core, try requestId(core, resume_method, "\"block:m\""), "{\"records\":[{\"owner\":{\"pid\":7,\"name\":\"htop\"},\"program\":\"htop\",\"reported_at\":\"2026-12-08T11:58:43Z\",\"command\":[\"htop\"]}]}");
+    try testing.expectEqualStrings("htop", field(try blockOf(&recorder, a, "block:m"), "resume"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a minimized pane the view names after the server's answer is asked what resumes too (#800)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    core.receive("{\"type\":\"welcome\",\"protocol\":\"rex.control.v1\",\"client\":{\"id\":\"" ++ me ++ "\",\"reconnect_token\":\"\"},\"api_revision\":18}");
+    const id = try shownAttachId(core);
+    // The server's list of its terminals' methods comes before the view: no pane is there to ask yet.
+    try answer(core, (try pendingId(core, .creators)).?, creators_with_resume);
+    try testing.expectEqual(@as(usize, 0), queued(core, resume_method));
+    // The view names a pane and a minimized pane: each asks what resumes, once.
+    var buf: [1024]u8 = undefined;
+    try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{{\"client_id\":\"" ++ me ++ "\",\"view\":{s}}}}}", .{ id, try stashedView(&buf, 1, true) });
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resume_method, term_block));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resume_method, "block:m"));
+    try answer(core, try requestId(core, resume_method, "\"block:m\""), resume_record);
+    try testing.expectEqualStrings("claude", field(try blockOf(&recorder, a, "block:m"), "resume"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }

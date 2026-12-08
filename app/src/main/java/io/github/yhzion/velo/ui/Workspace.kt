@@ -1908,6 +1908,7 @@ private fun ShownCaption(
     }
     PaneCaption(row, connected, conn.activityReadState, host = host, modifier = modifier, compact = compact,
         zoom = zoom, paneName = { block -> conn.state.let { s -> shownWindow(s)?.let { zoomPaneName(s, it, block) }.orEmpty() } },
+        paneResumes = { block -> conn.state.let { s -> shownWindow(s)?.let { zoomPaneResumeLine(s, it, block) } } },
         // A zoom moves the focus, so it leaves the pane a notification opened, as a tap on another pane does.
         onZoom = { block ->
             zoom?.let { map -> chooseZoomed(map, block, viewLocal) { notification?.leave?.invoke(); conn.op("zoom", "block" to it) } }

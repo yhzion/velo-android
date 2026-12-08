@@ -144,7 +144,8 @@ class ZoomMinimapUiTest {
                     Column(Modifier.fillMaxSize()) {
                         if (low) Spacer(Modifier.weight(1f))
                         PaneCaption(row, connected, ActivityReadState(), host = "studio", compact = compact, zoom = map,
-                            paneName = { zoomPaneName(state, window, it) }, onZoom = { zoomedTo += it })
+                            paneName = { zoomPaneName(state, window, it) }, onZoom = { zoomedTo += it },
+                            paneResumes = { zoomPaneResumeLine(state, window, it) })
                         // The key bar's room under the caption.
                         Spacer(Modifier.height(under))
                     }
@@ -228,6 +229,16 @@ class ZoomMinimapUiTest {
         show(line(2))
         compose.onNodeWithTag("caption-minimap").performClick()
         compose.onNodeWithTag("minimap-picker-cell-p0").assertContentDescriptionEquals("Pane 1 of 2, Terminal")
+    }
+
+    @Test fun aPaneWhoseProgramResumesAfterARestartSaysSoInItsCell() {
+        // The core keeps the program of a record (#800): a screen reader hears it after the pane's name, and after a
+        // report not yet seen; a pane without a record is as it was.
+        show(blocks = this.blocks + mapOf("a" to BlockInfo(title = "claude", resume = "claude"), "c" to BlockInfo(title = "logcat", resume = "vim")))
+        compose.onNodeWithTag("caption-minimap").performClick()
+        compose.onNodeWithTag("minimap-picker-cell-a").assertContentDescriptionEquals("Pane 1 of 3, claude, claude resumes after a restart")
+        compose.onNodeWithTag("minimap-picker-cell-b").assertContentDescriptionEquals("Pane 2 of 3, build")
+        compose.onNodeWithTag("minimap-picker-cell-c").assertContentDescriptionEquals("Pane 3 of 3, logcat, Completed, vim resumes after a restart")
     }
 
     @Test fun aPaneTheServerLabelledFromItsIdIsNamedTerminalOnTheMapAndInTheRow() {

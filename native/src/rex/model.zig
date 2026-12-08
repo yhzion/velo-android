@@ -423,6 +423,9 @@ pub const BlockInfo = struct {
     tab_report: @import("TabMetadata.zig").Details = .{},
     /// Its working directory, with the home directory written as `~`; "" when unknown.
     cwd: []const u8 = "",
+    /// The program a restart of its terminal runs again, as it reported with OSC 7577 (#800);
+    /// "" when its terminal has no record.
+    resume_program: []const u8 = "",
     activity: Activity = .idle,
     /// Arrival time of the status report, as Unix milliseconds.
     since: ?i64 = null,
@@ -967,6 +970,10 @@ fn writeBlockInfo(jw: *json.Stringify, block: ?*const Block, info: BlockInfo) st
     try writeString(jw, info.program);
     try jw.objectField("cwd");
     try writeString(jw, info.cwd);
+    if (info.resume_program.len > 0) {
+        try jw.objectField("resume");
+        try writeString(jw, info.resume_program);
+    }
     try jw.objectField("activity");
     try jw.write(@tagName(info.activity));
     if (info.activity != .idle) {

@@ -531,6 +531,10 @@ const Entry = struct {
     last_status_request: u64 = 0,
     last_title_request: u64 = 0,
     last_process_request: u64 = 0,
+    /// The program a restart of the terminal runs again (#800); "" without a record.
+    resume_program: []u8 = &.{},
+    last_resume_response: u64 = 0,
+    last_resume_request: u64 = 0,
     /// At most one live pair of prompt checks per pane; never contains IME text.
     preedit_ask: ?PreeditAsk = null,
     cwd: []u8 = &.{},
@@ -593,10 +597,14 @@ const Lead = struct {
     cwd: []u8 = &.{},
     activity: model.Activity = .idle,
     since: ?i64 = null,
+    /// The program a restart of its terminal runs again (#800); "" without a record. Read for
+    /// a minimized pane of the selected session only, whose row is a pane's row.
+    resume_program: []u8 = &.{},
     /// One request of each kind at a time; an event meanwhile asks once more after it.
     process: Refresh = .{},
     status: Refresh = .{},
     title_refresh: Refresh = .{},
+    resume_refresh: Refresh = .{},
 
     const Refresh = struct {
         inflight: bool = false,
@@ -901,6 +909,8 @@ const Pending = union(enum) {
     process: u64,
     /// Entry serial: `com.superlogical.terminal.program_status`.
     program_status: u64,
+    /// Entry serial: `com.superlogical.terminal.program_resume_records` (#800).
+    resume_records: u64,
     /// Entry serial: `session.own_block`.
     take: u64,
     /// Entry serial: `com.superlogical.terminal.resize`.
@@ -909,6 +919,8 @@ const Pending = union(enum) {
     lead_process: u64,
     /// Lead serial: `com.superlogical.terminal.program_status`.
     lead_status: u64,
+    /// Lead serial: `com.superlogical.terminal.program_resume_records` (#800).
+    lead_resume: u64,
     /// Lead serial: `com.superlogical.terminal.title`.
     lead_title: TitleRequest,
     entry_title: TitleRequest,
@@ -1554,6 +1566,10 @@ pub const Core = struct {
     /// The server's terminal creator gives its blocks `reset` (`block_creator.list`, #647): Reset
     /// Terminal is offered while it does, on this connection.
     can_reset_terminal: bool = false,
+    /// The server's terminal creator gives its blocks `program_resume_records`
+    /// (`block_creator.list`, #800): a pane's resume records are asked while it does, on this
+    /// connection, and a server without the method is asked none.
+    resume_records_offered: bool = false,
     /// A bootstrap succeeded for this server: later failures are `reconnecting`.
     ever_connected: bool = false,
     /// The epoch whose connection stopped on a failure retrying cannot fix
@@ -4431,6 +4447,7 @@ pub const Core = struct {
                 .agent = l.*.agent,
                 .tab_report = l.*.tab_report,
                 .cwd = l.*.cwd,
+                .resume_program = l.*.resume_program,
                 .activity = l.*.activity,
                 .since = l.*.since,
             });
@@ -5103,6 +5120,7 @@ pub const Core = struct {
         self.new_layer_offered = null;
         self.can_clear_terminal = false;
         self.can_reset_terminal = false;
+        self.resume_records_offered = false;
         self.forgetAllFloating();
         self.clearDockTab();
         self.forgetMove();
@@ -5249,7 +5267,7 @@ pub const Core = struct {
                 .attach => |session| p == .attach and std.mem.eql(u8, p.attach, session),
                 .attaches => p == .attach,
                 .serial => |serial| switch (p) {
-                    .write, .take, .lead_process, .lead_status => |named| named == serial,
+                    .write, .take, .lead_process, .lead_status, .lead_resume => |named| named == serial,
                     .lead_title => |q| q.serial == serial,
                     else => false,
                 },
@@ -5880,10 +5898,16 @@ pub const Core = struct {
             .creators => {
                 const clear = err == null and protocol.terminalHasMethod(payload orelse .null, "clear");
                 const reset = err == null and protocol.terminalHasMethod(payload orelse .null, "reset");
-                if (self.can_clear_terminal == clear and self.can_reset_terminal == reset) return;
+                const offered = err == null and protocol.terminalHasMethod(payload orelse .null, "program_resume_records");
+                if (self.can_clear_terminal == clear and self.can_reset_terminal == reset and self.resume_records_offered == offered) return;
+                const drawn = self.can_clear_terminal != clear or self.can_reset_terminal != reset;
                 self.can_clear_terminal = clear;
                 self.can_reset_terminal = reset;
-                self.dirty = true;
+                // The view's answer can come first and make the panes: they ask now (#800).
+                const newly_listed = offered and !self.resume_records_offered;
+                self.resume_records_offered = offered;
+                if (newly_listed) self.requestAllResume();
+                if (drawn) self.dirty = true;
             },
             // The pane follows the stream, not the reply. Retire only the unsupported command.
             .clear_terminal, .reset_terminal => {
@@ -5934,6 +5958,13 @@ pub const Core = struct {
                 if (!changed and worst.activity == entry.activity and worst.since == entry.since) return;
                 entry.activity = worst.activity;
                 entry.since = worst.since;
+                self.syncBlockInfo(entry);
+            },
+            .resume_records => |serial| {
+                const entry = self.entryBySerial(serial) orelse return;
+                if (err != null or request_id < entry.last_resume_response) return;
+                entry.last_resume_response = request_id;
+                self.setText(&entry.resume_program, tab_meta.resumeProgram(payload orelse .null));
                 self.syncBlockInfo(entry);
             },
             .ticket => |serial| {
@@ -6007,6 +6038,13 @@ pub const Core = struct {
                 lead.activity = worst.activity;
                 lead.since = worst.since;
                 self.dirty = true;
+            },
+            .lead_resume => |serial| {
+                const lead = self.leadBySerial(serial) orelse return;
+                lead.resume_refresh.inflight = false;
+                if (lead.resume_refresh.again) self.requestLeadResume(lead);
+                if (err != null) return;
+                self.setText(&lead.resume_program, tab_meta.resumeProgram(payload orelse .null));
             },
             .entry_title => |q| {
                 const entry = self.entryBySerial(q.serial) orelse return;
@@ -6211,9 +6249,11 @@ pub const Core = struct {
             self.requestList();
             self.requestView();
         }
-        // Wait for this link's terminal capabilities before offering either command.
+        // Wait for this link's terminal capabilities before offering either command, and
+        // before asking a pane what resumes (#800).
         self.can_clear_terminal = false;
         self.can_reset_terminal = false;
+        self.resume_records_offered = false;
         _ = self.sendRequest(protocol.methods.listCreators, &.{}, .creators);
         // Diagnostics never hold up bootstrap or turn an unavailable method into a connection error.
         _ = self.sendRequest(protocol.methods.serverVersion, &.{}, .server_version);
@@ -7017,6 +7057,9 @@ pub const Core = struct {
             if (entry.pane.hidePreedit()) self.checkPreedit(entry);
         } else if (std.mem.eql(u8, name, "program_status_changed") or std.mem.eql(u8, name, "program_status_removed")) {
             self.requestProgramStatus(entry);
+        } else if (std.mem.eql(u8, name, "program_resume_changed")) {
+            // As a status change: the event says the records changed, and the method is read (#800).
+            self.requestResume(entry);
         } else if (std.mem.eql(u8, name, "clipboard_written")) {
             self.programCopied(entry, model.get(payload, "payload") orelse .null);
         } else if (std.mem.eql(u8, name, "title_changed")) {
@@ -7088,6 +7131,7 @@ pub const Core = struct {
     fn requestBlockInfo(self: *Core, entry: *Entry) void {
         self.requestProcess(entry);
         self.requestProgramStatus(entry);
+        self.requestResume(entry);
         if (self.resume_pending) return;
         entry.has_control_title = false;
         self.requestEntryTitle(entry);
@@ -7125,6 +7169,33 @@ pub const Core = struct {
         }
     }
 
+    /// Ask what a restart of the entry's terminal runs again (#800). Asked when the pane is made
+    /// or the link returns, and at each `program_resume_changed` of its block. Not asked of a
+    /// server whose terminals lack the method (`resume_records_offered`), nor for a demanded
+    /// pane of a session the core does not show, which has no record in `blocks`.
+    fn requestResume(self: *Core, entry: *Entry) void {
+        if (!self.resume_records_offered or self.resume_pending or entry.watched or entry.removed) return;
+        const session = self.selected orelse return;
+        const payload = protocol.blockCall(self.gpa, session, entry.id) catch return;
+        const id = self.next_id;
+        if (self.sendRequest(protocol.methods.terminalResumeRecords, payload, .{ .resume_records = entry.serial })) {
+            entry.last_resume_request = id;
+        }
+    }
+
+    /// The server's terminals turned out to list resume records: every pane and minimized pane
+    /// made before asks, unless its read is on the way (#800).
+    fn requestAllResume(self: *Core) void {
+        var panes = self.entries.valueIterator();
+        while (panes.next()) |entry| {
+            if (!self.pending.contains(entry.*.last_resume_request)) self.requestResume(entry.*);
+        }
+        var stashed = self.stashed.valueIterator();
+        while (stashed.next()) |lead| {
+            if (!lead.*.resume_refresh.inflight) self.requestLeadResume(lead.*);
+        }
+    }
+
     /// Replace `slot` with a copy of `text`; keeps the old value when memory runs out.
     fn setText(self: *Core, slot: *[]u8, text: []const u8) void {
         if (std.mem.eql(u8, slot.*, text)) return;
@@ -7145,6 +7216,7 @@ pub const Core = struct {
             .agent = entry.agent,
             .tab_report = entry.tab_report,
             .cwd = entry.cwd,
+            .resume_program = entry.resume_program,
             .activity = entry.activity,
             .since = entry.since,
         }) catch {
@@ -7667,6 +7739,10 @@ pub const Core = struct {
                 const lead = self.leadBySerial(serial) orelse return null;
                 if (lead.status.giveUp()) self.requestLeadStatus(lead);
             },
+            .lead_resume => |serial| {
+                const lead = self.leadBySerial(serial) orelse return null;
+                if (lead.resume_refresh.giveUp()) self.requestLeadResume(lead);
+            },
             .lead_title => |q| {
                 const lead = self.leadBySerial(q.serial) orelse return null;
                 if (lead.title_refresh.giveUp()) self.requestLeadTitle(lead);
@@ -8180,11 +8256,14 @@ pub const Core = struct {
                 lead.activity = entry.activity;
                 lead.since = entry.since;
             }
+            // A minimized pane goes on saying what resumes (#800); nothing asks a block beside a lead.
+            if (map == &self.stashed) self.setText(&lead.resume_program, entry.resume_program);
             lead.asked = self.ready and entry.program.len > 0;
             // Outstanding pane requests still address the old serial after handover.
             if (lead.asked) {
                 if (full and self.pending.contains(entry.last_status_request)) self.requestLeadStatus(lead);
                 if (self.pending.contains(entry.last_process_request)) self.requestLeadProcess(lead);
+                if (map == &self.stashed and self.pending.contains(entry.last_resume_request)) self.requestLeadResume(lead);
                 if (self.pending.get(entry.last_title_request)) |request| {
                     if (full and request == .entry_title and request.entry_title.revision == entry.title_revision) self.requestLeadTitle(lead);
                 }
@@ -8210,6 +8289,7 @@ pub const Core = struct {
         if (lead.title) |title| gpa.free(title);
         gpa.free(lead.program);
         gpa.free(lead.cwd);
+        gpa.free(lead.resume_program);
         gpa.free(lead.id);
         gpa.destroy(lead);
         self.dirty = true;
@@ -8229,6 +8309,9 @@ pub const Core = struct {
         self.requestLeadProcess(lead);
         self.requestLeadStatus(lead);
         self.requestLeadTitle(lead);
+        // A minimized pane's row is a pane's row, which says what resumes (#800); the row of a
+        // followed session's tab is not.
+        if (self.stashed.get(lead.id) == lead) self.requestLeadResume(lead);
         lead.asked = true;
     }
 
@@ -8269,6 +8352,19 @@ pub const Core = struct {
         lead.status.inflight = self.sendAwaited(protocol.methods.terminalProgramStatus, payload, .{ .lead_status = lead.serial });
     }
 
+    /// Ask what a restart of the lead's terminal runs again (#800), of a server whose terminals
+    /// list resume records.
+    fn requestLeadResume(self: *Core, lead: *Lead) void {
+        if (!self.resume_records_offered) return;
+        if (lead.resume_refresh.inflight) {
+            lead.resume_refresh.again = true;
+            return;
+        }
+        lead.resume_refresh.again = false;
+        const payload = protocol.blockCall(self.gpa, lead.session, lead.id) catch return;
+        lead.resume_refresh.inflight = self.sendAwaited(protocol.methods.terminalResumeRecords, payload, .{ .lead_resume = lead.serial });
+    }
+
     /// A block of a session that is not selected sent an event: its lead's events are
     /// followed, a pane beside it asks only when its process changes (#226).
     fn followedBlockEvent(self: *Core, payload: json.Value) void {
@@ -8287,6 +8383,9 @@ pub const Core = struct {
             self.requestLeadProcess(lead);
         } else if (std.mem.eql(u8, name, "program_status_changed") or std.mem.eql(u8, name, "program_status_removed")) {
             self.requestLeadStatus(lead);
+        } else if (std.mem.eql(u8, name, "program_resume_changed")) {
+            // Only a minimized pane of the selected session is asked: its row is a pane's row (#800).
+            if (self.stashed.get(lead.id) == lead) self.requestLeadResume(lead);
         } else if (std.mem.eql(u8, name, "title_changed")) {
             const title = model.str(model.get(model.get(payload, "payload") orelse .null, "title")) orelse return;
             lead.title_revision +%= 1;
@@ -8357,8 +8456,9 @@ pub const Core = struct {
     }
 
     /// Make `stashed` match the terminal blocks of the view's minimized layers that no tab
-    /// draws. A new one asks what its terminal runs, reports and is titled (three requests),
-    /// unless the pane it was until now knew already (#233). On a new connection
+    /// draws. A new one asks what its terminal runs, reports and is titled (three requests), and
+    /// of a server whose terminals list them, what resumes (#800), unless the pane it was until
+    /// now knew already (#233). On a new connection
     /// (`reattached`) every one asks: a pane minimized while the link was down knew only
     /// what it ran before.
     fn syncStashed(self: *Core, reattached: bool) void {
@@ -8566,6 +8666,7 @@ pub const Core = struct {
         if (lead.title) |title| _ = self.setTitle(&entry.title, title);
         self.setText(&entry.program, lead.program);
         self.setText(&entry.cwd, lead.cwd);
+        self.setText(&entry.resume_program, lead.resume_program);
         entry.agent = lead.agent;
         _ = entry.tab_report.replace(self.gpa, lead.tab_report) catch false;
         entry.activity = lead.activity;
@@ -8610,6 +8711,7 @@ pub const Core = struct {
         if (entry.title) |title| gpa.free(title);
         gpa.free(entry.program);
         gpa.free(entry.cwd);
+        gpa.free(entry.resume_program);
         gpa.free(entry.session);
         gpa.free(entry.id);
         gpa.destroy(entry);

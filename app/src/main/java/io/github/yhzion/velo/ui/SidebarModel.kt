@@ -55,6 +55,8 @@ data class TabRow(
     val pane: Boolean = false,
     /** [name] with its Nerd Font icons, which only a title's text draws ([rememberTitleText]) (#670). */
     val title: String = name,
+    /** The program a restart of the pane's terminal runs again (#800); "" without a record. A pane's row alone has it. */
+    val resume: String = "",
 ) {
     /** The shown tab's row carries an X; any other row shows Rename and Close after a left swipe ([TabSwipeRules]). */
     val closeControl: CloseControl get() = if (shown) CloseControl.X else CloseControl.Swipe
@@ -209,8 +211,14 @@ private fun TabInfo.derivedRow(session: String, shown: Boolean, pane: Boolean, o
         }
     }
     return TabRow(session, id, name, cwd, hint, program, panes, minimized, activity, own, shown,
-        since, mark, block, terminalBlocks, kind, others, progress, pane, display)
+        since, mark, block, terminalBlocks, kind, others, progress, pane, display, resume = resume)
 }
+
+/**
+ * The line a pane's row says of its resume record ([BlockInfo.resume]): that the program resumes after a restart,
+ * named as the record names it. Null without a record, so a pane that has none says nothing of it (#800).
+ */
+internal fun resumeLine(resume: String): String? = resume.singleLine().takeIf { it.isNotEmpty() }?.let { "$it resumes after a restart" }
 
 /** What names a pane's program: its [icon] hint, else its [program]'s file name; null when neither says. */
 private fun programHint(icon: String?, program: String): String? =
@@ -259,7 +267,7 @@ private fun BlockInfo?.asPane(tab: String, block: String?): TabInfo =
         program = this?.program.orEmpty(), title = this?.title.orEmpty(), cwd = this?.cwd.orEmpty(),
         activity = this?.activity ?: "idle", since = this?.since, statusTitle = this?.statusTitle.orEmpty(),
         kind = this?.kind, reportedIdle = this?.reportedIdle == true, titleIsLabel = this?.titleIsLabel == true, givenName = this?.givenName.orEmpty(),
-        statusSummary = this?.statusSummary.orEmpty(), progress = this?.progress)
+        statusSummary = this?.statusSummary.orEmpty(), progress = this?.progress, resume = this?.resume.orEmpty())
 
 /**
  * What a pane whose block is [info] is called on its own, by one rule wherever one pane is named (#208): its row's
