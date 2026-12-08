@@ -48,6 +48,8 @@ test {
     _ = @import("input/RailShake.zig");
     // Its pure part only: the sensor thread needs the Android library.
     _ = @import("sys/shake.zig");
+    // The key lift's boost finds its NDK functions with dlsym, so it is tested without the library too (#419).
+    _ = @import("sys/KeyBoost.zig");
     // The sidebar's remote row rules (#314, #315).
     _ = @import("sidebar/RemoteTap.zig");
     _ = @import("sidebar/RemoteIcon.zig");

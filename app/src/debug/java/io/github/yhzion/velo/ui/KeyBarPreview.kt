@@ -46,6 +46,8 @@ import io.github.yhzion.velo.KeySounds
 import io.github.yhzion.velo.KeyVoice
 import io.github.yhzion.velo.NativeKeySoundCore
 import io.github.yhzion.velo.ui.theme.KeyTouch
+import io.github.yhzion.velo.ui.theme.LocalKeyLiftBoost
+import io.github.yhzion.velo.ui.theme.NativeKeyLiftBoost
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.monoAt
@@ -107,7 +109,7 @@ class KeyBarPreviewActivity : ComponentActivity() {
             val shown = remember(rules, grid, keys) { rules.grid(grid, keys) }
             val strokeRules = LocalKeyStrokeRules.current
             val aligned = remember(strokeRules, alignOff) { if (alignOff) object : KeyStrokeRules by strokeRules { override fun aligns() = false } else strokeRules }
-            CompositionLocalProvider(LocalFeelTuning provides tuning, LocalKeyStrokeRules provides aligned, LocalKeyOnsetProbe provides measure) {
+            CompositionLocalProvider(LocalFeelTuning provides tuning, LocalKeyStrokeRules provides aligned, LocalKeyOnsetProbe provides measure, LocalKeyLiftBoost provides NativeKeyLiftBoost) {
                 val feel = rememberKeyFeel(preset = preset)
                 val heard = sounds
                 DisposableEffect(heard) {

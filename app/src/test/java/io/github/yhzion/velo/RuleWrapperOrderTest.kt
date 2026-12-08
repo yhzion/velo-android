@@ -429,7 +429,7 @@ class RuleWrapperOrderTest {
          */
         const val CALLS = 93
         const val SWAPS = 348
-        const val OBJECTS = 19
+        const val OBJECTS = 20
         const val OVERRIDES = 56
 
         /**
