@@ -23,6 +23,7 @@ import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.remoteWithUrl
 import io.github.yhzion.velo.core.hostKey
 import io.github.yhzion.velo.core.isSshLocator
+import io.github.yhzion.velo.core.sshHostPort
 import io.github.yhzion.velo.ui.CapsuleCorner
 import io.github.yhzion.velo.ui.FUNCTION_KEY_CODES
 import io.github.yhzion.velo.ui.KeyFeelPreset
@@ -974,7 +975,9 @@ class AppController(
 
     /**
      * Forget the remote [id]: it leaves the phone with its reconnect token and last session,
-     * and its connection is destroyed. No server is told.
+     * and its connection is destroyed. An ssh remote also forgets the host key trusted for its
+     * computer when no other saved remote reaches it (#795), so the next login there shows the
+     * key and waits for Trust again. No server is told.
      */
     fun removeRemote(id: String) {
         if (pairingRemoteId == id) finishPairing()
@@ -993,6 +996,8 @@ class AppController(
             sshQuestions.removed(url)
             sshReconnectingSince.remove(url)
         }
+        // The remote left [saved] already, so a key kept there keeps this one's too.
+        if (url != null) forgottenHostPort(url, saved)?.let(sshSecrets::forgetHostKey)
     }
 
     /**
@@ -1379,6 +1384,19 @@ internal fun keyRetryDelayMs(tries: Int): Long = KEY_RETRY_MS[(tries - 1).coerce
  */
 internal fun reconnectsAfterKeysChange(remotes: List<SshDialState>, waiting: Set<String> = emptySet()): List<String> =
     remotes.filter { isSshLocator(it.url) && it.stoppedOn == "key_refused" && it.url !in waiting }.map { it.url }
+
+/**
+ * The `host:port` whose trusted host key the removal of the ssh remote [url] forgets (#795), or null
+ * when the key stays. The key is kept by `host:port` and shared by every login to that computer, so
+ * it goes only with the last saved remote that would land there (Rex R74.11): while [saved] holds
+ * another remote to it, the next login must not ask to trust the key again. [url] is no ssh login,
+ * or one whose `host:port` no question names ([sshHostPort]), nothing is forgotten either: no key
+ * is kept under a name the app cannot compute.
+ */
+internal fun forgottenHostPort(url: String, saved: List<Remote>): String? {
+    val hostPort = sshHostPort(url) ?: return null
+    return hostPort.takeIf { saved.none { remote -> sshHostPort(remote.url) == hostPort } }
+}
 
 /** The main thread's queue as [SshKeyGiver] uses it ([Handler] in the app; the JVM tests run their own). */
 internal interface MainQueue {
