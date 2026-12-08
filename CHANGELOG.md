@@ -8,6 +8,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - The rules of answering a pane from its notification — which prompts get buttons, the buttons, their keys and the app's check — now run in the core, with the same behaviour.
 - Key bar keys ask the phone for a performance boost as your finger lifts, so a key's rise is to run as a press's does; on the LG Velvet it lifts the little cores' clock but most lifts stay late.
+- A remote that cannot be reached says how far its connection got (nothing answered, the TLS handshake did not finish, the server did not answer the upgrade) and which ports were tried.
 
 ### Fixed
 

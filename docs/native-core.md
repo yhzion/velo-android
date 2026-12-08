@@ -121,7 +121,14 @@ pub const Handshake = struct {
 };
 pub const Reached = struct { ws: *WebSocket, address: []const u8 }; // the address points into `found`
 /// `refusal`: the body of an upgrade the server rejected (`WebSocket.Refusal`), empty when it said none.
-pub const Failure = struct { err: anyerror, http_status: u16 = 0, refusal: WebSocket.Refusal = .{}, in_greet: bool = false };
+/// `stage`: how far the address got when it failed (`Conn.Stage`); `address`: that address; `tried`: every address tried, into `found`.
+pub const Failure = struct {
+    err: anyerror, stage: Conn.Stage = .none, address: []const u8 = "", tried: []const []const u8 = &.{},
+    http_status: u16 = 0, refusal: WebSocket.Refusal = .{}, in_greet: bool = false,
+    /// The failure in words for the person, on one line: `nothing answered at rex.example.ts.net:7297 (TailnetDialFailed); port 443 was tried too`.
+    /// Null when it says nothing of an address: nothing was dialed, the phone itself failed, or the greeting failed for another reason.
+    pub fn sentence(self: *const Failure, buf: []u8) ?[]const u8;
+};
 pub const Result = union(enum) { reached: Reached, failed: Failure };
 pub fn dial(gpa: std.mem.Allocator, io: std.Io, locator: []const u8, net: Net, handshake: Handshake, problem: ?*SshProblem, found: *Addresses) Result;
 ```
@@ -134,7 +141,10 @@ and the last address ends when the whole time is up (`Net.limits`, `Dialer.dial`
 path) is connected without a bound, as before. A failure that is the phone's own (no memory,
 no trust store, no name for the host) ends the tries. When nothing answered, the failure
 reported is the last one's, unless it only says that nothing listens there and an earlier
-address said more. The kept connection is no longer bound (`Conn.unlimit`). For the core
+address said more. Either says how far its address got (`Failure.sentence`: the stage, the
+address as `host:port`, the error's name, and the other ports tried), so that a server that
+takes the connection and stalls no longer looks like an address where nothing answered. The
+kept connection is no longer bound (`Conn.unlimit`). For the core
 `greet` is `ControlGreet`: the hello carries the token that address issued (`rex/Tokens.zig`),
 and the welcome must answer it. A greeting the owner stopped (`stopped`: `Core.destroy`,
 another `Core.connect`) is ended at once by its `connected` connection being shut down, and
@@ -745,6 +755,17 @@ Behaviour:
 - An upgrade the server refused is noted `connect_failed` with `the server refused the
   connection (HTTP N)`, followed by the `error` of a JSON body (`Core.upgradeRefusal`); a
   login server's `account_required` names the accounts it offers instead.
+- Any other failure that says how far its address got is noted `connect_failed` with those
+  words (`Core.connectRefused` asks `Failure.sentence`), on one line: `nothing answered at
+  rex.example.ts.net:7297 (TailnetDialFailed); port 443 was tried too`, `the TLS handshake
+  with studio.example:443 did not finish (CertificateHostMismatch); port 7297 was tried
+  too`, `the server at rex.example.ts.net:443 did not answer the upgrade (Timeout); port
+  7297 was tried too`, `the server at rex.example.ts.net:443 did not answer the greeting
+  (Timeout); port 7297 was tried too`. The stage is the core's:
+  the dial, the TLS handshake, the upgrade, the greeting. A failure without one keeps
+  `could not reach the server (<error>)`: a locator that does not parse, no CA certificates,
+  an `ssh` dial the pool did not explain, and the phone's own (out of memory, no file
+  descriptor).
 - An ssh connection that fails gets the note of the SSH pool: its code and sentence, and
   `fix` for `onError` (otherwise `connect_failed`, fix ""). Codes retrying cannot fix
   (`declined`, `host_key_changed`, `password_refused`, `key_refused`, `not_installed`,

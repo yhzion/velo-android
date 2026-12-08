@@ -28,6 +28,20 @@ pub const Limits = struct {
     until: Deadline,
 };
 
+/// How far a connection got when it failed (`openExplained` tells it, for the sentence the
+/// person reads of a remote that is down: `Reach.Failure.sentence`). `none` while nothing
+/// was dialed: a locator that does not parse, the phone without a trust store, and an
+/// `ssh` login, whose failures the SSH pool explains in its own words.
+pub const Stage = enum {
+    none,
+    /// The address was not connected: nothing answered there.
+    dial,
+    /// Connected, and the TLS handshake did not finish.
+    tls,
+    /// Connected, and the server did not answer the WebSocket upgrade (`WebSocket.zig`).
+    upgrade,
+};
+
 /// The time `ms` milliseconds from now.
 pub const afterMs = lookup_mod.afterMs;
 
@@ -265,14 +279,16 @@ pub const Conn = struct {
     /// path and `ssh`. Fails with error.BadLocator when it does not parse, and with
     /// error.SshUnavailable for `ssh` when `net` has no SSH dialer.
     pub fn open(gpa: std.mem.Allocator, io: std.Io, locator: []const u8, net: Net) !*Conn {
-        return openExplained(gpa, io, locator, net, null);
+        return openExplained(gpa, io, locator, net, null, null);
     }
 
     /// `open` that also says why an `ssh` connection failed, when the SSH pool (or the
-    /// lack of one) explains it: `problem` gets a code then, and keeps none otherwise.
+    /// lack of one) explains it: `problem` gets a code then, and keeps none otherwise; and
+    /// how far the connection got (`stage`, `Stage`), also when it failed.
     /// A connection with `net.limits` is bound by them until `unlimit`.
-    pub fn openExplained(gpa: std.mem.Allocator, io: std.Io, locator: []const u8, net: Net, problem: ?*SshProblem) !*Conn {
+    pub fn openExplained(gpa: std.mem.Allocator, io: std.Io, locator: []const u8, net: Net, problem: ?*SshProblem, stage: ?*Stage) !*Conn {
         if (problem) |p| p.* = .{};
+        if (stage) |out| out.* = .none;
         const endpoint = endpoint_mod.parse(locator) catch return error.BadLocator;
         const secure = switch (endpoint.kind) {
             .https => true,
@@ -300,8 +316,10 @@ pub const Conn = struct {
 
         const stream = if (endpoint.kind == .ssh)
             try connectSsh(locator, net.ssh, problem)
-        else
-            try connect(gpa, io, endpoint, net);
+        else blk: {
+            if (stage) |out| out.* = .dial;
+            break :blk try connect(gpa, io, endpoint, net);
+        };
         errdefer stream.close(io);
 
         self.* = .{
@@ -334,6 +352,8 @@ pub const Conn = struct {
         }
         if (!secure) return self;
 
+        // From here a failure is the TLS handshake's.
+        if (stage) |out| out.* = .tls;
         var entropy: [TlsClient.Options.entropy_len]u8 = undefined;
         io.random(&entropy);
         self.tls_client = TlsClient.init(&self.stream_reader.interface, &self.stream_writer.interface, .{
