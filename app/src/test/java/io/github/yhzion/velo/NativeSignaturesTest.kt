@@ -16,9 +16,9 @@ import java.io.File
  * instead of the day someone remembers a test. The library's version script (`native/build.zig`) is held too: it must
  * export every object's prefix, since a prefix it omits makes the object's functions local symbols of `libvelocore.so`
  * and the first call dies with an `UnsatisfiedLinkError` (#524, where `EndPullNative` was). The app's keep rules are
- * held as well: every exported object needs its `native <methods>` rule in `proguard-rules.pro`, or R8 may rename the
- * names the library looks its entry points up by (#816, where four objects had none). Everything is read as
- * text: reading it loads no library.
+ * held as well: every object needs its `native <methods>` rule in `proguard-rules.pro`, or R8 may rename the class's
+ * and the method's names that ART builds the `Java_…` symbol from and looks up in `libvelocore.so` (#816, where four
+ * objects had none). Everything is read as text: reading it loads no library.
  */
 class NativeSignaturesTest {
     private data class Signature(val params: List<Pair<String, String>>, val returns: String)
@@ -76,19 +76,26 @@ class NativeSignaturesTest {
     }
 
     @Test fun everyExportedObjectHasItsKeepRule() {
-        // R8 shrinks the dex, but the library looks an entry point up by the class's and the method's names: every
-        // object the version script exports needs its keep rule in `proguard-rules.pro`, whatever the build's default
-        // rules happen to keep today (#816, where four objects had none and survived by luck). The names are the
-        // sources' and the version script's, so the next object written without a rule fails here the day it is written.
-        val build = buildScript()
+        // R8 shrinks the dex, but ART builds an entry point's `Java_…` symbol from the class's and the method's
+        // names and looks that symbol up in `libvelocore.so` (there is no `RegisterNatives`: `JNI_OnLoad` registers
+        // nothing). If R8 renames a class or a method, the symbol ART looks for is not there and the first call
+        // dies, so every object needs its keep rule in `proguard-rules.pro`, whatever the build's default rules
+        // happen to keep today (#816, where four objects had none and survived by luck). The names are the sources',
+        // so the next object written without a rule fails here the day it is written; that the version script
+        // exports every one of them is `everyHeldObjectIsExportedByTheLibrarysVersionScript`'s hold above.
         val keep = proguardRules()
-        val exported = (kotlinObjects().keys + VELO_CORE).filter { obj ->
-            build.contains("Java_io_github_yhzion_velo_${if (obj == VELO_CORE) "core_" else ""}${obj}_*;")
+        val counts = (kotlinObjects().keys + VELO_CORE).associateWith { obj ->
+            Regex(Regex.escape(keepRule(obj))).findAll(keep).count()
         }
-        val counts = exported.associateWith { obj -> Regex(Regex.escape(keepRule(obj))).findAll(keep).count() }
         val missing = counts.filterValues { it == 0 }.keys
         val doubled = counts.filterValues { it > 1 }.keys
-        assertTrue("objects without their keep rule in proguard-rules.pro: $missing", missing.isEmpty())
+        assertTrue(
+            if (missing.isEmpty()) "objects without their keep rule: none"
+            else "objects without their keep rule in proguard-rules.pro: $missing; the test holds the exact three " +
+                "lines of\n${keepRule(missing.first())}\n" +
+                "(a one-line `{ native <methods>; }`, tabs or CRLF are shapes R8 accepts too — write these three)",
+            missing.isEmpty(),
+        )
         assertTrue("objects whose keep rule is written more than once: $doubled", doubled.isEmpty())
     }
 
