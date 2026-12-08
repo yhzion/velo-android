@@ -136,16 +136,28 @@ internal fun fileQuestionText(path: String, remote: String): String =
  * to the front, asks first too (#791), and so does a file of the remote: Open runs the same download as a tap
  * on such a link, through [files].
  *
- * [question] reads the link question on screen and [ask] shows one, or takes it away with null.
+ * [question] reads the link question on screen and [ask] shows one, or takes it away with null. [fileDialog]
+ * reads the workspace's own dialogs of a file: the question before an app package and a download's dialog.
+ * They are questions too: a request that comes over one is answered `busy`, so that its question is not put
+ * over the one the person may be about to answer, and a download that ends does not replace a question
+ * ([RemoteFileOpener.ask], #791).
  */
 internal class UrlOpens(
     private val question: () -> LinkQuestion?, private val ask: (LinkQuestion?) -> Unit,
     private val files: RexFileOpener,
+    private val fileDialog: () -> Boolean = { false },
 ) {
     /** The question of the request [call], with its remote, while it waits for the person. */
     private class Waiting(val conn: UrlOpenLink, val call: String, val asked: LinkQuestion)
 
     private var waiting: Waiting? = null
+
+    /**
+     * Whether a question the person may be about to answer is on screen: a link's, the one before an app package,
+     * or a download's dialog. A request that comes then is answered `busy`: a download that ends under its question
+     * would else replace it ([RemoteFileOpener.ask]).
+     */
+    private fun questionOnScreen(): Boolean = question() != null || fileDialog()
 
     /**
      * Takes [request] from [conn], the remote named [remote]. [shown] says [conn] is the remote on
@@ -158,7 +170,7 @@ internal class UrlOpens(
         val link = request.link ?: return conn.urlOpened(request.call, launch(request.url).outcome())
         if (!shown) return conn.urlOpened(request.call, UrlOpenOutcome.Away)
         // A question is never swapped for another while the person may be about to answer it.
-        if (question() != null) return conn.urlOpened(request.call, UrlOpenOutcome.Busy)
+        if (questionOnScreen()) return conn.urlOpened(request.call, UrlOpenOutcome.Busy)
         val asked = forwardTap(link, hidden = false, conn.forwards, remote, asked = true, declined = {
             waiting = null
             conn.urlOpened(request.call, UrlOpenOutcome.Declined)
@@ -214,7 +226,7 @@ internal class UrlOpens(
     private fun show(conn: UrlOpenLink, call: String, shown: Boolean, asked: LinkQuestion) {
         if (!shown) return conn.urlOpened(call, UrlOpenOutcome.Away)
         // A question is never swapped for another while the person may be about to answer it.
-        if (question() != null) return conn.urlOpened(call, UrlOpenOutcome.Busy)
+        if (questionOnScreen()) return conn.urlOpened(call, UrlOpenOutcome.Busy)
         waiting = Waiting(conn, call, asked)
         ask(asked)
     }

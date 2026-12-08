@@ -44,8 +44,9 @@ class UrlOpensTest {
     }
 
     private var question: LinkQuestion? = null
+    private var fileDialog = false
     private val opener = Opener()
-    private val opens = UrlOpens(question = { question }, ask = { question = it }, files = opener)
+    private val opens = UrlOpens(question = { question }, ask = { question = it }, files = opener, fileDialog = { fileDialog })
     private val launched = mutableListOf<String>()
     private var launch = LinkLaunch.Opened
     private val browser: (String) -> LinkLaunch = { uri -> launched += uri; launch }
@@ -479,6 +480,32 @@ class UrlOpensTest {
         opens.take(conn, UrlOpenRequest("10", "https://example.com/"), shown = true, remote = "workstation", browser)
         assertEquals(listOf("https://example.com/"), launched)
         assertSame(first, question)
+    }
+
+    @Test
+    fun aRequestIsNotAskedOverAFileDialogEither() {
+        // The question before an app package (#791) waits, as does a download's dialog: each is a question the
+        // person may be about to answer, and a link's is never put over it (the review of round 1 of #811).
+        val conn = Link()
+        fileDialog = true
+        opens.take(conn, mail, shown = true, remote = "workstation", browser)
+        opens.take(conn, notes, shown = true, remote = "workstation", browser)
+        opens.take(conn, local.copy(call = "9"), shown = true, remote = "workstation", browser)
+        assertNull(question)
+        assertTrue(opener.opened.isEmpty())
+        assertTrue(launched.isEmpty())
+        assertTrue(conn.forwarded.isEmpty())
+        assertEquals(
+            listOf(Triple("8", UrlOpenOutcome.Busy, ""), Triple("7", UrlOpenOutcome.Busy, ""), Triple("9", UrlOpenOutcome.Busy, "")),
+            conn.answers,
+        )
+        // A web link takes no question, so it still opens.
+        opens.take(conn, UrlOpenRequest("10", "https://example.com/"), shown = true, remote = "workstation", browser)
+        assertEquals(listOf("https://example.com/"), launched)
+        // With the dialog gone the request asks, as before.
+        fileDialog = false
+        opens.take(conn, mail.copy(call = "11"), shown = true, remote = "workstation", browser)
+        assertEquals("Open mail link?", question?.title)
     }
 
     @Test

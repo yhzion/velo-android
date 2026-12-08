@@ -291,10 +291,12 @@ internal fun Workspace(
     val files = remember { RemoteFileOpener.of(fileContext) }
     // The links Rex users ask this phone to open (`rex open`, #546), while this workspace is on screen: a web link
     // opens at once, one to the remote's loopback asks with the forward question, as a tap on one does, and a file
-    // of the remote or a mail link asks first too (#791).
+    // of the remote or a mail link asks first too (#791). The file dialogs are questions as well: a request that comes
+    // while the question before an app package or a download's dialog waits is answered `busy` (#791).
     val urlOpens = remember(conn) {
         UrlOpens(question = { linkQuestionOnScreen(linkQuestion, forwardPort) }, ask = { linkQuestion = it },
-            files = RexFileOpener { block, path, why, done -> files.open(conn, block, path, why = why, done = done) })
+            files = RexFileOpener { block, path, why, done -> files.open(conn, block, path, why = why, done = done) },
+            fileDialog = { files.question != null || files.download?.shown == true })
     }
     val urlContext = LocalContext.current
     // A port chosen in Forward Port… goes to its page as a tapped loopback link does, through the link question above.

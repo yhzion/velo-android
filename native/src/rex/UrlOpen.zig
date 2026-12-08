@@ -264,6 +264,15 @@ const Decoded = struct {
     }
 };
 
+/// How much of a character that may be a direction mark a passing of the bytes has read.
+const MarkState = enum { none, d8, e2, e2_80, e2_81 };
+
+/// The state [b] begins on its own, as the first byte of a character: every byte is read again as a
+/// start, so that a byte that continues nothing cannot hide the character that begins at it.
+fn markStart(b: u8) MarkState {
+    return if (b == 0xd8) .d8 else if (b == 0xe2) .e2 else .none;
+}
+
 /// Whether the path of a file link reads the same decoded as raw: no escape stands for a
 /// control character, a backslash or a character that turns the direction of text, and a raw
 /// one of those is refused. A space it may stand for, as a file's name has one: `rex open` writes
@@ -271,9 +280,7 @@ const Decoded = struct {
 /// escape could not else hide one.
 fn plainEscapes(path: []const u8) bool {
     var decoded = Decoded{ .text = path };
-    // How much of a character that may be a direction mark was read.
-    const State = enum { none, d8, e2, e2_80, e2_81 };
-    var state: State = .none;
+    var state: MarkState = .none;
     while (decoded.next()) |b| {
         if (b < ' ' or b == 0x7f or b == '\\') return false;
         switch (state) {
@@ -285,8 +292,10 @@ fn plainEscapes(path: []const u8) bool {
             else => {},
         }
         state = switch (state) {
-            .e2 => if (b == 0x80) .e2_80 else if (b == 0x81) .e2_81 else .none,
-            else => if (b == 0xd8) .d8 else if (b == 0xe2) .e2 else .none,
+            // A byte that continues neither kind of a mark's third byte is read as a start: `%E2%E2%80%AE`
+            // and `%E2%D8%9C` put one after a byte that begins nothing, and it is still a mark.
+            .e2 => if (b == 0x80) .e2_80 else if (b == 0x81) .e2_81 else markStart(b),
+            else => markStart(b),
         };
     }
     return !decoded.bad;
@@ -981,6 +990,13 @@ test "UrlOpen: a file link of another machine, without a path, or with an escape
         "file:///a%E2%81%A9b",
         "file:///a%e2%80%aeb",
         "file:///a%e2%81%a9b",
+        // A mark after a byte that begins no character of its own: the byte before it is read as a
+        // start again, so the mark still ends the path.
+        "file:///a%E2%E2%80%AE",
+        "file:///a%E2%D8%9C",
+        "file:///a%E2%E2%80%AEb.pdf",
+        "file:///a%E2%D8%9Cb",
+        "file:///a%E2%E2%81%A6b",
     }) |url| try testing.expectEqualStrings(bad_escape, read(url).refused);
     // Raw, as every link: a space, a control character, a backslash, a direction mark.
     try testing.expectEqualStrings("The link has a space or a control character.", read("file:///a b").refused);
