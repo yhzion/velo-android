@@ -14,6 +14,7 @@ import android.view.AttachedSurfaceControl
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.SurfaceControl
+import android.view.View
 import io.github.yhzion.velo.KeySoundNative
 import java.io.File
 import java.time.Duration
@@ -74,12 +75,12 @@ internal class KeyOnsetMeasure(private val activity: Activity, private val mode:
     @Volatile var barSurfaceMode: Boolean = false
 
     /**
-     * Where the present fence is waited on instead of the window's surface: the hosted bar's own
-     * root control in the surface mode of Stage B1 (#809), whose frames the window's draw does not
-     * carry. The fence transaction is merged with that surface's draw, exactly as the window's is
-     * in board mode. Set before the presses of a run, and read again at every moment.
+     * The hosted bar's view whose surface carries the frames, in the surface mode of Stage B1
+     * (#809): the window's draw does not carry them. At every moment the fence transaction is
+     * merged with that view's surface control's draw, exactly as the window's is in board mode.
+     * The control exists from the hosted view's first draw on, so it is read here and now.
      */
-    @Volatile var presentSurface: AttachedSurfaceControl? = null
+    @Volatile var presentHostView: View? = null
 
     /** The display's frame period, the step the bar surface's present stamps are counted in. */
     private val framePeriodNanos = (activity.display?.refreshRate?.takeIf { it > 1f } ?: 60f).let { (1e9 / it).toLong() }
@@ -154,14 +155,15 @@ internal class KeyOnsetMeasure(private val activity: Activity, private val mode:
 
     /** When the display shows the frame drawn next: the present fence of a transaction applied with its draw. */
     private fun presentOf(row: Row) {
-        val hosted = presentSurface
-        if (hosted != null) {
+        val hostView = presentHostView
+        if (hostView != null) {
             // The hosted bar's own surface (#809): the fence rides its draw, as the window's rides
             // the window's, and the frame that draws the face is the one this was told in.
             if (Build.VERSION.SDK_INT < 34) return
+            val surface = hostView.rootSurfaceControl ?: return
             val t = SurfaceControl.Transaction()
             t.addTransactionCompletedListener(fences) { stats -> fenceOf(row, stats) }
-            hosted.applyTransactionOnDraw(t)
+            surface.applyTransactionOnDraw(t)
             return
         }
         if (barSurfaceMode) return // The bar's view stamps the present itself (#809); the window does not draw this frame.

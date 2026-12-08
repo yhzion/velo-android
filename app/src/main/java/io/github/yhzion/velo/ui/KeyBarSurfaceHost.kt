@@ -163,10 +163,7 @@ internal fun KeyBarSurfaceHost(
 
     var focusedKey by remember { mutableStateOf<String?>(null) }
     var barSize by remember { mutableStateOf(IntSize.Zero) }
-    state.onBarSize = { size ->
-            android.util.Log.i("VeloKeySurface", "hosted bar size reported: " + size + " current " + barSize)
-            if (size.width > 0 && size.height > 0 && size != barSize) barSize = size
-        }
+    state.onBarSize = { size -> if (size.width > 0 && size.height > 0 && size != barSize) barSize = size }
     val density = LocalDensity.current
 
     Box(modifier.fillMaxWidth().then(if (barSize.height > 0) Modifier.height(with(density) { barSize.height.toDp() }) else Modifier)) {
@@ -259,7 +256,6 @@ internal class KeyBarSurfaceView(context: Context, state: KeyBarSurfaceState, on
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        android.util.Log.i("VeloKeySurface", "slot touch: " + event.actionMasked + " at " + event.x + "," + event.y + " forwarded to " + (hostedView() != null))
         hostedView()?.dispatchTouchEvent(event)
         return true
     }

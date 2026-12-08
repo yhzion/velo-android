@@ -148,7 +148,7 @@ class KeyBarPreviewActivity : ComponentActivity() {
                                 radius = VeloTheme.radii.pane, upright = with(LocalConfiguration.current) { screenHeightDp > screenWidthDp },
                                 grid = shown, uiSize = size, hapticsOn = true, taps = barTaps,
                                 onTouch = barTouch, onKey = barKey, places = null,
-                                onHostedView = { view -> measure?.presentSurface = view?.rootSurfaceControl })
+                                onHostedView = { view -> measure?.presentHostView = view })
                         }
                     } else if (protoBar) {
                         {
