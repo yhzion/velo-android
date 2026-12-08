@@ -29,6 +29,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
+import io.github.yhzion.velo.FakeReplyRules
+import io.github.yhzion.velo.ReplyAgent
+import io.github.yhzion.velo.ReplyPlan
 import io.github.yhzion.velo.FakePrefs
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.HostStore
@@ -185,7 +188,7 @@ class TabMuteUiTest {
         assertTrue(PaneAlertStore(FakePrefs(), store).receive(saved.id, PaneReport(moved, id = "turn1", state = "done",
             updatedAt = "2026-12-06T10:00:00Z"), "studio · Work · Build").isEmpty())
         var posted = false
-        PaneNotifications(app, store).post(PaneAlert(PaneSubscription("tok", saved.id, moved, "studio · Work · Build"),
+        PaneNotifications(app, store, FakeReplyRules()).post(PaneAlert(PaneSubscription("tok", saved.id, moved, "studio · Work · Build"),
             PaneAlertKind.Done, null, "Tests", "Passed"), screen = { it(null) }) { posted = true }
         assertFalse(posted)
         assertEquals(0, shadowOf(manager).allNotifications.size)
@@ -266,7 +269,9 @@ class TabMuteUiTest {
         val store = HostStore(app.getSharedPreferences("velo", Context.MODE_PRIVATE))
         val saved = store.saveRemote("studio", remote.url)!!
         val muted = store.mutedTabs
-        val notifications = PaneNotifications(app, store)
+        val notifications = PaneNotifications(app, store, FakeReplyRules().apply {
+            planAnswer = ReplyPlan.Permission(ReplyAgent.Claude)
+        })
 
         val mutedSub = PaneSubscription("tok-muted", saved.id, PaneAddress("s1", "t1", "b1"), "studio · Work · Build")
         val loudSub = PaneSubscription("tok-loud", saved.id, PaneAddress("s1", "t2", "b2"), "studio · Work · Other")

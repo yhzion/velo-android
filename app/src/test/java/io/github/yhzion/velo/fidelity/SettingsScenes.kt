@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.unit.dp
+import io.github.yhzion.velo.FakeReplyRules
 import io.github.yhzion.velo.ui.FakeTypingFeelRules
 import io.github.yhzion.velo.ui.SilenceNote
 import io.github.yhzion.velo.ui.RecordingTypingSounds
@@ -108,7 +109,7 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
     /** The key sounds the Keyboard page's Typing group gets: they record, and the phone rings unless a scene says otherwise. */
     override val typingSounds = RecordingTypingSounds(AudioManager.RINGER_MODE_NORMAL)
     override var shakeSensor = 1
-    override val notifications = PaneNotifications(context, HostStore(context.getSharedPreferences("fidelity-settings", Context.MODE_PRIVATE)))
+    override val notifications = PaneNotifications(context, HostStore(context.getSharedPreferences("fidelity-settings", Context.MODE_PRIVATE)), FakeReplyRules())
     override val background = BackgroundConnection(context)
     override var saved: List<Remote> = emptyList()
     override fun forwards(remote: Remote) = emptyList<ForwardInfo>()

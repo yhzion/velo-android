@@ -2433,6 +2433,69 @@ export fn Java_io_github_yhzion_velo_PaneOpenNative_open(env: Env, _: c.jclass, 
     return jni.newString(gpa, env, out);
 }
 
+// ---- io.github.yhzion.velo.PaneReplyNative: a pane notification's reply rules (rex/PaneReply.zig, #303) ----
+//
+// The plan of a notification and the app's record cross as JSON (the shapes are in PaneReply.zig).
+
+const pane_reply = @import("rex/PaneReply.zig");
+
+/// PaneReplyNative.plan(input: String): String?  The plan for a notification; null without one, for
+/// input that is not of its shape, or without memory.
+export fn Java_io_github_yhzion_velo_PaneReplyNative_plan(env: Env, _: c.jclass, input: c.jstring) callconv(.c) c.jstring {
+    const text = jni.stringToUtf8(gpa, env, input) catch return null;
+    defer gpa.free(text);
+    const out = pane_reply.plan(gpa, text) catch return null;
+    defer if (out) |found| gpa.free(found);
+    return if (out) |found| jni.newString(gpa, env, found) else null;
+}
+
+/// PaneReplyNative.buttons(input: String): String  The phone's buttons for a plan, as JSON; empty for
+/// no plan or input that is not of its shape.
+export fn Java_io_github_yhzion_velo_PaneReplyNative_buttons(env: Env, _: c.jclass, input: c.jstring) callconv(.c) c.jstring {
+    const text = jni.stringToUtf8(gpa, env, input) catch return null;
+    defer gpa.free(text);
+    const out = pane_reply.buttons(gpa, text) catch return null;
+    defer gpa.free(out);
+    return jni.newString(gpa, env, out);
+}
+
+/// PaneReplyNative.wear(input: String): String  The buttons a watch gets for a plan, as JSON; empty for
+/// no plan or input that is not of its shape.
+export fn Java_io_github_yhzion_velo_PaneReplyNative_wear(env: Env, _: c.jclass, input: c.jstring) callconv(.c) c.jstring {
+    const text = jni.stringToUtf8(gpa, env, input) catch return null;
+    defer gpa.free(text);
+    const out = pane_reply.wear(gpa, text) catch return null;
+    defer gpa.free(out);
+    return jni.newString(gpa, env, out);
+}
+
+/// PaneReplyNative.keys(input: String): String?  The keys an answer writes, as JSON; null when there is
+/// nothing to send, for input that is not of its shape, or without memory.
+export fn Java_io_github_yhzion_velo_PaneReplyNative_keys(env: Env, _: c.jclass, input: c.jstring) callconv(.c) c.jstring {
+    const text = jni.stringToUtf8(gpa, env, input) catch return null;
+    defer gpa.free(text);
+    const out = pane_reply.keys(gpa, text) catch return null;
+    defer if (out) |found| gpa.free(found);
+    return if (out) |found| jni.newString(gpa, env, found) else null;
+}
+
+/// PaneReplyNative.check(input: String): Int  The app's record read against the notification, as
+/// `ReplyCheck`'s ordinal. The unknown answer for input that is not of its shape.
+export fn Java_io_github_yhzion_velo_PaneReplyNative_check(env: Env, _: c.jclass, input: c.jstring) callconv(.c) c.jint {
+    const text = jni.stringToUtf8(gpa, env, input) catch return @intFromEnum(pane_reply.Check.unknown);
+    defer gpa.free(text);
+    return @intFromEnum(pane_reply.check(text));
+}
+
+/// PaneReplyNative.clean(text: String): String  `text` as one line the terminal takes as typed.
+export fn Java_io_github_yhzion_velo_PaneReplyNative_clean(env: Env, _: c.jclass, text: c.jstring) callconv(.c) c.jstring {
+    const value = jni.stringToUtf8(gpa, env, text) catch return null;
+    defer gpa.free(value);
+    const out = pane_reply.clean(gpa, value) catch return null;
+    defer gpa.free(out);
+    return jni.newString(gpa, env, out);
+}
+
 // ---- io.github.yhzion.velo.FloatMoveNative: moving a floating layer (rex/FloatMove.zig, #567) ----
 //
 // Pure decisions with no state, one axis at a time. A position and a size are fractions of the

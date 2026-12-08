@@ -16,7 +16,9 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import io.github.yhzion.velo.ui.TabAgent
-import java.time.Instant
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
 /** What the core said of a `paneWrite` (`Core.PaneWriteResult`). */
 internal enum class PaneWriteResult(val wire: String) {
@@ -40,7 +42,7 @@ internal enum class PaneWriteResult(val wire: String) {
 }
 
 /** The agents whose prompts were measured (research: watch-reply-research.md, section 2). */
-internal enum class ReplyAgent { Claude, Codex }
+enum class ReplyAgent(val wire: String) { Claude("claude"), Codex("codex") }
 
 /**
  * How a pane's prompt can be answered from its notification. Only prompts whose keys were
@@ -48,14 +50,16 @@ internal enum class ReplyAgent { Claude, Codex }
  * or Codex permission request. omp's menu takes no number keys and its message lists no
  * choices, so the place of its free answer is not known; Codex questions were not measured.
  */
-internal sealed interface ReplyPlan {
+sealed interface ReplyPlan {
     /** Claude Code's question menu: [choices], then "Type something" at choices + 1. */
     data class Question(val choices: List<String>) : ReplyPlan
     data class Permission(val agent: ReplyAgent) : ReplyPlan
 }
 
-internal enum class ReplyAction(val intentAction: String) {
-    Answer("io.github.yhzion.velo.PANE_ANSWER"), Approve("io.github.yhzion.velo.PANE_APPROVE"), Deny("io.github.yhzion.velo.PANE_DENY");
+enum class ReplyAction(val wire: String, val intentAction: String) {
+    Answer("answer", "io.github.yhzion.velo.PANE_ANSWER"),
+    Approve("approve", "io.github.yhzion.velo.PANE_APPROVE"),
+    Deny("deny", "io.github.yhzion.velo.PANE_DENY");
 
     companion object {
         fun of(action: String?) = entries.firstOrNull { it.intentAction == action }
@@ -67,7 +71,7 @@ internal enum class ReplyAction(val intentAction: String) {
  * button that answers with that one choice, without a reply field: a watch's, which shows no
  * [choices] of a reply field (measured on Galaxy Watch, 2026-11-21).
  */
-internal data class ReplyButton(
+data class ReplyButton(
     val action: ReplyAction,
     val label: String,
     val authenticationRequired: Boolean,
@@ -98,87 +102,142 @@ internal fun claudeChoices(message: String?): List<String>? {
 }
 
 /**
- * The plan for a notification of [kind] with the program's [reason] (`kind` of its status),
- * from [agent], with the [choices] its message lists. Only a blocked status record with a
- * report time gets one: without it the answer could not be checked against the prompt that
- * is up.
+ * A pane notification's reply rules (`native/src/rex/PaneReply.zig`). The app uses [NativeReplyRules]; a JVM test,
+ * which cannot load the core, a fake.
  */
-internal fun replyPlan(kind: PaneAlertKind, reason: String?, agent: String?, choices: List<String>?, updatedAt: String?): ReplyPlan? {
-    if (kind != PaneAlertKind.Blocked || updatedAt.isNullOrEmpty()) return null
-    val who = when (TabAgent.from(agent)) {
-        TabAgent.Claude -> ReplyAgent.Claude
-        TabAgent.Codex -> ReplyAgent.Codex
-        else -> return null
-    }
-    return when (reason) {
-        "question" -> if (who == ReplyAgent.Claude && choices != null) ReplyPlan.Question(choices) else null
-        "permission" -> ReplyPlan.Permission(who)
+interface ReplyRules {
+    /**
+     * The plan for a notification of [kind] with the program's report [reason] (`kind` of its status), from [agent],
+     * with the [choices] its message lists. Only a blocked status record with a report time gets one: without it the
+     * answer could not be checked against the prompt that is up.
+     */
+    fun plan(kind: PaneAlertKind, reason: String?, agent: TabAgent?, choices: List<String>?, updatedAt: String?): ReplyPlan?
+    /** The buttons of [plan]: approving runs a command, so it waits for the phone's unlock. */
+    fun buttons(plan: ReplyPlan?): List<ReplyButton>
+    /**
+     * The buttons a watch shows for [plan], in place of [buttons]: a question's choices each as a button of its own,
+     * then the reply field (voice or keyboard) for a free answer. A watch does not show a reply field's choices.
+     */
+    fun wear(plan: ReplyPlan?): List<ReplyButton>
+    /** The keys that answer [plan] with [action] and, for [ReplyAction.Answer], the reply [text]; null when there is nothing to send. */
+    fun keys(plan: ReplyPlan, action: ReplyAction, text: String?): ReplyKeys?
+    /**
+     * Compare the app's latest record of the pane ([seen], `PaneAlertStore.records`) with the notification's [reason]
+     * and [updatedAt]. A known change stops the answer at once; the core then checks the server's status again before
+     * it writes (`Core.paneWrite`).
+     */
+    fun check(seen: SeenReport?, reason: String?, updatedAt: String?): ReplyCheck
+    /** [text] as one line the terminal takes as typed: line breaks and tabs become a space and other control characters go. */
+    fun clean(text: String): String
+}
+
+private val replyJson = Json { ignoreUnknownKeys = true }
+
+@Serializable
+private data class ReplyPlanIn(
+    val kind: String, val reason: String? = null, val agent: String? = null, val choices: List<String>? = null,
+    @SerialName("updated_at") val updatedAt: String? = null,
+)
+
+@Serializable
+private data class ReplyPlanWire(val kind: String, val choices: List<String>? = null, val agent: String? = null)
+
+@Serializable
+private data class ReplyKeysIn(val plan: ReplyPlanWire, val action: String, val text: String? = null)
+
+@Serializable
+private data class ReplyKeysWire(val writes: List<String>, val shown: String)
+
+@Serializable
+private data class ReplySeenWire(val state: String, val kind: String? = null, @SerialName("updated_at") val updatedAt: String? = null)
+
+@Serializable
+private data class ReplyCheckIn(val seen: ReplySeenWire? = null, val reason: String? = null, @SerialName("updated_at") val updatedAt: String? = null)
+
+@Serializable
+private data class ReplyButtonWire(
+    val action: String, val label: String, val auth: Boolean = false, val choices: List<String>? = null, val choice: String? = null,
+)
+
+@Serializable
+private data class ReplyButtonsWire(val buttons: List<ReplyButtonWire> = emptyList())
+
+private fun planWire(plan: ReplyPlan): ReplyPlanWire = when (plan) {
+    is ReplyPlan.Question -> ReplyPlanWire("question", plan.choices)
+    is ReplyPlan.Permission -> ReplyPlanWire("permission", agent = plan.agent.wire)
+}
+
+private fun planRequest(kind: PaneAlertKind, reason: String?, agent: TabAgent?, choices: List<String>?, updatedAt: String?) =
+    replyJson.encodeToString(ReplyPlanIn.serializer(), ReplyPlanIn(kind.wire, reason, agent?.wire, choices, updatedAt))
+
+private fun planBody(plan: ReplyPlan) = replyJson.encodeToString(ReplyPlanWire.serializer(), planWire(plan))
+
+private fun keysRequest(plan: ReplyPlan, action: ReplyAction, text: String?) =
+    replyJson.encodeToString(ReplyKeysIn.serializer(), ReplyKeysIn(planWire(plan), action.wire, text))
+
+private fun checkRequest(seen: SeenReport?, reason: String?, updatedAt: String?) =
+    replyJson.encodeToString(ReplyCheckIn.serializer(), ReplyCheckIn(seen?.let { ReplySeenWire(it.state, it.kind, it.updatedAt) }, reason, updatedAt))
+
+private fun replyPlanOf(text: String): ReplyPlan? {
+    val out = runCatching { replyJson.decodeFromString(ReplyPlanWire.serializer(), text) }.getOrNull() ?: return null
+    return when (out.kind) {
+        "question" -> out.choices?.let { ReplyPlan.Question(it) }
+        "permission" -> ReplyAgent.entries.firstOrNull { it.wire == out.agent }?.let { ReplyPlan.Permission(it) }
         else -> null
     }
 }
 
-/** The buttons of [plan]: approving runs a command, so it waits for the phone's unlock. */
-internal fun replyButtons(plan: ReplyPlan?): List<ReplyButton> = when (plan) {
-    null -> emptyList()
-    is ReplyPlan.Question -> listOf(ReplyButton(ReplyAction.Answer, "Answer", authenticationRequired = false, choices = plan.choices))
-    is ReplyPlan.Permission -> listOf(
-        ReplyButton(ReplyAction.Approve, "Approve", authenticationRequired = true),
-        ReplyButton(ReplyAction.Deny, "Deny", authenticationRequired = false),
-    )
+private fun replyButtonsOf(text: String): List<ReplyButton> {
+    val out = runCatching { replyJson.decodeFromString(ReplyButtonsWire.serializer(), text) }.getOrNull() ?: return emptyList()
+    return out.buttons.mapNotNull { wire ->
+        val action = ReplyAction.entries.firstOrNull { it.wire == wire.action } ?: return@mapNotNull null
+        ReplyButton(action, wire.label, wire.auth, wire.choices, wire.choice)
+    }
 }
 
-/**
- * The buttons a watch shows for [plan], in place of [replyButtons]: a question's choices each
- * as a button of its own, then the reply field (voice or keyboard) for a free answer. A watch
- * does not show a reply field's choices; the phone keeps [replyButtons].
- */
-internal fun wearButtons(plan: ReplyPlan?): List<ReplyButton> = when (plan) {
-    is ReplyPlan.Question -> plan.choices.map { ReplyButton(ReplyAction.Answer, it, authenticationRequired = false, choice = it) } +
-        ReplyButton(ReplyAction.Answer, "Answer", authenticationRequired = false)
-    else -> replyButtons(plan)
+private fun replyKeysOf(text: String): ReplyKeys? {
+    val out = runCatching { replyJson.decodeFromString(ReplyKeysWire.serializer(), text) }.getOrNull() ?: return null
+    return ReplyKeys(out.writes, out.shown)
 }
 
-private val AnswerBreak = Regex("""(\r\n|[\t\n\r\u2028\u2029])+""")
-private val AnswerControl = Regex("""[\u0000-\u001f\u007f-\u009f]""")
+/** The core's rules (`native/src/rex/PaneReply.zig`) through [PaneReplyNative]. */
+internal object NativeReplyRules : ReplyRules {
+    override fun plan(kind: PaneAlertKind, reason: String?, agent: TabAgent?, choices: List<String>?, updatedAt: String?): ReplyPlan? =
+        PaneReplyNative.plan(planRequest(kind, reason, agent, choices, updatedAt))?.let(::replyPlanOf)
 
-/**
- * [text] as one line the terminal takes as typed: line breaks and tabs become a space and other
- * control characters go (the rule of `protocol.validateLiteral`). The code adds the Enter that submits.
- */
-internal fun cleanAnswer(text: String): String = text.replace(AnswerBreak, " ").replace(AnswerControl, "").trim()
+    override fun buttons(plan: ReplyPlan?): List<ReplyButton> =
+        plan?.let { replyButtonsOf(PaneReplyNative.buttons(planBody(it))) }.orEmpty()
+
+    override fun wear(plan: ReplyPlan?): List<ReplyButton> =
+        plan?.let { replyButtonsOf(PaneReplyNative.wear(planBody(it))) }.orEmpty()
+
+    override fun keys(plan: ReplyPlan, action: ReplyAction, text: String?): ReplyKeys? =
+        PaneReplyNative.keys(keysRequest(plan, action, text))?.let(::replyKeysOf)
+
+    override fun check(seen: SeenReport?, reason: String?, updatedAt: String?): ReplyCheck =
+        ReplyCheck.entries.getOrElse(PaneReplyNative.check(checkRequest(seen, reason, updatedAt))) { ReplyCheck.Unknown }
+
+    override fun clean(text: String): String = PaneReplyNative.clean(text)
+}
+
+/** The plan ([ReplyRules.plan]). */
+internal fun replyPlan(rules: ReplyRules, kind: PaneAlertKind, reason: String?, agent: TabAgent?, choices: List<String>?, updatedAt: String?): ReplyPlan? =
+    rules.plan(kind, reason, agent, choices, updatedAt)
+
+/** The phone's buttons of [plan] ([ReplyRules.buttons]). */
+internal fun replyButtons(rules: ReplyRules, plan: ReplyPlan?): List<ReplyButton> = rules.buttons(plan)
+
+/** The buttons a watch shows for [plan] ([ReplyRules.wear]). */
+internal fun wearButtons(rules: ReplyRules, plan: ReplyPlan?): List<ReplyButton> = rules.wear(plan)
+
+/** [text] as one line the terminal takes as typed ([ReplyRules.clean]). */
+internal fun cleanAnswer(rules: ReplyRules, text: String): String = rules.clean(text)
 
 /** The terminal writes of an answer, in order, and the words the notification shows for it. */
-internal data class ReplyKeys(val writes: List<String>, val shown: String)
-
-private const val ESC = "\u001b"
-
-/**
- * The keys that answer [plan] with [action] and, for [ReplyAction.Answer], the reply [text]
- * (measured: watch-reply-research.md, section 2). Null when there is nothing to send.
- * - Claude question: a choice is its number, no Enter. Other text is the number of "Type
- *   something", then the text and Enter, as two writes.
- * - Claude permission: Approve is 1 ("Yes"); Deny is Esc, since the place of "No" varies.
- * - Codex permission: Approve is y ("Yes, proceed"); Deny is Esc.
- */
-internal fun replyKeys(plan: ReplyPlan, action: ReplyAction, text: String?): ReplyKeys? = when (plan) {
-    is ReplyPlan.Question -> if (action != ReplyAction.Answer) null else {
-        val answer = cleanAnswer(text.orEmpty())
-        val choice = plan.choices.indexOfFirst { cleanAnswer(it) == answer }
-        when {
-            answer.isEmpty() -> null
-            choice >= 0 -> ReplyKeys(listOf("${choice + 1}"), plan.choices[choice])
-            else -> ReplyKeys(listOf("${plan.choices.size + 1}", "$answer\r"), answer)
-        }
-    }
-    is ReplyPlan.Permission -> when (action) {
-        ReplyAction.Approve -> ReplyKeys(listOf(if (plan.agent == ReplyAgent.Claude) "1" else "y"), "Approved")
-        ReplyAction.Deny -> ReplyKeys(listOf(ESC), "Denied")
-        ReplyAction.Answer -> null
-    }
-}
+data class ReplyKeys(val writes: List<String>, val shown: String)
 
 /** What the app's own record of the pane says of an answer before it is sent ([replyCheck]). */
-internal enum class ReplyCheck {
+enum class ReplyCheck {
     /** The record is the one the notification was made for. */
     Same,
     /** The record is another report of the prompt, or of another kind. */
@@ -189,22 +248,18 @@ internal enum class ReplyCheck {
     Unknown,
 }
 
-private fun instant(text: String?) = text?.let { runCatching { Instant.parse(it) }.getOrNull() }
-
 /**
- * Compare the app's latest record of the pane ([seen], `PaneAlertStore.records`) with the
- * notification's [reason] and [updatedAt]. A known change stops the answer at once; the core
- * then checks the server's status again before it writes (`Core.paneWrite`).
+ * The keys that answer [plan] with [action] and, for [ReplyAction.Answer], the reply [text]
+ * (measured: watch-reply-research.md, section 2). Null when there is nothing to send.
+ * - Claude question: a choice is its number, no Enter. Other text is the number of "Type
+ *   something", then the text and Enter, as two writes.
+ * - Claude permission: Approve is 1 ("Yes"); Deny is Esc, since the place of "No" varies.
+ * - Codex permission: Approve is y ("Yes, proceed"); Deny is Esc.
  */
-internal fun replyCheck(seen: SeenReport?, reason: String?, updatedAt: String?): ReplyCheck {
-    if (seen == null) return ReplyCheck.Unknown
-    if (seen.state != "blocked") return ReplyCheck.NotBlocked
-    if (seen.kind != reason) return ReplyCheck.Changed
-    val was = instant(updatedAt)
-    val now = instant(seen.updatedAt)
-    if (was == null || now == null) return if (updatedAt == seen.updatedAt) ReplyCheck.Same else ReplyCheck.Unknown
-    return if (was == now) ReplyCheck.Same else ReplyCheck.Changed
-}
+internal fun replyKeys(rules: ReplyRules, plan: ReplyPlan, action: ReplyAction, text: String?): ReplyKeys? = rules.keys(plan, action, text)
+
+/** The app's record read against the notification ([ReplyRules.check]). */
+internal fun replyCheck(rules: ReplyRules, seen: SeenReport?, reason: String?, updatedAt: String?): ReplyCheck = rules.check(seen, reason, updatedAt)
 
 /**
  * The prompt a notification answers, as its buttons carry it. [tag] and [id] are the
@@ -222,7 +277,8 @@ internal data class ReplyTarget(
     val id: Int,
     val title: String,
 ) {
-    val plan: ReplyPlan? get() = replyPlan(PaneAlertKind.Blocked, reason, agent, choices, updatedAt)
+    /** The plan for this prompt ([ReplyRules.plan]), from its report time and choices. */
+    fun plan(rules: ReplyRules): ReplyPlan? = replyPlan(rules, PaneAlertKind.Blocked, reason, TabAgent.from(agent), choices, updatedAt)
     /** Names the prompt: its pane's record and report. A newer prompt has another. */
     val prompt: String get() = listOf(address.session, address.block, record, reason.orEmpty(), updatedAt.orEmpty()).joinToString("\u0000")
 
@@ -326,8 +382,8 @@ class PaneReplyService : Service() {
     private fun answer(target: ReplyTarget, action: ReplyAction, text: String?, done: () -> Unit) {
         val app = controller ?: (application as VeloApplication).controller.acquire(this).also { controller = it }
         val notes = app.notifications
-        val plan = target.plan
-        val keys = plan?.let { replyKeys(it, action, text) }
+        val plan = target.plan(app.replyRules)
+        val keys = plan?.let { replyKeys(app.replyRules, it, action, text) }
         val history = if (action == ReplyAction.Answer) keys?.shown else null
         fun finish(body: String, retry: Boolean = false, dismiss: Boolean = false) {
             notes.replied(target, body, history, retry, dismiss)
@@ -340,7 +396,7 @@ class PaneReplyService : Service() {
             return finish("Not approved: unlock your phone to approve.", retry = true)
         // The reply field closes as soon as the notification is posted again.
         notes.replied(target, "Sending: ${keys.shown}", history, retry = false, dismiss = false)
-        when (replyCheck(app.paneAlerts.records(target.remote, target.address)[target.record], target.reason, target.updatedAt)) {
+        when (replyCheck(app.replyRules, app.paneAlerts.records(target.remote, target.address)[target.record], target.reason, target.updatedAt)) {
             ReplyCheck.Changed, ReplyCheck.NotBlocked -> return finish(CHANGED)
             ReplyCheck.Same, ReplyCheck.Unknown -> {}
         }

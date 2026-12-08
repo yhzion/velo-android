@@ -22,17 +22,20 @@ internal data class PaneAddress(val session: String, val window: String, val blo
         state.focused == block && state.windows.first { it.id == window }.zoomed.let { it == null || it == block }
 }
 
-internal enum class ActivitySound(val resource: Int) {
+enum class ActivitySound(val resource: Int) {
     Attention(R.raw.activity_blocked), Warning(R.raw.activity_warning), Error(R.raw.activity_error),
     Success(R.raw.activity_done), Ready(R.raw.activity_ready), Loading(R.raw.activity_loading),
 }
 
-internal enum class PaneAlertKind(val channel: String, val label: String, val defaultSound: ActivitySound, val priority: Int) {
+enum class PaneAlertKind(val channel: String, val label: String, val defaultSound: ActivitySound, val priority: Int) {
     Blocked("pane_blocked", "Needs your response", ActivitySound.Attention, 0),
     Done("pane_done", "Work completed", ActivitySound.Success, 2),
     Error("pane_error", "Work failed", ActivitySound.Error, 1),
     Working("pane_working", "Work started", ActivitySound.Loading, 3),
-    Terminal("pane_terminal", "Terminal notifications", ActivitySound.Ready, 4),
+    Terminal("pane_terminal", "Terminal notifications", ActivitySound.Ready, 4);
+
+    /** The kind's name in the core's reply rule (`PaneReply.plan`). */
+    val wire: String get() = name.lowercase()
 }
 
 @Serializable
@@ -59,7 +62,7 @@ internal fun decodePaneReport(text: String): PaneReport? = runCatching { Json.de
 internal data class PaneStatusRecord(val id: String, val state: String, val updatedAt: String? = null, val kind: String? = null, val agent: String? = null)
 
 @Serializable
-internal data class SeenReport(val state: String, val updatedAt: String? = null, val kind: String? = null, val agent: String? = null)
+data class SeenReport(val state: String, val updatedAt: String? = null, val kind: String? = null, val agent: String? = null)
 
 @Serializable
 internal data class PaneSubscription(

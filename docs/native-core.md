@@ -8,7 +8,7 @@ file-disjoint. Every file imports only what its row lists.
 | Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`, `sidebar/RemoteTap.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Reorder.zig`, `sidebar/Folds.zig`, `sidebar/TabSwipe.zig`, `audio/KeyStream.zig`, `audio/KeyGate.zig`, `audio/KeySynth.zig`, `audio/KeyMixer.zig` (relative), `pane`, `c`, `jni_c`, std |
 | Net | `native/src/net/Conn.zig`, `net/WebSocket.zig`, `net/Endpoint.zig`, `net/Ports.zig`, `net/Reach.zig`, `net/Lookup.zig`, `net/test_net.zig`, `net/test_reach.zig` | std only |
 | Model | `native/src/rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `rex/Tokens.zig`, `rex/test_model.zig`, `rex/testdata/*` | std only |
-| Core | `native/src/rex/Core.zig`, `rex/DataStream.zig`, `rex/test_core.zig`, `native/src/probe.zig` | `net/*`, `rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `pane` (named module), std |
+| Core | `native/src/rex/Core.zig`, `rex/DataStream.zig`, `rex/PaneReply.zig`, `rex/test_core.zig`, `native/src/probe.zig` | `net/*`, `rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `pane` (named module), std |
 | Input | `native/src/input/*.zig` (`input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`; `KeyFeel.zig` reads `KeyLayout.zig` and `KeyStroke.zig` relatively, `KeySound.zig` those two, `KeyFeel.zig` and `audio/KeySynth.zig`, `TypingFeel.zig` `KeyStroke.zig` and `audio/KeyGate.zig`) | each other (relative), `audio/KeySynth.zig` and `audio/KeyGate.zig` (relative), std |
 | Sidebar | `native/src/sidebar/*.zig` (`sidebar/RemoteTap.zig`, `sidebar/Reorder.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Folds.zig`, `sidebar/TabSwipe.zig`) | std only |
 | Audio | `native/src/audio/*.zig`: the key sounds (`audio/KeySynth.zig`, `audio/KeyMixer.zig`, `audio/KeyQueue.zig`, `audio/KeyPlayer.zig`, `audio/KeyGate.zig`) and their AAudio output (`audio/KeyStream.zig`) | each other (relative), std; `audio/KeyStream.zig` also `input/KeyFeel.zig` and `input/KeyStroke.zig` (relative), `sys/jni.zig` (logcat) and `pane` (its thread's name) |
@@ -20,7 +20,7 @@ every root that needs Core sits in `src/` and imports `rex/Core.zig` relatively:
 `src/jni.zig` (the library), `src/probe.zig` (host executable), `src/tests.zig` (host test
 root importing the tests of net/ (`test_net.zig`, `test_reach.zig`, `test_endpoint.zig`, `test_tls.zig`,
 `TlsClient.zig`), rex/ (`test_model.zig`, `Tokens.zig`, `test_core.zig`, `Download.zig`, `TabMetadata.zig`,
-`Balance.zig`, `FloatMove.zig`, `FloatResize.zig`, `Tunnel.zig`), the pure parts of `sys/ssh.zig`, `sys/tailnet.zig` and
+`Balance.zig`, `FloatMove.zig`, `FloatResize.zig`, `PaneReply.zig`, `Tunnel.zig`), the pure parts of `sys/ssh.zig`, `sys/tailnet.zig` and
 `sys/shake.zig`, input/ (`RailSide.zig`, `DoubleTap.zig`, `RailShake.zig`, `KeyLayout.zig`, `KeyStroke.zig`, `KeyFeel.zig`, `KeySound.zig`, `TypingFeel.zig`), `jni_rail.zig`,
 sidebar/ (`RemoteTap.zig`, `RemoteIcon.zig`, `Reorder.zig`, `Folds.zig`, `TabSwipe.zig`), and audio/ (`KeySynth.zig`, `KeyMixer.zig`, `KeyQueue.zig`,
 `KeyPlayer.zig`, `KeyGate.zig`, the pure part of `KeyStream.zig`)). The term
@@ -2646,6 +2646,28 @@ caller keeps and whether the step felt the end: the pull's over-past as a float'
 keeps the px and the haptics: `WindowWheel.drag` (`ui/WindowWheel.kt`) and `OverviewState.endPull`
 (`ui/Overview.kt`) call it, `wheelEndFeedback` and `RowFeel.End` make the feel. JVM tests run the
 shadow (`ShadowEndPullNative`).
+
+## `rex/PaneReply.zig` (a pane notification's reply)
+
+Whether a pane notification can be answered, and what sending the answer does (#32, #303): pure,
+tests in the file (`zig build test -Dtest-filter=PaneReply`). A plan comes only for a blocked
+status record with a report time: a Claude Code `question` whose message lists 2-8 choices
+(`answer: … (A · B)`) and a Claude Code or Codex `permission`. Nothing else gets one: omp's
+menu takes no number keys and its messages list no choices, and Codex questions were not
+measured. Buttons are the phone's (a question's reply field; a permission's Approve, which waits
+for the phone's unlock, and Deny) and a watch's (each question choice as its own button, then the
+reply field). Keys are measured: a choice is its number, a free answer is the "Type something"
+entry, the text and Enter, a Claude Approve is 1, a Codex Approve is y, and a Deny is Esc.
+`clean` makes the answer one typed line: line breaks and tabs become a space, other control
+characters go, and the ends are trimmed. `check` compares the app's own record with the
+notification: a changed or no longer blocked prompt stops the answer at once, and a recordless
+prompt leaves it to the server's check. The written shape and the answers are JSON;
+`check` answers `ReplyCheck`'s code.
+
+JNI (`PaneReplyNative`, `io.github.yhzion.velo`, in `jni.zig`): `plan(input: String): String?`,
+`buttons(input: String): String`, `wear(input: String): String`, `keys(input: String):
+String?`, `check(input: String): Int` and `clean(text: String): String`. The app reaches them
+through `ReplyRules` (`PaneReply.kt`, `NativeReplyRules`); a JVM test passes `FakeReplyRules`.
 
 ## Terminal notifications and bells (#658)
 

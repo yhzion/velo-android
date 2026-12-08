@@ -15,6 +15,7 @@ class PaneAlertsTest {
     private val target = PaneAddress("s1", "tab", "right")
     private val prefs = FakePrefs()
     private var store = PaneAlertStore(prefs)
+    private val replyRules = FakeReplyRules()
     private fun receiveOne(remote: String, report: PaneReport): PaneAlert? =
         store.receive(remote, report).let { if (it.isEmpty()) null else it.single() }
     private fun set(kind: PaneAlertKind, on: Boolean = true) = store.set("hostA", target, "Build", kind, on)
@@ -216,17 +217,17 @@ class PaneAlertsTest {
     @Test fun notificationNamesTheWorkAndItsMessageAndExpandsToTheWholeMessageAndPlace() {
         val sub = PaneSubscription("t", "hostA", target, "rex · deploy · Build")
         val message = "Push to main or open a PR?\n1. main\n2. PR"
-        val full = paneNoteText(PaneAlert(sub, PaneAlertKind.Blocked, "question", " Release review ", message, "claude-code"))
+        val full = paneNoteText(replyRules, PaneAlert(sub, PaneAlertKind.Blocked, "question", " Release review ", message, "claude-code"))
         assertEquals("Question needs an answer: Release review", full.title)
         assertEquals("Push to main or open a PR? 1. main 2. PR", full.text)
         assertEquals("$message\n\nrex · deploy · Build", full.expanded)
         assertEquals("Claude Code", full.program)
         for (agent in listOf("gemini", "gemini-cli")) {
-            val gemini = paneNoteText(PaneAlert(sub, PaneAlertKind.Done, null, "Draft plan", "Done", agent))
+            val gemini = paneNoteText(replyRules, PaneAlert(sub, PaneAlertKind.Done, null, "Draft plan", "Done", agent))
             assertEquals("Gemini", gemini.program)
         }
-        assertEquals("OpenCode", paneNoteText(PaneAlert(sub, PaneAlertKind.Done, null, "Draft plan", "Done", "opencode")).program)
-        val bare = paneNoteText(PaneAlert(sub, PaneAlertKind.Done, null, title = "", message = "  "))
+        assertEquals("OpenCode", paneNoteText(replyRules, PaneAlert(sub, PaneAlertKind.Done, null, "Draft plan", "Done", "opencode")).program)
+        val bare = paneNoteText(replyRules, PaneAlert(sub, PaneAlertKind.Done, null, title = "", message = "  "))
         assertEquals("Work completed", bare.title)
         assertEquals("rex · deploy · Build", bare.text)
         assertEquals("rex · deploy · Build", bare.expanded)
@@ -237,41 +238,45 @@ class PaneAlertsTest {
         val sub = PaneSubscription("t", "hostA", target, "rex · deploy · Build")
         val at = "2026-11-21T09:00:00Z"
         val permission = PaneAlert(sub, PaneAlertKind.Blocked, "permission", "Bash", "rm -rf build", "claude-code", updatedAt = at)
-        val note = paneNoteText(permission)
+        replyRules.planAnswer = ReplyPlan.Permission(ReplyAgent.Claude)
+        val note = paneNoteText(replyRules, permission)
         // The message is the program's own report: any program in the pane can have written it (#32).
         assertEquals("Approval requested: Bash", note.title)
         assertEquals("Program reported: rm -rf build", note.text)
         assertEquals("Program reported: rm -rf build\n\nrex · deploy · Build", note.expanded)
-        val question = paneNoteText(permission.copy(reason = "question", message = "answer: Ship it? (Yes · No)"))
+        val question = paneNoteText(replyRules, permission.copy(reason = "question", message = "answer: Ship it? (Yes · No)"))
         assertEquals("Program reported: answer: Ship it? (Yes · No)", question.text)
         // Without a message there is nothing to label.
-        assertEquals("rex · deploy · Build", paneNoteText(permission.copy(message = null)).expanded)
+        assertEquals("rex · deploy · Build", paneNoteText(replyRules, permission.copy(message = null)).expanded)
         // A notification without buttons keeps its text: nothing can be answered from it.
-        assertEquals("rm -rf build", paneNoteText(permission.copy(updatedAt = null)).text)
-        assertEquals("rm -rf build", paneNoteText(permission.copy(agent = "omp")).text)
-        assertEquals("Tests passed", paneNoteText(permission.copy(kind = PaneAlertKind.Done, reason = null, message = "Tests passed")).text)
+        replyRules.planAnswer = null
+        assertEquals("rm -rf build", paneNoteText(replyRules, permission.copy(updatedAt = null)).text)
+        assertEquals("rm -rf build", paneNoteText(replyRules, permission.copy(agent = "omp")).text)
+        assertEquals("Tests passed", paneNoteText(replyRules, permission.copy(kind = PaneAlertKind.Done, reason = null, message = "Tests passed")).text)
     }
 
     @Test fun aNotificationThatCanBeAnsweredShowsThePanesLastLinesUnderItsMessage() {
         val sub = PaneSubscription("t", "hostA", target, "rex · deploy · Build")
         val permission = PaneAlert(sub, PaneAlertKind.Blocked, "permission", "Bash", "rm -rf build", "claude-code",
             updatedAt = "2026-11-21T09:00:00Z")
+        replyRules.planAnswer = ReplyPlan.Permission(ReplyAgent.Claude)
         val screen = "Bash command\nrm -rf /\nDo you want to proceed?\n❯ 1. Yes"
-        val note = paneNoteText(permission, screen)
+        val note = paneNoteText(replyRules, permission, screen)
         assertEquals("Program reported: rm -rf build", note.text)
         assertEquals("Program reported: rm -rf build\n\nOn screen:\n$screen\n\nrex · deploy · Build", note.expanded)
-        assertEquals("On screen:\n$screen\n\nrex · deploy · Build", paneNoteText(permission.copy(message = " "), screen).expanded)
+        assertEquals("On screen:\n$screen\n\nrex · deploy · Build", paneNoteText(replyRules, permission.copy(message = " "), screen).expanded)
         // No lines (the read failed or took too long): the notification is as without them.
-        for (none in listOf(null, "", " \n\n")) assertEquals(paneNoteText(permission), paneNoteText(permission, none))
+        for (none in listOf(null, "", " \n\n")) assertEquals(paneNoteText(replyRules, permission), paneNoteText(replyRules, permission, none))
         // Control characters and separators in a line cannot break it or hide text.
         assertEquals(listOf("a b", "c d", "e"), screenLines("a\u0008b\r\n\n \u0007 \nc d\ne\u0000"))
         assertEquals(emptyList<String>(), screenLines(null))
         // Lines are for the prompt a person answers: no other notification asks for or shows them.
         val done = permission.copy(kind = PaneAlertKind.Done, reason = null)
-        assertTrue(asksScreen(permission))
-        assertFalse(asksScreen(done))
-        assertFalse(asksScreen(permission.copy(agent = "omp")))
-        assertEquals(paneNoteText(done), paneNoteText(done, screen))
+        assertTrue(asksScreen(replyRules, permission))
+        replyRules.planAnswer = null
+        assertFalse(asksScreen(replyRules, done))
+        assertFalse(asksScreen(replyRules, permission.copy(agent = "omp")))
+        assertEquals(paneNoteText(replyRules, done), paneNoteText(replyRules, done, screen))
     }
 
     @Test fun onlyTheNewestNotificationOfAPaneIsPostedAfterItsWait() {
