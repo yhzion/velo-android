@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import io.github.yhzion.velo.FakePaneMoveRules
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.core.FloatingLayer
 import io.github.yhzion.velo.core.FloatingLayout
@@ -24,6 +25,20 @@ class PinchLadderTest {
     }
 
     private val split = WindowInfo("w", layout = LayoutNode(dir = "row", first = LayoutNode(block = "a"), second = LayoutNode(block = "b")))
+
+    /** The tiled rectangles the rules answer (`rex/PaneMove.zig` holds the trees' cases); the float and layer reading is here.
+     * The answers are the ask's own tree's, so the tab's tiled ask and a floating layer's tree ask read their own lists. */
+    private val rules = FakePaneMoveRules().apply {
+        rectsBy = { ask ->
+            val blocks = ask.window.layout?.blocks().orEmpty()
+            when {
+                ask.rtl -> listOf(PaneRect("a", 1020f, 0f, 2000f, 1000f), PaneRect("b", 0f, 0f, 980f, 1000f),
+                    PaneRect("x", 620f, 0f, 1200f, 500f), PaneRect("y", 0f, 0f, 580f, 500f))
+                else -> listOf(PaneRect("a", 0f, 0f, 980f, 1000f), PaneRect("b", 1020f, 0f, 2000f, 1000f),
+                    PaneRect("x", 0f, 0f, 580f, 500f), PaneRect("y", 620f, 0f, 1200f, 500f))
+            }.filter { it.block in blocks }
+        }
+    }
 
     /**
      * A pinch, as the gesture loop drives it: one event every [frame] ms, the fingers' ln ratio going at [rates] (ln per
@@ -256,21 +271,27 @@ class PinchLadderTest {
 
     @Test fun thePreviewsPlaceIsThePanesPlaceInTheSplitTab() {
         val zoomed = split.copy(zoomed = "b")
-        assertBox(CardBox(1020f, 0f, 2000f, 1000f), splitPlace(zoomed, "b", 2000f, 1000f, 40f, rtl = false))
-        assertBox(CardBox(0f, 0f, 980f, 1000f), splitPlace(zoomed, "b", 2000f, 1000f, 40f, rtl = true))
+        assertBox(CardBox(1020f, 0f, 2000f, 1000f), splitPlace(zoomed, "b", 2000f, 1000f, 40f, rtl = false, rules))
+        // The rules are asked with the zoom cleared, and with the direction the card is drawn with.
+        assertNull(rules.askedRects.single().window.zoomed)
+        assertFalse(rules.askedRects.single().rtl)
+        assertBox(CardBox(0f, 0f, 980f, 1000f), splitPlace(zoomed, "b", 2000f, 1000f, 40f, rtl = true, rules))
+        assertTrue(rules.askedRects.last().rtl)
+        // A floating pane: the tiled rules answer none of it, and its own box is the place.
         val float = split.copy(floating = listOf(FloatingLayer("f", x = 0.1f, y = 0.2f, w = 0.5f, h = 0.5f)), zoomed = "f")
-        assertBox(CardBox(200f, 200f, 1200f, 700f), splitPlace(float, "f", 2000f, 1000f, 40f, rtl = false))
-        assertBox(CardBox(800f, 200f, 1800f, 700f), splitPlace(float, "f", 2000f, 1000f, 40f, rtl = true))
-        assertNull(splitPlace(split, "gone", 2000f, 1000f, 40f, rtl = false))
+        assertBox(CardBox(200f, 200f, 1200f, 700f), splitPlace(float, "f", 2000f, 1000f, 40f, rtl = false, rules))
+        assertBox(CardBox(800f, 200f, 1800f, 700f), splitPlace(float, "f", 2000f, 1000f, 40f, rtl = true, rules))
+        assertNull(splitPlace(split, "gone", 2000f, 1000f, 40f, rtl = false, rules))
     }
 
     @Test fun aPaneOfAFloatingLayerWithASplitIsPlacedByTheLayersTree() {
-        // The layer's box is 1200 by 500 at (200, 200); its tree gives each side (1200 - 40) / 2 across (#572).
+        // The layer's box is 1200 by 500 at (200, 200); the layer's tree, asked of the rules, gives each side
+        // (1200 - 40) / 2 across (#572), and the place is read in the box.
         val box = listOf(0.1f, 0.2f, 0.6f, 0.5f)
         val layered = split.copy(zoomed = "y",
             floating = listOf(FloatingLayer("x", 0.1f, 0.2f, 0.3f, 0.5f, layer = "layer:s", box = box), FloatingLayer("y", 0.4f, 0.2f, 0.3f, 0.5f, layer = "layer:s", box = box)),
             floatingLayouts = listOf(FloatingLayout("layer:s", LayoutNode(dir = "row", ratio = 0.5f, first = LayoutNode(block = "x"), second = LayoutNode(block = "y")))))
-        assertBox(CardBox(820f, 200f, 1400f, 700f), splitPlace(layered, "y", 2000f, 1000f, 40f, rtl = false))
-        assertBox(CardBox(600f, 200f, 1180f, 700f), splitPlace(layered, "y", 2000f, 1000f, 40f, rtl = true))
+        assertBox(CardBox(820f, 200f, 1400f, 700f), splitPlace(layered, "y", 2000f, 1000f, 40f, rtl = false, rules))
+        assertBox(CardBox(600f, 200f, 1180f, 700f), splitPlace(layered, "y", 2000f, 1000f, 40f, rtl = true, rules))
     }
 }

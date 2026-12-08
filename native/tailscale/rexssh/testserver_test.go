@@ -232,6 +232,10 @@ func (s *testServer) KbdTries() (n int)   { s.get(func(s *testServer) { n = s.kb
 func (s *testServer) Forwards() (n int)   { s.get(func(s *testServer) { n = s.forwards }); return }
 func (s *testServer) Closed() (n int)     { s.get(func(s *testServer) { n = s.closed }); return }
 func (s *testServer) Keepalives() (n int) { s.get(func(s *testServer) { n = s.keepalives }); return }
+func (s *testServer) Logins() (n int) {
+	s.get(func(s *testServer) { n = len(s.raw) }) // every connection accepted, those still logging in too
+	return
+}
 func (s *testServer) RefusedSessions() (n int) {
 	s.get(func(s *testServer) { n = s.refusedOpens })
 	return

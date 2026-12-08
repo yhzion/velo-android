@@ -25,6 +25,7 @@ import io.github.yhzion.velo.RecordingShortcutRules
 import io.github.yhzion.velo.ShortcutOpening
 import io.github.yhzion.velo.ShortcutStep
 import io.github.yhzion.velo.ShortcutTarget
+import io.github.yhzion.velo.FakePaneMoveRules
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.Place
 import io.github.yhzion.velo.core.PlaceBeing
@@ -41,6 +42,7 @@ import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.publish
 import io.github.yhzion.velo.homeShortcutGate
 import io.github.yhzion.velo.ui.theme.UiSize
+import io.github.yhzion.velo.ui.LocalPaneMoveRules
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import java.time.Duration
 import org.junit.After
@@ -152,7 +154,7 @@ class PlaceVisitsWiringTest {
             val view: View = LocalView.current
             val terminalInput = remember { TerminalInputView(view.context).also { input = it } }
             CompositionLocalProvider(
-                LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalReorderRules provides FakeReorderRules(),
+                LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalPaneMoveRules provides FakePaneMoveRules(), LocalReorderRules provides FakeReorderRules(),
                 LocalKeyFeelRules provides FakeKeyFeelRules(), LocalKeyStrokeRules provides FakeKeyStrokeRules(), LocalHapticOutput provides RecordingHapticOutput(),
                 LocalTypingFeelRules provides BoardTypingRules,
             ) { VeloTheme(UiSize.Medium) {
