@@ -308,9 +308,28 @@ fun startStepNumber(step: StartStep, opening: Boolean = false): Int = when {
     else -> 1
 }
 
-/** What the step indicator says to TalkBack: one description, so its labels are not read (or tapped) as controls. */
-fun startStepsDescription(current: Int): String =
-    "Step $current of ${StartSteps.size}: ${StartSteps[current - 1].first}"
+/**
+ * Whether the card under the steps names the current step in its heading (#761): the login request's card, NeedsLogs
+ * and Failed say "Log in to Tailscale", and the computer picker says "Pick a computer". The browser wait ("Waiting for
+ * the browser…"), the node starting ("Starting Tailscale…") and a computer opening ("Opening <name>") say something
+ * else in the heading's place, so there the steps list says the name.
+ */
+fun headingNamesTheStep(step: StartStep, waitingFor: String?, opening: String?): Boolean = when {
+    opening != null -> false
+    step == StartStep.Starting -> false
+    step is StartStep.LogIn -> loginCardView(waitingFor, step) == LoginCardView.Ask
+    else -> true
+}
+
+/**
+ * What the step indicator says to TalkBack, as one description, so its labels are not read (or tapped) as controls.
+ * Where the card's heading names the current step it says the number alone, and the heading says the name (#761);
+ * where the heading says something else ([headingNamesTheStep]) it says the number and the name, so a reader hears
+ * the step's name exactly once in every state.
+ */
+fun startStepsDescription(current: Int, namedByTheHeading: Boolean): String =
+    if (namedByTheHeading) "Step $current of ${StartSteps.size}"
+    else "Step $current of ${StartSteps.size}: ${StartSteps[current - 1].first}"
 
 /** The line above the card: "Step 2 of 3 · Pick a computer". */
 fun startStepLine(current: Int): String = "Step $current of ${StartSteps.size} · ${StartSteps[current - 1].first}"
@@ -523,6 +542,8 @@ private fun paragraph(size: Float, height: Float = 1.5f): TextStyle {
 @Composable
 fun StartScreenBody(model: StartCardModel, onAddByQr: () -> Unit, onSettings: () -> Unit, settingsBadge: Boolean = false) {
     val current = startStepNumber(model.step, opening = model.opening != null)
+    // Where the card's heading names the step the steps list says the number alone; where it says something else, the number and the name (#761).
+    val namedByTheHeading = headingNamesTheStep(model.step, model.waitingFor, model.opening)
     VeloSurface(VeloTheme.colors.sidebar) {
         BoxWithConstraints(Modifier.fillMaxSize().testTag("screen-start").background(VeloTheme.surface.surface)
             .windowInsetsPadding(WindowInsets.screenSafeDrawing)) {
@@ -536,7 +557,7 @@ fun StartScreenBody(model: StartCardModel, onAddByQr: () -> Unit, onSettings: ()
                     StartLayout.Stacked -> CssColumn(VeloTheme.medium(28.dp),
                         Modifier.fillMaxWidth().padding(start = VeloTheme.medium(24.dp), end = VeloTheme.medium(24.dp)), top = VeloTheme.medium(top.dp),
                     ) {
-                        StartIntro(current, wide = false, Modifier.fillMaxWidth())
+                        StartIntro(current, namedByTheHeading, wide = false, Modifier.fillMaxWidth())
                         StartAction(model, current, Modifier.fillMaxWidth())
                     }
                     StartLayout.SideBySide -> {
@@ -545,7 +566,7 @@ fun StartScreenBody(model: StartCardModel, onAddByQr: () -> Unit, onSettings: ()
                         Row(Modifier.fillMaxWidth().padding(horizontal = VeloTheme.medium(SideMarginDp.dp), vertical = VeloTheme.medium(24.dp)),
                             horizontalArrangement = Arrangement.spacedBy(VeloTheme.medium(SideGapDp.dp), Alignment.CenterHorizontally),
                             verticalAlignment = Alignment.CenterVertically) {
-                            StartIntro(current, wide = true, Modifier.width(VeloTheme.medium(SideColumnDp.dp)))
+                            StartIntro(current, namedByTheHeading, wide = true, Modifier.width(VeloTheme.medium(SideColumnDp.dp)))
                             StartAction(model, current, Modifier.weight(1f, fill = false).widthIn(max = VeloTheme.medium(SideCardMaxDp.dp)))
                         }
                     }
@@ -559,7 +580,7 @@ fun StartScreenBody(model: StartCardModel, onAddByQr: () -> Unit, onSettings: ()
 
 /** The app's mark, the wordmark, the line under them and the steps: the screen's start column. */
 @Composable
-private fun StartIntro(current: Int, wide: Boolean, modifier: Modifier) {
+private fun StartIntro(current: Int, namedByTheHeading: Boolean, wide: Boolean, modifier: Modifier) {
     val c = VeloTheme.surface
     CssColumn(VeloTheme.medium(28.dp), modifier.testTag("start-intro")) {
         CssColumn(VeloTheme.medium(14.dp)) {
@@ -579,7 +600,7 @@ private fun StartIntro(current: Int, wide: Boolean, modifier: Modifier) {
             Text("Your computer's terminals, on this phone.", Modifier.fillMaxWidth().testTag("start-tagline"),
                 style = paragraph(17f, 1.4f), color = VeloTheme.colors.textOnRaised)
         }
-        StartStepList(current)
+        StartStepList(current, namedByTheHeading)
     }
 }
 
@@ -593,10 +614,10 @@ private val StepDoneFill = Color(0xFF1E3A2A)
  * #235); each step's row hides all it holds, which only a merging node does.
  */
 @Composable
-private fun StartStepList(current: Int) {
+private fun StartStepList(current: Int, namedByTheHeading: Boolean) {
     val c = VeloTheme.surface
     CssColumn(VeloTheme.medium(4.dp), Modifier.fillMaxWidth().testTag("start-steps").semantics(mergeDescendants = true) {
-        contentDescription = startStepsDescription(current)
+        contentDescription = startStepsDescription(current, namedByTheHeading)
         liveRegion = LiveRegionMode.Polite
     }) {
         StartSteps.forEachIndexed { i, (title, hint) ->
@@ -645,7 +666,7 @@ private fun StepDisc(number: Int, marker: StepMarker, modifier: Modifier) {
 private fun StartAction(model: StartCardModel, current: Int, modifier: Modifier) {
     val c = VeloTheme.surface
     CssColumn(VeloTheme.medium(12.dp), modifier.testTag("start-action")) {
-        // The steps' description says the same to TalkBack.
+        // The steps list says the number, and the step's name where the card's heading does not name it, so this visual line stays quiet (#761).
         val stepLine = startStepLine(current)
         LineText(stepLine, 13f, c.secondary, Modifier.fillMaxWidth().testTag("start-step-line")
             .saidElsewhere(stepLine).padding(horizontal = VeloTheme.medium(4.dp)))
