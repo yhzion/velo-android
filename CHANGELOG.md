@@ -7,17 +7,19 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Added
 
 - Key bar: on the LG Velvet each key draws on a surface of its own, so a key lifts on time; a Keyboard setting turns it off.
-- Settings › Tailscale has a Send logs to Tailscale switch, off by default. On, Velo's node sends Tailscale's logs and the tailnet's network flow logs to Tailscale and joins tailnets that need them.
 
 ## 2.32.0 - 2026-12-07
 
 ### Added
 
+- Settings › Tailscale has a Send logs to Tailscale switch, off by default. On, Velo's node sends Tailscale's logs and the tailnet's network flow logs to Tailscale and joins tailnets that need them.
+- Tailscale in Settings shows each step of connecting, the relay in use, how many devices are visible, whether UDP works and Tailscale's warnings; after 15 seconds it says Can't connect and why.
 - When the tab overview shows its row of cards (not the grid), a mouse wheel or sideways scroll moves through them a notch a card, a trackpad's too while its scroll comes as a wheel's.
 - A tilt wheel or a trackpad’s two-finger swipe scrolls a pane sideways when what it shows is wider than the pane, as a finger’s drag does.
 
 ### Changed
 
+- The start screen's first step says Can't connect with the same reason after the same 15 seconds, so a stuck node no longer looks like one about to connect.
 - The rules of answering a pane from its notification — which prompts get buttons, the buttons, their keys and the app's check — now run in the core, with the same behaviour.
 - Key bar keys ask the phone for a performance boost as your finger lifts, so a key's rise is to run as a press's does; on the LG Velvet it lifts the little cores' clock but most lifts stay late.
 - The one Links and questions from Rex switch in Settings › Remotes is gone: each remote's details has one now, off by default. Updating with it on turns on every remote saved then.

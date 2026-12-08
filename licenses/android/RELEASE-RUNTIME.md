@@ -142,7 +142,7 @@ org.jspecify:jspecify:1.0.0
 | Entry under `lib/arm64-v8a/` | Build input | Notice |
 | --- | --- | --- |
 | `libvelocore.so` | `native/build.zig`: links the pinned Ghostty VT static library and its configured dependencies; Android system libraries are not bundled | [Native section of NOTICE](../../NOTICE), [native notices](../native/) |
-| `libtailscale.so` | `native/tailscale/build.sh`: Go 1.27.1, pinned libtailscale source plus Android/SSH glue; `go version -m` reports 28 external linked modules. The directly copied libtailscale source is not a separate entry in Go build info | [Go section of NOTICE](../../NOTICE), [Go notices](../go/) |
+| `libtailscale.so` | `native/tailscale/build.sh`: Go 1.27.3, pinned libtailscale source plus Android/SSH glue; `go version -m` reports 28 external linked modules. The directly copied libtailscale source is not a separate entry in Go build info | [Go section of NOTICE](../../NOTICE), [Go notices](../go/) |
 | `libandroidx.graphics.path.so` | AndroidX Graphics Path 1.1.0 | Apache-2.0, AndroidX |
 | `libimage_processing_util_jni.so`, `libsurface_util_jni.so` | AndroidX Camera Core 1.6.2; image processing links libyuv | Apache-2.0 and libyuv BSD-3-Clause |
 

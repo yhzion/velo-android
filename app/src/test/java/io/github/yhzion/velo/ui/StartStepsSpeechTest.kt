@@ -2,6 +2,7 @@ package io.github.yhzion.velo.ui
 
 import android.app.Application
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -11,6 +12,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.yhzion.velo.DiscoveredServer
+import io.github.yhzion.velo.NeedsLogsReason
 import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.fidelity.ScanWidth
 import io.github.yhzion.velo.fidelity.Speech
@@ -51,12 +53,31 @@ class StartStepsSpeechTest(private val width: ScanWidth) {
         found: List<DiscoveredServer> = emptyList(),
         note: FoundNote = FoundNote.None,
         opening: String? = null,
+        cantConnect: String? = null,
     ) = StartCardModel(
-        step = step, waitingFor = waitingFor, unopened = null, connectedAs = null,
+        step = step, waitingFor = waitingFor, unopened = null, connectedAs = null, cantConnect = cantConnect,
         found = found, note = note, searching = false,
         logIn = {}, reopenLoginPage = {}, tryAgain = {}, searchAgain = {}, connect = {}, getRex = { true },
         opening = opening,
     )
+
+    /** Draws the real start screen for [model], and answers the stops that say something, in tree order. */
+    @OptIn(ExperimentalComposeUiApi::class)
+    private fun draw(model: StartCardModel): List<Pair<AccessibilityNodeInfo, List<String>>> {
+        lateinit var view: View
+        compose.setContent {
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
+                view = LocalView.current
+                Box(Modifier.semantics { testTagsAsResourceId = true }) {
+                    VeloTheme(size = UiSize.Medium) {
+                        StartScreenBody(model, onAddByQr = {}, onSettings = {})
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        return compose.runOnIdle { Speech.focusableNodes(view).filter { it.second.isNotEmpty() } }
+    }
 
     /**
      * Draws the real start screen for [model] and reads, as a screen reader does, the stops in tree order: the steps
@@ -105,6 +126,33 @@ class StartStepsSpeechTest(private val width: ScanWidth) {
 
     @Test fun theFailedCardDoesNotRepeatTheStepsIndicator() =
         assertTheStepNameIsSaidOnce(model(StartStep.Failed("network error")), "Step 1 of 3", "Log in to Tailscale")
+
+    // #788: the first step's cards say "Can't connect" with the reason after 15 seconds; the real cards are drawn, so
+    // a card that stops drawing it, or draws its own sentence beside it, fails here.
+
+    @Test fun theNeedsLogsCardSaysTheReasonInPlaceOfItsOwnSentence() {
+        val stops = draw(model(StartStep.NeedsLogs, cantConnect = NeedsLogsReason))
+        val said = stops.map { it.second }.flatten()
+        assertEquals(1, said.count { it == "Can't connect" })
+        assertEquals(1, said.count { it == NeedsLogsReason })
+        // The card's own sentence is not drawn under the reason: one sentence, not two.
+        assertFalse(stops.any { (info, _) -> info.viewIdResourceName == "tailscale-needs-logs-sheet-text" })
+    }
+
+    @Test fun theNeedsLogsCardKeepsItsSentenceWhileTheNodeStillHasTime() {
+        val stops = draw(model(StartStep.NeedsLogs))
+        val said = stops.map { it.second }.flatten()
+        assertFalse(said.any { it == "Can't connect" })
+        assertEquals(1, said.count { it == NeedsLogsReason })
+    }
+
+    @Test fun theStartingCardSaysTheReasonOnceItIsDrawn() {
+        val stops = draw(model(StartStep.Starting, cantConnect = "the relay is unreachable"))
+        val said = stops.map { it.second }.flatten()
+        assertEquals(1, said.count { it == "Can't connect" })
+        assertEquals(1, said.count { it == "the relay is unreachable" })
+        assertFalse(said.any { it == "Starting Tailscale…" })
+    }
 
     @Test fun thePickerCardWithoutNodeNameDoesNotRepeatTheStepsIndicator() =
         assertTheStepNameIsSaidOnce(

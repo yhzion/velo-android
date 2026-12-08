@@ -182,6 +182,19 @@ fun loginCardView(waitingFor: String?, step: StartStep.LogIn): LoginCardView =
 /** The page "Open the login page again" opens with the node in [state]: its login page, or null to ask the node for a new one. */
 fun loginPageAgain(state: TailnetState): String? = (state as? TailnetState.NeedsLogin)?.url
 
+/**
+ * Whether the start screen's first step says why it can't connect (#788), once the node's 15 seconds have passed
+ * ([Tailnet.connection]'s reason): every card of the first step says it, but one that already writes the same words
+ * says them alone: Failed's "Tailscale: <message>" and the picker of a node that is on. The NeedsLogs card says it in
+ * place of its own sentence, which is the reason there, rather than beside it (#788, the first round's review).
+ */
+fun startStepCantConnect(step: StartStep, reason: String?): String? = when {
+    reason == null -> null
+    step == StartStep.Found -> null
+    step is StartStep.Failed && step.message == reason -> null
+    else -> reason
+}
+
 /** What a login the user asked for ([TailnetLogin.wanted]) does at the node's state. */
 sealed interface TailnetLoginStep {
     /** The node has its login page: open [url], and the request is over. */
@@ -393,6 +406,8 @@ class StartCardModel(
     val unopened: String?,
     /** "Connected as <node>", or null ([connectedAsLine]). */
     val connectedAs: String?,
+    /** Why the node can't connect once it has waited 15 seconds ([Tailnet.connection]); null before, and while the node is connected. */
+    val cantConnect: String? = null,
     /** The computers found on the tailnet that are not saved yet. */
     val found: List<DiscoveredServer>,
     val note: FoundNote,
@@ -458,6 +473,7 @@ fun StartScreen(
     }
     val model = StartCardModel(
         step = step, waitingFor = login.waitingFor, unopened = login.unopened, connectedAs = connectedAsLine(state),
+        cantConnect = Tailnet.connection?.cantConnect,
         found = found, note = foundNote(found.size, Tailnet.paused, Tailnet.sweepsFinished), searching = Tailnet.searching,
         controlUrl = app.settings.tailnetControlUrl, controlLocked = app.settings.tailnetControlLocked,
         logIn = { app.logInToTailnet(uri, it) }, reopenLoginPage = { app.reopenTailnetPage(uri) }, cancelWait = login::cancel,
@@ -685,13 +701,21 @@ private fun StartAction(model: StartCardModel, current: Int, modifier: Modifier)
                 LoginCardView.Ask -> LoginCard(model)
                 LoginCardView.Waiting -> WaitingCard(model)
             }
+            // After 15 seconds without connecting, the first step says why, as Settings does (#788).
             StartStep.Starting -> StartCard {
-                CardHeading("Starting Tailscale…", Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { Spinner(VeloTheme.medium(28.dp), c.accent) }
+                val reason = startStepCantConnect(model.step, model.cantConnect)
+                CardHeading(reason?.let { "Can't connect" } ?: "Starting Tailscale…", Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    titleTag = "start-starting-title") { Spinner(VeloTheme.medium(28.dp), c.accent) }
+                reason?.let { CantConnectReason(it) }
             }
             // Why the node is held back, and the way out: Turn on sends the node's logs to Tailscale and starts it again (#787).
             StartStep.NeedsLogs -> StartCard {
                 CardHeading("Log in to Tailscale") { TailscaleLogo() }
-                SelectionContainer {
+                // After the 15 seconds the card says it can't connect, with Velo's own sentence as the reason in place
+                // of the one it writes before: Tailscale's warning there names a command line, and a phone has none
+                // (#788, the first round's review).
+                val cantConnect = startStepCantConnect(model.step, model.cantConnect)
+                if (cantConnect != null) CantConnectLine(cantConnect) else SelectionContainer {
                     Text(NeedsLogsReason, Modifier.fillMaxWidth().testTag("tailscale-needs-logs-sheet-text").semantics { liveRegion = LiveRegionMode.Polite },
                         style = paragraph(16f), color = c.dangerText)
                 }
@@ -700,6 +724,7 @@ private fun StartAction(model: StartCardModel, current: Int, modifier: Modifier)
             }
             is StartStep.Failed -> StartCard {
                 CardHeading("Log in to Tailscale") { TailscaleLogo() }
+                startStepCantConnect(model.step, model.cantConnect)?.let { CantConnectLine(it) }
                 Text("Tailscale: ${step.message}", Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
                     style = paragraph(16f), color = c.dangerText)
                 VeloButton("Try again", model.tryAgain, Modifier.fillMaxWidth(), kind = ButtonKind.Primary)
@@ -748,8 +773,30 @@ private fun TailscaleLogo() {
 }
 
 /**
+ * "Can't connect" and why, once the node has waited its 15 seconds (#788): the cards of the first step say both, as
+ * Settings does, so the reason reaches the person who waits for the first computer. Announced without a tap. The
+ * browser wait says it too: after the 15 seconds the node still has no sign-in, and the reason says it waits for one.
+ */
+@Composable
+private fun CantConnectLine(reason: String) {
+    Column(Modifier.fillMaxWidth().testTag("start-cant-connect").semantics { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(3.dp))) {
+        Text("Can't connect", Modifier.fillMaxWidth(), style = paragraph(18f), color = VeloTheme.surface.dangerText)
+        CantConnectReason(reason)
+    }
+}
+
+/** The reason under "Can't connect", selectable so it can be copied to look it up (#788). */
+@Composable
+private fun CantConnectReason(reason: String) {
+    SelectionContainer {
+        Text(reason, Modifier.fillMaxWidth().testTag("start-cant-connect-reason"), style = paragraph(15f), color = VeloTheme.colors.textOnRaised)
+    }
+}
+
+/**
  * The login step before the login page opens: why to log in, and the button that opens it. Without a browser the page's
- * address shows under it, to copy.
+ * address shows under it, to copy. Once the node has waited its 15 seconds, why it can't connect yet (#788).
  */
 @Composable
 private fun LoginCard(model: StartCardModel) {
@@ -757,6 +804,7 @@ private fun LoginCard(model: StartCardModel) {
         CardHeading("Log in to Tailscale", titleTag = "login-title") { TailscaleLogo() }
         Text("Velo finds the computers on your tailnet that run Rex. You log in once, in your browser.",
             Modifier.fillMaxWidth().testTag("login-body"), style = paragraph(16f), color = VeloTheme.colors.textOnRaised)
+        startStepCantConnect(model.step, model.cantConnect)?.let { CantConnectLine(it) }
         ControlLoginAction(model.controlUrl, model.controlLocked, "Log in to Tailscale", model.logIn, externalIcon = true)
         model.unopened?.let {
             SelectionContainer { Text("Open in a browser: $it", style = paragraph(15f), color = VeloTheme.colors.textOnRaised) }
@@ -764,7 +812,10 @@ private fun LoginCard(model: StartCardModel) {
     }
 }
 
-/** The login page is open ([LoginCardView.Waiting]): that Velo waits, announced without a tap, and a way back to the page. */
+/**
+ * The login page is open ([LoginCardView.Waiting]): that Velo waits, announced without a tap, and a way back to the page.
+ * Once the node has waited its 15 seconds and the browser did not log it in, why it can't connect yet (#788).
+ */
 @Composable
 private fun WaitingCard(model: StartCardModel) {
     StartCard(Modifier.testTag("login-wait-card")) {
@@ -773,6 +824,7 @@ private fun WaitingCard(model: StartCardModel) {
         }
         Text("Finish logging in in the browser, then come back to Velo. This screen moves on by itself.",
             Modifier.fillMaxWidth().testTag("login-wait-body"), style = paragraph(16f), color = VeloTheme.colors.textOnRaised)
+        startStepCantConnect(model.step, model.cantConnect)?.let { CantConnectLine(it) }
         VeloButton("Open the login page again", model.reopenLoginPage, Modifier.fillMaxWidth().testTag("login-reopen-button"))
         VeloButton("Cancel", model.cancelWait, Modifier.fillMaxWidth().testTag("login-wait-cancel"))
     }

@@ -1197,6 +1197,8 @@ class AppController(
 
     /** Wake only a core in retry backoff. A first dial, an SSH question or a stopped login has no wait to shorten. */
     private fun retryAfterNetworkReturn() {
+        // The node that is not connected counts its 15 seconds from the network's return (#788).
+        Tailnet.networkReturned()
         for (conn in remotes.all) {
             if (!conn.retryOnNetworkReturn || conn.url in sshQuestions.needsAnswer.value || conn.url in sshKeys.waiting) continue
             conn.reconnect(byUser = false)

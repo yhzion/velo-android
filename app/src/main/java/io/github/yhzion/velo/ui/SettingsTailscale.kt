@@ -35,7 +35,11 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -48,7 +52,10 @@ import androidx.compose.ui.unit.em
 import io.github.yhzion.velo.R
 import io.github.yhzion.velo.NeedsLogsReason
 import io.github.yhzion.velo.SendLogsExplanation
+import io.github.yhzion.velo.TailnetConnection
+import io.github.yhzion.velo.TailnetRelay
 import io.github.yhzion.velo.TailnetState
+import io.github.yhzion.velo.TailnetUdp
 import io.github.yhzion.velo.ControlUrlError
 import io.github.yhzion.velo.controlHost
 import io.github.yhzion.velo.controlOrigin
@@ -102,10 +109,82 @@ fun nodeCaption(state: TailnetState, paused: Boolean): String = when {
     else -> NodeOffExplanation
 }
 
+/** The Connection part's word for the relay in use ([TailnetRelay]): a region's code as the node writes it. */
+internal fun relayText(relay: TailnetRelay): String = when (relay) {
+    TailnetRelay.None -> "None yet"
+    is TailnetRelay.Region -> relay.region
+}
+
+/** The Connection part's word for the [visible] devices: the peers of the tailnet that are online. */
+internal fun visibleText(visible: Int): String = if (visible == 0) "None visible" else "$visible visible"
+
+/** The Connection part's word for whether UDP works ([TailnetUdp]). */
+internal fun udpText(udp: TailnetUdp): String = when (udp) {
+    TailnetUdp.Works -> "Works"
+    TailnetUdp.DoesNotWork -> "Doesn't work"
+    TailnetUdp.Unknown -> "Not known yet"
+}
+
+/**
+ * The Connection part of the Tailscale page (#788), while the node is on: the step the node is on, and once it has
+ * waited 15 seconds "Can't connect" with the reason; under them the relay in use, how many devices are visible and
+ * whether UDP works; and Tailscale's health warnings, as the node writes them. The warning quoted as the reason is
+ * not listed again. A screen reader takes the step and its reason as one stop, each row as one stop that says its
+ * label and its value (#151), and hears a change without a tap.
+ */
+@Composable
+private fun ConnectionPart(connection: TailnetConnection) {
+    val c = VeloTheme.surface
+    val cantConnect = connection.cantConnect
+    GroupHeader("Connection", Modifier.testTag("tailscale-connection-header"))
+    GroupCard(Modifier.testTag("tailscale-connection")) {
+        Column(
+            Modifier.groupBleed().testTag("tailscale-connection-step").fillMaxWidth().heightIn(min = VeloTheme.sizes.row).groupInset()
+                .padding(vertical = VeloTheme.medium(6.dp)).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        ) {
+            Text(cantConnect?.let { "Can't connect" } ?: connection.step.text, Modifier.fillMaxWidth().testTag("tailscale-connection-step-text"),
+                style = VeloTheme.type.body, color = if (cantConnect != null) c.dangerText else c.text)
+            if (cantConnect != null) {
+                Text(cantConnect, Modifier.fillMaxWidth().testTag("tailscale-connection-reason"),
+                    style = VeloTheme.type.caption.paragraph(1.45.em), color = c.secondary)
+            }
+        }
+        GroupDivider()
+        ConnectionRow("Relay", relayText(connection.relay), tag = "tailscale-connection-relay")
+        GroupDivider()
+        ConnectionRow("Devices", visibleText(connection.visible), tag = "tailscale-connection-devices")
+        GroupDivider()
+        ConnectionRow("UDP", udpText(connection.udp), tag = "tailscale-connection-udp")
+        connection.warnings.forEachIndexed { index, warning ->
+            if (warning == cantConnect) return@forEachIndexed
+            GroupDivider()
+            SelectionContainer {
+                Text(warning, Modifier.groupBleed().fillMaxWidth().testTag("tailscale-connection-warning-$index").groupInset()
+                    .padding(vertical = VeloTheme.medium(10.dp)), style = VeloTheme.type.caption.paragraph(1.45.em), color = c.secondary)
+            }
+        }
+    }
+}
+
+/** A row of the Connection part: its [label] and [value], said as one stop ("Relay: fra", #151, #788). */
+@Composable
+private fun ConnectionRow(label: String, value: String, tag: String) {
+    val c = VeloTheme.surface
+    Row(
+        Modifier.groupBleed().testTag(tag).fillMaxWidth().heightIn(min = VeloTheme.sizes.row).groupInset().padding(vertical = VeloTheme.medium(6.dp))
+            .clearAndSetSemantics { contentDescription = "$label: $value" },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.medium(14.dp)),
+    ) {
+        Text(label, Modifier.weight(1f), style = VeloTheme.type.body, color = c.text)
+        Text(value, style = VeloTheme.type.value, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 /**
  * Tailscale (canvas SetTailscale block): the node's card with its state and its switch, the switch that sends the
- * node's logs to Tailscale (#787), logging in when it needs to; This node, its name with Rename, the icon of the
- * sidebar's This Device row with Change (SetDevice board, #318) and its addresses to copy; the admin console
+ * node's logs to Tailscale (#787), logging in when it needs to; the Connection part while the node is on (#788); This
+ * node, its name with Rename, the icon of the sidebar's This Device row with Change (SetDevice board, #318) and its
+ * addresses to copy; the admin console
  * for the other devices; and Log out, which asks first, as a rename does.
  */
 @Composable
@@ -150,6 +229,8 @@ internal fun DeviceSettings(host: SettingsHost) {
             // Under the sign-in action, so under the control server's row too, and there before the first login (#787).
             LogsSwitch(s.tailnetSendLogs, host::setTailnetSendLogs)
         }
+        // What the node shows of its way to the tailnet, while it is on (#788).
+        host.tailnetConnection?.let { ConnectionPart(it) }
         GroupHeader("This node", Modifier.testTag("tailscale-this-node-header"))
         GroupCard(Modifier.testTag("tailscale-this-node-group")) {
             Row(
