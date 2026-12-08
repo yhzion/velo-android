@@ -2888,6 +2888,53 @@ could not be passed on, or the app could not read it): the core answers `interna
 (`untaken`). The core holds one call: a newer request takes its place, and a dropped link
 ends it, since the server answers for a client that went away.
 
+## The question for Rex
+
+The paragraph below is drafted for the repository owner to pass to Rex (its issue tracker or
+support), unchanged if it stands. Velo's own reading is written above and in
+`docs/native-core.md`; nothing has been posted to Rex.
+
+> We are Velo, an Android client of the Rex server (api revision 31). Our app answers
+> `client.url.open` requests, and to keep a request safe that was sent while the phone's
+> screen was off, or whose caller stopped waiting, it leans on three orderings we measured
+> on 1.0.1 but cannot find in the API documentation as guarantees. Could you tell us whether
+> each is a guarantee we may build on, and if not, what we should read instead?
+>
+> 1. A response's `seq` is documented as the last event queued for the connection when the
+>    server started the request. Our gate needs a little more: a `server.whoami` is started
+>    and answered in one step, and we read its answer's `seq` as covering every event the
+>    server made for our connection before it read the mark. Is that so, even if an event is
+>    queued in the moment between reading the request and making its answer? If not, a
+>    request the server made before our mark could carry a `seq` above the mark's answer, and
+>    we would have to refuse every link-opening request for one round trip after each mark.
+> 2. Requests to one client wait in line, documented. When one request ends, the server
+>    makes the next one, and our gate sends a `server.whoami` the moment it reads the first
+>    request's `client_performed`; the gate keeps the request behind refused only if, by the
+>    time the server reads that mark, it has already made the next queued request — the next
+>    request's `seq` then comes at or below the mark's answer, and we refuse it as one that
+>    was asked while the screen was off. Measured on 1.0.1, that is the order we saw (after
+>    a refusal 12 of 12, after a timeout 10 of 10). The order that would hurt is the other
+>    one: could the server read that mark first and make the next queued request only after
+>    it? If so, that request carries a `seq` above the mark's answer, and our gate as it
+>    stands would pass it as a fresh request and open its link though it was asked while the
+>    screen was off. Closing it would take refusing the request behind every such end
+>    whatever its count — which our gate does today only on servers that never send
+>    `client_performed`, and in two cases: after a refusal while the screen was off, and
+>    when we leave the screen with a request still unfinished.
+> 3. When a `client.perform` times out, does the `client_performed` event (outcome
+>    `timeout`) always reach the client that was asked, over a connection with the event
+>    scope `all`, at the moment of the timeout? We end a kept `client.url.open` on that
+>    event; without it, a request whose caller gave up could still be read late by our app
+>    and open a link. If it is not guaranteed, we would have to treat every request as
+>    possibly timed out for up to the 30 s maximum wait, and open nothing that arrives in
+>    that window without the person's confirmation.
+>
+> Measured details, if they help: on 1.0.1, marks answered with the count of the events
+> before them (30 of 30), the next queued request's count at or below the answer of a mark
+> sent at the one before's end (after a refusal 12 of 12, after a timeout 10 of 10),
+> timeouts ending with the event at the target client 10.001–10.012 s after the request
+> (14 of 14), a late `client.reply` answered `not_found`.
+
 ## `rex/Prompt.zig` (Questions from Rex actions)
 
 The rules for a question a Rex action puts to the person (#657): an action from the server's

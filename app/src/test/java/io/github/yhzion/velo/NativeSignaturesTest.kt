@@ -32,10 +32,10 @@ class NativeSignaturesTest {
         val objects = kotlinObjects()
         // A reader that finds none, or fewer than are written today, has lost its way and must not pass.
         assertTrue("the objects found: ${objects.keys.sorted()}", objects.size >= MIN_OBJECTS)
-        // The seven that had no test of their own (#623), among the ten that had.
+        // The eight that had no test of their own (#623, #419), among the ten that had.
         val seven = mapOf(
-            "GlobalTabsNative" to 5, "KeyFeelNative" to 1, "RemoteIconNative" to 8, "ReorderNative" to 9,
-            "SidebarNative" to 2, "SshNative" to 10, "TailnetNative" to 6,
+            "GlobalTabsNative" to 5, "KeyBoostNative" to 2, "KeyFeelNative" to 1, "RemoteIconNative" to 8,
+            "ReorderNative" to 9, "SidebarNative" to 2, "SshNative" to 10, "TailnetNative" to 6,
         )
         for ((name, count) in seven) assertEquals("$name: its external funs are read", count, objects.getValue(name).size)
         for (name in listOf("FloatMoveNative", "KeyLayoutNative", "ShortcutNative", "ServerVersionNative", "RailNative")) {
@@ -277,8 +277,8 @@ class NativeSignaturesTest {
     private fun buildScript() = listOf(File("../native/build.zig"), File("native/build.zig")).first { it.isFile }.readText()
 
     private companion object {
-        /** The ten that had a test of their own (#545 to #620), the seven that had none (#623) and `VeloCore` (#305). */
-        const val MIN_OBJECTS = 18
+        /** The ten that had a test of their own (#545 to #620), the eight that had none (#623, #419) and `VeloCore` (#305). */
+        const val MIN_OBJECTS = 19
         const val PACKAGE = "io.github.yhzion.velo"
         const val VELO_CORE = "VeloCore"
         const val VELO_CORE_PACKAGE = "io.github.yhzion.velo.core"
