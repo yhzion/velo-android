@@ -6,7 +6,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Changed
 
-- A new address that does not answer offers Log in to Tailscale only when a tailnet reaches it: a .ts.net or tailnet name, or a 100.64.0.0/10 address on a phone that has been on a tailnet. Another VPN's address no longer offers it.
+- A new address that does not answer offers Log in to Tailscale only when a tailnet reaches it: a .ts.net or tailnet name, or a 100.64.0.0/10 address on a phone that had a tailnet.
 - The rules of answering a pane from its notification — which prompts get buttons, the buttons, their keys and the app's check — now run in the core, with the same behaviour.
 - Key bar keys ask the phone for a performance boost as your finger lifts, so a key's rise is to run as a press's does; on the LG Velvet it lifts the little cores' clock but most lifts stay late.
 
