@@ -2,6 +2,7 @@
 //! phone, as `rex open URL` does (#546). Pure decisions, no I/O and no clock: the core reports
 //! what the server asked and what it knows of the session, and does what `decide` returns.
 //! The app opens the link or asks the person, and `outcome` words its answer for the server.
+//! The other actions this client performs, and the list it declares, are in `Actions.zig`.
 //!
 //! The server passes a request on from any of its clients (`client.perform`), and it checks
 //! neither the session nor the block the request names. So the rules are narrow:
@@ -33,15 +34,16 @@ const Allocator = std.mem.Allocator;
 /// The action's name, as bindings and `client.perform` use it.
 pub const action = "client.url.open";
 
-/// The `client.keymap` payload that declares the action. The server keeps the list for
+/// The action's entry in the `client.keymap` payload (`Actions.keymap_payload`), which
+/// declares the actions this client performs itself. The server keeps the list for
 /// `client.inspect`, and checks a request's `args` against the schema before it passes it on.
-pub const keymap_payload =
-    \\{"actions":[{"name":"client.url.open","kind":"client","title":"Open URL",
+pub const declared =
+    \\{"name":"client.url.open","kind":"client","title":"Open URL",
     \\"description":"Opens a web link on this phone. A localhost link is forwarded first.",
     \\"category":"App","keywords":"open url link web browser page address http https",
     \\"args":{"type":"object","properties":{"url":{"type":"string",
     \\"description":"The link to open, an http or https URL, such as https://example.com."}},
-    \\"required":["url"]}}]}
+    \\"required":["url"]}}
 ;
 
 /// A link longer than this is refused.
@@ -515,8 +517,12 @@ pub const Verdict = union(enum) {
     hold: Refusal,
 };
 
-const turned_off = "Links and questions from Rex is turned off for this remote. Turn it on in this remote's details in Velo.";
+pub const turned_off = "Links and questions from Rex is turned off for this remote. Turn it on in this remote's details in Velo.";
 const held_back = std.fmt.comptimePrint("Velo opens one link in {d} seconds. Wait that long, then ask again.", .{quiet_ms / 1000});
+/// Why a request that names a session, or a pane, is refused: the same for every action
+/// (`Actions.decide`).
+pub const unknown_session = "The request names a session that Velo does not have on this phone.";
+pub const unknown_pane = "The request names a pane that Velo does not have on this phone.";
 
 /// The answer for a request the app did not take: the handoff did not reach it, or it could
 /// not read it.
@@ -530,8 +536,8 @@ pub fn decide(name: []const u8, url: ?[]const u8, facts: Facts) Verdict {
     if (!facts.listening) return refuse(.not_supported, "This client opens no links.");
     switch (facts.context) {
         .unnamed, .known => {},
-        .unknown_session => return refuse(.refused, "The request names a session that Velo does not have on this phone."),
-        .unknown_pane => return refuse(.refused, "The request names a pane that Velo does not have on this phone."),
+        .unknown_session => return refuse(.refused, unknown_session),
+        .unknown_pane => return refuse(.refused, unknown_pane),
     }
     const text = url orelse return refuse(.refused, "The request has no url.");
     switch (read(text)) {
@@ -1451,12 +1457,10 @@ test "UrlOpen: a kept request waits for the events the server made before it ans
 test "UrlOpen: the declared action is one the server can read" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    const root = try json.parseFromSliceLeaky(json.Value, arena.allocator(), keymap_payload, .{});
-    const actions = root.object.get("actions").?.array.items;
-    try testing.expectEqual(@as(usize, 1), actions.len);
-    try testing.expectEqualStrings(action, actions[0].object.get("name").?.string);
-    try testing.expectEqualStrings("client", actions[0].object.get("kind").?.string);
-    const args = actions[0].object.get("args").?.object;
+    const entry = try json.parseFromSliceLeaky(json.Value, arena.allocator(), declared, .{});
+    try testing.expectEqualStrings(action, entry.object.get("name").?.string);
+    try testing.expectEqualStrings("client", entry.object.get("kind").?.string);
+    const args = entry.object.get("args").?.object;
     try testing.expectEqualStrings("url", args.get("required").?.array.items[0].string);
     try testing.expectEqualStrings("string", args.get("properties").?.object.get("url").?.object.get("type").?.string);
 }

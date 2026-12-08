@@ -94,7 +94,7 @@ pub const methods = struct {
     /// its blocks: read before a terminal action is offered (#647).
     pub const listCreators = "block_creator.list";
     pub const moveSession = "session.move";
-    /// Takes `UrlOpen.keymap_payload`: the actions this client performs itself (#546).
+    /// Takes `Actions.keymap_payload`: the actions this client performs itself (#546, #803).
     pub const clientKeymap = "client.keymap";
     pub const clientReply = "client.reply";
     /// Takes `clientUndoClose` (no fields): brings back what the person closed last on this connection (#631).
@@ -1583,6 +1583,9 @@ pub const Intent = union(enum) {
     move_session: struct { session: Id, before: ?Id },
     /// The app's answer to the `client.url.open` request `call` (`UrlOpen.outcome`).
     url_opened: struct { call: []const u8, outcome: []const u8, detail: []const u8 },
+    /// The app's answer to a request of another action it performs (`session.select`, the
+    /// keyboard; `Actions.outcome`).
+    action_performed: struct { call: []const u8, outcome: []const u8, detail: []const u8 },
     /// The person's answer to the question `call` (#657): `answer` is `{"text"}`, `{"ids"}` or
     /// `{"cancelled":true}`, and the core checks it against the question (`Prompt.reply`).
     prompt_answered: struct { call: []const u8, answer: json.Value },
@@ -1621,7 +1624,7 @@ pub const UndoMove = union(enum) {
 /// sendText{block,text}, paste{block,text,confirmed?}, setting{key,value},
 /// paneWrite{tag,session,block,text,expect:{id,kind?,updatedAt?}}, paneScreen{tag,session,block},
 /// park, resumeSession{session?}, fence{prefix?},
-/// moveSession{session,before?}, urlOpened{call,outcome,detail?},
+/// moveSession{session,before?}, urlOpened{call,outcome,detail?}, actionPerformed{call,outcome,detail?},
 /// promptAnswered{call,answer:{text}|{ids}|{cancelled}}, promptDeclined{call,busy?}.
 /// An unknown op, or one missing a field, is `.unknown`, and so is a newWindow with both
 /// `shell` and `command` or with one that is blank, an undoMove beside with a
@@ -1637,7 +1640,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const session = model.str(model.get(root, "session"));
     const window = model.str(model.get(root, "window"));
 
-    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, closeOtherPanes, focus, fit, touch, clearTerminal, resetTerminal, newWindow, newFloating, newSession, selectWindow, closeWindow, closeOtherTabs, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, renameBlock, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened, promptAnswered, promptDeclined };
+    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, closeOtherPanes, focus, fit, touch, clearTerminal, resetTerminal, newWindow, newFloating, newSession, selectWindow, closeWindow, closeOtherTabs, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, renameBlock, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened, actionPerformed, promptAnswered, promptDeclined };
     switch (std.meta.stringToEnum(Op, op) orelse return .unknown) {
         .resizePane => {
             const direction = model.str(model.get(root, "direction")) orelse return .unknown;
@@ -1838,6 +1841,11 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
             .before = model.str(model.get(root, "before")),
         } },
         .urlOpened => return .{ .url_opened = .{
+            .call = model.str(model.get(root, "call")) orelse return .unknown,
+            .outcome = model.str(model.get(root, "outcome")) orelse return .unknown,
+            .detail = model.str(model.get(root, "detail")) orelse "",
+        } },
+        .actionPerformed => return .{ .action_performed = .{
             .call = model.str(model.get(root, "call")) orelse return .unknown,
             .outcome = model.str(model.get(root, "outcome")) orelse return .unknown,
             .detail = model.str(model.get(root, "detail")) orelse "",

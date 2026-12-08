@@ -127,13 +127,16 @@ internal fun placeSteps(here: Boolean, state: UiState, place: Place, inFlight: B
  * Shows [place] as the sidebar shows a remote's session and tab ([placeSteps]). Run inside [PlaceVisits.own]: the
  * history's own showing of a place is no navigation of the person's. [PlaceBeing.There] said so a moment ago, so
  * the place is not looked for again. [inFlight] is read before the step's own intent is ([PlaceVisits.inFlight]).
+ * False, and nothing shown, when the phone no longer holds the place's remote or its connection: an action Rex
+ * asked for ([RemoteActions]) answers its caller then.
  */
-internal fun goToPlace(app: AppController, notification: PaneNotificationGate?, place: Place, inFlight: Boolean = false) {
-    val remote = app.saved.firstOrNull { hostKey(it.url) == place.remote } ?: return
-    val conn = app.connectionOf(remote) ?: return
+internal fun goToPlace(app: AppController, notification: PaneNotificationGate?, place: Place, inFlight: Boolean = false): Boolean {
+    val remote = app.saved.firstOrNull { hostKey(it.url) == place.remote } ?: return false
+    val conn = app.connectionOf(remote) ?: return false
     val steps = placeSteps(here = remote == app.activeRemote, conn.state, place, inFlight)
     if (steps.leavePane) notification?.leave?.invoke()
     if (steps.activate) app.activate(remote.url)
     if (steps.selectSession) conn.selectSession(place.session)
     if (steps.selectWindow) conn.op("selectWindow", "session" to place.session, "window" to place.tab)
+    return true
 }

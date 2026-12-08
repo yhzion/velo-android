@@ -1,0 +1,518 @@
+//! The actions this client performs itself (#803): what it declares to the server with
+//! `client.keymap`, and the rules of those that are not `client.url.open`, whose rules are in
+//! `UrlOpen.zig`. Pure decisions, no I/O and no clock: the core reports what the server asked
+//! and what it knows of the session, and does what `decide` returns. The app performs what the
+//! core hands on (`handoff`) and answers it (`outcome`).
+//!
+//! A request is answered by its action's rule, under the gates every request has
+//! (`Facts`): the person turned Rex's actions on for the remote, Velo was on the phone's
+//! screen when the request came, and a session or a pane the request names is one this core
+//! has.
+//!
+//! What Rex publishes of these names is followed (the reference of its iOS actions, read on
+//! 2026-12-08): `client.keyboard.show` and `client.keyboard.hide` take nothing, and
+//! `session.select` is "Go to Session". That one Rex declares with `session_id`, the
+//! identifier the server assigned, and with an optional `window_id`. Here it takes `session`,
+//! an id or a label (#803), and `session_id` is read as the same: the `rex` CLI refuses an
+//! argument the client did not declare, so a request written either way has to reach this
+//! phone. A `window_id` is refused, not ignored: Velo shows a session as it was last shown,
+//! as a tap on it in the sidebar does.
+
+const std = @import("std");
+const json = std.json;
+const Allocator = std.mem.Allocator;
+const model = @import("model.zig");
+const url_open = @import("UrlOpen.zig");
+
+/// The names of the actions, as bindings and `client.perform` use them. A link's is
+/// `UrlOpen.action`.
+pub const select_session = "session.select";
+pub const show_keyboard = "client.keyboard.show";
+pub const hide_keyboard = "client.keyboard.hide";
+
+/// `session.select`'s entry in the `client.keymap` payload. Neither name is required: the
+/// request names its session with one of the two (`selectDeed` refuses one that names none).
+const select_declared =
+    \\{"name":"session.select","kind":"client","title":"Go to Session",
+    \\"description":"Shows a session of this remote on the phone, as a tap on it in Velo's sidebar does.",
+    \\"category":"Session","keywords":"session select show jump go identifier id",
+    \\"args":{"type":"object","properties":{
+    \\"session":{"type":"string","description":"The session to show: its id, or its label when one session of this remote alone has it."},
+    \\"session_id":{"type":"string","description":"The session to show by its id, as Rex's own actions name it."}}}}
+;
+
+/// `client.keyboard.show`'s entry, and `client.keyboard.hide`'s: they take nothing, so they
+/// declare no `args`.
+const show_declared =
+    \\{"name":"client.keyboard.show","kind":"client","title":"Show Keyboard",
+    \\"description":"Opens the keyboard of the terminal on screen.","category":"View",
+    \\"keywords":"keyboard show open type input"}
+;
+const hide_declared =
+    \\{"name":"client.keyboard.hide","kind":"client","title":"Hide Keyboard",
+    \\"description":"Closes the keyboard of the terminal on screen.","category":"View",
+    \\"keywords":"keyboard hide close dismiss"}
+;
+
+/// The `client.keymap` payload: the actions this client performs itself, each with its name,
+/// a short description and the schema of its arguments. The server keeps the list for
+/// `client.inspect`, checks a request's `args` against the schema before it passes the request
+/// on, and refuses itself a request for an action that is not listed.
+pub const keymap_payload =
+    "{\"actions\":[" ++ url_open.declared ++ "," ++ select_declared ++ "," ++ show_declared ++ "," ++ hide_declared ++ "]}";
+
+pub const Code = url_open.Code;
+pub const Refusal = url_open.Refusal;
+pub const Context = url_open.Context;
+
+/// What the core reports with a request. What a link reads of it is `UrlOpen.Facts`.
+pub const Facts = struct {
+    /// The person turned Rex's actions on for this remote (its Details in Velo).
+    enabled: bool,
+    /// The app takes a link (`Host.onUrlOpen`), and it takes the other actions
+    /// (`Host.onAction`): a host without one, such as the probe, performs neither.
+    link_taken: bool = true,
+    action_taken: bool = true,
+    context: Context,
+    /// A pane of this remote is shown: the keyboard acts on the terminal on screen.
+    pane: bool,
+    /// The request comes within the quiet time (`UrlOpen.Pace.soon`). Only a link reads it.
+    soon: bool = false,
+    /// The request was asked of a phone with Velo on its screen (`UrlOpen.Gate.there`).
+    there: bool,
+    /// The sessions this core lists, as the sidebar shows them: what `session.select` names.
+    sessions: []const model.Session = &.{},
+};
+
+/// An action other than a link that the app is to perform. The session is the listed session's
+/// id, and the keyboard's name one of the two declared above: both outlive the request's event,
+/// which the request's own text does not (`Perform.action`).
+pub const Deed = union(enum) {
+    /// The session, by its id, is shown.
+    select: []const u8,
+    /// The keyboard of the terminal on screen opens (`show_keyboard`) or closes
+    /// (`hide_keyboard`).
+    keyboard: []const u8,
+};
+
+/// An action the app is to perform.
+pub const Perform = union(enum) {
+    /// A link opens (`UrlOpen.handoff`).
+    link: url_open.Target,
+    deed: Deed,
+
+    /// The action's name: the one an end event names when the request is over.
+    pub fn action(self: Perform) []const u8 {
+        return switch (self) {
+            .link => url_open.action,
+            .deed => |deed| switch (deed) {
+                .select => select_session,
+                .keyboard => |name| name,
+            },
+        };
+    }
+};
+
+pub const Verdict = union(enum) {
+    perform: Perform,
+    refuse: Refusal,
+    /// Refused for its pace alone: the quiet time starts anew (`UrlOpen.Pace.mark`).
+    hold: Refusal,
+};
+
+/// The answer for a request read while Velo was away, or before the core knew what the server
+/// sent meanwhile. `UrlOpen.was_away` words a link's.
+pub const was_away: Refusal = .{ .code = .refused, .message = "Velo was not on the phone's screen when the request came, so the action was not performed. Bring Velo to the front, then ask again." };
+
+/// The answer for a request the server said was over before the phone read it.
+pub const too_late: Refusal = .{ .code = .refused, .message = "Velo read the request after its caller stopped waiting, so the action was not performed. Ask again." };
+
+/// The answer for a request the app did not take, or could not perform and said nothing of.
+pub const untaken: Refusal = .{ .code = .internal, .message = "Velo could not perform the action." };
+
+const unknown = "Velo does not perform this action.";
+const takes_none = "This client takes no action from Rex.";
+const no_terminal = "Velo shows no terminal of this remote now. Show one, then ask again.";
+const no_session = "Velo has no session of this remote with this id or label.";
+const no_session_named = "The request names no session: give its id or its label as session.";
+const two_sessions = "More than one session of this remote has this label. Name the session's id.";
+const named_twice = "The request names its session twice: give session or session_id, not both.";
+const not_text = "The request's session is not a string.";
+const no_window = "Velo shows a session as it was last shown, and takes no window_id here.";
+const left = "Velo is not on the phone's screen, so the action was not performed. Bring Velo to the front, then ask again.";
+
+const Kind = enum { select, show_keyboard, hide_keyboard };
+
+fn kind(name: []const u8) ?Kind {
+    for ([_]Kind{ .select, .show_keyboard, .hide_keyboard }) |k| {
+        if (std.mem.eql(u8, name, nameOf(k))) return k;
+    }
+    return null;
+}
+
+fn nameOf(k: Kind) []const u8 {
+    return switch (k) {
+        .select => select_session,
+        .show_keyboard => show_keyboard,
+        .hide_keyboard => hide_keyboard,
+    };
+}
+
+/// What the core does with a request to perform the action `name` with `args` (null: the
+/// request has none).
+pub fn decide(name: []const u8, args: ?json.Value, facts: Facts) Verdict {
+    // A link by its own rule, which reads the gates as they are written here.
+    if (std.mem.eql(u8, name, url_open.action)) {
+        const verdict = url_open.decide(name, model.str(model.get(args orelse .null, "url")), .{
+            .enabled = facts.enabled,
+            .listening = facts.link_taken,
+            .context = facts.context,
+            .pane = facts.pane,
+            .soon = facts.soon,
+            .there = facts.there,
+        });
+        return switch (verdict) {
+            .refuse => |refusal| .{ .refuse = refusal },
+            .hold => |refusal| .{ .hold = refusal },
+            .open => |target| .{ .perform = .{ .link = target } },
+        };
+    }
+    const asked = kind(name) orelse return refuse(.not_supported, unknown);
+    if (!facts.enabled) return refuse(.not_supported, url_open.turned_off);
+    if (!facts.action_taken) return refuse(.not_supported, takes_none);
+    switch (facts.context) {
+        .unnamed, .known => {},
+        .unknown_session => return refuse(.refused, url_open.unknown_session),
+        .unknown_pane => return refuse(.refused, url_open.unknown_pane),
+    }
+    return switch (asked) {
+        .select => selectDeed(args, facts),
+        .show_keyboard, .hide_keyboard => blk: {
+            if (!facts.pane) break :blk refuse(.refused, no_terminal);
+            break :blk gate(facts, .{ .keyboard = nameOf(asked) });
+        },
+    };
+}
+
+/// `session.select`: the session the request names. `session` is the id of one session or the
+/// label one session alone has (`sessionNamed`); `session_id` is the id, as Rex's own actions
+/// name it.
+fn selectDeed(args: ?json.Value, facts: Facts) Verdict {
+    const object = args orelse .null;
+    // Not guessed at: the tab the request names would not be shown.
+    if (model.str(model.get(object, "window_id"))) |window| if (window.len > 0) return refuse(.refused, no_window);
+    const session = model.get(object, "session");
+    const by_id = model.get(object, "session_id");
+    if (session != null and by_id != null) return refuse(.refused, named_twice);
+    const named = session orelse by_id orelse return refuse(.refused, no_session_named);
+    if (named != .string) return refuse(.refused, not_text);
+    return switch (sessionNamed(facts.sessions, named.string)) {
+        .id => |id| gate(facts, .{ .select = id }),
+        .missing => refuse(.refused, no_session),
+        .ambiguous => refuse(.refused, two_sessions),
+    };
+}
+
+/// What `text` names among `sessions`.
+pub const Session = union(enum) {
+    /// The session's id: `text` is it, or the label one session alone has.
+    id: []const u8,
+    /// No session has `text` as its id or its label.
+    missing,
+    /// More than one session has `text` as its label.
+    ambiguous,
+};
+
+/// The session `text` names: by its id first, else by a label that one session alone has. An
+/// empty text names none, and so does an empty label.
+pub fn sessionNamed(sessions: []const model.Session, text: []const u8) Session {
+    if (text.len == 0) return .missing;
+    for (sessions) |s| if (std.mem.eql(u8, s.id, text)) return .{ .id = s.id };
+    var found: ?[]const u8 = null;
+    for (sessions) |s| {
+        if (s.label.len == 0 or !std.mem.eql(u8, s.label, text)) continue;
+        if (found != null) return .ambiguous;
+        found = s.id;
+    }
+    return if (found) |id| .{ .id = id } else .missing;
+}
+
+/// The gates every action has once its own rule passes: nothing is performed for a request that
+/// came while Velo was away, and such a request starts no quiet time.
+fn gate(facts: Facts, deed: Deed) Verdict {
+    if (!facts.there) return .{ .refuse = was_away };
+    return .{ .perform = .{ .deed = deed } };
+}
+
+fn refuse(code: Code, message: []const u8) Verdict {
+    return .{ .refuse = .{ .code = code, .message = message } };
+}
+
+/// What the app hears of a request it performs, as JSON: `{"call","action"}`, and for
+/// `session.select` the `"session"` to show, by its id.
+pub fn handoff(gpa: Allocator, call: []const u8, deed: Deed) Allocator.Error![]u8 {
+    return switch (deed) {
+        .select => |session| json.Stringify.valueAlloc(gpa, .{ .call = call, .action = select_session, .session = session }, .{}),
+        .keyboard => |name| json.Stringify.valueAlloc(gpa, .{ .call = call, .action = name }, .{}),
+    };
+}
+
+/// How the app's try to perform an action ended, as its intent `actionPerformed` names it.
+pub const Outcome = enum {
+    performed,
+    /// Velo is not on the phone's screen, or no workspace took the action.
+    away,
+    /// The app's own look at the switch found it off.
+    off,
+    /// The app could not perform it, and says why.
+    failed,
+};
+
+/// The answer for the server: null when the app performed the action, else why not. `detail`
+/// is the app's own words for `failed`. An outcome the rules do not know counts as a failure.
+pub fn outcome(name: []const u8, detail: []const u8) ?Refusal {
+    const how = std.meta.stringToEnum(Outcome, name) orelse return untaken;
+    return switch (how) {
+        .performed => null,
+        .away => .{ .code = .refused, .message = left },
+        .off => .{ .code = .not_supported, .message = url_open.turned_off },
+        .failed => .{ .code = .refused, .message = if (detail.len > 0) detail else untaken.message },
+    };
+}
+
+// --------------------------------------------------------------------------- tests
+
+const testing = std.testing;
+
+const remote_sessions = [_]model.Session{
+    .{ .id = "session:a", .label = "work" },
+    .{ .id = "session:b", .label = "logs" },
+    .{ .id = "session:c", .label = "logs" },
+    .{ .id = "session:d", .label = "" },
+};
+
+const names = [_][]const u8{ select_session, show_keyboard, hide_keyboard };
+
+fn on(context: Context, pane: bool) Facts {
+    return .{ .enabled = true, .context = context, .pane = pane, .there = true, .sessions = &remote_sessions };
+}
+
+fn off() Facts {
+    return .{ .enabled = false, .context = .known, .pane = false, .there = false, .sessions = &remote_sessions };
+}
+
+/// A request's `args` read from JSON, in an arena the caller deinit's.
+fn requestArgs(arena: *std.heap.ArenaAllocator, text: []const u8) !json.Value {
+    return json.parseFromSliceLeaky(json.Value, arena.allocator(), text, .{});
+}
+
+fn expectRefusal(code: Code, got: Verdict) !void {
+    try testing.expect(got == .refuse);
+    try testing.expectEqual(code, got.refuse.code);
+    try testing.expect(got.refuse.message.len > 0);
+}
+
+fn expectSelect(got: Verdict, session: []const u8) !void {
+    try testing.expect(got == .perform and got.perform == .deed and got.perform.deed == .select);
+    try testing.expectEqualStrings(session, got.perform.deed.select);
+}
+
+fn expectKeyboard(got: Verdict, name: []const u8) !void {
+    try testing.expect(got == .perform and got.perform == .deed and got.perform.deed == .keyboard);
+    try testing.expectEqualStrings(name, got.perform.deed.keyboard);
+}
+
+test "Actions: the keymap holds the four actions with their schemas" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const root = try json.parseFromSliceLeaky(json.Value, arena.allocator(), keymap_payload, .{});
+    const listed = root.object.get("actions").?.array.items;
+    try testing.expectEqual(@as(usize, 4), listed.len);
+    for (listed, [_][]const u8{ url_open.action, select_session, show_keyboard, hide_keyboard }) |entry, name| {
+        try testing.expectEqualStrings(name, entry.object.get("name").?.string);
+        try testing.expectEqualStrings("client", entry.object.get("kind").?.string);
+        // A menu, and `client.inspect`, show both.
+        try testing.expect(entry.object.get("title").?.string.len > 0);
+        try testing.expect(entry.object.get("description").?.string.len > 0);
+    }
+    // The session is named by `session` or by `session_id`, and either is enough: the `rex`
+    // CLI refuses an argument that is not one of these.
+    const select = listed[1].object.get("args").?.object;
+    try testing.expect(select.get("required") == null);
+    const properties = select.get("properties").?.object;
+    try testing.expectEqual(@as(usize, 2), properties.count());
+    for ([_][]const u8{ "session", "session_id" }) |key|
+        try testing.expectEqualStrings("string", properties.get(key).?.object.get("type").?.string);
+    // The keyboard actions take nothing.
+    try testing.expect(listed[2].object.get("args") == null);
+    try testing.expect(listed[3].object.get("args") == null);
+}
+
+test "Actions: each name is answered by its rule, and a name Velo does not perform is not supported, on or off" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    // A link by its own rule.
+    const link = decide(url_open.action, try requestArgs(&arena, "{\"url\":\"https://example.com/\"}"), on(.unnamed, false));
+    try testing.expect(link == .perform and link.perform == .link and link.perform.link == .web);
+    try expectRefusal(.refused, decide(url_open.action, try requestArgs(&arena, "{\"url\":\"file:///etc/passwd\"}"), on(.known, true)));
+
+    for ([_]bool{ false, true }) |enabled| {
+        const facts: Facts = .{ .enabled = enabled, .context = .known, .pane = true, .there = true, .sessions = &remote_sessions };
+        try expectRefusal(.not_supported, decide("pane.split", null, facts));
+        try expectRefusal(.not_supported, decide("session.selectx", null, facts));
+        try expectRefusal(.not_supported, decide("client.keyboard", null, facts));
+        try expectRefusal(.not_supported, decide("", null, facts));
+    }
+    try testing.expectEqualStrings(unknown, decide("pane.split", null, on(.known, true)).refuse.message);
+
+    // Off: each is turned off, whatever its own rule would say.
+    const select = try requestArgs(&arena, "{\"session\":\"nope\",\"window_id\":\"window:x\"}");
+    for (names) |name| try testing.expectEqualStrings(url_open.turned_off, decide(name, select, off()).refuse.message);
+
+    // Each by its rule.
+    try expectSelect(decide(select_session, try requestArgs(&arena, "{\"session\":\"work\"}"), on(.known, false)), "session:a");
+    for (names[1..]) |name| try expectKeyboard(decide(name, null, on(.unnamed, true)), name);
+    try expectKeyboard(decide(hide_keyboard, try requestArgs(&arena, "{}"), on(.unnamed, true)), hide_keyboard);
+}
+
+test "Actions: a host that takes no action answers not_supported for each, as one that opens no link does" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const select = try requestArgs(&arena, "{\"session\":\"session:b\"}");
+    // Only the other actions: a link is still opened.
+    var facts = on(.known, true);
+    facts.action_taken = false;
+    for (names) |name| try expectRefusal(.not_supported, decide(name, select, facts));
+    try testing.expectEqualStrings(takes_none, decide(select_session, select, facts).refuse.message);
+    try testing.expect(decide(url_open.action, try requestArgs(&arena, "{\"url\":\"https://example.com/\"}"), facts) == .perform);
+    // Only a link: the other actions are still performed.
+    var links = on(.known, true);
+    links.link_taken = false;
+    try expectRefusal(.not_supported, decide(url_open.action, try requestArgs(&arena, "{\"url\":\"https://example.com/\"}"), links));
+    try expectSelect(decide(select_session, select, links), "session:b");
+}
+
+test "Actions: a request names a session and a pane this phone has, for every action" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const select = try requestArgs(&arena, "{\"session\":\"session:a\"}");
+    // One that names neither passes, also for a session that is not the one named.
+    for (names) |name| try testing.expect(decide(name, select, on(.unnamed, true)) != .refuse);
+    for (names) |name| {
+        try expectRefusal(.refused, decide(name, select, on(.unknown_session, true)));
+        try testing.expectEqualStrings(url_open.unknown_session, decide(name, select, on(.unknown_session, true)).refuse.message);
+        try expectRefusal(.refused, decide(name, select, on(.unknown_pane, true)));
+        try testing.expectEqualStrings(url_open.unknown_pane, decide(name, select, on(.unknown_pane, true)).refuse.message);
+    }
+}
+
+test "Actions: a request that came while Velo was away performs nothing, for every action" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const select = try requestArgs(&arena, "{\"session\":\"session:a\"}");
+    for (names) |name| {
+        var facts = on(.known, true);
+        facts.there = false;
+        const got = decide(name, select, facts);
+        try expectRefusal(.refused, got);
+        try testing.expectEqualStrings(was_away.message, got.refuse.message);
+        try testing.expect(got != .hold);
+    }
+}
+
+test "Actions: session.select names a session by its id, or by a label one session alone has" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const facts = on(.unnamed, false);
+    try expectSelect(decide(select_session, try requestArgs(&arena, "{\"session\":\"session:b\"}"), facts), "session:b");
+    // As Rex's own actions name it.
+    try expectSelect(decide(select_session, try requestArgs(&arena, "{\"session_id\":\"session:c\"}"), facts), "session:c");
+    // By a label one session alone has. An id is looked for first (`sessionNamed`).
+    try expectSelect(decide(select_session, try requestArgs(&arena, "{\"session\":\"work\"}"), facts), "session:a");
+    try expectSelect(decide(select_session, try requestArgs(&arena, "{\"session_id\":\"work\"}"), facts), "session:a");
+    // Not a label: no session, two sessions, none named. A session with an empty label is not
+    // named by it: an empty text names none.
+    for ([_][]const u8{ "{\"session\":\"nope\"}", "{\"session\":\"logs\"}", "{}", "{\"session\":\"\"}" }) |text| {
+        try expectRefusal(.refused, decide(select_session, try requestArgs(&arena, text), facts));
+    }
+    try testing.expectEqualStrings(no_session, decide(select_session, try requestArgs(&arena, "{\"session\":\"nope\"}"), facts).refuse.message);
+    try testing.expectEqualStrings(two_sessions, decide(select_session, try requestArgs(&arena, "{\"session\":\"logs\"}"), facts).refuse.message);
+    try testing.expectEqualStrings(no_session_named, decide(select_session, null, facts).refuse.message);
+    try testing.expectEqualStrings(no_session_named, decide(select_session, try requestArgs(&arena, "{}"), facts).refuse.message);
+    // A session with no label is still one, by its id.
+    try expectSelect(decide(select_session, try requestArgs(&arena, "{\"session\":\"session:d\"}"), facts), "session:d");
+}
+
+test "Actions: session.select refuses what it would have to guess at, and the keyboard needs a terminal on screen" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const facts = on(.known, true);
+    // The tab it would name is not shown.
+    try testing.expectEqualStrings(no_window, decide(select_session, try requestArgs(&arena, "{\"session\":\"session:a\",\"window_id\":\"window:x\"}"), facts).refuse.message);
+    try expectSelect(decide(select_session, try requestArgs(&arena, "{\"session\":\"session:a\",\"window_id\":\"\"}"), facts), "session:a");
+    // Both names, two different sessions among them: neither is chosen.
+    for ([_][]const u8{ "{\"session\":\"session:a\",\"session_id\":\"session:a\"}", "{\"session\":\"session:a\",\"session_id\":\"session:b\"}" }) |text| {
+        try testing.expectEqualStrings(named_twice, decide(select_session, try requestArgs(&arena, text), facts).refuse.message);
+    }
+    // Not a string, which a server that checks no schema could pass on.
+    try testing.expectEqualStrings(not_text, decide(select_session, try requestArgs(&arena, "{\"session\":7}"), facts).refuse.message);
+    // No terminal of this remote is shown, as a parked core shows none.
+    for (names[1..]) |name| {
+        try testing.expectEqualStrings(no_terminal, decide(name, null, on(.known, false)).refuse.message);
+        try testing.expectEqualStrings(url_open.turned_off, decide(name, null, off()).refuse.message);
+    }
+}
+
+test "Actions: the app hears the call, the action, and the session to show" {
+    const gpa = testing.allocator;
+    const select = try handoff(gpa, "7", .{ .select = "session:a" });
+    defer gpa.free(select);
+    try testing.expectEqualStrings("{\"call\":\"7\",\"action\":\"session.select\",\"session\":\"session:a\"}", select);
+    inline for ([_][]const u8{ show_keyboard, hide_keyboard }) |name| {
+        const keyboard = try handoff(gpa, "8", .{ .keyboard = name });
+        defer gpa.free(keyboard);
+        try testing.expectEqualStrings("{\"call\":\"8\",\"action\":\"" ++ name ++ "\"}", keyboard);
+    }
+    // The name an end event reads for each.
+    try testing.expectEqualStrings(url_open.action, (Perform{ .link = .web }).action());
+    try testing.expectEqualStrings(select_session, (Perform{ .deed = .{ .select = "session:a" } }).action());
+    try testing.expectEqualStrings(hide_keyboard, (Perform{ .deed = .{ .keyboard = hide_keyboard } }).action());
+}
+
+test "Actions: each outcome has its answer for the server" {
+    try testing.expect(outcome("performed", "") == null);
+    try testing.expect(outcome("performed", "said anyway") == null);
+    try testing.expectEqual(Code.refused, outcome("away", "").?.code);
+    try testing.expectEqualStrings(left, outcome("away", "").?.message);
+    // The app found the switch off: the answer of a request that came with it off.
+    const switched_off = outcome("off", "").?;
+    try testing.expectEqual(Code.not_supported, switched_off.code);
+    try testing.expectEqualStrings(url_open.turned_off, switched_off.message);
+    const failed = outcome("failed", "Velo shows no terminal now.").?;
+    try testing.expectEqual(Code.refused, failed.code);
+    try testing.expectEqualStrings("Velo shows no terminal now.", failed.message);
+    // With no words of its own, the app's failure is still a failure.
+    const unsaid = outcome("failed", "").?;
+    try testing.expectEqual(Code.refused, unsaid.code);
+    try testing.expectEqualStrings(untaken.message, unsaid.message);
+    // An outcome a newer app might send is never a success.
+    try testing.expectEqual(untaken, outcome("opened", "").?);
+    try testing.expectEqual(untaken, outcome("", "").?);
+}
+
+test "Actions: a session is named by its id first, and a label counts only while one session has it" {
+    // An id that is another session's label names the session with that id.
+    var list = [_]model.Session{ .{ .id = "work", .label = "" }, .{ .id = "session:b", .label = "work" } };
+    try expectEqualSession("work", sessionNamed(&list, "work"));
+    list[0] = .{ .id = "session:a", .label = "work" };
+    try testing.expect(sessionNamed(&list, "work") == .ambiguous);
+    // Nothing named, or nothing to name.
+    try testing.expect(sessionNamed(&list, "") == .missing);
+    try testing.expect(sessionNamed(&.{}, "work") == .missing);
+    try testing.expect(sessionNamed(&list, "WORK") == .missing);
+}
+
+fn expectEqualSession(id: []const u8, got: Session) !void {
+    try testing.expect(got == .id);
+    try testing.expectEqualStrings(id, got.id);
+}

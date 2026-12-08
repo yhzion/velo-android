@@ -182,6 +182,12 @@ interface CoreListener {
      */
     fun onUrlOpen(json: String): Boolean
     /**
+     * An action a Rex user asked this phone to perform, other than a link (`Actions.handoff`): to show one of its sessions, or
+     * to open or close the keyboard of the terminal on screen (#803); the `actionPerformed` op answers it. False when the
+     * listener cannot read [json]: the core answers the request itself then.
+     */
+    fun onAction(json: String): Boolean
+    /**
      * A question a Rex action asks the person (`Prompt.read`, #657), or `{"call","ended":true}` when it ended
      * without this phone's answer; the `promptAnswered` op answers it. False when the listener cannot read [json]:
      * the core answers the server itself then.
