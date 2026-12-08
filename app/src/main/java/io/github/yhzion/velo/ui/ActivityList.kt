@@ -18,19 +18,23 @@ enum class ActivityPriority(val title: String) { Blocked("Blocked"), Failed("Fai
  * The group a tab joins while Activity is on, from what its row draws ([activity]); null leaves it out. A tab that
  * works, waits or failed is in while it does so. A finished tab and one whose program reported that it is idle are
  * in Done, seen or not, the shown tab too (#247: Rex for Mac 2185, unlike 2077, keeps them). A tab with no report,
- * a shell's, is left out. Without a mark (the remote is offline) the lead pane's report decides.
+ * a shell's, is left out. Without a mark (the remote is offline) the tab's report decides, the worst of its panes'
+ * ([TabRow.tileReport], #790).
  */
-internal fun activityPriority(row: TabRow, activity: TabActivity): ActivityPriority? = when (activity.indicator) {
-    TabIndicator.Working, TabIndicator.CodexActive -> ActivityPriority.Working
-    TabIndicator.Waiting, TabIndicator.Permission, TabIndicator.Question, TabIndicator.Auth -> ActivityPriority.Blocked
-    TabIndicator.Error -> ActivityPriority.Failed
-    TabIndicator.Done, TabIndicator.Idle -> ActivityPriority.Done
-    else -> when (row.activity) {
-        "working" -> ActivityPriority.Working
-        "blocked" -> ActivityPriority.Blocked
-        "error" -> ActivityPriority.Failed
-        "done" -> ActivityPriority.Done
-        else -> ActivityPriority.Done.takeIf { row.indicator == TabIndicator.Idle }
+internal fun activityPriority(row: TabRow, activity: TabActivity): ActivityPriority? {
+    val report = row.tileReport
+    return when (activity.indicator) {
+        TabIndicator.Working, TabIndicator.CodexActive -> ActivityPriority.Working
+        TabIndicator.Waiting, TabIndicator.Permission, TabIndicator.Question, TabIndicator.Auth -> ActivityPriority.Blocked
+        TabIndicator.Error -> ActivityPriority.Failed
+        TabIndicator.Done, TabIndicator.Idle -> ActivityPriority.Done
+        else -> when (report.activity) {
+            "working" -> ActivityPriority.Working
+            "blocked" -> ActivityPriority.Blocked
+            "error" -> ActivityPriority.Failed
+            "done" -> ActivityPriority.Done
+            else -> ActivityPriority.Done.takeIf { report.mark == TabIndicator.Idle }
+        }
     }
 }
 
@@ -153,18 +157,22 @@ internal fun activityGroups(sources: List<ActivitySource>, query: String): List<
 }
 
 /**
- * The report of [row]'s lead pane, when that pane itself is in [priority]: a tab's group can come from another of its
- * panes ([ActivityReadState.activity]), whose words the state does not carry, and the lead pane's words would then say
- * something else. From the tab's session's list, else, for the selected session, from its block.
+ * The report of the pane whose state [row]'s tile shows ([TabRow.tileReport]), when that state is in [priority]: a
+ * tab's group can come from a report not yet seen of another of its panes ([ActivityReadState.activity]), whose words
+ * the state does not carry, and the lead pane's words would then say something else. A pane other than the lead is read
+ * from its block, which only the shown session's state carries (#790). Else from the tab's session's list, else, for
+ * the selected session, from its block.
  */
-private fun leadReport(state: UiState, row: TabRow, priority: ActivityPriority): Pair<String, String>? {
-    val lead = when (priority) {
-        ActivityPriority.Working -> row.activity == "working" || row.indicator == TabIndicator.CodexActive
-        ActivityPriority.Blocked -> row.activity == "blocked"
-        ActivityPriority.Failed -> row.activity == "error"
+private fun shownReport(state: UiState, row: TabRow, priority: ActivityPriority): Pair<String, String>? {
+    val report = row.tileReport
+    val shown = when (priority) {
+        ActivityPriority.Working -> report.activity == "working" || report.mark == TabIndicator.CodexActive
+        ActivityPriority.Blocked -> report.activity == "blocked"
+        ActivityPriority.Failed -> report.activity == "error"
         ActivityPriority.Done -> false
     }
-    if (!lead) return null
+    if (!shown) return null
+    row.worst?.block?.let { block -> return state.blocks[block]?.let { it.statusSummary to it.statusTitle } }
     val tab = state.sessions.firstOrNull { it.id == row.session }?.tabs?.firstOrNull { it.id == row.tab }
     if (tab != null) return tab.statusSummary to tab.statusTitle
     val block = row.block?.takeIf { row.session == state.session }?.let { state.blocks[it] } ?: return null
@@ -172,12 +180,12 @@ private fun leadReport(state: UiState, row: TabRow, priority: ActivityPriority):
 }
 
 /**
- * The words the program of [row] reports with its state (OSC 7501 `msg`) on one line, while its lead pane is in
- * [priority]; null without any. A waiting or failed tab's well says them even when they also name the row (a tab with
- * no title is named by them): the well has room for two lines, the name one.
+ * The words the program of [row] reports with its state (OSC 7501 `msg`) on one line, while the pane whose report the
+ * tile shows is in [priority]; null without any. A waiting or failed tab's well says them even when they also name
+ * the row (a tab with no title is named by them): the well has room for two lines, the name one.
  */
 internal fun tabWords(state: UiState, row: TabRow, priority: ActivityPriority): String? =
-    leadReport(state, row, priority)?.first?.singleLine()?.takeIf { it.isNotEmpty() }
+    shownReport(state, row, priority)?.first?.singleLine()?.takeIf { it.isNotEmpty() }
 
 /**
  * What a working row's capsule says (#249): its program's words ([tabWords]), else the title it reports (OSC 7501
@@ -185,7 +193,7 @@ internal fun tabWords(state: UiState, row: TabRow, priority: ActivityPriority): 
  * Velo names a tab by the title its program reports, and the capsule would only repeat it.
  */
 internal fun workingMessage(state: UiState, row: TabRow): String? {
-    val report = leadReport(state, row, ActivityPriority.Working) ?: return null
+    val report = shownReport(state, row, ActivityPriority.Working) ?: return null
     return listOf(report.first, report.second).map { it.singleLine() }.firstOrNull { it.isNotEmpty() && it != row.name }
 }
 

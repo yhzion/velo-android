@@ -1,5 +1,7 @@
 package io.github.yhzion.velo.ui
 
+import io.github.yhzion.velo.PaneAddress
+import io.github.yhzion.velo.SeenReport
 import io.github.yhzion.velo.core.BlockInfo
 import io.github.yhzion.velo.core.FloatingLayer
 import io.github.yhzion.velo.core.LayoutNode
@@ -16,6 +18,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 
 /**
  * The Mac server's sessions when the owner compared the two sidebars (issue #21): one session
@@ -646,6 +649,223 @@ class SidebarModelTest {
         assertEquals(groups(state)[0].rows[1].name, tabTitle(state, w))
         assertEquals("notes", tabTitle(state, w.copy(label = "notes")))
         assertEquals("Tab", tabTitle(state.copy(blocks = emptyMap()), w))
+    }
+
+    // A tab's tile shows the worst of its panes' reports, not only its lead pane's (#790).
+
+    /** A shell at its prompt: the lead pane of a split, unless a test says otherwise. */
+    private val shell = BlockInfo(title = "alice@mac:~", program = "zsh", cwd = "~")
+
+    /**
+     * The shown session and its one tab, split in two, as the core lists the tab and as its top level describes it:
+     * [lead] is the focused pane (`block:lead`), [beside] the pane after it (`block:two`) and [minimized], when there is
+     * one, a pane in a minimized layer (`block:gone`).
+     */
+    private fun split(lead: BlockInfo, beside: BlockInfo, minimized: BlockInfo? = null): UiState {
+        val tab = TabInfo("window:b", icon = lead.icon, block = "block:lead", panes = 2, minimized = minimized != null,
+            terminalBlocks = listOf("block:lead", "block:two") + listOfNotNull("block:gone".takeIf { minimized != null }),
+            title = lead.title, program = lead.program, cwd = lead.cwd, activity = lead.activity, since = lead.since, kind = lead.kind,
+            statusTitle = lead.statusTitle, statusSummary = lead.statusSummary, progress = lead.progress, reportedIdle = lead.reportedIdle)
+        return UiState(status = "connected", sessions = listOf(SessionInfo("session:s", "s", listOf(tab))), session = "session:s",
+            window = "window:b", focused = "block:lead",
+            windows = listOf(WindowInfo("window:b", icon = lead.icon, minimized = minimized != null, minimizedBlocks = listOfNotNull("block:gone".takeIf { minimized != null }),
+                layout = LayoutNode(dir = "row", first = LayoutNode(block = "block:lead"), second = LayoutNode(block = "block:two")))),
+            blocks = mapOf("block:lead" to lead, "block:two" to beside) + listOfNotNull(minimized?.let { "block:gone" to it }))
+    }
+
+    /** The row of the tab of [state] from its session's list: the path of the sidebar's rows. */
+    private fun listed(state: UiState) = groups(state).single().rows.single()
+
+    /** What the tile of [row] draws on a connected remote, with nothing seen and no record arrived. */
+    private fun tile(row: TabRow) = ActivityReadState().activity(row, connected = true)
+
+    @Test
+    fun aTabWhoseLeadPaneIsIdleShowsWhatThePaneBesideItReports() {
+        val state = split(shell, BlockInfo(program = "make", activity = "working", since = 5_000, progress = 40))
+
+        // Both paths: the session's list, and the top level the palette and the caption read.
+        for (row in listOf(listed(state), shownTab(state)!!)) {
+            // The row keeps its lead pane's report, which names it; the tile shows the other pane's.
+            assertEquals(listOf("block:lead", "idle", null), listOf(row.block, row.activity, row.progress))
+            assertEquals(TileReport("block:two", "working", 5_000L, null, 40, TabIndicator.Working), row.worst)
+            assertEquals(listOf(TabIndicator.Working, 5_000L, "block:two"), listOf(tile(row).indicator, tile(row).since, tile(row).block))
+            assertEquals(40, tabTile(row, tile(row)).progress)
+            assertEquals("Working · ~", tabRowSubtitle(tile(row).indicator, null, row.folder))
+        }
+    }
+
+    @Test
+    fun aPaneThatWaitsOutranksOneThatWorksAndAFailedOneDoesToo() {
+        val working = BlockInfo(program = "claude", activity = "working", since = 9_000, progress = 60)
+        fun mark(lead: BlockInfo, beside: BlockInfo) = tile(listed(split(lead, beside))).indicator
+        // The pane beside a working lead pane waits or failed: the tab says so.
+        assertEquals(TabIndicator.Permission, mark(working, BlockInfo(program = "claude", activity = "blocked", kind = "permission", since = 9_000)))
+        assertEquals(TabIndicator.Error, mark(working, BlockInfo(program = "pytest", activity = "error", since = 9_000)))
+        // Work outranks a finish. The lead pane's finish not yet seen is the tile's mark until it is read, as before; read, the work beside it shows.
+        val finished = listed(split(BlockInfo(program = "make", activity = "done", since = 4_000), working))
+        val read = ActivityReadState()
+        assertEquals(TabIndicator.Done, read.activity(finished, connected = true).indicator)
+        read.show(1, mapOf(PaneAddress("session:s", "window:b", "block:lead") to BlockInfo(activity = "done", since = 4_000)))
+        read.hide(1)
+        assertEquals(TabIndicator.Working, read.activity(finished, connected = true).indicator)
+        // A waiting lead pane outranks every pane beside it: the row is its own.
+        val waiting = listed(split(BlockInfo(program = "claude", activity = "blocked", kind = "question", since = 4_000), working))
+        assertEquals(listOf(null, TabIndicator.Question, "block:lead"), listOf(waiting.worst, tile(waiting).indicator, tile(waiting).block))
+        // The core's order (`worstActivity`): blocked, error, working, done; idle and an unknown state last.
+        assertEquals(listOf(4, 3, 2, 1, 0, 0), listOf("blocked", "error", "working", "done", "idle", "paused").map(::activityRank))
+    }
+
+    @Test
+    fun aMinimizedPaneCountsLikeADrawnOne() {
+        val working = BlockInfo(program = "make", activity = "working", since = 5_000)
+        val state = split(shell, shell, minimized = working)
+        val row = listed(state)
+        // Not drawn and not among the tab's panes, it runs on: its work is the tab's.
+        assertEquals(listOf(true, 2), listOf(row.minimized, row.panes))
+        assertEquals(listOf(TabIndicator.Working, 5_000L, "block:gone"), listOf(tile(row).indicator, tile(row).since, tile(row).block))
+        // A drawn pane that works does not hide a minimized one that waits.
+        assertEquals(TabIndicator.Auth, tile(listed(split(shell, working, minimized = BlockInfo(program = "ssh", activity = "blocked", kind = "auth", since = 9_000)))).indicator)
+    }
+
+    @Test
+    fun aTabWhosePanesAreAllIdleShowsWhatItShowedBefore() {
+        // A shell beside the lead pane, one that reported it is idle, and a minimized htop: the tile shows the lead pane's own report and nothing else.
+        for (lead in listOf(shell, BlockInfo(program = "node", reportedIdle = true))) {
+            val row = listed(split(lead, BlockInfo(program = "node", reportedIdle = true), minimized = BlockInfo(program = "htop")))
+            assertNull(row.worst)
+            assertEquals(TileReport("block:lead", lead.activity, lead.since, lead.kind, lead.progress, row.indicator), row.tileReport)
+            assertEquals(listOf(if (lead.reportedIdle) TabIndicator.Idle else null, null, row.progress),
+                listOf(tile(row).indicator, tile(row).badge, tabTile(row, tile(row)).progress))
+        }
+    }
+
+    @Test
+    fun aTabOfOnePaneIsAsItWas() {
+        val tab = TabInfo("window:b", block = "block:lead")
+        for (info in listOf(shell, BlockInfo(program = "claude", activity = "working", since = 5_000, progress = 20),
+            BlockInfo(program = "claude", activity = "blocked", kind = "question", since = 5_000), BlockInfo(program = "codex", title = "⠋ Fix login"))) {
+            val state = UiState(status = "connected", sessions = listOf(SessionInfo("session:s", "s", listOf(tab.copy(
+                title = info.title, program = info.program, activity = info.activity, since = info.since, kind = info.kind, progress = info.progress)))),
+                session = "session:s", window = "window:b", focused = "block:lead",
+                windows = listOf(WindowInfo("window:b", layout = LayoutNode(block = "block:lead"))), blocks = mapOf("block:lead" to info))
+            // Described by the top level or not, the row is the same; the tile shows the pane's own report, by either path.
+            val row = listed(state)
+            assertEquals(listed(state.copy(windows = emptyList())), row)
+            assertNull(row.worst)
+            assertEquals(TileReport("block:lead", info.activity, info.since, info.kind, info.progress, row.indicator), row.tileReport)
+            assertEquals(row.tileReport, shownTab(state)!!.tileReport)
+        }
+    }
+
+    @Test
+    fun aTabIsStillNamedAfterItsLeadPaneWhileAnotherOfItsPanesLightsItsTile() {
+        // The lead pane is an agent whose title is its name, so the tab is named by what it reports, and sits in its own folder.
+        val lead = shell.copy(title = "claude", icon = "claude", program = "node", statusTitle = "Lead's task")
+        val state = split(lead, BlockInfo(icon = "codex", program = "node", cwd = "~/elsewhere", activity = "working", since = 5_000,
+            statusTitle = "Other pane's task", statusSummary = "Other pane's words"))
+        // By both paths: the session's list, and the top level.
+        for (row in listOf(listed(state), shownTab(state)!!)) {
+            assertEquals(listOf("Lead's task", "~", "claude", "node", "block:lead"), listOf(row.name, row.folder, row.icon, row.program, row.block))
+            // The tile's face is still the lead pane's program (#162), and the line ends with the lead pane's folder.
+            assertEquals(TileBrand.Claude, tabTile(row, tile(row)).brand)
+            assertEquals("Working · ~", tabRowSubtitle(tile(row).indicator, null, row.folder))
+        }
+    }
+
+    @Test
+    fun theReadMarkKeepsItsRuleWhileAnotherPanesReportLightsTheTile() {
+        // The lead pane finished and is not seen: its finish is the tile's mark and its dot, as before. Read, the work beside it shows.
+        val state = split(BlockInfo(program = "make", activity = "done", since = 4_000), BlockInfo(program = "make", activity = "working", since = 9_000))
+        val row = listed(state)
+        val read = ActivityReadState()
+        fun drawn() = read.activity(row, connected = true)
+        assertEquals(listOf(TabIndicator.Done, TabIndicator.Done, 4_000L, "block:lead"), listOf(drawn().indicator, drawn().badge, drawn().since, drawn().block))
+        read.markRead(row, connected = true)
+        assertEquals(listOf(TabIndicator.Working, null, 9_000L, "block:two"), listOf(drawn().indicator, drawn().badge, drawn().since, drawn().block))
+        // What a visit and Mark as Read read is still the lead pane's own report: it bridges the record of the finish when it arrives.
+        read.update(PaneAddress("session:s", "window:b", "block:lead"), mapOf("finish" to SeenReport("done", Instant.ofEpochMilli(4_000).toString())))
+        assertEquals(listOf(TabIndicator.Working, null), listOf(drawn().indicator, drawn().badge))
+        // Of the pane beside it the row knows nothing without its records: the first report there still shows.
+        read.update(PaneAddress("session:s", "window:b", "block:two"), mapOf("fail" to SeenReport("error", "2026-11-21T01:00:00Z")))
+        assertEquals(TabIndicator.Error, drawn().badge)
+        // A finish of another pane, known from the state alone, is the tile's mark and is no report to see.
+        val finished = listed(split(shell, BlockInfo(program = "make", activity = "done", since = 9_000)))
+        assertEquals(listOf(TabIndicator.Done, null), listOf(tile(finished).indicator, tile(finished).badge))
+    }
+
+    @Test
+    fun ofTwoPanesInTheSameStateTheOneThatReportedFirstGivesTheTileItsTime() {
+        fun tab(lead: BlockInfo, beside: BlockInfo): Pair<TabRow, TabActivity> = listed(split(lead, beside)).let { it to tile(it) }
+        // The pane beside the lead one reported first: its time and its progress are the tab's.
+        val (later, first) = tab(BlockInfo(activity = "working", since = 9_000, progress = 30), BlockInfo(activity = "working", since = 5_000, progress = 60))
+        assertEquals(listOf("block:two", 5_000L, 60), listOf(first.block, first.since, tabTile(later, first).progress))
+        // The lead pane reported first: its own report is the tile's.
+        val (earlier, own) = tab(BlockInfo(activity = "working", since = 5_000, progress = 30), BlockInfo(activity = "working", since = 9_000, progress = 60))
+        assertEquals(listOf(null, "block:lead", 5_000L, 30), listOf(earlier.worst, own.block, own.since, tabTile(earlier, own).progress))
+        // A report without a time gives way to one with a time, and one with no time changes nothing.
+        val (untimed, timed) = tab(BlockInfo(activity = "working", progress = 30), BlockInfo(activity = "working", since = 5_000, progress = 60))
+        assertEquals(listOf("block:two", 60), listOf(timed.block, tabTile(untimed, timed).progress))
+        val (timedLead, untimedBeside) = tab(BlockInfo(activity = "working", since = 5_000, progress = 30), BlockInfo(activity = "working", progress = 60))
+        assertEquals(listOf(null, 30), listOf(timedLead.worst, tabTile(timedLead, untimedBeside).progress))
+    }
+
+    @Test
+    fun aCodexSpinnerIsAWorkingReportWithoutATimeInAnyPane() {
+        val codex = BlockInfo(icon = "codex", program = "node", title = "⠋ Fix login", cwd = "~/src")
+        // In the lead pane, as before: a finished pane beside it does not take the tile from Codex, which is still said to be active.
+        val active = listed(split(codex, BlockInfo(program = "make", activity = "done", since = 5_000)))
+        assertEquals(listOf(null, TabIndicator.CodexActive), listOf(active.worst, tile(active).indicator))
+        // Codex at work in the pane beside an idle lead pane lights the tile as it does in the lead pane.
+        val beside = listed(split(shell, codex))
+        assertEquals(listOf(TabIndicator.CodexActive, "block:two"), listOf(tile(beside).indicator, tile(beside).block))
+        // A report with a time outranks the spinner, so does one that waits or failed, and Codex's own report outranks its spinner.
+        val reported = listed(split(codex, BlockInfo(program = "make", activity = "working", since = 5_000)))
+        assertEquals(listOf(TabIndicator.Working, 5_000L), listOf(tile(reported).indicator, tile(reported).since))
+        assertEquals(TabIndicator.Error, tile(listed(split(codex, BlockInfo(program = "pytest", activity = "error")))).indicator)
+        assertEquals(TabIndicator.Done, tile(listed(split(codex.copy(activity = "done", since = 5_000), shell))).indicator)
+    }
+
+    @Test
+    fun aTabOfASessionThatIsNotShownKeepsItsLeadPanesReport() {
+        // The core asks the other panes of such a tab only what they run (#226): the state has no report of theirs to show, not even
+        // where the shown session has a tab of the same id with a pane at work.
+        val tab = TabInfo("window:b", block = "block:one", panes = 2, terminalBlocks = listOf("block:one", "block:two"),
+            layout = LayoutNode(dir = "row", first = LayoutNode(block = "block:one"), second = LayoutNode(block = "block:two")))
+        val shown = split(shell, BlockInfo(program = "make", activity = "working", since = 5_000))
+        val state = shown.copy(sessions = listOf(SessionInfo("session:other", "other", listOf(tab))) + shown.sessions)
+        val row = groups(state).first().rows.single()
+        assertEquals(listOf("session:other", null, null), listOf(row.session, row.worst, tile(row).indicator))
+        // The records of its panes' reports are all its tile has of them, as before: work in the pane beside the lead one shows.
+        val read = ActivityReadState()
+        read.update(PaneAddress("session:other", "window:b", "block:two"), mapOf("work" to SeenReport("working", "2026-11-21T01:00:00Z")))
+        assertEquals(TabIndicator.Working, read.activity(row, connected = true).indicator)
+    }
+
+    @Test
+    fun theWordsAreThoseOfThePaneWhoseReportTheTileShows() {
+        fun words(state: UiState) = tabMessage(state, listed(state))
+        // A pane beside the lead pane waits for approval: its question takes turns with the name, never the lead pane's words.
+        assertEquals("Allow editing App.kt?", words(split(shell.copy(statusSummary = "Lead words"),
+            BlockInfo(icon = "claude", program = "node", activity = "blocked", kind = "permission", since = 5_000, statusSummary = "Allow editing App.kt?"))))
+        // The lead pane's own wait gives its words, as before; a tab whose tile shows no wait has none, nor a waiting pane without words.
+        assertEquals("Lead words", words(split(shell.copy(statusSummary = "Lead words", activity = "blocked", kind = "question", since = 5_000), shell)))
+        assertNull(words(split(shell, BlockInfo(program = "make", activity = "working", since = 5_000, statusSummary = "Compiling"))))
+        assertNull(words(split(shell, BlockInfo(program = "claude", activity = "blocked", kind = "permission", since = 5_000))))
+        // Activity lists the tab under Working, and its capsule says the working pane's words.
+        val working = split(shell.copy(statusSummary = "Lead words", statusTitle = "Lead title"),
+            BlockInfo(program = "make", activity = "working", since = 5_000, statusSummary = "Compiling"))
+        val read = ActivityReadState()
+        observeActivity(working, read, 10_000)
+        val entry = activityGroups(listOf(ActivitySource("remote:a", working, active = true, entered = read.entered) { read.activity(it, connected = true) }), "")
+            .single().entries.single()
+        assertEquals(listOf(ActivityPriority.Working, "Compiling"), listOf(entry.priority, entry.message))
+    }
+
+    @Test
+    fun offlineTheTabSaysDisconnectedAndJoinsTheGroupOfThePaneThatReports() {
+        val row = listed(split(shell, BlockInfo(program = "make", activity = "working", since = 5_000)))
+        val offline = ActivityReadState().activity(row, connected = false)
+        assertEquals(listOf(TabIndicator.Offline, null, ActivityPriority.Working), listOf(offline.indicator, offline.since, activityPriority(row, offline)))
     }
 
     // What a close dialog asks is read from the state as it is now.

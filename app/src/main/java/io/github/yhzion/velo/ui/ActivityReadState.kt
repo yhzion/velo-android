@@ -134,7 +134,8 @@ internal class ActivityReadState(saved: String? = null, val manual: ManualUnread
         else row.terminalBlocks.ifEmpty { listOfNotNull(row.block) }.forEach { manual.unmark(UnreadTarget(row.session, row.tab, it)) }
         if (!connected) return
         var changed = false
-        // The row carries its focused pane's report ([TabRow.block]); of a sibling pane only its records are known.
+        // The row carries its focused pane's report ([TabRow.block]); of a sibling pane only its records are known. Another
+        // pane's state, which lights the tile ([TabRow.worst]), is neither: nothing of it is marked read here.
         for (block in row.terminalBlocks.ifEmpty { listOfNotNull(row.block) }) {
             changed = readPane(PaneAddress(row.session, row.tab, block), row.activity.takeIf { block == row.block }, row.since) || changed
         }
@@ -143,14 +144,19 @@ internal class ActivityReadState(saved: String? = null, val manual: ManualUnread
 
     /**
      * The tab's tile, mark and badge. The mark and the badge are its panes' unseen or animating report with the
-     * highest rank, then the newest, from any pane. The tile names the program of the focused pane ([TabRow.block])
+     * highest rank, then the newest, from any pane. With none, the tile shows the tab's report, the worst of its
+     * panes' ([TabRow.tileReport], #790). Where that is another pane's than the lead's, a working report gives
+     * way to it, work being no report to see. The tile names the program of the focused pane ([TabRow.block])
      * alone (#162): the agent of that pane's best unseen report, else of its best seen one, ranked the same way, and
      * else the program ([TabRow.icon]). A seen report loses its mark but keeps the agent it names. Both come from
      * [records] as they are now, so a report that has left the pane takes its agent with it.
      */
     fun activity(row: TabRow, connected: Boolean): TabActivity {
         val reminder = TabIndicator.Unread.takeIf { manual.includes(row) }
-        if (!connected) return TabActivity(row.icon, row.indicatorWhile(false), reminder, null)
+        // The state of another pane than the lead is the tile's only: a report not yet seen is still the lead pane's own
+        // ([row]'s activity) or one pane's record, as [show] and [markRead] read them.
+        val report = row.tileReport
+        if (!connected) return TabActivity(row.icon, report.mark.indicatorWhile(false), reminder, null)
         var selected: Candidate? = null
         var leadShown: Candidate? = null
         var leadSeen: Candidate? = null
@@ -186,8 +192,11 @@ internal class ActivityReadState(saved: String? = null, val manual: ManualUnread
         }
         // Another pane's report marks the tile but never names it: the front face is the focused pane's program.
         val icon = leadShown?.agent ?: leadSeen?.agent ?: row.icon
-        val result = selected ?: return TabActivity(icon, row.indicator, reminder, row.since,
-            block = row.block.takeIf { row.indicator != null || row.activity != "idle" })
+        // Work is no report to see. Where another pane's report is the tile's ([TabRow.worst]), it outranks work or shares
+        // its state, so a working report, the lead pane's snapshot or any pane's record, gives way to it (#790).
+        val result = selected?.takeUnless { row.worst != null && it.mark.animates }
+            ?: return TabActivity(icon, report.mark, reminder, report.since,
+                block = report.block.takeIf { report.mark != null || report.activity != "idle" })
         return TabActivity(icon, result.mark, result.mark.takeUnless { it.animates } ?: reminder, result.at?.toEpochMilli(),
             block = result.receipt.target.block)
     }
