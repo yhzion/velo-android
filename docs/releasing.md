@@ -41,10 +41,11 @@ Those steps prepare a version's first release. For a later release of the same `
 
 1. Work on the `## X.Y.Z` section that exists already; make no second one.
 2. Move the `## Unreleased` items to the top of their subsections, keeping their order, and make a subsection the section does not have between the subsection that comes before it and the one that comes after, in Keep a Changelog's order — Added, Changed, Removed, Fixed, Security; its sixth name, Deprecated, is the one heading the format does not accept.
-3. A prerelease keeps the section's date. A stable sets the section's date to the stable's day.
+3. A prerelease keeps the section's date. A stable sets the section's date to the stable's day when items move; with nothing under `## Unreleased`, the section stays as it is, its date included.
 4. Leave `## Unreleased` empty.
+5. A line inside a published section stays as written. A change that makes a published line narrower or wider adds a line of its own under `## Unreleased`; the two can be merged into one at the next preparation of the same version.
 
-The items go to the top for the prerelease and the stable alike: the app shows at most 12 items of a release, 2.32.0's section holds thirteen already, and a line put at the bottom of its `### Fixed` would be the fourteenth — a user who takes the stable from the last Edge would see none of the stable's own lines in What's new, while at the top they come first. The preparations up to 2026-12-06 put the new items at the bottom and the 2.32.0 preparations of 2026-12-08 put them at the top; this rule sets one place where they differ. When nothing stands under `## Unreleased`, the section stays as it is, its date included. Run `bash .github/scripts/changelog.sh section X.Y.Z` and read the order it prints, not only the items: the release body keeps the file's order. Run `bash .github/scripts/changelog.sh order` too: it fails when a section's `### ` subsections stand out of that order, when a subsection stands twice, when a heading the format does not accept appears, or when a section of one version stands twice. Only the order in `## 2.9.19` is excepted: it was written after v2.9.19 was published, and a published section stays as written.
+The items go to the top for the prerelease and the stable alike. What's new shows at most 12 items of a release, and not in the file's order: it lists the kinds as Added, Changed, Fixed, Removed and Security and takes twelve items in that order, so a line's place counts inside its subsection. 2.32.0's section held thirteen items when this was written (2026-12-08): a line put at the bottom of its `### Fixed` was the fourteenth, and a user who takes the stable from the last Edge would see none of the stable's own lines in What's new; at the top of its subsection, the line comes before the Edge lines of that subsection. Earlier preparations did not agree on the place; this rule sets one. Run `bash .github/scripts/changelog.sh section X.Y.Z` and read the order it prints, not only the items: the release body keeps the file's order. Run `bash .github/scripts/changelog.sh order` too: it fails when a section's `### ` subsections stand out of that order, when a subsection stands twice, when a heading the format does not accept appears, or when a section of one version stands twice. Only the order in `## 2.9.19` is excepted: it was written after v2.9.19 was published, and a published section stays as written.
 
 The release workflow fails before signing when `CHANGELOG.md` has no `## X.Y.Z` section with at least one item, and when `bash .github/scripts/changelog.sh order` fails anywhere in the file: it reads `## Unreleased` and the older sections too, on the commit the tag points to. Pull requests merged since the preparation can have changed the file, so run `order` on the commit you are about to tag, right before you tag it. A preview or edge tag uses the section of its base version, so prepare the changelog before the first prerelease too. The base version must be greater than `2.5.3`. You can publish multiple prereleases and then a stable release with the same base version.
 
@@ -56,12 +57,14 @@ Use the original v2.9.17 keystore for package `io.github.yhzion.velo`. The new r
 | Preview | `v2.5.4-preview.1` | Prerelease, not Latest |
 | Edge | `v2.5.4-edge.2` | Prerelease, not Latest |
 
-Use ASCII decimals without leading zeros. Minor and patch range from 0 to 999; the prerelease number ranges from 1 to 999,999,999. Suffixes are lowercase; other suffixes and `+build` metadata are not accepted. The following commands tag `main` and start the release workflow.
+Use ASCII decimals without leading zeros. Minor and patch range from 0 to 999; the prerelease number ranges from 1 to 999,999,999. Suffixes are lowercase; other suffixes and `+build` metadata are not accepted. The following commands check the changelog on `main`, then tag it and start the release workflow only when both checks pass; for a preview or edge tag, add its suffix to `tag`.
 
 ```sh
-git switch main && git pull --ff-only
-tag="v$(git show HEAD:VERSION)"
-git tag -a "$tag" -m "$tag" && git push origin "refs/tags/$tag"
+git switch main && git pull --ff-only \
+  && bash .github/scripts/changelog.sh order \
+  && bash .github/scripts/changelog.sh section "$(git show HEAD:VERSION)" \
+  && tag="v$(git show HEAD:VERSION)" \
+  && git tag -a "$tag" -m "$tag" && git push origin "refs/tags/$tag"
 ```
 
 ## Android version codes
