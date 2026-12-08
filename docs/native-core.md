@@ -8,7 +8,7 @@ file-disjoint. Every file imports only what its row lists.
 | Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`, `sidebar/RemoteTap.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Reorder.zig`, `sidebar/Folds.zig`, `sidebar/TabSwipe.zig`, `audio/KeyStream.zig`, `audio/KeyGate.zig`, `audio/KeySynth.zig`, `audio/KeyMixer.zig` (relative), `pane`, `c`, `jni_c`, std |
 | Net | `native/src/net/Conn.zig`, `net/WebSocket.zig`, `net/Endpoint.zig`, `net/Ports.zig`, `net/Reach.zig`, `net/Lookup.zig`, `net/test_net.zig`, `net/test_reach.zig` | std only |
 | Model | `native/src/rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `rex/Tokens.zig`, `rex/test_model.zig`, `rex/testdata/*` | std only |
-| Core | `native/src/rex/Core.zig`, `rex/DataStream.zig`, `rex/PaneReply.zig`, `rex/test_core.zig`, `native/src/probe.zig` | `net/*`, `rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `pane` (named module), std |
+| Core | `native/src/rex/Core.zig`, `rex/DataStream.zig`, `rex/PaneMove.zig`, `rex/PaneReply.zig`, `rex/test_core.zig`, `native/src/probe.zig` | `net/*`, `rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `pane` (named module), std |
 | Input | `native/src/input/*.zig` (`input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`; `KeyFeel.zig` reads `KeyLayout.zig` and `KeyStroke.zig` relatively, `KeySound.zig` those two, `KeyFeel.zig` and `audio/KeySynth.zig`, `TypingFeel.zig` `KeyStroke.zig` and `audio/KeyGate.zig`) | each other (relative), `audio/KeySynth.zig` and `audio/KeyGate.zig` (relative), std |
 | Sidebar | `native/src/sidebar/*.zig` (`sidebar/RemoteTap.zig`, `sidebar/Reorder.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Folds.zig`, `sidebar/TabSwipe.zig`) | std only |
 | Audio | `native/src/audio/*.zig`: the key sounds (`audio/KeySynth.zig`, `audio/KeyMixer.zig`, `audio/KeyQueue.zig`, `audio/KeyPlayer.zig`, `audio/KeyGate.zig`) and their AAudio output (`audio/KeyStream.zig`) | each other (relative), std; `audio/KeyStream.zig` also `input/KeyFeel.zig` and `input/KeyStroke.zig` (relative), `sys/jni.zig` (logcat) and `pane` (its thread's name) |
@@ -20,7 +20,7 @@ every root that needs Core sits in `src/` and imports `rex/Core.zig` relatively:
 `src/jni.zig` (the library), `src/probe.zig` (host executable), `src/tests.zig` (host test
 root importing the tests of net/ (`test_net.zig`, `test_reach.zig`, `test_endpoint.zig`, `test_tls.zig`,
 `TlsClient.zig`), rex/ (`test_model.zig`, `Tokens.zig`, `test_core.zig`, `Download.zig`, `TabMetadata.zig`,
-`Balance.zig`, `FloatMove.zig`, `FloatResize.zig`, `PaneReply.zig`, `Tunnel.zig`), the pure parts of `sys/ssh.zig`, `sys/tailnet.zig` and
+`Balance.zig`, `FloatMove.zig`, `FloatResize.zig`, `PaneMove.zig`, `PaneReply.zig`, `Tunnel.zig`), the pure parts of `sys/ssh.zig`, `sys/tailnet.zig` and
 `sys/shake.zig`, input/ (`RailSide.zig`, `DoubleTap.zig`, `RailShake.zig`, `KeyLayout.zig`, `KeyStroke.zig`, `KeyFeel.zig`, `KeySound.zig`, `TypingFeel.zig`), `jni_rail.zig`,
 sidebar/ (`RemoteTap.zig`, `RemoteIcon.zig`, `Reorder.zig`, `Folds.zig`, `TabSwipe.zig`), and audio/ (`KeySynth.zig`, `KeyMixer.zig`, `KeyQueue.zig`,
 `KeyPlayer.zig`, `KeyGate.zig`, the pure part of `KeyStream.zig`)). The term
@@ -748,7 +748,8 @@ Behaviour:
 - An ssh connection that fails gets the note of the SSH pool: its code and sentence, and
   `fix` for `onError` (otherwise `connect_failed`, fix ""). Codes retrying cannot fix
   (`declined`, `host_key_changed`, `password_refused`, `key_refused`, `not_installed`,
-  `malformed`, `no_user`, `ssh_unavailable`, `no_common_algorithm`, `login_refused`) **stop** the core: the note goes out even
+  `malformed`, `no_user`, `ssh_unavailable`, `no_common_algorithm`, `login_refused`,
+  `answer_stalled`: the host left an answer without a reply until the login gave up, #786) **stop** the core: the note goes out even
   after a first connection, status `error`, no backoff, and no data stream dials
   (`DataStream.Owner.may_dial` is false) until `connect` (Reconnect), `disconnect` or
   `destroy` changes the epoch. The stop is recorded with the note, before `onError` runs. Other codes (`unreachable`, `not_ssh`,
@@ -2669,6 +2670,29 @@ JNI (`PaneReplyNative`, `io.github.yhzion.velo`, in `jni.zig`): `plan(input: Str
 String?`, `check(input: String): Int` and `clean(text: String): String`. The app reaches them
 through `ReplyRules` (`PaneReply.kt`, `NativeReplyRules`); a JVM test passes `FakeReplyRules`.
 
+## `rex/PaneMove.zig` (the geometry of a pane's move)
+
+Where a tab's panes lie and where a dragged pane would land (#780): pure, tests in the file
+(`zig build test -Dtest-filter=PaneMove`). `rects` walks the tab's layout tree as `LayoutTree`
+draws it: the first side gets `(size - gap) * ratio` (the ratio clamped to 0.05..0.95), then
+the gap, then the rest; `column` splits across, anything else down; a split with one side gone
+walks the side it has; a zoomed tab gives the zoomed pane the whole of the card, and nothing
+when its tree does not hold it; a tab without a layout gives no rectangles; RTL mirrors every
+x. Floating panes never cross: they have no rectangle, and the callers draw them from their own
+boxes. `place` reads a release over the visual rectangles: the first rectangle that holds the
+point decides; the dragged pane's own rectangle and one of no length are no place; the central
+box (0.3..0.7 of each axis) is a swap with that pane; elsewhere the edge nearest relative to
+the pane's size wins, ties in the order left, right, above, below; the answer carries the half
+or the whole pane as the highlight. `dir` is the server's word for a screen edge, left and
+right exchanged in RTL. The tree, the point, the rectangles and the place cross as JSON; the
+app hands the tree it draws — its own lifted or zoom-cleared variant during a move, so the
+core keeps none of it and the answers match what is on screen while a move has not landed.
+
+JNI (`PaneMoveNative`, `io.github.yhzion.velo`, in `jni.zig`): `rects(input: String): String`,
+`placeAt(input: String): String?` and `wireDir(edge: String, rtl: Boolean): String`. The app
+reaches them through `PaneMoveRules` (`ui/PaneMove.kt`, `NativePaneMoveRules`,
+`LocalPaneMoveRules` in composition); a JVM test passes `FakePaneMoveRules`.
+
 ## Terminal notifications and bells (#658)
 
 On the existing session event stream, `com.superlogical.terminal` reports `desktop_notification`
@@ -3155,8 +3179,9 @@ Package rexssh in `libtailscale.so` (`native/tailscale/ssh.go`), one pool per pr
 loaded with `dlopen` on first use (the library `sys/tailnet.zig` loads). Every core gets
 `dialer()`: `rexssh_dial(sd, locator, 0, …)` with the tailnet node's handle while it is
 Running (`tailnet.runningNode()`), else -1, and no time limit of the core's own (a
-question waits up to 120 s; the pool bounds every other step). `explain(gpa, rc, json,
-failed_init, problem)` is the pure mapping of a failed dial, host-tested in the same file;
+question waits for the user as long as its dialog is up; the pool bounds every other wait
+itself, below). `explain(gpa, rc, json, failed_init, problem)` is the pure mapping of a
+failed dial, host-tested in the same file;
 `failed_init` is what the last `SshNative.init` left (`initDone`: any result but 0 and
 `EEXIST` is a failure):
 
@@ -3168,6 +3193,34 @@ failed_init, problem)` is the pure mapping of a failed dial, host-tested in the 
 | `EPERM` after an init that failed | `SshUnavailable` | `ssh_unavailable`, "SSH couldn't start on this phone. Restart Velo to try again." |
 | other errno | `SshDialFailed` | `internal`, "The phone could not open the SSH connection (error N)." |
 | library or symbol missing | `SshUnavailable` | `ssh_unavailable`, "SSH needs the app's native library." |
+
+The waits of a login are the pool's own (`native/tailscale/rexssh/pool.go`), and the core
+adds none:
+
+- The TCP connect, the banner and the key exchange end within `connectTimeout`, 10 s, and
+  never get less than `handshakeFloor`, 5 s. What follows the host key question, the rest of
+  the key exchange and the first method, waits `loginStepTimeout` (below): the host key
+  question is no hold of the person's, so it does not start the longer wait.
+- A question has no time of its own (#786): the host key's, a password's and a prompt's wait
+  for the user until answered or declined, and end when the app closes the login (`Forget`:
+  a Disconnect, a removed remote). A Retry question is withdrawn when its connection ended.
+- After a password or a prompt the login waits `afterQuestionTimeout`, 5 minutes, for the
+  host, and so does it at two places where a host holds a login without asking anything: the
+  method after the keys (pam_duo's push sends nothing in its first keyboard-interactive round
+  until the person approves) and after a banner, before any answer (Tailscale's check mode
+  sends its link so and then blocks on the approval; a regular sshd's Banner counts too, and a
+  host that sends one and then stalls is waited for). The key stage itself keeps the short wait.
+- The key stage keeps `loginStepTimeout`, 45 s (OpenSSH's `ServerAliveInterval ×
+  ServerAliveCountMax`): nothing is asked while the keys go out. A stream's channel open
+  has `channelTimeout`, 30 s.
+- A login that gives up at `afterQuestionTimeout` ends as `answer_stalled`, which the core
+  does not retry: a second login would send the answer, and a second push or link with it. So
+  do a login that held the login after its own banner and one that waited for the first round
+  of the method after the keys. The remote shows the pool's sentence with Reconnect, and the
+  login that follows asks its password and prompt questions with `after_stall`, so Kotlin
+  asks the user instead of sending a saved password. A host that went silent without saying
+  anything, after its key or during the keys, ends as `closed_before_login`, which the core
+  retries (the network may have gone away).
 
 JNI (`SshNative`): `init(stateDir): Int`, `questions(): String?`, `answer(id: Long,
 answer: String, ok: Boolean): Boolean`, `setIdentities(pems: Array<String>): Int` (in
@@ -3252,12 +3305,20 @@ commit pinned in `native/tailscale/go.mod`, built by `native/tailscale/build.sh`
 tasks `tailscale_<abi>`, output `app/build/tailscale/jniLibs`, not committed) together with
 `native/tailscale/android.go` (an interface getter, since Android denies apps
 `net.Interfaces`, and `tailscale_setenv`). `libvelocore` loads it with `dlopen` on the
-first start. For a custom origin, `start(dir, hostname, controlUrl, logoutOnly)` calls
+first start. For a custom origin, `start(dir, hostname, controlUrl, logoutOnly, sendLogs)` calls
 `tailscale_set_control_url` before starting. Kotlin reuses the same state directory for every
 start, clearing its previous identity before a different origin can use it. The adapter
-sets `TS_LOGS_DIR=dir`, `TS_NO_LOGS_NO_SUPPORT` and
-`TS_USE_CACHED_NETMAP=false`, then calls `tailscale_start` and returns; there is no
-`tailscale_up` thread. Without the cached network map the backend says Running only once
+sets the node's environment (`NodeEnv.apply`, through `tailscale_setenv`), then calls
+`tailscale_start` and returns; there is no `tailscale_up` thread. At every start it sets
+`TS_LOGS_DIR=dir` and `TS_USE_CACHED_NETMAP=false`. `TS_NO_LOGS_NO_SUPPORT=true` it sets only
+while `sendLogs` is false, the person's switch "Send logs to Tailscale" being off: the node
+then sends nothing to Tailscale, and a tailnet with network flow logging turned on turns it
+away. With the switch on it sets the variable empty instead, which the pinned tailscale.com
+reads as none (`envknob.Bool`), so the node sends its logs and joins that tailnet. The
+environment is the library's for the life of the process, which is why a start with the
+switch on sets the variable too, and does not leave it: without it, a node that ran with the
+switch off would keep sending none until the process ended.
+Without the cached network map the backend says Running only once
 the control plane has sent the map. With a cached map the backend could report Running too
 early and let a dial leave through the system network. The node's log and process stderr go to logcat
 (`velocore`, `tailscale: …`). Every core gets `dialer()`: while the backend is Running (by a

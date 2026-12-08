@@ -641,13 +641,15 @@ internal fun Workspace(
         val live = conn.state
         moveNotice = moveNoticeAfter(moveNotice, block, place, before) { it.row(live, live.session.orEmpty(), false).ownLabel }
     }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    // The geometry of a pane's move (`native/src/rex/PaneMove.zig`): read in composition, used in these actions.
+    val paneMoveRules = LocalPaneMoveRules.current
     // The pane menu's Move Pane to New Tab: the move the overview's New Tab card sends, with the same notice and Undo.
     fun moveToNewTab(block: String) {
         val before = conn.state.windows
-        conn.sendMove(block, MovePlace.NewTab, rtl = false)
+        conn.sendMove(block, MovePlace.NewTab, rtl = false, rules = paneMoveRules)
         noteMove(block, MovePlace.NewTab, before)
     }
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     // Move Pane Left/Right/Up/Down: the swap the overview sends for a drop on a pane's middle, with the same notice and Undo.
     // Nothing is sent, and false comes back, when the pane has no neighbour on that side.
     // A move sent from here that has not shown in the state yet: the layout is still the old one, so no other move goes
@@ -669,9 +671,9 @@ internal fun Workspace(
         val before = conn.state.windows
         if (moveBusy(before)) return false
         val shown = liveWindow(before) ?: return false
-        val rect = paneToward(shown, block, direction, rtl) ?: return false
+        val rect = paneToward(shown, block, direction, rtl, paneMoveRules) ?: return false
         val place = MovePlace.Swap(shown.id, rect.block, rect)
-        conn.sendMove(block, place, rtl)
+        conn.sendMove(block, place, rtl, paneMoveRules)
         noteMove(block, place, before)
         pendingMove = PendingMove(block, place, before, SystemClock.uptimeMillis())
         return true
@@ -916,7 +918,7 @@ internal fun Workspace(
         // chord is taken and does nothing ([moveBusy]).
         input.onMovePaneShortcut = { direction ->
             val live = conn.state.windows
-            if (movePaneChord(canAcceptInput, overlayOpen, conn.connected, liveWindow(live), focused, direction, rtl, moveBusy(live))) {
+            if (movePaneChord(canAcceptInput, overlayOpen, conn.connected, liveWindow(live), focused, direction, rtl, moveBusy(live), paneMoveRules)) {
                 { focused?.let { movePaneToward(it, direction) } }
             } else null
         }
@@ -1569,7 +1571,7 @@ internal fun Workspace(
             canStash = pane != null && window != null && canStash(window, pane),
             floatingToggle = window?.let(::floatingToggle),
             moves = if (pane != null && window != null) {
-                PaneDirection.entries.filter { paneToward(window, pane, it, rtl) != null }.toSet()
+                PaneDirection.entries.filter { paneToward(window, pane, it, rtl, paneMoveRules) != null }.toSet()
             } else emptySet(),
             tiledPanes = window?.layout?.blocks()?.size ?: 0, tabZoomed = window?.zoomed != null,
             previousPlace = canGoBack, nextPlace = canGoForward,
@@ -1897,11 +1899,14 @@ private fun ShownCaption(
     // hidden pane's new title composes nothing; the open picker reads the names. The [minimized] panes it lists open
     // as the [local] view instead, with nothing sent ([chooseZoomed]).
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val zoom by remember(conn, connected, rtl, minimized, local) {
+    val paneMoveRules = LocalPaneMoveRules.current
+    val zoom by remember(conn, connected, rtl, minimized, local, paneMoveRules) {
         derivedStateOf {
             conn.state.let { s ->
                 shownWindow(s)?.let { w ->
-                    zoomMap(w, rtl, minimized, local) { block -> conn.activityReadState.activity(w.paneRow(s, s.session.orEmpty(), block), connected).badge }
+                    zoomMap(w, rtl, minimized, local, rules = paneMoveRules) { block ->
+                        conn.activityReadState.activity(w.paneRow(s, s.session.orEmpty(), block), connected).badge
+                    }
                 }
             }
         }

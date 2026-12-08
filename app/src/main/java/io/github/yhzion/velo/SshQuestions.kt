@@ -309,7 +309,8 @@ internal class SshQuestionReader(
  * and gives what it read to [handle]. A question the stores answer
  * never reaches the user. One the user must answer is [pending] (the oldest), and its login is
  * in [needsAnswer] until the user answers it or reconnects, or the remote connects or goes:
- * a question the pool dropped unanswered (120 s) leaves the remote waiting for the user, and
+ * a question has no time of its own (#786), so one the pool withdrew unanswered (a Retry whose
+ * connection ended) leaves the remote waiting for the user, and
  * the core asks nothing more until Reconnect. [notices] tell the app when a login starts and
  * stops waiting for the user (the off-screen notification). Main thread only.
  *
@@ -389,7 +390,8 @@ class SshQuestions(
      */
     fun handle(live: List<SshQuestion>, atRead: Logins) {
         val ids = live.mapTo(HashSet()) { it.id }
-        // Timed out or withdrawn: no dialog can answer it any more. Its login stays in needsAnswer.
+        // Withdrawn by the pool (a Retry whose connection ended): no dialog can answer it any more. Its login stays
+        // in needsAnswer.
         asked.keys.retainAll(ids)
         hostNotices.keys.retainAll(ids)
         handled.retainAll(ids)
@@ -661,8 +663,9 @@ class SshQuestions(
 /**
  * The notification "REMOTE needs your answer to connect", posted while the app is off screen and
  * a login waits for the user. It goes on a channel of its own, "SSH questions", of default
- * importance: a question waits only 120 s, so it sounds as the user's settings say, and the
- * user may let it pop up. It opens the app on the remote, whose question the app then shows.
+ * importance: the login cannot go on without the user (#786: for as long as its question waits),
+ * so it sounds as the user's settings say, and the user may let it pop up. It opens the app on
+ * the remote, whose question the app then shows.
  * Main thread only.
  */
 internal class SshQuestionNotices(private val context: Context) {

@@ -170,17 +170,19 @@ pub const Host = struct { // implemented by jni.zig (and by probe.zig / tests)
 const socket_path_too_long = "The socket path is too long for this phone: it must be at most 108 bytes.";
 
 /// Why an ssh connection failed (`SshProblem` codes) when retrying cannot fix it: the
-/// user said no or let a question time out, the host's key changed, the host refused the
+/// user said no to a question, the host's key changed, the host refused the
 /// password or the phone's key, the host turned the login away and said why (PAM's
 /// account or auth step: after a right password or a key it took, the pool reports the
-/// first two as `closed_before_login`, which is retried), there is no Rex there, the locator is wrong,
+/// first two as `closed_before_login`, which is retried), the host left an answer without
+/// a reply until the login gave up (`answer_stalled`, #786: a second login would send a
+/// second push or link), there is no Rex there, the locator is wrong,
 /// this build has no SSH, or the host offers only algorithms the pool refuses. Trying
 /// again would ask again, pile up refused logins or probe for nothing, so the core stops
 /// until Reconnect.
 const permanent_failures = [_][]const u8{
     "declined",            "host_key_changed", "password_refused", "key_refused",
     "not_installed",       "malformed",        "no_user",          "ssh_unavailable",
-    "no_common_algorithm", "login_refused",
+    "no_common_algorithm", "login_refused",    "answer_stalled",
 };
 
 pub fn permanentFailure(code: []const u8) bool {

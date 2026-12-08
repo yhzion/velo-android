@@ -215,7 +215,10 @@ pub fn clean(gpa: Allocator, text: []const u8) ![]u8 {
         try out.append(gpa, b);
         i += 1;
     }
-    // `trim`: the whitespace ends go (what `Char.isWhitespace` reads, less the controls taken above).
+    // `trim`: the whitespace ends go. Kotlin's `cleanAnswer` trimmed with `String.trim()`, which
+    // reads a character as whitespace when `Character.isWhitespace` or `Character.isSpaceChar`
+    // says so: the union of the two, so the non-breaking spaces U+00A0, U+2007 and U+202F go too
+    // (#818). The line breaks and the controls are gone by now, turned into spaces or dropped.
     var start: usize = 0;
     while (spaceLen(out.items, start)) |len| start += len;
     var end: usize = out.items.len;
@@ -231,10 +234,11 @@ fn spaceLen(text: []const u8, i: usize) ?usize {
     if (i >= text.len) return null;
     const b = text[i];
     if (b == ' ') return 1;
+    if (b == 0xc2 and i + 1 < text.len and text[i + 1] == 0xa0) return 2; // U+00A0
     if (b == 0xe1 and i + 2 < text.len and text[i + 1] == 0x9a and text[i + 2] == 0x80) return 3; // U+1680
     if (b == 0xe2 and i + 2 < text.len and text[i + 1] == 0x80) {
         const third = text[i + 2];
-        if (third <= 0x86 or (third >= 0x88 and third <= 0x8a)) return 3; // U+2000-2006, U+2008-200A
+        if (third <= 0x8a or third == 0xaf) return 3; // U+2000-200A (the union keeps U+2007), U+202F
     }
     if (b == 0xe2 and i + 2 < text.len and text[i + 1] == 0x81 and text[i + 2] == 0x9f) return 3; // U+205F
     if (b == 0xe3 and i + 2 < text.len and text[i + 1] == 0x80 and text[i + 2] == 0x80) return 3; // U+3000
@@ -246,9 +250,10 @@ fn spaceBefore(text: []const u8, end: usize) ?usize {
     if (end == 0) return null;
     const b = text[end - 1];
     if (b == ' ') return end - 1;
+    if (end >= 2 and text[end - 2] == 0xc2 and b == 0xa0) return end - 2;
     if (end >= 3 and text[end - 3] == 0xe1 and text[end - 2] == 0x9a and b == 0x80) return end - 3;
     if (end >= 3 and text[end - 3] == 0xe2 and text[end - 2] == 0x80) {
-        if (b <= 0x86 or (b >= 0x88 and b <= 0x8a)) return end - 3;
+        if (b <= 0x8a or b == 0xaf) return end - 3;
     }
     if (end >= 3 and text[end - 3] == 0xe2 and text[end - 2] == 0x81 and b == 0x9f) return end - 3;
     if (end >= 3 and text[end - 3] == 0xe3 and text[end - 2] == 0x80 and b == 0x80) return end - 3;
@@ -531,12 +536,37 @@ test "answers lose control characters and line breaks" {
     const korean = try clean(testing.allocator, "  한글 답\x07 ");
     defer testing.allocator.free(korean);
     try testing.expectEqualStrings("한글 답", korean);
-    // Unicode spaces at the ends go.
+    // Unicode spaces at the ends go, the no-break space among them, as the old `trim()` read them.
     const spaces = try clean(testing.allocator, "\u{3000}a\u{2003} \u{a0}");
     defer testing.allocator.free(spaces);
-    try testing.expectEqualStrings("a\u{2003} \u{a0}", spaces);
+    try testing.expectEqualStrings("a", spaces);
     // An answer that is only control characters sends nothing.
     try testing.expect(try keysOf(testing.allocator, .{ .question = &choices_ab }, .answer, "\x1b\x03") == null);
+}
+
+test "an answer's ends lose the non-breaking spaces and the separators the old trim lost" {
+    // `String.trim()` of `cleanAnswer` read a character as whitespace when `Character.isWhitespace`
+    // or `Character.isSpaceChar` said so; the union keeps the non-breaking spaces at the ends from
+    // surviving (#818).
+    const nbsp = try clean(testing.allocator, "\u{a0}b\u{a0}");
+    defer testing.allocator.free(nbsp);
+    try testing.expectEqualStrings("b", nbsp);
+    const figure = try clean(testing.allocator, "\u{2007}c\u{2007}");
+    defer testing.allocator.free(figure);
+    try testing.expectEqualStrings("c", figure);
+    const narrow = try clean(testing.allocator, "\u{202f}d\u{202f}");
+    defer testing.allocator.free(narrow);
+    try testing.expectEqualStrings("d", narrow);
+    // The line and paragraph separators become spaces above, and the information separators go
+    // with the controls; nothing of them stays at an end.
+    const separators = try clean(testing.allocator, "\u{2028}e\u{2029}");
+    defer testing.allocator.free(separators);
+    try testing.expectEqualStrings("e", separators);
+    const infos = try clean(testing.allocator, "\u{b}f\u{1c}");
+    defer testing.allocator.free(infos);
+    try testing.expectEqualStrings("f", infos);
+    // An answer of non-breaking spaces alone sends nothing, as it did before #783.
+    try testing.expect(try keysOf(testing.allocator, .{ .question = &choices_ab }, .answer, "\u{a0}\u{202f}") == null);
 }
 
 test "the app's record stops a changed prompt" {

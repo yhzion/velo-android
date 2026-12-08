@@ -22,14 +22,14 @@ private const val Epsilon = 1e-4f
 
 /**
  * The tiled pane that [block] swaps with when it moves [direction], as its rectangle in a 1x1 card with no gap,
- * or null when it has no such neighbour. The rectangles are the drawn ones ([paneRects]), so in [rtl] the
+ * or null when it has no such neighbour. The rectangles are the drawn ones ([PaneMoveRules.paneRects]), so in [rtl] the
  * server's left is the screen's right. A neighbour touches [block]'s edge on that side and overlaps it on the
  * other axis; the largest overlap wins, and a tie goes to the smaller top (left or right) or left (up or down).
  * A zoomed tab draws one pane only, and a floating pane has no rectangle, so both give null.
  */
-fun paneToward(window: WindowInfo, block: String, direction: PaneDirection, rtl: Boolean): PaneRect? {
+fun paneToward(window: WindowInfo, block: String, direction: PaneDirection, rtl: Boolean, rules: PaneMoveRules = NativePaneMoveRules): PaneRect? {
     if (window.zoomed != null) return null
-    val rects = paneRects(window, 1f, 1f, 0f, rtl)
+    val rects = rules.paneRects(window, 1f, 1f, 0f, rtl)
     val me = rects.firstOrNull { it.block == block } ?: return null
     val horizontal = direction == PaneDirection.Left || direction == PaneDirection.Right
     fun overlap(other: PaneRect) =

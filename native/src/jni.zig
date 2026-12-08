@@ -1039,7 +1039,7 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_panePreedit(
 
 // ---- io.github.yhzion.velo.TailnetNative: the process-wide Tailscale node ----
 
-/// start(dir, hostname, controlUrl, logoutOnly): null when started, else why not.
+/// start(dir, hostname, controlUrl, logoutOnly, sendLogs): null when started, else why not.
 export fn Java_io_github_yhzion_velo_TailnetNative_start(
     env: Env,
     _: c.jclass,
@@ -1047,6 +1047,7 @@ export fn Java_io_github_yhzion_velo_TailnetNative_start(
     hostname: c.jstring,
     control_url: c.jstring,
     logout_only: c.jboolean,
+    send_logs: c.jboolean,
 ) callconv(.c) c.jstring {
     const err_name: []const u8 = start: {
         const dir_text = Text.init(env, dir) orelse break :start "OutOfMemory";
@@ -1061,7 +1062,7 @@ export fn Java_io_github_yhzion_velo_TailnetNative_start(
         defer url_text.deinit();
         const url_z = gpa.dupeSentinel(u8, url_text.bytes, 0) catch break :start "OutOfMemory";
         defer gpa.free(url_z);
-        tailnet.start(dir_z, host_z, url_z, logout_only != 0) catch |err| break :start @errorName(err);
+        tailnet.start(dir_z, host_z, url_z, logout_only != 0, send_logs != 0) catch |err| break :start @errorName(err);
         return null;
     };
     return jni.newString(gpa, env, err_name);
@@ -2598,4 +2599,41 @@ export fn Java_io_github_yhzion_velo_FloatResizeNative_stop(_: Env, _: c.jclass,
 /// The next of the box's sizes that is larger, or smaller; size itself when there is none (`float_resize.step`).
 export fn Java_io_github_yhzion_velo_FloatResizeNative_step(_: Env, _: c.jclass, origin: c.jfloat, size: c.jfloat, least: c.jfloat, larger: c.jboolean) callconv(.c) c.jfloat {
     return @floatCast(float_resize.step(origin, size, least, larger != 0));
+}
+// ---- io.github.yhzion.velo.PaneMoveNative: the geometry of a pane's move (rex/PaneMove.zig, #780) ----
+//
+// The tab's layout tree and the point cross as JSON (the shapes are in PaneMove.zig); the
+// rectangles and the place come back as JSON, in the coordinates of the card. The tree is
+// the one the caller draws — its own lifted or zoom-cleared variant during a move — so the
+// core keeps none of it and the answers match what is on screen while a move has not landed.
+
+const pane_move = @import("rex/PaneMove.zig");
+
+/// PaneMoveNative.rects(input: String): String  The rectangles of the tab's tiled panes, as
+/// JSON; an empty list without a layout, and for a zoomed pane the tree does not hold.
+export fn Java_io_github_yhzion_velo_PaneMoveNative_rects(env: Env, _: c.jclass, input: c.jstring) callconv(.c) c.jstring {
+    const text = jni.stringToUtf8(gpa, env, input) catch return null;
+    defer gpa.free(text);
+    const out = pane_move.rects(gpa, text) catch return null;
+    defer gpa.free(out);
+    return jni.newString(gpa, env, out);
+}
+
+/// PaneMoveNative.placeAt(input: String): String?  What a release at the point would do, as
+/// JSON; null for no place, or for input that is not of its shape.
+export fn Java_io_github_yhzion_velo_PaneMoveNative_placeAt(env: Env, _: c.jclass, input: c.jstring) callconv(.c) c.jstring {
+    const text = jni.stringToUtf8(gpa, env, input) catch return null;
+    defer gpa.free(text);
+    const out = pane_move.place(gpa, text) catch return null;
+    defer if (out) |found| gpa.free(found);
+    return if (out) |found| jni.newString(gpa, env, found) else null;
+}
+
+/// PaneMoveNative.wireDir(edge: String, rtl: Boolean): String  The server's direction word
+/// for a screen edge; the edge itself back when it is none of the four.
+export fn Java_io_github_yhzion_velo_PaneMoveNative_wireDir(env: Env, _: c.jclass, edge: c.jstring, rtl: c.jboolean) callconv(.c) c.jstring {
+    const text = jni.stringToUtf8(gpa, env, edge) catch return null;
+    defer gpa.free(text);
+    const found = std.meta.stringToEnum(pane_move.Edge, text) orelse return edge;
+    return jni.newString(gpa, env, pane_move.dir(found, rtl != 0));
 }

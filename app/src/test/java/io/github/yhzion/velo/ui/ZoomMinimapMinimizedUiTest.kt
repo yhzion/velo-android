@@ -14,6 +14,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import io.github.yhzion.velo.FakePaneMoveRules
+import io.github.yhzion.velo.fakeEvenPaneRects
 import io.github.yhzion.velo.core.BlockInfo
 import io.github.yhzion.velo.core.FloatingLayer
 import io.github.yhzion.velo.core.LayoutNode
@@ -55,7 +57,7 @@ class ZoomMinimapMinimizedUiTest {
                 "m" to BlockInfo(title = "logcat")),
         )
         val row = sessionGroups(state, false, emptySet(), false, "").single().rows.single()
-        val map = zoomMap(window, false, minimized = listOf("m"), local = local) { null }
+        val map = zoomMap(window, false, minimized = listOf("m"), local = local, rules = fakeEvenPaneRects()) { null }
         val layer = remember { OverlayLayer() }
         VeloTheme {
             OverlayLayerBox(layer, Modifier.fillMaxSize()) {

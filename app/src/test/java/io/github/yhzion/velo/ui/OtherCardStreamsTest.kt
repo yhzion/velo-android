@@ -22,6 +22,7 @@ import androidx.core.view.descendants
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.SessionBlock
+import io.github.yhzion.velo.fakeEvenPaneRects
 import io.github.yhzion.velo.core.FloatingLayer
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.SessionInfo
@@ -35,6 +36,7 @@ import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.fakeConnection
 import io.github.yhzion.velo.fidelity.publish
 import io.github.yhzion.velo.ui.theme.UiSize
+import io.github.yhzion.velo.ui.LocalPaneMoveRules
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import kotlin.math.roundToInt
 import org.junit.After
@@ -190,7 +192,8 @@ class OtherCardStreamsTest {
             val context = LocalContext.current
             val input = remember(context) { TerminalInputView(context) }
             overview = rememberOverviewState(r1, remember { OverviewCarry() }, source) {}
-            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalReorderRules provides FakeReorderRules()) {
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalReorderRules provides FakeReorderRules(),
+                LocalPaneMoveRules provides fakeEvenPaneRects()) {
                 VeloTheme(UiSize.Medium) {
                     Box(Modifier.fillMaxSize()) {
                         val now = r1.state
