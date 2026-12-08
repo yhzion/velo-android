@@ -141,11 +141,14 @@ internal class CardSight(
 
 /**
  * What the card of one tab of another session holds of its remote (#511): the streams it asked for, under [owner]. It
- * outlives the card's composition by [CARD_GRACE_MS]. The stage composes a card anew when the row is built around
- * another tab: for one composition the card is not in the row, and its streams are not closed and opened again for
- * that. The card that comes back draws its tile until its panes have drawn on its new surfaces, as any card does. A
- * card whose session becomes the shown one goes for good: by the time its hold lets go, the core streams that
- * session's panes for itself.
+ * outlives the card's composition by [CARD_GRACE_MS] for the frame that a move from the drum to the row takes: the row
+ * the button reopens while the drum closes composes the tab's card anew a frame after the drum's card left, and its
+ * streams are not closed and opened again for that. In the other direction the card itself lets its streams go at the
+ * pane area's edge before it leaves the composition, and the drum's card asks for them anew once it has stood; the
+ * grace holds nothing there. A change of the row's anchor keeps the card composed since #531, so it is no longer a
+ * reason for the grace. The card that comes back draws its tile until its panes have drawn on its new surfaces, as
+ * any card does. A card whose session becomes the shown one goes for good: by the time its hold lets go, the core
+ * streams that session's panes for itself.
  */
 @Stable
 internal class CardHold(val conn: HostConnection, val session: String, val tab: String) {
@@ -153,6 +156,12 @@ internal class CardHold(val conn: HostConnection, val session: String, val tab: 
     /** The card wants its panes' streams ([GlobalTabRules.cardWants]). */
     var wanted by mutableStateOf(false)
     internal var cards = 0
+    /** How many cards have been composed over the hold, and how many of those have left ([CardHolds.take], [CardHolds.leave]):
+     * a card composed for one frame and disposed shows in the two, which [cards], the number now, does not say (#531). */
+    internal var taken = 0
+        internal set
+    internal var left = 0
+        internal set
     internal var leaving: Runnable? = null
 }
 
@@ -175,10 +184,12 @@ internal class CardHolds {
         hold.leaving = null
         held[Key(hold.conn, hold.session, hold.tab)] = hold
         hold.cards++
+        hold.taken++
     }
 
     /** A card over [hold] left the composition: with no card over it [CARD_GRACE_MS] later, its streams go. */
     fun leave(hold: CardHold) {
+        hold.left++
         if (--hold.cards > 0) return
         val drop = Runnable {
             hold.leaving = null
