@@ -508,6 +508,7 @@ object Tailnet {
         val text = TailnetNative.statusJson()
         val read = readTailnetStatus(text, loggedInBefore, controlUrl)
         val next = read.state
+        val suffix = parseMagicDnsSuffix(text)
         val loggedIn = loggedInSince(loggedInBefore, next)
         // The gap is decided before the publish below can run, so it does not depend on whether the main thread
         // has got there yet: a node that reports Running on the first read of a restart is young on that read,
@@ -516,6 +517,7 @@ object Tailnet {
         val youngSince = if (runningSinceMs > 0L) runningSinceMs else if (next is TailnetState.Running) now else 0L
         main.post {
             if (generation.get() != gen) return@post
+            control?.sawTailnet(suffix, next is TailnetState.Running)
             publish(next)
             showConnection(read.connection)
             if (next !is TailnetState.Running) forgetDiscovery()
@@ -829,6 +831,43 @@ fun cantConnectReason(connection: TailnetConnection, state: TailnetState): Strin
     connection.warnings.isNotEmpty() -> connection.warnings.first()
     state is TailnetState.Error -> state.message
     else -> connection.step.text.trimEnd('…')
+}
+
+/**
+ * The MagicDNS suffix of the tailnet that a status ([TailnetNative.statusJson] or `tailscale status --json`)
+ * names, without its dots; "" when it names none. A self-hosted control server names its own (#794).
+ */
+fun parseMagicDnsSuffix(text: String): String {
+    val root = parseStatusObject(text) ?: return ""
+    val status = root["status"] as? JsonObject ?: root
+    val current = (status["CurrentTailnet"] as? JsonObject)?.string("MagicDNSSuffix")
+    return (status.string("MagicDNSSuffix") ?: current ?: "").trim('.').lowercase()
+}
+
+/**
+ * Whether a tailnet reaches [host]: a name under `ts.net` or under the tailnet whose MagicDNS [suffix] the node
+ * last reported, or, on a phone that has been on a tailnet ([everJoined]), an address of 100.64.0.0/10, the
+ * space a tailnet numbers its nodes in. Another VPN such as NetBird or ZeroTier hands out its own names and
+ * addresses, which joining a tailnet does not reach (#794).
+ */
+fun tailnetReaches(host: String?, suffix: String, everJoined: Boolean): Boolean {
+    val name = host?.trimEnd('.')?.lowercase() ?: return false
+    if (name.isEmpty()) return false
+    if (name.endsWith(".ts.net")) return true
+    val tailnet = suffix.trim('.').lowercase()
+    if (tailnet.isNotEmpty() && name.endsWith(".$tailnet")) return true
+    return everJoined && sharedAddress(name)
+}
+
+/** Whether [host] is an address of 100.64.0.0/10 (RFC 6598), from 100.64.0.0 to 100.127.255.255. */
+private fun sharedAddress(host: String): Boolean {
+    val parts = host.split('.')
+    if (parts.size != 4) return false
+    val numbers = parts.map { part ->
+        if (part.isEmpty() || part.length > 3 || !part.all { it in '0'..'9' }) return false
+        part.toInt()
+    }
+    return numbers[0] == 100 && numbers[1] in 64..127
 }
 
 /** The online peers with a MagicDNS name in a status ([TailnetNative.statusJson] or `tailscale status --json`). */

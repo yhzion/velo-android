@@ -636,7 +636,8 @@ internal fun Sidebar(
                         val id = "$key${row.session}${row.tab}"
                         // The session's whole order, also while a filter hides rows: a hidden neighbour is still a place.
                         val order = sessionTabOrder(state, row.session)
-                        TabRowView(row, connected, readState.activity(row, connected), tabMessage(state, row), revealed == id,
+                        val drawn = readState.activity(row, connected)
+                        TabRowView(row, connected, drawn, tabMessage(state, row, drawn.block), revealed == id,
                             forward = tabStep(order, row.tab, true) != null, backward = tabStep(order, row.tab, false) != null,
                             transfer = canTransferTab(state, row.session, row.tab), onTransfer = { actions.transferTab(remote, row) },
                             homeScreen = actions.homeScreen, onAddToHomeScreen = { actions.addToHomeScreen(remote, row.session, row) },

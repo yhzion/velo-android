@@ -207,6 +207,8 @@ object OpenSourceLicenses {
         // The font is under the OFL; each Nerd Fonts icon set in it is under its own license.
         LicenseComponent("openmono-nerd", "OpenMono Nerd", "1.001", "OFL-1.1, MIT, Apache-2.0, CC-BY-4.0 and others",
             LicenseGroup.Fonts, "https://github.com/anomalyco/openmono", listOf(third("fonts/OpenMono-OFL.txt")), parts = openMonoNerdIcons),
+        LicenseComponent("iosevka", "Iosevka", "34.9.2", OFL, LicenseGroup.Fonts, "https://github.com/be5invis/Iosevka",
+            listOf(third("fonts/Iosevka-OFL.txt"))),
 
         // The tab tiles' logos and the Tailscale logo: their licenses and the trademark note are the NOTICE's section on them.
         LicenseComponent("simple-icons", "Program and Tailscale logos (Simple Icons)", "16.38.1", "CC0-1.0, CC-BY-3.0, CC-BY-SA-3.0", LicenseGroup.Artwork,

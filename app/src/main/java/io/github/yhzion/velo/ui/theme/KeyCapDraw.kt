@@ -192,36 +192,48 @@ internal class InsetTopShadow(private val box: Rect, alpha: Float, dp: Float) {
 /**
  * Draws a Velo keycap of [tone] behind its legend. [depth] is how far down the face is ([keyFaceTop]) and
  * [darken] how much of the way its top colour is to its bottom colour, 1 while a finger holds it; both are
- * read as the cap is drawn, so a press shows in the next frame without a new composition. [unit] is the
+ * read as the cap is drawn, so a press shows in the next frame without a new composition — and so is [current],
+ * the cap's tone now: an armed cap is the latched blue with no new drawing. [unit] is the
  * pixels of one dp at Medium, [seed] moves the grain so that no two keys show the same patch, and
- * [focus] rings the cap that has the keyboard's focus.
+ * [focus] rings the cap that has the keyboard's focus. [armedTone] is the tone a tap arms this cap into
+ * (null for a cap no tap arms).
  *
  * A cap at rest, or latched down, is drawn once into an image, and a frame draws that image: the renderer
  * draws the whole window again for each frame, and the caps of a key bar, drawn from their primitives,
  * were most of what a frame cost (`docs/perf.md`, "the working dots are drawn fifteen times a second").
  * The primitives are drawn in the frames in which the face moves and while a finger holds the key.
+ * An armed cap's latched look is drawn ahead too, into an image of its own (#809): the lift's frame swaps
+ * images, as another key's lift swaps to its rest image, instead of building one on a little core.
  */
 internal fun Modifier.keyCapBody(
     tone: KeyCapTone, unit: Float, seed: Int, focus: Color?, depth: () -> Float, darken: () -> Float,
+    armedTone: KeyCapTone? = null, current: () -> KeyCapTone = { tone },
 ): Modifier = drawWithCache {
     val look = CapLook(tone, unit, seed, size, this, layoutDirection)
     val rest = look.still(depth = 0f, darken = 0f)
     val latched by lazy(LazyThreadSafetyMode.NONE) { look.still(depth = 1f, darken = 0f) }
+    // The armed look, in the armed tone, beside the cap's own: both images are here before the lift that
+    // first draws one (#809). The armed tone is seen only with the face held down by the latch, so it needs
+    // no more of its own; a cap whose tone is the armed tone already draws from `look` and its latched image.
+    val armedLook = armedTone?.takeIf { it !== tone }?.let { CapLook(it, unit, seed, size, this, layoutDirection) }
+    val armedStill = armedLook?.still(depth = 1f, darken = 0f)
     onDrawBehind {
+        val armed = armedLook != null && current() == armedTone
+        val drawn = if (armed) armedLook!! else look
         val d = depth()
         val dark = darken()
         val still = when {
-            d == 0f && dark == 0f -> rest
-            d == 1f && dark == 0f -> latched
+            d == 1f && dark == 0f -> if (armed) armedStill else latched
+            d == 0f && dark == 0f && !armed -> rest
             else -> null
         }
         // The image is drawn where it was made, a pixel for a pixel: nothing to filter.
-        if (still != null) drawImage(still, dstOffset = IntOffset(-look.stillPad, -look.stillPad), filterQuality = FilterQuality.None)
-        else with(look) { primitives(d, dark) }
+        if (still != null) drawImage(still, dstOffset = IntOffset(-drawn.stillPad, -drawn.stillPad), filterQuality = FilterQuality.None)
+        else with(drawn) { primitives(d, dark) }
         if (focus != null) {
             val width = KeyCapShape.focusRing.toPx()
             val out = KeyCapShape.focusGap.toPx() + width / 2f
-            drawRoundRect(focus, Offset(-out, -out), Size(size.width + 2 * out, size.height + 2 * out), CornerRadius(look.skirtRadius.x + out), style = Stroke(width))
+            drawRoundRect(focus, Offset(-out, -out), Size(size.width + 2 * out, size.height + 2 * out), CornerRadius(drawn.skirtRadius.x + out), style = Stroke(width))
         }
     }
 }

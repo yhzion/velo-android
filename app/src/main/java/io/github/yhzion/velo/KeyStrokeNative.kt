@@ -27,7 +27,8 @@ object KeyStrokeNative {
      * when to ask for the vibration, when the sound is heard. [shown] is [io.github.yhzion.velo.ui.KeyShown]'s code: a
      * press or a lift is drawn by a frame whose time is [at], and this is asked at [now] in that frame's callback;
      * anything else is due on a beat whose first is [at], [repeatIndex] repeats in (0 for a click). [framePeriod] is the
-     * display's, in ns. Null for a phone never measured.
+     * display's, in ns. [barSurface] says the key bar that shows the moment draws on a surface of its own (#809): a
+     * lift's frame is then on time, and the lift is planned at the press's display time. Null for a phone never measured.
      */
-    @JvmStatic external fun onset(device: String, shown: Int, now: Long, at: Long, repeatIndex: Int, framePeriod: Long): LongArray?
+    @JvmStatic external fun onset(device: String, barSurface: Boolean, shown: Int, now: Long, at: Long, repeatIndex: Int, framePeriod: Long): LongArray?
 }

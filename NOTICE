@@ -53,6 +53,7 @@ following upstream faces carry the SIL Open Font License 1.1 notices below.
   Cascadia Code 2407.24          CascadiaCode-OFL.txt
   D2Coding Ligature 1.4.0        D2Coding-OFL.txt, Nanum-OFL.txt
   Fira Code 6.2                 FiraCode-OFL.txt
+  Iosevka 34.9.2                  Iosevka-OFL.txt
   JetBrains Mono 2.304          JetBrainsMono-OFL.txt
   Noto Emoji COLRv1 2.051        Noto-LICENSE.txt
   OpenMono 1.001                 OpenMono-OFL.txt
@@ -64,6 +65,10 @@ on their own or use reserved names for modified versions without permission.
 NAVER's D2Coding is based on Nanum Barun Gothic. See Powerline-MIT.txt
 for the basic Powerline symbols, originally drawn by Fabrizio Schiavi.
 Jetendard 0.1.0 is not redistributed. Its saved selection resolves to D2Coding.
+
+Iosevka is Copyright (c) 2015-2026, Renzhi Li (aka. Belleve Invis). It declares
+no Reserved Font Name. Velo ships its default-spacing family, in Regular, Bold,
+Italic and Bold Italic, as upstream published them.
 
 OpenMono is Anomaly's build of Iosevka: Copyright (c) 2015-2026 Renzhi Li (aka.
 Belleve Invis), Copyright (c) 2025 Ahmed Hatem and Copyright (c) 2026 Anomaly.

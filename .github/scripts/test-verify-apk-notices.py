@@ -30,6 +30,7 @@ class VerifyApkNoticesTest(unittest.TestCase):
             'FiraCode': ('Regular', 'Bold'),
             'OpenMono': ('Regular', 'Bold', 'Italic', 'BoldItalic'),
             'OpenMonoNerd': ('Regular', 'Bold', 'Italic', 'BoldItalic'),
+            'Iosevka': ('Regular', 'Bold', 'Italic', 'BoldItalic'),
         }.items():
             for style in styles:
                 self.add_font(f'{family}-{style}.ttf')
@@ -37,7 +38,7 @@ class VerifyApkNoticesTest(unittest.TestCase):
         self.add_font('JetBrainsMono-SemiBold.ttf')
         self.add_font('PROVENANCE.txt')
         for notice in ('JetBrainsMono-OFL.txt', 'CascadiaCode-OFL.txt', 'D2Coding-OFL.txt', 'Nanum-OFL.txt',
-                       'FiraCode-OFL.txt', 'Noto-LICENSE.txt', 'Powerline-MIT.txt', 'OpenMono-OFL.txt'):
+                       'FiraCode-OFL.txt', 'Noto-LICENSE.txt', 'Powerline-MIT.txt', 'OpenMono-OFL.txt', 'Iosevka-OFL.txt'):
             self.add_font(notice)
             self.add_notice(notice)
         # The Nerd Fonts icon notices of OpenMono Nerd, in upstream's layout: beside the faces and under the notices.

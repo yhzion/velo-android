@@ -23,6 +23,7 @@ import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.remoteWithUrl
 import io.github.yhzion.velo.core.hostKey
 import io.github.yhzion.velo.core.isSshLocator
+import io.github.yhzion.velo.core.sshHostPort
 import io.github.yhzion.velo.ui.CapsuleCorner
 import io.github.yhzion.velo.ui.FUNCTION_KEY_CODES
 import io.github.yhzion.velo.ui.JoystickDelay
@@ -43,6 +44,7 @@ import io.github.yhzion.velo.ui.hexOf
 import io.github.yhzion.velo.ui.readKeyOrder
 import io.github.yhzion.velo.ui.OverviewLayout
 import io.github.yhzion.velo.ui.LastTabClose
+import io.github.yhzion.velo.ui.UndoCloseLasts
 import io.github.yhzion.velo.ui.NativeRailRules
 import io.github.yhzion.velo.ui.NativeRailTapJudge
 import io.github.yhzion.velo.ui.NativeRailShake
@@ -107,6 +109,13 @@ class Settings internal constructor(
     var lastTabClose by mutableStateOf(LastTabClose.parse(prefs.getString("lastTabClose", null)))
         private set
     /**
+     * How long a close is held for Undo Close (Appearance → Interface → Undo Close lasts, #793): a minute until the
+     * person picks another of [UndoCloseLasts], Off asks the core for no hold. Each core hears it
+     * (`setting{undoCloseSecs}`) and keeps each close for the time it was sent with.
+     */
+    var undoCloseLasts by mutableStateOf(UndoCloseLasts.parse(prefs.getString("undoCloseLasts", null)))
+        private set
+    /**
      * Balance a tab's splits after a split or a close made on this phone (Appearance → Interface, #666). Off until the
      * person turns it on; each core hears it (`setting{autoBalanceSplits}`) and does the balancing.
      */
@@ -126,6 +135,12 @@ class Settings internal constructor(
         private set
     /** The corner the user chose for minimized-pane capsules; null until they choose, so a changed default reaches them. */
     var capsuleCorner by mutableStateOf(CapsuleCorner.parse(prefs.getString("capsuleCorner", null)))
+        private set
+    /**
+     * The Keyboard settings' switch for the key bar on a surface of its own (#809); null until the person
+     * chooses, so the phone's own default stands under it — on for the LG Velvet, off on every other device.
+     */
+    var keyBarSurface by mutableStateOf(prefs.getString("keyBarSurface", null)?.let { it == "on" })
         private set
     init { forgetDialKeys(prefs) }
     internal var macros by mutableStateOf(readMacros(prefs))
@@ -269,6 +284,10 @@ class Settings internal constructor(
         private set
     val tailnetControlUrl get() = tailnetControl.origin
     val tailnetControlLocked get() = tailnetControl.login != null
+    /** The MagicDNS suffix the node last reported for its tailnet ("" when it named none), kept while it is off. */
+    val tailnetMagicDnsSuffix get() = tailnetControl.magicDnsSuffix
+    /** Whether this phone has been on a tailnet at all, which a stopped or logged-out node does not undo (#794). */
+    val tailnetEverJoined get() = tailnetControl.joined
     /** The node has run with its login: at a start the connections wait for it ([HostConnection]). */
     var tailnetRan = prefs.getBoolean("tailnetRan", false)
         private set
@@ -310,6 +329,7 @@ class Settings internal constructor(
     fun saveUiSize(v: UiSize) { uiSize = v; prefs.edit().putString("uiSize", v.saved).apply() }
     fun saveOverviewLayout(v: OverviewLayout) { overviewLayout = v; prefs.edit().putString("overviewLayout", v.saved).apply() }
     fun saveLastTabClose(v: LastTabClose) { lastTabClose = v; prefs.edit().putString("lastTabClose", v.saved).apply() }
+    fun saveUndoCloseLasts(v: UndoCloseLasts) { undoCloseLasts = v; prefs.edit().putString("undoCloseLasts", v.saved).apply() }
     fun saveAutoBalanceSplits(on: Boolean) { autoBalanceSplits = on; prefs.edit().putBoolean("autoBalanceSplits", on).apply() }
     fun saveRailPosition(v: RailPosition) { railPosition = v; prefs.edit().putString("railPosition", v.saved).apply() }
     fun saveRailSwitchAction(v: RailSwitchAction) { railSwitchAction = v; prefs.edit().putString("railSwitchAction", v.saved).apply() }
@@ -322,6 +342,7 @@ class Settings internal constructor(
     }
     fun saveSidebarDocked(v: Boolean) { sidebarDocked = v; prefs.edit().putBoolean("sidebarDocked", v).apply() }
     fun saveCapsuleCorner(v: CapsuleCorner) { capsuleCorner = v; prefs.edit().putString("capsuleCorner", v.saved).apply() }
+    fun saveKeyBarSurface(v: Boolean) { keyBarSurface = v; prefs.edit().putString("keyBarSurface", if (v) "on" else "off").apply() }
     fun saveKeyBar(v: List<String>) { keyBar = v; prefs.edit().putString("keyBar", v.joinToString(",")).putBoolean("keyBarOrdered", true).apply() }
     /** Saves the two-row grid as an edit gave it; null clears it ("Split one row again"), so it is derived again. */
     fun saveKeyBarGrid(v: String?) {
@@ -490,6 +511,8 @@ class AppController(
      * known, and no binder call of the start waits on the main thread (#336, #640).
      */
     private val cas = TrustedCas.Ready { it.run() }
+    /** Whether the app's window holds the input focus: off while a dialog, a menu window or a system dialog is up (#809's surface key bar swaps to the in-window bar then). */
+    var windowFocused by mutableStateOf(true)
     // The terminal's glyph rasterizer, made as early, with its font files read ahead on a thread of their own: the
     // first connection, made below, asks for the line height at once, and reading the fonts here took a third of the
     // main thread's time before the first frame (#336). Its font is set once the settings are read.
@@ -1019,7 +1042,9 @@ class AppController(
 
     /**
      * Forget the remote [id]: it leaves the phone with its reconnect token and last session,
-     * and its connection is destroyed. No server is told.
+     * and its connection is destroyed. An ssh remote also forgets the host key trusted for its
+     * computer when no other saved remote reaches it (#795), so the next login there shows the
+     * key and waits for Trust again. No server is told.
      */
     fun removeRemote(id: String) {
         if (pairingRemoteId == id) finishPairing()
@@ -1038,6 +1063,8 @@ class AppController(
             sshQuestions.removed(url)
             sshReconnectingSince.remove(url)
         }
+        // The remote left [saved] already, so a key kept there keeps this one's too.
+        if (url != null) forgottenHostPort(url, saved)?.let(sshSecrets::forgetHostKey)
     }
 
     /**
@@ -1426,6 +1453,19 @@ internal fun keyRetryDelayMs(tries: Int): Long = KEY_RETRY_MS[(tries - 1).coerce
  */
 internal fun reconnectsAfterKeysChange(remotes: List<SshDialState>, waiting: Set<String> = emptySet()): List<String> =
     remotes.filter { isSshLocator(it.url) && it.stoppedOn == "key_refused" && it.url !in waiting }.map { it.url }
+
+/**
+ * The `host:port` whose trusted host key the removal of the ssh remote [url] forgets (#795), or null
+ * when the key stays. The key is kept by `host:port` and shared by every login to that computer, so
+ * it goes only with the last saved remote that would land there (Rex R74.11): while [saved] holds
+ * another remote to it, the next login must not ask to trust the key again. [url] is no ssh login,
+ * or one whose `host:port` no question names ([sshHostPort]), nothing is forgotten either: no key
+ * is kept under a name the app cannot compute.
+ */
+internal fun forgottenHostPort(url: String, saved: List<Remote>): String? {
+    val hostPort = sshHostPort(url) ?: return null
+    return hostPort.takeIf { saved.none { remote -> sshHostPort(remote.url) == hostPort } }
+}
 
 /** The main thread's queue as [SshKeyGiver] uses it ([Handler] in the app; the JVM tests run their own). */
 internal interface MainQueue {

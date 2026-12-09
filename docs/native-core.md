@@ -431,7 +431,7 @@ pub const Attach = union(enum) { pick, none, sessions: []const Id }; // the serv
 pub fn bootstrap(gpa, attach: Attach) ![]u8;            // event_scope "all" (every session's events, block events too); data_tickets terminal
 pub fn sessionView(gpa, session: Id) ![]u8;
 pub fn dataConnect(gpa, session: Id, block: Id) ![]u8;  // data_ref_id "terminal", subprotocol rex.data.terminal.v1
-pub fn newSplit(gpa, session: Id, anchor_block: Id, direction: SplitDirection, cwd: ?[]const u8) ![]u8; // direction vertical|horizontal, side before|after, layout one shell block (options.cwd = `cwd` when given), focus true
+pub fn newSplit(gpa, session: Id, anchor_block: Id, direction: SplitDirection, cwd: ?[]const u8, key: []const u8) ![]u8; // direction vertical|horizontal, side before|after, idempotency_key = `key` (#796), layout one shell block (options.cwd = `cwd` when given), focus true
 pub fn floatBlock(gpa, session: Id, block: Id) ![]u8;   // bounds [0.15,0.15,0.7,0.7]
 pub fn resizeLayer(gpa, session: Id, layer: Id, bounds: [4]f64) ![]u8; // session.resize_layer {session_id, layer_id, bounds:[x,y,w,h]}; each number its shortest decimal; a move (#567) and a resize (#571) both send it
 pub fn moveBlock(gpa, session: Id, block: Id, anchor: Id) ![]u8; // dock: moveTo(…, .right, null)
@@ -442,11 +442,11 @@ pub fn moveSession(gpa, session: Id, before: ?Id) ![]u8; // session.move; before
 pub fn zoomBlock(gpa, session: Id, block: Id, zoom: bool) ![]u8;
 pub fn closeBlock(gpa, session: Id, block: Id) ![]u8;   // keep_last true
 pub fn focusBlock(gpa, session: Id, block: Id) ![]u8;
-pub fn newWindow(gpa, session: Id, cwd: ?[]const u8) ![]u8; // layout one shell block, focus true; options.cwd = `cwd` when given
-pub fn newLayer(gpa, session: Id, window: ?Id, bounds: [4]f64, cwd: ?[]const u8) ![]u8; // session.new_layer in tab `window` (null: the active tab): bounds, layout one shell block (options.cwd as newWindow's), focus true
-pub fn newLayerCheck(gpa, bounds: [4]f64) ![]u8;       // newLayer in session `new_layer_check_session` ("session:none", no UUID): asks whether the server has the method
+pub fn newWindow(gpa, session: Id, cwd: ?[]const u8, key: []const u8) ![]u8; // idempotency_key = `key` (#796), layout one shell block, focus true; options.cwd = `cwd` when given
+pub fn newLayer(gpa, session: Id, window: ?Id, bounds: [4]f64, cwd: ?[]const u8, key: []const u8) ![]u8; // session.new_layer in tab `window` (null: the active tab): bounds, idempotency_key = `key` (#796), layout one shell block (options.cwd as newWindow's), focus true
+pub fn newLayerCheck(gpa, bounds: [4]f64, key: []const u8) ![]u8; // newLayer in session `new_layer_check_session` ("session:none", no UUID): asks whether the server has the method
 pub fn methodOffered(err: ?ResponseError) bool;          // false only for `method_not_found`: the server lacks the method
-pub fn newWindowWith(gpa, session: Id, cwd: ?[]const u8, start: ?TabStart) ![]u8; // newWindow running start: options.shell, or options.command ["sh","-c",line] (#672)
+pub fn newWindowWith(gpa, session: Id, cwd: ?[]const u8, start: ?TabStart, key: []const u8) ![]u8; // newWindow running start: options.shell, or options.command ["sh","-c",line] (#672)
 pub fn focusWindow(gpa, session: Id, window: Id) ![]u8;
 pub fn closeWindow(gpa, session: Id, window: Id) ![]u8;  // session.close_window: the window and every block in it
 pub fn destroySession(gpa, session: Id) ![]u8;           // session.destroy
@@ -540,7 +540,8 @@ throwaway client that sent each revision in its hello (evidence in #626).
 
 | Revision the connection runs at | What changes (API 37 server, same test session) |
 |---|---|
-| 22 to 29 | Nothing Velo reads differs from 31 in the answers and events measured. |
+| 22 to 29 | Nothing Velo reads differs from 31 in the answers and events measured, except the create keys below: from 26 the server honours `idempotency_key`, and below it ignores the member. |
+| 26 | `session.create` with an `idempotency_key` makes one session for a key sent twice. At 25 and 22 the member is ignored and the same key makes a second session (measured on stable 1.0.1, preview 1.0.2-preview.1 and preview 1.0.2-preview.2, `Creates and their keys`, #796). |
 | 30 | `server.status` (so `session.bootstrap`'s `server_status`) gains `pairing`. Seen on the API 31 server: 22 to 29 leave it out, 30 and 31 have it. |
 | 31 to 34 | `com.superlogical.terminal.input` fails: `revision_too_low`, status 400, "needs API revision 35" (a 31 server has no such method: `method_not_found`, 404). `terminal.format` ignores `area`. |
 | 35 | `terminal.input` works: `parts` `text` plus `key` `enter`, and `paste` plus `key` `enter`, each answer `{"bytes_written": N}`. A part of an unknown kind fails with `bad_request` and sends nothing. `area` is still ignored. |
@@ -560,8 +561,9 @@ server's maximum. The following compatibility measurements used **hello 22** on 
 | `block.close` with `undoable_for_secs: 60` (a number) | Field ignored: the block closes at once (`block_closed` is sent at once), and `client.undo_close` answers `not_found` 404 "nothing to undo". | Held for the given seconds; undo works. |
 | `block.close` with `undoable: 60` (a number) | `bad_request` 400: "json: cannot unmarshal number into Go struct field BlockCloseInput.undoable of type bool". | Accepted, but nothing is held: close is final. |
 
-Velo sends `undoable: true` at revisions 20–32 and `undoable_for_secs: 60` at revision 33 or later. Below 20 it
-sends an ordinary close and offers no undo. The boolean hold ended after 60.1 s on both servers at hello 22. Only
+Velo sends `undoable: true` at revisions 20–32 and `undoable_for_secs` with the setting's seconds at revision 33 or
+later (60 until the person picks another time, #793). Below 20, and with the setting at Off, it sends an ordinary
+close and offers no undo. The boolean hold ended after 60.1 s on both servers at hello 22. Only
 the connection that requested a hold can undo it; Velo never retries a close to discover the right field.
 
 Consequences for Velo:
@@ -604,8 +606,8 @@ runs it on a forward's worker. The pane `block` must be one the selected session
 `com.superlogical.terminal.ports` (`protocol.methods.terminalPorts`) with `blockCall`, so with the pane's
 `session_id` and `block_id` alone, and waits as `ask` does (`ticket_wait_ms`). The reply is read by
 `protocol.portsAnswer`, and the JNI `panePorts(core, block)` hands the app its JSON:
-`{"status":"ok"|"partial"|"unsupported","ports":[{"port","address","target","process"}],"total":N}`, or, when the server refused
-or nothing answered, `{"status":"error","code","message"}` (the app reads `not_found` as the pane being gone).
+`{"status":"ok"|"partial"|"unsupported","ports":[{"port","address","target","process"}],"total":N,"read":R}`, or, when the server refused
+or nothing answered, `{"status":"error","code","message","read":R}` (the app reads `not_found` as the pane being gone).
 
 `portsAnswer` reads the reply defensively. A port of `ports` is listed when it names a port of 1 to 65535 and
 the protocol `tcp`, which alone a tunnel relays (the server's notes say to skip a protocol the client does not
@@ -615,8 +617,21 @@ its path, by the server's rule for labelling a port (`name` alone shows Vite, Ne
 IPv4 and IPv6 wildcards use their own family's loopback; other non-loopback binds are not offered. A route
 with competing owners is omitted rather than attributed to the first process. `status` is the server's `ok` or `unsupported`, and
 `partial` for the server's `partial`, for a word Velo does not know and for a reply that was `truncated` (its
-stored whole copy is not read with `blob_read`). Only a complete inventory yields selectable rows; otherwise the picker accepts a typed port only. The list is read when
-the dialog opens; `ports_changed` is not followed. Its tests end `rex/test_core.zig`
+stored whole copy is not read with `blob_read`). Only a complete inventory yields selectable rows; otherwise the picker accepts a typed port only.
+
+From its ask on, the pane is followed (`Core.ports_watch`, #799) until the intent `portsUnfollow{}`, which the
+dialog sends when it goes (`HostConnection.unfollowPorts`), until another pane is asked for, and when the link
+goes: nothing is asked while none is followed. Each `ports_changed` of the pane (`block_event`, its `name`, and one
+the server reports as dropped, `event_dropped` of that event) has
+the control thread read the list again (`requestFollowedPorts`: the event carries the list too, but a reply is
+never cut, and replies are read the one way). One read is on its way at a time, timed as a lead's read is
+(`sendAwaited`); an event that comes meanwhile is read after its answer, a read that is lost says nothing, and
+the answer of a read from before the last ask, or of a follow that ended, is dropped. Each answer names its
+read (`read`: a count of the reads of followed panes, the app's asks as the event's): the newest list is the one
+with the greatest, whichever reached the app last, since `panePorts` answers on a thread of its own and the
+others come as reports. A list read again is told as `{"portsChanged":{"block":…,"answer":…}}`, a pane
+report (`Host.onPaneReport`), whose `answer` is what `panePorts` would answer; `HostConnection.panePorts`
+hands each to the dialog that asked, which shows the newest. Its tests end `rex/test_core.zig`
 (`zig build test -Dtest-filter=ports`).
 
 ### Clear or reset a terminal (#647)
@@ -981,8 +996,12 @@ Behaviour:
     end what can be undone: an Undo has no redo.
 - Undo a close (#631). For `close`, `closeLastPane`, `closeWindow` and `closeSession`, and each close that
   `closeOtherTabs` and `closeOtherPanes` send, the core uses
-  `protocol.CloseHold.negotiated` to request a 60-second hold when supported. The server keeps the programs
-  running outside the view. `client.undo_close` on the same control connection restores the original IDs.
+  `protocol.CloseHold.negotiated` to request a hold when supported: the seconds of the setting
+  `undoCloseSecs` (#793), a minute until the person picks another time in Appearance and 0 for Off, which
+  asks for no hold and offers no undo. At revision 33 or later the time goes in `undoable_for_secs`
+  (0 to 600); below it the only field is `undoable`, whose hold is always 60 s, so a longer time is asked
+  for as that field and a shorter one is still kept by the core for the time chosen. The server keeps the
+  programs running outside the view. `client.undo_close` on the same control connection restores the original IDs.
   The closes the core makes itself stay final with the plain builders: a forward's tunnel block, the
   sweep, and a dock tab's temporary anchor. Sending an undoable close suspends every Undo on that
   connection until its outstanding closes settle. Only a successful close replaces the previous hold;
@@ -998,8 +1017,9 @@ Behaviour:
   session), when their session is destroyed (a session kept for an undo is destroyed to every client all
   the same, so its own event ends nothing), and when the link ends (`clearLink`: a new connection's
   history is empty). A destroyed session sends no `block_closed`, nor does a tab whose blocks the core
-  does not know: a kept close also ends `undo_hold_ms` (61 s) after it was queued, the writer waking
-  once for it (`Core.watchLink`).
+  does not know: a kept close also ends the hold it was sent with, plus `undo_hold_grace_ms` (1 s) for the
+  close's way there, after it was queued, the writer waking once for it (`Core.watchLink`). Changing the
+  setting leaves the holds already sent as they are.
   - Android gets the ID of the close queued by its command synchronously (zero if none), not from a
     possibly older state delivery. Its app-wide offer matches both connection and ID; leaving the
     workspace only dismisses the notice. `{"op":"undoClose","request":42}` asks for close 42 only if
@@ -1076,6 +1096,54 @@ Behaviour:
   is lost (#602, below) is told as a lost view request is: `no_answer` for the shown
   session while no view is held, and it stays selected; nothing for one that is not shown.
   One notice at most a turn: an attach and a view request lost at once say it once.
+
+### Creates and their keys (#796)
+
+A create is a request that makes something: `session.create`, `session.new_window`, `session.new_split`, `session.new_layer` and, for a
+forward's dial tunnel, `session.new_block`. Each carries an `idempotency_key` of its own: 16 random bytes in lowercase hex, 32 characters
+(`protocol.createKey`, from `Io.random`). No gate tells a server that knows no key: Velo announces 37, a server below 26 ignores the member,
+and the request behaves as before.
+
+- `Core.sendCreate` and `Core.sendCreateFor` queue the creates whose answer the person waits for: a new session (`newSession`), a tab
+  (`newWindow`, also where the pane's directory was asked first), a split and a floating pane. They keep a copy of the payload
+  (`creates_sent`) until its answer (`createAnswered`), with the remote the create was queued for and the time (`keptCreate`).
+- A connection that ends without the answer (`clearLink`) keeps the create in `creates_again`, with the entry that handles its
+  answer. Its remote is the one taken when the create was queued, not the one current when the link ends: `connect` names another
+  remote under the lock and the old link's end is told only after it, so a create read there would go to the remote connected to
+  now, which its first attempt never went to. The next connection sends each once more as its first requests (`sendCreatesAgain`,
+  right after the bootstrap's answer and before `whoami`, the actions and any other request), in the order of the first attempts
+  and with the key of the first attempt. The server answers with what it made then, so one session or pane is there, not two.
+- A create is sent again only to a connection of revision `protocol.create_key_revision` (26) or higher, whose server honours
+  the key: below it the member is ignored and the resend would be a second create. Only within `create_again_ms` (two minutes) of
+  its first attempt: the server forgets a key in time (below), and a resend it no longer knows makes a second one. Only when the
+  connection is to the remote the first attempt was queued for. Anything else is dropped, and so is one of a core that connects
+  to no remote. A resend is not kept: one that loses its answer too goes as any request does, and nothing is sent a third time.
+- Not kept, so not sent again: the `session.new_window` of a pane moved out to a new tab (`startDockTab`), whose move ends with the link;
+  the `session.new_block` of a forward, whose listener on the phone ends with the attempt that failed; and `newLayerCheck`, which makes
+  nothing. They carry a key all the same.
+- A split sent again is not noted for `autoBalanceSplits`: the note of the first attempt is dropped with the link, as every note of a
+  request on its way is, and nothing notes the resend.
+
+Measured on 2026-12-08 on isolated servers on the loopback, stable 1.0.1 (API 31), preview 1.0.2-preview.1 (API 37) and preview
+1.0.2-preview.2 (API 37), at hello 37 (each line the same on the three):
+
+| Call | What the server did |
+|---|---|
+| `session.create` with key k1, then k1 again on another connection | One session: both answers name the same `session_id`. |
+| `session.create` with key k2 | Another session. |
+| `session.create` with k1 and another `label` | The session of k1: the key, not the payload, is remembered. |
+| `session.new_window`, `session.new_split`, `session.new_layer`, `session.new_block`: one key twice, then another key | The same id twice, then another object: 2 windows, 3 blocks, 2 floating blocks and 2 blocks for three calls under two keys. |
+| One key on `session.new_window`, then on `session.new_split` | The split is made: a key is the method's own. |
+| A key of 128 bytes; of 129 and 256 bytes | Made; refused with `bad_request` 400: "idempotency_key is 129 bytes, and the limit is 128". |
+| An empty key, twice | Two sessions: an empty key is no key. |
+| `session.create` with a member the server was never told of | Made: an unknown member is ignored. |
+| The connection ends after the create ran and before its answer was read; the next connection sends the same key | The answer names the first attempt's session. One session in all: the resend made none. |
+| The first request never reached the server; the next connection sends the same key | One session in all, made by the resend. |
+| The first attempt's answer and the resend's both lost, under one key | One session in all. |
+| The same key 480 s and 540 s after the first create; 600 s after | Still the first session; at 600 s another session (both previews; not measured on stable). |
+
+So a resend after about ten minutes makes a second object, as no resend would have: nothing bounds the wait, and the key is remembered
+for between 9 and 10 minutes on both previews.
 
 ### Sessions and tabs
 
@@ -3086,7 +3154,8 @@ collections. The core still serializes the model once to compare group bytes. Ge
 count changes in callback order. A missing baseline or generation gap needs a new full
 snapshot; post `requestState` outside the callback, which holds the host delivery lock.
 The command-line probe continues to print full snapshots.
-`onPaneReport(String)` carries watch reports and the core's program copy, `{"copy":…}` (#650).
+`onPaneReport(String)` carries watch reports, the core's program copy, `{"copy":…}` (#650), and the
+list it read again for a pane whose ports the app follows, `{"portsChanged":…}` (#799).
 A write completion instead calls
 `onPaneWrite(tag, result, message)`. The tag identifies the pending write; the result
 is `sent`, `changed`, `not_sent`, or `unconfirmed`. Neither side encodes the reply as JSON.
