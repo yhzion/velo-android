@@ -7,6 +7,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Added
 
 - Forward Port: while the dialog is open, a port that starts listening appears and one that stops goes, without opening the dialog again.
+- Iosevka is a new bundled terminal font, with its regular, bold, italic and bold italic faces; Hangul still comes from D2Coding.
 
 ### Fixed
 

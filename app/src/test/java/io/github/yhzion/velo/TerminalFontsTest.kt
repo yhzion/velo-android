@@ -2,6 +2,7 @@ package io.github.yhzion.velo
 
 import io.github.yhzion.velo.ui.theme.KeyLegendFont
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -47,6 +48,24 @@ class TerminalFontsTest {
         prefs.edit().putString("font", "jetendard").apply()
         assertEquals("d2coding", Settings(prefs).font.id)
         assertEquals(TerminalFont.D2CODING.assets, savedFontAssets(prefs))
+    }
+
+    @Test fun iosevkaIsBundledOnceWithItsFourFaces() {
+        // The rasterizer selects Regular, Bold, Italic and BoldItalic by position. Iosevka has no Hangul of its own: as for
+        // every bundled font without it, the terminal draws Hangul from D2Coding.
+        assertEquals(1, TerminalFont.bundled.count { it.id == "iosevka" })
+        assertEquals(listOf("Regular", "Bold", "Italic", "BoldItalic").map { "fonts/Iosevka-$it.ttf" }, TerminalFont.IOSEVKA.assets)
+        assertFalse(TerminalFont.IOSEVKA.hangul)
+        val prefs = FakePrefs()
+        prefs.edit().putString("font", "iosevka").apply()
+        assertEquals(TerminalFont.IOSEVKA, Settings(prefs).font)
+        assertEquals(TerminalFont.IOSEVKA.assets, savedFontAssets(prefs))
+    }
+
+    @Test fun iosevkaShipsItsLicenceBesideItsFaces() {
+        val licence = File(assets, "fonts/Iosevka-OFL.txt").readText()
+        assertTrue(licence.contains("SIL Open Font License v1.1"))
+        assertTrue(licence.contains("Copyright (c) 2015-2026, Renzhi Li (aka. Belleve Invis"))
     }
 
     @Test fun slotsPersistConcreteFacesAndResetIndependently() {
