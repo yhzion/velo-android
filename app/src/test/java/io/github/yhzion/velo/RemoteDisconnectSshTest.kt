@@ -26,7 +26,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
-import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 
 /**
@@ -267,13 +267,15 @@ class RemoteDisconnectSshTest {
  * The SSH pool, absent from a JVM test: it is made at once ([init]), answers what it is asked, and keeps what was done
  * to it in [events], in order: each read, answer, install and forget. When [holdForget] is set, the next forget waits
  * on it between its two lines.
+ * A worker of the pool adds to [events] while the test reads it with `any`, `count` or `toList`, so the list's
+ * iteration runs on a copy: a synchronized list throws [java.util.ConcurrentModificationException] in that read (#850).
  */
 @Implements(SshNative::class)
 class PoolStandIn {
     companion object {
         @JvmStatic @Implementation fun __staticInitializer__() {}
 
-        val events = Collections.synchronizedList(mutableListOf<String>())
+        val events = CopyOnWriteArrayList<String>()
         @Volatile var queue = "[]"
         @Volatile var holdForget: CountDownLatch? = null
 
