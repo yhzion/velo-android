@@ -584,7 +584,7 @@ Consequences for Velo:
   `api_revision` (`Core.control_api_revision`, the same value `canTransferWindow` reads against 22) is at or above it.
   That one check also covers an older server, because the welcome is lowered to the server's revision. Velo does not
   need `server.version` or `help.all` to tell servers apart.
-- The composer's single `terminal.input` call (#625) needs 35. Reading only the live screen with `area` (#624) needs 37.
+- The composer's single `terminal.input` call (Send and submit, #797) needs 35. Reading only the live screen with `area` (#624) needs 37.
   Announce the highest revision a shipped feature uses and no higher: a revision Velo announces but does not handle
   changes what the server sends. At revision 30, `server_status` gains `pairing`, which Velo does not read. At 36,
   `block_created` and `block_closed` gain fields. `Core.handleEvent` uses only the existing `block_id` on
@@ -1173,11 +1173,38 @@ Behaviour:
   Insert File…, #656): the draft's files go one after another, each as a
   `com.superlogical.terminal.upload_begin` (`ref`, `name`, `size`) and its `rex.data.bytes.v1`
   stream; the server types each file's path, then a space, once the file has arrived. The
-  text goes last as one terminal write (bracketed when the pane has bracketed paste), with no
-  Enter. Every name, size and the text are checked before the first file goes. A failure stops
-  the send there, and the app gets how many files went and which one failed. Upload batches
-  (`batch`, `index`, `count`, which both 1.0.1 and 1.0.2-preview.1 take at revision 22) are
-  not used: a batch types no path until its last file has arrived.
+  text goes last as one terminal write (bracketed when the pane has bracketed paste), and
+  Send stops there, with no Enter. Every name, size and the text are checked before the first
+  file goes. A failure stops the send there, and the app gets how many files went and which
+  one failed. Upload batches (`batch`, `index`, `count`, which both 1.0.1 and 1.0.2-preview.1
+  take at revision 22) are not used: a batch types no path until its last file has arrived.
+- Send and submit (#797) is the same send with Return after the text, so a long prompt is not
+  left for the person to submit by hand. From revision 35 the text and Return go in one
+  `com.superlogical.terminal.input` request, `args` being
+  `{"parts":[{"text":"…"},{"key":"enter"}]}`: the `text` part holds the very bytes `composerInput`
+  makes, paste marks and all, so the marks close before Return; a draft of files only has no
+  `text` part. The server's own `paste` part is not used. Below revision 35 the core makes two
+  `com.superlogical.terminal.write` calls: the text, then `\r`. Measured on 2026-12-08 on the
+  loopback, with a program that reads its terminal raw; the evidence is in #797.
+  - Rex Server 1.0.2-preview.2 (API 37): `text` `echo hello` and `key` `enter` answer
+    `{"bytes_written":11}`, and the program reads `echo hello` and one CR.
+  - A `paste` part of two lines and the composer's bytes of the same text as one `text` part
+    both write 24 bytes to a terminal with bracketed paste: `ESC[200~`, the two lines, and
+    `ESC[201~`, then CR. On a terminal without bracketed paste a `paste` part writes a CR for
+    each line break, and a space in place of a control character (`0x03` came out as `0x20`),
+    where the composer refuses such a text: so the bytes stay the composer's own.
+  - The answer counts what was written, the text's bytes and Return's. The core takes the
+    request as confirmed when `bytes_written` is greater than the text's own length (a file
+    only, with Return alone: 1), and reports `Unconfirmed` otherwise.
+  - A part must hold exactly one of `text`, `paste` and `key`. One with none, one with two, or
+    no part at all is `bad_request` 400, and nothing is written.
+  - At hello 34 the method fails with `revision_too_low` 400, "needs API revision 35", and
+    nothing is written; at hello 35 it works. On Rex Server 1.0.1 (API 31) it is
+    `method_not_found` 404, and the two `terminal.write` calls answer 10 and 1 for `echo hello`
+    and `\r`. So the core sends `terminal.input` only where the welcome's `api_revision` is 35
+    or more (`canTerminalInput`, the gate of "The announced control API revision" above), and
+    a `terminal.input` that fails is never followed by the two writes: one that failed sent
+    nothing, and one that timed out may have sent everything.
 - Terminal size: see "Terminal size" below. Failed `session.own_block` and
   `com.superlogical.terminal.resize` requests are never reported to the host.
 - Errors from requests → `host.onError(code, message)`. Not reported: a `closeWindow` or

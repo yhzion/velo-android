@@ -18,6 +18,9 @@ pub const format_area_revision = 37;
 /// ignored (measured at 25 and 22), so a request sent again there makes a second object: the
 /// core sends a lost create again only to a connection of this revision or higher (#796).
 pub const create_key_revision = 26;
+/// `terminal.input` (text and a key in one write) from revision 35; below it, the method fails
+/// with `revision_too_low` and a 31 server has none (#797).
+pub const terminal_input_revision = 35;
 /// The revision the hello announces: the highest one a shipped feature uses, and no higher,
 /// because the server changes what it sends to a connection at a higher revision (#626).
 pub const api_revision = format_area_revision;
@@ -75,6 +78,8 @@ pub const methods = struct {
     pub const ownBlock = "session.own_block";
     pub const disownBlock = "session.disown_block";
     pub const terminalWrite = "com.superlogical.terminal.write";
+    /// Takes `terminalInput`: the text and Return as one piece of input, on revision 35 or later (#797).
+    pub const terminalInput = "com.superlogical.terminal.input";
     pub const uploadBegin = "com.superlogical.terminal.upload_begin";
     pub const downloadBegin = "com.superlogical.terminal.download_begin";
     pub const attach = "session.attach";
@@ -1070,6 +1075,37 @@ pub fn terminalWrite(gpa: Allocator, session: Id, block: Id, data: []const u8) A
     b.key("args");
     b.begin();
     b.field("data", data);
+    b.end();
+    b.end();
+    return b.finish();
+}
+
+/// `com.superlogical.terminal.input` (revision 35, #797): `input`, the bytes `composerInput`
+/// makes, and Return in one write the server makes, so no other input can land between them.
+/// The bytes are one `text` part, sent as `terminal.write` sends them, paste marks and all;
+/// Return is a `key` part, which the server encodes for the program's keyboard modes. No
+/// text sends Return alone. The server's `paste` part is not used: a terminal without
+/// bracketed paste gets each line break of a paste as a Return, where the composer refuses
+/// such a text.
+pub fn terminalInput(gpa: Allocator, session: Id, block: Id, input: []const u8) Allocator.Error![]u8 {
+    var b: Builder = .init(gpa);
+    defer b.deinit();
+    b.begin();
+    b.field("session_id", session);
+    b.field("block_id", block);
+    b.key("args");
+    b.begin();
+    b.key("parts");
+    b.beginArray();
+    if (input.len > 0) {
+        b.begin();
+        b.field("text", input);
+        b.end();
+    }
+    b.begin();
+    b.field("key", "enter");
+    b.end();
+    b.endArray();
     b.end();
     b.end();
     return b.finish();

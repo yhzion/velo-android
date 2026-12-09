@@ -446,12 +446,12 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_invalidateComposer(_: Env, _:
     if (handleFrom(core)) |self| self.core.invalidateComposer();
 }
 
-/// sendComposer(core, epoch, session, block, text, names: Array<String>, data: Array<ByteArray>): String?
-/// The files go one after another, then the text (`Core.sendComposer`). Only the explicit "OK"
-/// token means success (including if allocating the JNI result fails); a failure is
-/// "<error> <sent> <failed>": the error's name, the files sent before it, and the file whose
-/// step failed, -1 when it is no one file's.
-export fn Java_io_github_yhzion_velo_core_VeloCore_sendComposer(env: Env, _: c.jclass, core: c.jlong, epoch: c.jlong, session: c.jstring, block: c.jstring, text: c.jstring, names: c.jobjectArray, data: c.jobjectArray) callconv(.c) c.jstring {
+/// sendComposer(core, epoch, session, block, text, names: Array<String>, data: Array<ByteArray>, submit: Boolean): String?
+/// The files go one after another, then the text (`Core.sendComposer`); with `submit`, Return
+/// follows the text. Only the explicit "OK" token means success (including if allocating the
+/// JNI result fails); a failure is "<error> <sent> <failed>": the error's name, the files sent
+/// before it, and the file whose step failed, -1 when it is no one file's.
+export fn Java_io_github_yhzion_velo_core_VeloCore_sendComposer(env: Env, _: c.jclass, core: c.jlong, epoch: c.jlong, session: c.jstring, block: c.jstring, text: c.jstring, names: c.jobjectArray, data: c.jobjectArray, submit: c.jboolean) callconv(.c) c.jstring {
     const self = handleFrom(core) orelse return null;
     const s = Text.init(env, session) orelse return null;
     defer s.deinit();
@@ -487,7 +487,7 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_sendComposer(env: Env, _: c.j
         }
         files[copied] = .{ .name = file_names[copied], .data = copy };
     }
-    self.core.sendComposer(@bitCast(epoch), s.bytes, b.bytes, t.bytes, files, &progress) catch |err| return composerAnswer(env, err, progress);
+    self.core.sendComposer(@bitCast(epoch), s.bytes, b.bytes, t.bytes, files, &progress, submit != 0) catch |err| return composerAnswer(env, err, progress);
     return jni.newString(gpa, env, "OK");
 }
 

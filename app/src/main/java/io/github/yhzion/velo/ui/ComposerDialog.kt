@@ -71,7 +71,7 @@ import kotlinx.coroutines.runInterruptible
 internal class ComposerTarget(val conn: HostConnection, val session: String, val block: String, val epoch: Long, val label: String)
 
 /** How long the dialog shows the check and "Sent" after a confirmed send, before it closes by itself. */
-private const val SENT_SHOWN_MS = 900L
+internal const val SENT_SHOWN_MS = 900L
 
 private fun ContentResolver.loadDocument(uri: Uri): ComposerAttachment {
     if (uri.scheme != ContentResolver.SCHEME_CONTENT) throw IOException("Choose a document from the file picker.")
@@ -89,9 +89,11 @@ private fun ContentResolver.loadDocument(uri: Uri): ComposerAttachment {
 }
 
 /**
- * The pane menu's Compose dialog: the draft, the attach control and Send. A confirmed send
- * puts the check and "Sent" where Send was for [SENT_SHOWN_MS], then the dialog closes; a
- * failed one stays with its error. Closing a draft that holds text or a file asks first.
+ * The pane menu's Compose dialog: the draft, the attach control, and two sends — Send and, in the title's
+ * row, Send and submit, which also presses Return. A confirmed send puts the check and "Sent" where Send
+ * was for [SENT_SHOWN_MS], then the dialog closes; a failed one stays with its error. Closing a draft that
+ * holds text or a file asks first. A window too short for the dialog scrolls the title and the draft; the
+ * buttons' row is fixed under the scroll, so Cancel and Send stay on the screen in any window.
  */
 @Composable
 internal fun ComposerDialog(target: ComposerTarget, notificationPending: Boolean, isCurrent: () -> Boolean, onClose: () -> Unit) {
@@ -142,10 +144,14 @@ internal fun ComposerDialog(target: ComposerTarget, notificationPending: Boolean
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("Velo", draft.text))
     }
-    fun send() {
+    fun send(submit: Boolean) {
         if (!draft.beginSend(isCurrent())) return
-        target.conn.sendComposer(target.session, target.block, draft.text, draft.attachments, target.epoch, draft::finish)
+        target.conn.sendComposer(target.session, target.block, draft.text, draft.attachments, target.epoch, submit, draft::finish)
     }
+    // Send leaves the text in the pane for the person to read before it runs. Send and submit
+    // presses Return after it (#797), so a long prompt is not left half sent to submit by hand.
+    fun sendOnly() = send(submit = false)
+    fun sendAndSubmit() = send(submit = true)
     val close by rememberUpdatedState(onClose)
     LaunchedEffect(draft.sent) {
         if (draft.sent) { delay(SENT_SHOWN_MS); close() }
@@ -155,24 +161,39 @@ internal fun ComposerDialog(target: ComposerTarget, notificationPending: Boolean
     OverlayHost(::dismiss) {
         OverlaySurface(Modifier.align(Alignment.Center).padding(s.overlayMargin).width(s.dialogWidth)) {
             Column(Modifier.padding(s.overlayPadding), verticalArrangement = Arrangement.spacedBy(s.overlayPadding)) {
-                Text("Compose", Modifier.padding(horizontal = s.menuPadding).padding(top = s.menuPadding)
-                    .semantics { heading() },
-                    style = VeloTheme.type.overlayTitle, color = VeloTheme.surface.text)
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(s.menuPadding)) {
-                    Text(target.label, style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
-                    if (notificationPending) Text("The notification will open when you send or close this draft.",
-                        style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
-                    OutlinedTextField(draft.text, { if (draft.editable && isCurrent()) draft.text = it }, readOnly = !editable,
-                        // Named by its label: a description of the same word was said with it (#174).
-                        modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus),
-                        minLines = 2, maxLines = 5, label = { Text("Draft") }, textStyle = VeloTheme.type.body)
-                    draft.problem(current)?.let {
-                        Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                            color = VeloTheme.surface.danger, style = VeloTheme.type.caption)
+                // The title and the draft scroll when the window is short: they shrink to the space left above
+                // the buttons' row instead of pushing it off the screen (#797's third review).
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(s.overlayPadding)) {
+                    // The title's row holds the action that submits, a full button above Send: a tap where Send has
+                    // always been must not run the draft (#797's reviews). The row keeps a button's height in every
+                    // state, so the dialog does not jump when the action goes.
+                    Row(Modifier.fillMaxWidth().heightIn(min = s.control), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Compose", Modifier.weight(1f).padding(horizontal = s.menuPadding).semantics { heading() },
+                            style = VeloTheme.type.overlayTitle, color = VeloTheme.surface.text)
+                        if (!draft.discarding && !draft.sent && !draft.copyable) VeloButton(
+                            if (draft.sending) "Sending…" else "Send and submit", ::sendAndSubmit,
+                            enabled = current && draft.ready)
                     }
-                    AttachControl(draft, enabled = editable && !draft.loading, ::attach)
+                    // The scroll gives this area its content's height, or, in a short window, the space left.
+                    Column(verticalArrangement = Arrangement.spacedBy(s.menuPadding)) {
+                        Text(target.label, style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
+                        if (notificationPending) Text("The notification will open when you send or close this draft.",
+                            style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
+                        OutlinedTextField(draft.text, { if (draft.editable && isCurrent()) draft.text = it }, readOnly = !editable,
+                            // Named by its label: a description of the same word was said with it (#174).
+                            modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus),
+                            minLines = 2, maxLines = 5, label = { Text("Draft") }, textStyle = VeloTheme.type.body)
+                        draft.problem(current)?.let {
+                            Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                color = VeloTheme.surface.danger, style = VeloTheme.type.caption)
+                        }
+                        AttachControl(draft, enabled = editable && !draft.loading, ::attach)
+                    }
                 }
-                // The question takes the buttons' place, in this window: a second dialog over the draft would hide it.
+                // The buttons' row is outside the scroll, fixed under it: in the lowest window Cancel and Send
+                // are on screen whole from the first frame, so Send alone stays reachable, not only the
+                // submitting action in the title's row (#797's third review).
                 if (draft.discarding) Column(verticalArrangement = Arrangement.spacedBy(s.menuPadding)) {
                     Text("Discard this draft?", Modifier.padding(horizontal = s.menuPadding).semantics { liveRegion = LiveRegionMode.Polite },
                         style = VeloTheme.type.bodyStrong, color = VeloTheme.surface.text)
@@ -182,13 +203,17 @@ internal fun ComposerDialog(target: ComposerTarget, notificationPending: Boolean
                         VeloButton("Discard", ::discard, Modifier.weight(1f).fillMaxHeight(), ButtonKind.Destructive)
                     }
                 } else Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(s.menuPadding)) {
+                    // Close and Send share the row in halves, as they always have: a tap where Send has always
+                    // been must not submit the draft (#797's reviews).
                     VeloButton(if (draft.sent || draft.mayHaveWritten || draft.stale) "Close" else "Cancel", ::dismiss,
                         Modifier.weight(1f).fillMaxHeight(), enabled = !draft.sending)
                     when {
                         draft.sent -> SentMark(Modifier.weight(1f).fillMaxHeight())
                         // A stale draft can never be sent: the way to keep it is to copy it.
                         draft.copyable -> VeloButton("Copy draft", ::copy, Modifier.weight(1f).fillMaxHeight(), ButtonKind.Primary)
-                        else -> VeloButton(if (draft.sending) "Sending…" else "Send", ::send, Modifier.weight(1f).fillMaxHeight(), ButtonKind.Primary, current && draft.ready)
+                        // One primary button at most, and Send keeps it: Send and submit is glass in the header.
+                        else -> VeloButton(if (draft.sending) "Sending…" else "Send", ::sendOnly,
+                            Modifier.weight(1f).fillMaxHeight(), ButtonKind.Primary, current && draft.ready)
                     }
                 }
             }
@@ -280,7 +305,7 @@ private class TargetInsertHost(private val target: ComposerTarget) : InsertHost 
     override var uploadOwner by conn::uploadOwner
     override var error by conn::error
     override fun send(text: String, files: List<ComposerAttachment>, done: (ComposerFailure?) -> Unit) =
-        conn.sendComposer(target.session, target.block, text, files, target.epoch, done)
+        conn.sendComposer(target.session, target.block, text, files, target.epoch, submit = false, done)
 }
 
 /** Insert File… and Insert Photo… of the palette (#656): the document [uri] goes to [target]'s pane, read by [resolver]. */
