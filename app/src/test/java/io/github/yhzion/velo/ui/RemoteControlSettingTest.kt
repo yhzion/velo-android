@@ -217,4 +217,15 @@ class RemoteControlSettingTest {
         assertFalse(Settings(fake.context.getSharedPreferences("fidelity-settings", android.content.Context.MODE_PRIVATE)).programCopy)
         assertEquals(listOf<Pair<String, Any>>("programCopy" to true, "programCopy" to false), pushed)
     }
+
+    /**
+     * The switch's line is all the consent the person gives this remote, so it names every action the switch lets
+     * through: a web link, a question, a session shown and the keyboard moved (#803). A line narrower than the
+     * actions would let one be allowed without the person ever reading of it.
+     */
+    @Test fun theSwitchesLineNamesEveryActionItLetsThrough() {
+        for (allowed in listOf("web links", "questions", "sessions", "keyboard")) {
+            assertTrue("\"$allowed\" is not in \"$REMOTE_OPEN_LINKS_LINE\"", REMOTE_OPEN_LINKS_LINE.contains(allowed))
+        }
+    }
 }
