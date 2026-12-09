@@ -4,25 +4,13 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.32.0 - 2026-12-07
+
 ### Added
 
 - Forward Port: while the dialog is open, a port that starts listening appears and one that stops goes, without opening the dialog again.
 - Iosevka is a new bundled terminal font, with its regular, bold, italic and bold italic faces; Hangul still comes from D2Coding.
 - Settings › Keyboard has a Joystick part: set how long the Arrows key waits before its first arrow, and how far apart its arrows go toward Up and Down and toward Left and Right.
-
-### Changed
-
-- A remote that cannot be reached says how far its connection got (nothing answered, the TLS handshake did not finish, the server did not answer the upgrade) and which ports were tried.
-- A remote whose name the phone cannot look up is reported as that, instead of as an address where nothing answered.
-
-### Fixed
-
-- New session, tab, split or floating pane: when the connection drops before the answer comes, the request is sent once more if Velo reconnects within two minutes, so the server makes one, not two.
-
-## 2.32.0 - 2026-12-07
-
-### Added
-
 - Links and questions from Rex: `rex open` can now open a file of the remote in its app, or a mail link in the mail app, after asking you first.
 - Appearance has Undo Close lasts: Off, 30 seconds, 1 minute (default), 2 or 5 minutes. A close's notice stays while the close can be undone; over a minute needs Rex Server 1.0.2. Off shows no notice.
 - Key bar: on the LG Velvet each key draws on a surface of its own, so a key lifts on time; a Keyboard setting turns it off.
@@ -33,15 +21,17 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Changed
 
+- A remote that cannot be reached says how far its connection got (nothing answered, the TLS handshake did not finish, the server did not answer the upgrade) and which ports were tried.
+- A remote whose name the phone cannot look up is reported as that, instead of as an address where nothing answered.
 - A new address that does not answer offers Log in to Tailscale only when a tailnet reaches it: a .ts.net or tailnet name, or a 100.64.0.0/10 address on a phone that had a tailnet.
 - Removing an SSH host also forgets the host key you trusted for it, unless another saved host reaches the same computer: the next login there asks you to trust its key again.
 - The start screen's first step says Can't connect with the same reason after the same 15 seconds, so a stuck node no longer looks like one about to connect.
 - The rules of answering a pane from its notification — which prompts get buttons, the buttons, their keys and the app's check — now run in the core, with the same behaviour.
-- Key bar keys ask the phone for a performance boost as your finger lifts, so a key's rise is to run as a press's does; on the LG Velvet it lifts the little cores' clock but most lifts stay late.
 - The one Links and questions from Rex switch in Settings › Remotes is gone: each remote's details has one now, off by default. Updating with it on turns on every remote saved then.
 
 ### Fixed
 
+- New session, tab, split or floating pane: when the connection drops before the answer comes, the request is sent once more if Velo reconnects within two minutes, so the server makes one, not two.
 - In the sidebar, a tab now shows a program working, waiting or failed in any of its panes, minimized panes included, not only in the pane the tab is named after.
 - Notifications settings: when a Tab press scrolls to a setting, TalkBack now says its name.
 - SSH: a login waits up to 5 minutes for the computer after a question or a pending Duo push, so a slow approval works; a question stays until you answer it, and one whose approval never comes stops.
