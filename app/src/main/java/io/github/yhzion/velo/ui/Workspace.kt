@@ -19,6 +19,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Text
+import android.os.Build
 import android.os.SystemClock
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -52,6 +53,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.filterNotNull
@@ -73,6 +75,8 @@ import io.github.yhzion.velo.ui.theme.ButtonKind
 import io.github.yhzion.velo.ui.theme.Feel
 import io.github.yhzion.velo.ui.theme.ToastSurface
 import io.github.yhzion.velo.ui.theme.VeloButton
+import io.github.yhzion.velo.ui.theme.KeyTouch
+import io.github.yhzion.velo.ui.theme.ShownTap
 import io.github.yhzion.velo.ui.theme.VeloDialog
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.UiSize
@@ -770,7 +774,17 @@ internal fun Workspace(
     val keyPlaces = remember { KeyPlaces() }
     val keySounds = app.keySounds
     val keySound = remember(keySounds, keyPlaces) { { stroke: KeyStroke -> keySounds.stroke(stroke, keyPlaces.of(stroke.key)) } }
-    val keyStrokes = rememberKeyStrokes(rememberKeyFeel(s.haptics, s.keyFeelPreset), keySound)
+    // The key bar on a surface of its own (#809): the debugging flag wins while it is set, else the Keyboard
+    // settings' switch, else the phone's own default — the LG Velvet on, every other device off. A lift is planned
+    // by the bar that drew it and by the key: on the surface every key's lift frame is on time at the press's
+    // display time but a sticky modifier's, whose frame carries the latch's recomposition and keeps the measured
+    // 51 ms (#419); in the window (covered, hosting failed, or the setting off) the measured late frame stands for
+    // every key. The slot says which bar draws, right below, at each composition.
+    val surfaceBarFlag = rememberSurfaceKeyBarFlag()
+    val surfaceBarNow = { surfaceKeyBarOn(surfaceBarFlag.value, s.keyBarSurface, Build.DEVICE) }
+    val surfaceDrewBar = remember { mutableStateOf(false) }
+    val keyStrokes = rememberKeyStrokes(rememberKeyFeel(s.haptics, s.keyFeelPreset), keySound,
+        barSurface = { k -> surfaceLiftOnTime(k, surfaceDrewBar.value) })
 
     composer?.let { target ->
         key(target) {
@@ -1366,24 +1380,30 @@ internal fun Workspace(
                         keySounds.barShown(keyPlaces, true)
                         onDispose { keySounds.barShown(keyPlaces, false) }
                     }
+                    // The key bar on a surface of its own (#809), drawn here only when nothing covers
+                    // the bar: the overview over it, the covering sidebar, another window with the focus
+                    // (a dialog, a menu). Covered, the in-window bar draws exactly as the product always
+                    // drew it — the overview and the dialogs dim and cover it the same.
+                    val surfaceBarOn = surfaceBarNow()
+                    val barCovered = overviewVisible || overview.wheel || overview.paneMove != null || panesHidden || !app.windowFocused
+                    val barEnabled = !paused && activeSearch == null && pendingSearch == null
+                    val barGrid = rememberKeyBarGrid(s)
+                    val barSlot = keyBarSlot(gap, keyBarClearance(compactStyle, outerY, sizes.gapCompact)).onPlaced { keyBarBox.value = it.boundsInParent() }
                     // Where the one row breaks into two on an upright window, the bar shows the two-row grid, and tells its width to the
                     // Keyboard settings' two-row preview (#380).
-                    KeyBar(s.keyBar, modifiers.latched, keyBarSlot(gap, keyBarClearance(compactStyle, outerY, sizes.gapCompact)).onPlaced { keyBarBox.value = it.boundsInParent() },
-                        enabled = !paused && activeSearch == null && pendingSearch == null, locked = modifiers.locked, radius = radius,
-                        grid = rememberKeyBarGrid(s), onTwoRows = s::saveTwoRowWidth,
-                        // A modifier armed on one layout and missing from the one now shown lets go, so that it does not
-                        // reach the next key unseen (#380).
-                        onShown = { shown ->
-                            val armed = modifiers.latched
-                            if (armed.isNotEmpty()) keyRules.keepArmed(armed, shown)?.let { kept ->
-                                modifiers.only(kept)
-                                input.stickyMeta = stickyMeta(modifiers.latched)
-                            }
-                        },
-                        // A key is felt and heard as the finger lands and as it leaves; a modifier's catch as it latches or
-                        // locks, its release as it lets go (#384, #385, #654).
-                        onTouch = { k, touch -> keyStrokes.touch(k, keyGroup(k), touch, k in REPEAT_KEYS, modifiers.touched(k, touch)) },
-                        places = keyPlaces) { k, repeated ->
+                    // A modifier armed on one layout and missing from the one now shown lets go, so that it does not
+                    // reach the next key unseen (#380).
+                    val barOnShown: (List<String>) -> Unit = { shown ->
+                        val armed = modifiers.latched
+                        if (armed.isNotEmpty()) keyRules.keepArmed(armed, shown)?.let { kept ->
+                            modifiers.only(kept)
+                            input.stickyMeta = stickyMeta(modifiers.latched)
+                        }
+                    }
+                    // A key is felt and heard as the finger lands and as it leaves; a modifier's catch as it latches or
+                    // locks, its release as it lets go (#384, #385, #654).
+                    val barOnTouch: (String, KeyTouch) -> Unit = { k, touch -> keyStrokes.touch(k, keyGroup(k), touch, k in REPEAT_KEYS, modifiers.touched(k, touch)) }
+                    val barOnKey: (String, Boolean) -> Unit = { k, repeated ->
                         // A modifier's tap as the core answers it, at the time its finger left.
                         val tap = if (k in StickyKeys) modifiers.tapped(k) else null
                         keyStrokes.sent(k, keyGroup(k), repeated, k in REPEAT_KEYS, tap != null && k !in tap.latched)
@@ -1407,6 +1427,66 @@ internal fun Workspace(
                             val code = KEY_CODES[k]
                             // Shift+Tab is Tab with Shift; an armed Ctrl or Alt joins it ([TerminalInputView.sendKey]).
                             if (code != null) input.sendKey(code, keyMeta(k), barKeyChar(code)) else input.sendText(k)
+                        }
+                    }
+                    if (!surfaceBarOn) {
+                        // The in-window bar draws here: its lifts are the window's, planned at its measured late
+                        // frame (#419). Told at each composition, before a touch on the bar is planned.
+                        SideEffect { surfaceDrewBar.value = false }
+                        KeyBar(s.keyBar, modifiers.latched, barSlot,
+                            enabled = barEnabled, locked = modifiers.locked, radius = radius,
+                            grid = barGrid, onTwoRows = s::saveTwoRowWidth, onShown = barOnShown,
+                            onTouch = barOnTouch, places = keyPlaces, onKey = barOnKey)
+                    } else {
+                        // The host stays composed while something covers the bar: the in-window bar
+                        // draws over it — opaque window content covers the surface's rect (the
+                        // z-order evidence of the stage's design) — so every covering state looks as
+                        // it always did, and no cover flip rebuilds the host, loses the slot's
+                        // height or takes the bar's nodes away (#809). When hosting fails, the host
+                        // is not composed at all and the slot is the in-window bar, exactly as with
+                        // the setting off. Before the hosted bar has reported its size, the in-window
+                        // bar sets the slot's height and the host is laid over it at that size, so
+                        // the slot never takes the column's height and the pane area below keeps
+                        // its place, at a mount or at an uncover (#809, P1-2 and P2-1).
+                        var hostedBarSize by remember { mutableStateOf(IntSize.Zero) }
+                        var hostingFailed by remember { mutableStateOf(false) }
+                        val barCoveredNow = barCovered || hostingFailed || hostedBarSize.height <= 0
+                        // Which bar a lift's frame is drawn by (#809): the surface's while it shows, the
+                        // in-window bar's while the in-window bar is over it (covered, not yet reporting,
+                        // hosting failed). The strokes plan a lift by it — every key's at the press's
+                        // display time on the surface, a sticky modifier's at its measured 51 ms, and all
+                        // of them at the window's measured late frame here — so a covered lift keeps the
+                        // window's number and its sound never comes before its face (#419).
+                        SideEffect { surfaceDrewBar.value = !barCoveredNow }
+                        // The surface bar's shadow nodes carry a shown press for a click that was no
+                        // finger: the screen reader's and the hardware keyboard's, drawn by the
+                        // surface with the cap's own release (#402's way).
+                        val barTaps = remember(s.keyBar, barGrid) { (s.keyBar + barGrid.cells.filterNotNull()).distinct().associateWith { ShownTap() } }
+                        val barWatcher = LocalKeyOnsetProbe.current as? KeyBarSurfaceWatcher
+                        Box(barSlot) {
+                            // A hosting failure composes no host: the in-window bar below is the
+                            // slot, exactly as with the setting off (#809). Until the hosted bar
+                            // reports, the in-window bar sets the slot's height and the host fills
+                            // it, so no frame is taller than the bar.
+                            if (!hostingFailed) {
+                                KeyBarSurfaceHost(s.keyBar, modifiers.latched,
+                                    if (hostedBarSize.height <= 0) Modifier.matchParentSize() else Modifier,
+                                    enabled = barEnabled, locked = modifiers.locked,
+                                    radius = radius, upright = LocalConfiguration.current.let { it.screenHeightDp > it.screenWidthDp },
+                                    grid = barGrid, uiSize = s.uiSize, hapticsOn = s.haptics, taps = barTaps,
+                                    onTouch = barOnTouch, onKey = barOnKey, places = keyPlaces,
+                                    barSize = hostedBarSize,
+                                    onBarSize = { if (it != hostedBarSize) hostedBarSize = it },
+                                    onShown = barOnShown, onTwoRows = s::saveTwoRowWidth, covered = barCoveredNow,
+                                    onHostedView = { view -> barWatcher?.hostedBarView(view) },
+                                    onHostingFailed = { hostingFailed = true })
+                            }
+                            if (barCoveredNow) {
+                                KeyBar(s.keyBar, modifiers.latched, Modifier,
+                                    enabled = barEnabled, locked = modifiers.locked, radius = radius,
+                                    grid = barGrid, onTwoRows = s::saveTwoRowWidth, onShown = barOnShown,
+                                    onTouch = barOnTouch, places = keyPlaces, onKey = barOnKey)
+                            }
                         }
                     }
                 }

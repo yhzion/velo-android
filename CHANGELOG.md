@@ -8,6 +8,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - Links and questions from Rex: `rex open` can now open a file of the remote in its app, or a mail link in the mail app, after asking you first.
 - Appearance has Undo Close lasts: Off, 30 seconds, 1 minute (default), 2 or 5 minutes. A close's notice stays while the close can be undone; over a minute needs Rex Server 1.0.2. Off shows no notice.
+- Key bar: on the LG Velvet each key draws on a surface of its own, so a key lifts on time; a Keyboard setting turns it off.
 
 ### Changed
 

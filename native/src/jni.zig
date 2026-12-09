@@ -2139,16 +2139,18 @@ export fn Java_io_github_yhzion_velo_KeyStrokeNative_aligns(env: Env, _: c.jclas
     return if (key_onset.delaysOf(text) != null) c.JNI_TRUE else c.JNI_FALSE;
 }
 
-/// KeyStrokeNative.onset(device: String, shown: Int, now: Long, at: Long, repeatIndex: Int,
-/// framePeriod: Long): LongArray?  When the senses of a moment start on `device`: onset, when to
-/// ask for the vibration, when the sound is heard. `shown` (key_onset.Shown: 1 a press, 2 a
+/// KeyStrokeNative.onset(device: String, barSurface: Boolean, shown: Int, now: Long, at: Long,
+/// repeatIndex: Int, framePeriod: Long): LongArray?  When the senses of a moment start on
+/// `device`: onset, when to ask for the vibration, when the sound is heard. `barSurface` says the
+/// key bar that shows the moment draws on a surface of its own (#809): a lift's frame is then on
+/// time at the press's display time. `shown` (key_onset.Shown: 1 a press, 2 a
 /// lift): a frame whose time is `at` shows it, planned at `now` in that frame's callback; 0: it is
 /// due on a beat whose first is `at`, `repeatIndex` repeats in. Null for a phone never measured,
 /// or without memory.
-export fn Java_io_github_yhzion_velo_KeyStrokeNative_onset(env: Env, _: c.jclass, device: c.jstring, shown: c.jint, now: c.jlong, at: c.jlong, repeat_index: c.jint, frame_period: c.jlong) callconv(.c) c.jlongArray {
+export fn Java_io_github_yhzion_velo_KeyStrokeNative_onset(env: Env, _: c.jclass, device: c.jstring, bar_surface: c.jboolean, shown: c.jint, now: c.jlong, at: c.jlong, repeat_index: c.jint, frame_period: c.jlong) callconv(.c) c.jlongArray {
     const text = (keyLayoutText(env, device) catch null) orelse return null;
     defer gpa.free(text);
-    const plan = key_onset.planCodes(text, shown, now, at, repeat_index, frame_period) orelse return null;
+    const plan = key_onset.planCodes(text, bar_surface != 0, shown, now, at, repeat_index, frame_period) orelse return null;
     const out = env.*.*.NewLongArray.?(env, plan.len) orelse return null;
     env.*.*.SetLongArrayRegion.?(env, out, 0, plan.len, &plan);
     return out;

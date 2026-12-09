@@ -132,6 +132,12 @@ class Settings internal constructor(
     /** The corner the user chose for minimized-pane capsules; null until they choose, so a changed default reaches them. */
     var capsuleCorner by mutableStateOf(CapsuleCorner.parse(prefs.getString("capsuleCorner", null)))
         private set
+    /**
+     * The Keyboard settings' switch for the key bar on a surface of its own (#809); null until the person
+     * chooses, so the phone's own default stands under it — on for the LG Velvet, off on every other device.
+     */
+    var keyBarSurface by mutableStateOf(prefs.getString("keyBarSurface", null)?.let { it == "on" })
+        private set
     init { forgetDialKeys(prefs) }
     internal var macros by mutableStateOf(readMacros(prefs))
         private set
@@ -316,6 +322,7 @@ class Settings internal constructor(
     }
     fun saveSidebarDocked(v: Boolean) { sidebarDocked = v; prefs.edit().putBoolean("sidebarDocked", v).apply() }
     fun saveCapsuleCorner(v: CapsuleCorner) { capsuleCorner = v; prefs.edit().putString("capsuleCorner", v.saved).apply() }
+    fun saveKeyBarSurface(v: Boolean) { keyBarSurface = v; prefs.edit().putString("keyBarSurface", if (v) "on" else "off").apply() }
     fun saveKeyBar(v: List<String>) { keyBar = v; prefs.edit().putString("keyBar", v.joinToString(",")).putBoolean("keyBarOrdered", true).apply() }
     /** Saves the two-row grid as an edit gave it; null clears it ("Split one row again"), so it is derived again. */
     fun saveKeyBarGrid(v: String?) {
@@ -481,6 +488,8 @@ class AppController(
      * known, and no binder call of the start waits on the main thread (#336, #640).
      */
     private val cas = TrustedCas.Ready { it.run() }
+    /** Whether the app's window holds the input focus: off while a dialog, a menu window or a system dialog is up (#809's surface key bar swaps to the in-window bar then). */
+    var windowFocused by mutableStateOf(true)
     // The terminal's glyph rasterizer, made as early, with its font files read ahead on a thread of their own: the
     // first connection, made below, asks for the line height at once, and reading the fonts here took a third of the
     // main thread's time before the first frame (#336). Its font is set once the settings are read.
