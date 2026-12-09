@@ -607,13 +607,19 @@ private fun PickerCapsules(
                     cell.alert?.let(::tileDot)?.let { dot ->
                         Box(Modifier.size(unit * 6).background(dotTint(dot, sheet.accent, sheet.warning, sheet.danger), CircleShape))
                     }
-                    // The name keeps its width; the line takes what the capsule has left and no more (#800).
-                    // Both share what the capsule has, so neither a long name nor a long line takes the other's width (#800).
+                    // The number is weighted no more, as before #800: a capsule without a record draws as one did then,
+                    // the name free to the whole width the number leaves. With a record, the name and the record's line
+                    // are weighted, each held to half of what is left; the line is drawn on one line with an ellipsis,
+                    // for a wrap would leave only the number's start and hide the program's name (#800).
                     Text(named, Modifier.weight(1f, fill = false).clearAndSetSemantics { testTag = "$tag-${cell.block}-name" }, color = if (on) c.onAccent else c.text,
                         style = VeloTheme.type.caption.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(zoomCellLine(index, resume), Modifier.weight(1f, fill = false).clearAndSetSemantics { testTag = "$tag-${cell.block}-line" },
-                        color = if (on) c.onAccent.copy(alpha = 0.7f) else c.secondary, style = VeloTheme.type.caption,
-                        maxLines = 1)
+                    Text("Pane ${index + 1}", Modifier.clearAndSetSemantics { testTag = "$tag-${cell.block}-number" },
+                        color = if (on) c.onAccent.copy(alpha = 0.7f) else c.secondary, style = VeloTheme.type.caption, maxLines = 1)
+                    resume?.let {
+                        Text("· $it", Modifier.weight(1f, fill = false).clearAndSetSemantics { testTag = "$tag-${cell.block}-line" },
+                            color = if (on) c.onAccent.copy(alpha = 0.7f) else c.secondary, style = VeloTheme.type.caption,
+                            softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
