@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,5 +43,17 @@ class TailnetOfferFactsTest {
         settings.signedIn()
         assertEquals("hs.example", settings.magicDnsSuffix)
         assertTrue(settings.joined)
+    }
+
+    @Test fun theJoinThatAKeptLoginGivesOutlivesTheLogin() {
+        // An install signed in before the fact was kept has a login and no tailnetJoined.
+        prefs.edit().putBoolean("tailnetControlLocked", true).commit()
+        assertFalse(prefs.contains("tailnetJoined"))
+        val settings = TailnetControlSettings(prefs)
+        assertTrue(settings.joined)
+
+        settings.signedOut(settings.login, settings.origin)
+        assertNull(settings.login)
+        assertTrue("a logout and a new process do not undo the tailnet", TailnetControlSettings(prefs).joined)
     }
 }

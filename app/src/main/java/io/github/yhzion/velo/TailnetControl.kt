@@ -57,6 +57,12 @@ internal class TailnetControlSettings(val prefs: SharedPreferences) {
     var joined by mutableStateOf(prefs.getBoolean("tailnetJoined", login != null))
         private set
 
+    init {
+        // A login kept from before this fact was written gives the default alone, which would not outlive the
+        // login: written here, the fact stays through a logout and a new process (#794).
+        if (!prefs.contains("tailnetJoined") && login != null) prefs.edit().putBoolean("tailnetJoined", true).apply()
+    }
+
     /**
      * A status read of the node named the tailnet ending in [suffix] ("" when it named none) and says whether
      * the node runs. The suffix is kept from then on, and so is the fact that this phone has been on a tailnet:
