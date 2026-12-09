@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.33.0 - 2026-12-10
+
 ### Changed
 
 - Undo Close: the notice after a close names what was closed as a move's notice does, without quotes or a period: Closed notes, Closed build.
