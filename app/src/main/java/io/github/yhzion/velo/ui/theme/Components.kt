@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import io.github.yhzion.velo.KeyBoostNative
 import io.github.yhzion.velo.ui.KeyCapGroup
+import io.github.yhzion.velo.ui.StickyKeys
 import io.github.yhzion.velo.ui.rememberKeyCapGroup
 import kotlin.math.ceil
 import androidx.compose.runtime.remember
@@ -315,6 +316,14 @@ object NativeKeyLiftBoost : KeyLiftBoost {
 val LocalKeyLiftBoost = staticCompositionLocalOf<KeyLiftBoost> { KeyLiftBoost.None }
 
 /**
+ * Whether a cap draws the ring of a keyboard focus it has (#809): true everywhere but on the bar hosted on a
+ * surface of its own. The hosted bar's own window can take the first focus target when the keyboard leaves touch
+ * mode, and its ring would then be a second ring beside the window's shadow layer's — the one the person sees. The
+ * hosted bar's nodes are not the window's focus order; the shadow's are, so only the shadow's ring is drawn.
+ */
+val LocalKeyCapRing = staticCompositionLocalOf { true }
+
+/**
  * A cap's press: whether a finger holds it, and how far down its face is drawn once nothing holds it ([keyFaceTop]).
  * The pointer input writes both as the finger comes down, so what is drawn never waits for a composition, and starts
  * the way back up as the finger leaves. [scope] lives as long as the cap, so a way back up outlasts the pointer
@@ -460,7 +469,6 @@ fun KeyCap(
     val c = VeloTheme.surface
     val s = VeloTheme.sizes
     val latched = armed && enabled
-    val tone = if (latched) KeyCapColors.latched else KeyCapColors.of(group)
     val presses = remember { MutableInteractionSource() }
     // The cap's own pointer input takes the fingers: what clickable still sees pressed is a keyboard's Enter on the focused key.
     val keyHeldState = presses.collectIsPressedAsState()
@@ -472,9 +480,9 @@ fun KeyCap(
     val view = LocalView.current
     val framePeriodNanos = remember(view) { (view.display?.refreshRate?.takeIf { it > 1f } ?: 60f).let { (1e9 / it).toLong() } }
     val press = remember(scope, boost, framePeriodNanos) { KeyCapPress(scope, boost, framePeriodNanos) }
-    val latchedNow by rememberUpdatedState(latched)
+    val latchedNow = rememberUpdatedState(latched)
     if (shown != null) DisposableEffect(shown, press) {
-        shown.shownOn(press) { press.held || keyHeldState.value || latchedNow }
+        shown.shownOn(press) { press.held || keyHeldState.value || latchedNow.value }
         onDispose { shown.leftBy(press) }
     }
     val down = press.held || keyHeld || latched || shown?.held == true
@@ -482,15 +490,23 @@ fun KeyCap(
     // A key a finger left is on its way already, from the pointer input.
     LaunchedEffect(down, press.count) { if (down) press.stay() else press.rise() }
     val unit = with(LocalDensity.current) { VeloTheme.medium(1.dp).toPx() }
-    // Read where the cap is drawn: the press shows in the next frame, whenever the next composition comes.
-    val depth = remember(press, latched, shown) { { if (press.held || keyHeldState.value || latched || shown?.held == true) 1f else press.depth } }
+    // Read where the cap is drawn: the press shows in the next frame, whenever the next composition comes, and the
+    // latch with it. Nothing a latch changes is a remember here, so a modifier's lift frame swaps looks instead of
+    // building one (#809).
+    val depth = remember(press, shown) { { if (press.held || keyHeldState.value || latchedNow.value || shown?.held == true) 1f else press.depth } }
     // A held face is its bottom colour throughout; an armed one keeps the blue's own gradient.
-    val darken = remember(press, latched, shown) { { if (press.held || keyHeldState.value || shown?.held == true) 1f else if (latched) 0f else press.depth } }
-    val color = tone.legend
+    val darken = remember(press, shown) { { if (press.held || keyHeldState.value || shown?.held == true) 1f else if (latchedNow.value) 0f else press.depth } }
+    // The tone is read where the cap is drawn, as the depth is: an armed cap is the latched blue with no new drawing.
+    val tone = remember(group) { { if (latchedNow.value) KeyCapColors.latched else KeyCapColors.of(group) } }
+    val color = tone().legend
     val seed = label.hashCode()
-    val ring = if (focused && enabled) c.accent else null
-    // One modifier while nothing it draws with changes: a press, read where the cap is drawn, builds nothing anew.
-    val body = remember(tone, unit, seed, ring, depth, darken) { Modifier.keyCapBody(tone, unit, seed, ring, depth, darken) }
+    val ring = if (focused && enabled && LocalKeyCapRing.current) c.accent else null
+    // One modifier while nothing it draws with changes: a press and the tone, read where the cap is drawn, build nothing
+    // anew. A cap a tap arms (Ctrl, Alt, Shift) keeps its latched look drawn ahead of the lift that first asks for it (#809).
+    val groupTone = KeyCapColors.of(group)
+    val body = remember(groupTone, unit, seed, ring, depth, darken, tone) {
+        Modifier.keyCapBody(groupTone, unit, seed, ring, depth, darken, KeyCapColors.latched.takeIf { label in StickyKeys }, tone)
+    }
     Box(
         modifier.width(IntrinsicSize.Max)
             // A paused key fades whole, in the room it takes the taps in, so that the skirt's shadow fades with it.

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import android.view.MotionEvent
+import android.view.SurfaceControl
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -35,8 +36,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -48,6 +51,7 @@ import io.github.yhzion.velo.NativeKeySoundCore
 import io.github.yhzion.velo.ui.theme.KeyTouch
 import io.github.yhzion.velo.ui.theme.LocalKeyLiftBoost
 import io.github.yhzion.velo.ui.theme.NativeKeyLiftBoost
+import io.github.yhzion.velo.ui.theme.ShownTap
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.monoAt
@@ -70,7 +74,10 @@ internal const val KeyBarBoardGrid = "Esc,Ctrl,Alt,Backspace,Up,;/,Tab,Enter,Lef
  * `-e grid "Esc,Ctrl;Tab,"` (the two-row grid as saved: rows by `;`, cells by `,`, an empty cell empty; the boards' by
  * default), `-e armed Ctrl`, `-e size small|medium|large`, `-e paused true` for the bar while the panes' input is
  * paused. The core decides which layout shows, as on the workspace.
- * A tap arms or takes back a modifier and sends nothing. Each key is felt as on the workspace (#384), and
+ * A tap arms or takes back a modifier and sends nothing. `-e surface true` draws the bar's caps on a
+ * surface of their own ([KeySurfaceBar], #809, a Stage A prototype: no screen reader nodes, no insets
+ * handling), with the measurement's present fence on that surface; the board's frame stays as it is.
+ * Each key is felt as on the workspace (#384), and
  * `-e feel press=0.8,release=0.4,catch_tick=0.6,latch_delay=40` tries other strengths of the key feel table by name
  * ([parseFeelTuning]); `-e preset blue` feels as a key feel preset does (#401: hand, water, felt, red, blue, domes;
  * Pebbles in hand by default). Each moment and what it played is logged under the tag `VeloKeyFeel`.
@@ -93,6 +100,14 @@ class KeyBarPreviewActivity : ComponentActivity() {
     private var preset by mutableStateOf(KeyFeelPreset.Default)
     /** Each sense at once, as a phone the core does not align ([KeyStrokeRules.aligns]). */
     private var alignOff by mutableStateOf(false)
+    /** The real bar on a surface of its own (`-e surface true`, #809 Stage B1). */
+    private var surfaceBar by mutableStateOf(false)
+    /** Stage A's prototype caps (`-e proto true`), kept for the z-order evidence experiments. */
+    private var protoBar by mutableStateOf(false)
+    /** The z-order evidence flags: the surface above the window's content (`-e ztop true`), and the window's own opaque block drawn over the bar's rect (`-e cover true`). */
+    private var zTop by mutableStateOf(false)
+    private var coverOver by mutableStateOf(false)
+    private var barControl by mutableStateOf<SurfaceControl?>(null)
     /** While measuring: the probe, and the key sounds it hears through the silent core. */
     private var measure by mutableStateOf<KeyOnsetMeasure?>(null)
     private var sounds by mutableStateOf<KeySounds?>(null)
@@ -116,13 +131,62 @@ class KeyBarPreviewActivity : ComponentActivity() {
                     heard?.barShown(bar, true)
                     onDispose { heard?.barShown(bar, false) }
                 }
-                // The feel first, then the sound, as on the workspace.
-                val strokes = rememberKeyStrokes(feel, { stroke -> heard?.stroke(stroke, 0.5f) }, { Log.d(FeelTag, "$it") })
-                KeyBarBoard(keys, armed, size, enabled = !paused, grid = shown,
-                    onTouch = { key, touch -> strokes.touch(key, rules.group(key), touch, key in REPEAT_KEYS, key in armed) }) { key, repeated ->
+                // The feel first, then the sound, as on the workspace. The board's bar on its surface
+                // plans a lift at the press's display time for every key but a sticky modifier, as the
+                // workspace's does (#809).
+                val strokes = rememberKeyStrokes(feel, { stroke -> heard?.stroke(stroke, 0.5f) }, { Log.d(FeelTag, "$it") },
+                    barSurface = { key -> surfaceLiftOnTime(key, surfaceBar) })
+                val barTouch: (String, KeyTouch) -> Unit = { key, touch -> strokes.touch(key, rules.group(key), touch, key in REPEAT_KEYS, key in armed) }
+                val barKey: (String, Boolean) -> Unit = { key, repeated ->
                     strokes.sent(key, rules.group(key), repeated, key in REPEAT_KEYS, key in armed)
                     if (key in StickyKeys) armed = if (key in armed) armed - key else armed + key
                 }
+                KeyBarBoard(keys, armed, size, enabled = !paused, grid = shown,
+                    bar = if (surfaceBar) {
+                        {
+                            // The real bar on a surface of its own (#809, Stage B1): the same host the
+                            // workspace's slot uses, with the board's own inputs. The measure's present
+                            // fence rides the hosted bar's own surface.
+                            var hostedBarSize by remember { mutableStateOf(IntSize.Zero) }
+                            var hostingFailed by remember { mutableStateOf(false) }
+                            val barTaps = remember(keys, shown) { (keys + shown.cells.filterNotNull()).distinct().associateWith { ShownTap() } }
+                            // The board has nothing that covers the bar; before the report the in-window
+                            // bar sets the slot's height and the host fills it, as in the workspace (#809).
+                            Box {
+                                if (!hostingFailed) KeyBarSurfaceHost(keys, armed,
+                                    if (hostedBarSize.height <= 0) Modifier.matchParentSize() else Modifier,
+                                    enabled = !paused, locked = emptySet(),
+                                    radius = VeloTheme.radii.pane, upright = with(LocalConfiguration.current) { screenHeightDp > screenWidthDp },
+                                    grid = shown, uiSize = size, hapticsOn = true, taps = barTaps,
+                                    onTouch = barTouch, onKey = barKey, places = null,
+                                    barSize = hostedBarSize, onBarSize = { if (it != hostedBarSize) hostedBarSize = it },
+                                    onHostedView = { view -> measure?.presentHostView = view },
+                                    onHostingFailed = { hostingFailed = true })
+                                if (hostingFailed || hostedBarSize.height <= 0)
+                                    KeyBar(keys, armed, Modifier, enabled = !paused,
+                                        upright = with(LocalConfiguration.current) { screenHeightDp > screenWidthDp },
+                                        grid = shown, onTouch = barTouch, onKey = barKey)
+                            }
+                        }
+                    } else if (protoBar) {
+                        {
+                            // Stage A's prototype, kept for the z-order evidence experiments (`-e cover`, `-e ztop`).
+                            Box {
+                                KeySurfaceBar(grid = shown, armed = armed, size = size, enabled = !paused,
+                                    zTop = zTop,
+                                    onTouch = barTouch, onKey = barKey,
+                                    onSurfaceControl = { control -> barControl = control },
+                                    onCommitted = { frameTime, commit -> measure?.barFrameCommitted(frameTime, commit) })
+                                // The z-order evidence: the window draws an opaque block over the bar's rect,
+                                // after the surface view in the composition order.
+                                if (coverOver) {
+                                    Box(Modifier.fillMaxWidth().height(with(LocalDensity.current) { 220.dp })
+                                        .background(Color(0xFFC03030)))
+                                }
+                            }
+                        }
+                    } else null,
+                    onTouch = barTouch, onKey = barKey)
             }
         }
     }
@@ -157,7 +221,12 @@ class KeyBarPreviewActivity : ComponentActivity() {
         stopMeasuring()
         KeySoundNative.measure(true)
         sounds = KeySounds(this, TimedKeySoundCore, enabled = { true }).also { if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) it.foreground(true) }
-        measure = KeyOnsetMeasure(this, mode).also { it.start() }
+        measure = KeyOnsetMeasure(this, mode).also {
+            // The Stage A prototype reports its own presents; the real bar on its surface uses the
+            // exact fence on its hosted root ([KeyOnsetMeasure.presentSurface]).
+            it.barSurfaceMode = protoBar
+            it.start()
+        }
         // A run of presses outlasts the screen's timeout: the screen stays on while measuring, and only then.
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
@@ -192,6 +261,17 @@ class KeyBarPreviewActivity : ComponentActivity() {
         if (named != null && named != preset.setting) Log.w(FeelTag, "preset: cannot read \"$named\", ${preset.setting} instead")
         Log.i(FeelTag, "preset: ${preset.setting}")
         alignOff = intent.getStringExtra("align") == "off"
+        // The board's bar on its surface when the extra says so, or as the phone itself decides
+        // (#809: the debugging flag, else the phone's own default) when it does not. `-e surface
+        // false` keeps the board's in-window bar whatever the phone decides.
+        surfaceBar = when (intent.getStringExtra("surface")) {
+            "true" -> true
+            "false" -> false
+            else -> surfaceKeyBarEnabled(applicationContext)
+        }
+        protoBar = intent.getStringExtra("proto") == "true"
+        zTop = intent.getStringExtra("ztop") == "true"
+        coverOver = intent.getStringExtra("cover") == "true"
         when (intent.getStringExtra("measure")) {
             "on" -> startMeasuring(if (alignOff) "off" else "on")
             "report" -> measure?.report()
@@ -222,6 +302,7 @@ private fun keyboardHeight(w: Int, h: Int) = when {
 @Composable
 internal fun KeyBarBoard(
     keys: List<String>, armed: Set<String>, size: UiSize = UiSize.Medium, enabled: Boolean = true, grid: KeyGrid? = null,
+    bar: (@Composable () -> Unit)? = null,
     onTouch: (String, KeyTouch) -> Unit = { _, _ -> }, onKey: (String, Boolean) -> Unit = { _, _ -> },
 ) {
     val window = LocalConfiguration.current
@@ -243,7 +324,8 @@ internal fun KeyBarBoard(
                         Box(Modifier.size(14.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFFE07B53)))
                         Text("datamaker vm · work", style = textAt(13f), color = Color(0xFFB4B4BA), maxLines = 1)
                     }
-                    KeyBar(keys, armed, Modifier, enabled = enabled, upright = h > w, grid = grid, onTouch = onTouch, onKey = onKey)
+                    if (bar != null) bar() // The caller's bar in the same slot: the surface prototype's (#809).
+                    else KeyBar(keys, armed, Modifier, enabled = enabled, upright = h > w, grid = grid, onTouch = onTouch, onKey = onKey)
                 }
                 Column(
                     Modifier.width(56.dp).fillMaxHeight().clip(RoundedCornerShape(28.dp)).background(Color(0xFF0B0C0E)).padding(top = 10.dp),

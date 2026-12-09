@@ -351,10 +351,11 @@ test "Actions: the keymap holds the four actions with their schemas" {
 test "Actions: each name is answered by its rule, and a name Velo does not perform is not supported, on or off" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    // A link by its own rule.
+    // A link by its own rule: a scheme that rule refuses is refused here too. Not a `file:` link,
+    // which #791 made a target of its own, which this request's pane lets through.
     const link = decide(url_open.action, try requestArgs(&arena, "{\"url\":\"https://example.com/\"}"), on(.unnamed, false));
     try testing.expect(link == .perform and link.perform == .link and link.perform.link == .web);
-    try expectRefusal(.refused, decide(url_open.action, try requestArgs(&arena, "{\"url\":\"file:///etc/passwd\"}"), on(.known, true)));
+    try expectRefusal(.refused, decide(url_open.action, try requestArgs(&arena, "{\"url\":\"javascript:alert(1)\"}"), on(.known, true)));
 
     for ([_]bool{ false, true }) |enabled| {
         const facts: Facts = .{ .enabled = enabled, .context = .known, .pane = true, .there = true, .sessions = &remote_sessions };

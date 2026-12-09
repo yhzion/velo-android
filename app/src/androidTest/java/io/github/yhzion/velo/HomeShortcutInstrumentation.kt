@@ -46,7 +46,7 @@ class HomeShortcutInstrumentation : Instrumentation() {
         fun step(connected: Boolean, saved: List<String>, shown: String?, shownTab: String?, late: Boolean = false, tabs: List<String>? = listOf(tab.tab!!),
                  failureDial: Long? = null, sinceDial: Long = 0, target: ShortcutTarget = tab, screen: Boolean = true) =
             rules.open(ShortcutInput(target, saved, connected, failureDial = failureDial, sinceDial = sinceDial,
-                waitedMs = if (late) rules.lateMs else 0, sessions = listOf(ShortcutSessionIn(tab.session, tabs)), session = shown, tab = shownTab,
+                waitedMs = if (late) rules.lateMs else 0, sessions = listOf(ShortcutSessionIn(tab.session!!, tabs)), session = shown, tab = shownTab,
                 screen = screen))
         val saved = listOf(tab.remote)
         check(step(true, emptyList(), null, null)?.step == ShortcutStep.RemoteGone)
@@ -55,7 +55,7 @@ class HomeShortcutInstrumentation : Instrumentation() {
         check(step(true, saved, null, null)?.step == ShortcutStep.SelectTab)
         check(step(true, saved, tab.session, tab.tab)?.step == ShortcutStep.Ready)
         val gone = step(true, saved, null, null, tabs = listOf("window:other"))
-        check(gone?.step == ShortcutStep.TabGone && gone.choices == listOf(ShortcutChoice(tab.session, "window:other"))) { "a gone tab: $gone" }
+        check(gone?.step == ShortcutStep.TabGone && gone.choices == listOf(ShortcutChoice(tab.session!!, "window:other"))) { "a gone tab: $gone" }
         // A Try Again that started with dial 4 takes its own dial's failure, not an earlier one's (#555 review).
         check(step(false, saved, null, null, failureDial = 3, sinceDial = 4)?.step == ShortcutStep.Wait)
         check(step(false, saved, null, null, failureDial = 4, sinceDial = 4)?.step == ShortcutStep.Offline)

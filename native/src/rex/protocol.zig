@@ -571,7 +571,7 @@ pub fn zoomBlock(gpa: Allocator, session: Id, block: Id, zoom: bool) Allocator.E
 /// `block.close`; never closes the last block of a window. Final: for a close Velo makes
 /// itself (a tunnel block, a dock tab's anchor), which no undo brings back.
 pub fn closeBlock(gpa: Allocator, session: Id, block: Id) Allocator.Error![]u8 {
-    return blockClose(gpa, session, block, true, .none);
+    return blockClose(gpa, session, block, true, CloseHold.none);
 }
 
 /// `keep_last` prevents closing a window's last block. Only a person's close requests a hold.
@@ -744,32 +744,49 @@ pub fn moveSession(gpa: Allocator, session: Id, before: ?Id) Allocator.Error![]u
 /// `block.close` which can close the tab if the named block is its last block. Final, as
 /// `closeBlock`.
 pub fn closeBlockAllowLast(gpa: Allocator, session: Id, block: Id) Allocator.Error![]u8 {
-    return blockClose(gpa, session, block, false, .none);
+    return blockClose(gpa, session, block, false, CloseHold.none);
 }
 
-/// Revision 33 replaced the boolean hold flag with a duration; unknown fields are silently ignored.
-pub const CloseHold = enum {
-    none,
-    boolean,
-    seconds,
+/// How long the server is asked to keep what a person closed (#631, #793). Revision 33 replaced
+/// the boolean hold flag with a duration, which the server reads up to 600 seconds; below it the
+/// only field is the boolean one, which always ends at 60 s. Unknown fields are silently ignored.
+pub const CloseHold = struct {
+    /// The field the negotiated revision has for the hold.
+    field: Field,
+    /// What the server keeps: the seconds asked for, or the boolean field's 60 s, never more.
+    secs: u16,
 
-    pub fn negotiated(revision: ?i64) CloseHold {
-        const rev = revision orelse return .none;
-        return if (rev < undo_close_revision) .none else if (rev < 33) .boolean else .seconds;
+    pub const Field = enum { none, boolean, seconds };
+
+    /// Nothing is held: the close is final and no undo is offered.
+    pub const none: CloseHold = .{ .field = .none, .secs = 0 };
+
+    /// The hold for `seconds` at `revision`; Off (0) and a server below revision 20 hold nothing.
+    /// A server that has only the boolean field keeps the close for 60 s: a longer choice is
+    /// asked for as that hold and kept no longer, and a shorter one is kept as long as it asked.
+    pub fn negotiated(revision: ?i64, seconds: u16) CloseHold {
+        const rev = revision orelse return none;
+        if (seconds == 0 or rev < undo_close_revision) return none;
+        if (rev < 33) return .{ .field = .boolean, .secs = @min(seconds, 60) };
+        return .{ .field = .seconds, .secs = seconds };
+    }
+
+    pub fn isNone(self: CloseHold) bool {
+        return self.field == .none;
     }
 
     fn write(self: CloseHold, b: *Builder) void {
-        switch (self) {
+        switch (self.field) {
             .none => {},
             .boolean => b.fieldValue("undoable", true),
-            .seconds => b.fieldValue("undoable_for_secs", 60),
+            .seconds => b.fieldValue("undoable_for_secs", self.secs),
         }
     }
 };
 
 /// `session.close_window`: the window and every block in it. Final, as `closeBlock`.
 pub fn closeWindow(gpa: Allocator, session: Id, window: Id) Allocator.Error![]u8 {
-    return windowClose(gpa, session, window, .none);
+    return windowClose(gpa, session, window, CloseHold.none);
 }
 
 pub fn windowClose(gpa: Allocator, session: Id, window: Id, hold: CloseHold) Allocator.Error![]u8 {
