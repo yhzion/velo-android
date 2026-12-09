@@ -222,6 +222,10 @@ private fun TabInfo.row(state: UiState, session: String, shown: Boolean, pane: B
         derivedRow(session, shown, pane, others, if (pane) null else state.worstPaneReport(session, this))
     }
 
+/** The row of [this] tab of [session], as the sidebar lists it, for a caller that keeps no state to memo it in: a Rex
+ *  action's mark reads it (#804), and marks it as the tab menu's Mark as Unread and Mark as Read do. */
+internal fun TabInfo.actionRow(session: String): TabRow = derivedRow(session, shown = false, pane = false, others = emptyList())
+
 /** [row] without the memo: for a caller that has no state to keep it in ([paneName], [displayName]). */
 private fun TabInfo.derivedRow(session: String, shown: Boolean, pane: Boolean, others: List<String?>, worst: TileReport? = null): TabRow {
     // A blank program says no more than none does (a capsule named a pane so before #208).

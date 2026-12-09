@@ -2852,10 +2852,10 @@ that declared no action too. So `Core.performRequested` answers every request:
 - Off (the default, one switch for each remote since #557), and for any other action:
   `not_supported`, at once. Nothing is declared.
 - On for this remote (setting `remoteControl`, the remote's Details in Velo): the core declares
-  its actions with `client.keymap` once per connection (`Actions.keymap_payload`, four since
-  #803: this one and three others, `rex/Actions.zig` below). The server keeps a declared list
-  until the client ends, and an empty list does not clear it; a request that comes after the
-  switch went off is answered `not_supported` by the core.
+  its actions with `client.keymap` once per connection (`Actions.keymap_payload`, thirteen
+  since #804: this one and twelve others, `rex/Actions.zig` below). The server keeps a declared
+  list until the client ends, and an empty list does not clear it; a request that comes after
+  the switch went off is answered `not_supported` by the core.
 - `read(url)`: a web link is `http` or `https`. Refused, not guessed at: every other scheme
   (`intent:`, `content:`, `javascript:`, `tel:` …), a user name before the host, a backslash,
   a space or control character, a host with characters beyond ASCII letters, digits, `-`, `.`
@@ -3077,7 +3077,7 @@ first, in the link's order (the switch off is `not_supported`, a host that takes
 `not_supported`, and a session or a pane the request names and this core does not have is
 `refused`).
 
-The `client.keymap` payload (`keymap_payload`) declares four actions, each with its name, a
+The `client.keymap` payload (`keymap_payload`) declares thirteen actions, each with its name, a
 title, a description and the schema of its arguments:
 
 | Action | Title | Arguments |
@@ -3086,6 +3086,15 @@ title, a description and the schema of its arguments:
 | `session.select` | Go to Session | `session` or `session_id`, strings: either, not both |
 | `client.keyboard.show` | Show Keyboard | none |
 | `client.keyboard.hide` | Hide Keyboard | none |
+| `client.tab.unread` | Mark as Unread | `window_id` (string) and `unread` (boolean), both optional |
+| `client.tab.mute` | Mute Tab | `window_id` (string) and `muted` (boolean), both optional |
+| `client.navigate.back` | Navigate Back | none |
+| `client.navigate.forward` | Navigate Forward | none |
+| `client.scroll.top` | Scroll to Top | none |
+| `client.scroll.bottom` | Scroll to Bottom | none |
+| `client.shells.list` | List Shells | none |
+| `client.tab.new.shell` | New Tab with Shell | `shell`, a required string |
+| `client.host.disconnect` | Disconnect Host | `host`, an optional string |
 
 What Rex publishes of these names is followed. Its reference of iOS actions
 (`https://www.superlogical.com/rex/docs/reference/ios-actions`, read on 2026-12-08) lists
@@ -3093,6 +3102,17 @@ What Rex publishes of these names is followed. Its reference of iOS actions
 "Go to Session", with `session_id` (required there: the identifier the server assigned) and an
 optional `window_id`. Velo's `session.select` takes `session`, an id or a label (#803), and
 reads `session_id` as the same, so that a request written either way reaches this phone.
+`client.tab.unread` and `client.tab.mute` are "Mark as Unread" and "Mute Tab" of its reference
+of Mac actions (`https://www.superlogical.com/rex/docs/reference/mac-actions`, read on
+2026-12-09), which take an optional `window_id` (the selected tab without one) and an optional
+boolean the phone toggles when it is left out; the Mac reference also takes a `block_id` for
+the pane to mark, which Velo does not declare. The same reference names the two places' steps
+"Navigate Back" and "Navigate Forward" (there they step through panes; Velo's are the places
+history, #804), the two scrolls "Scroll to Top" and "Scroll to Bottom" of the focused pane, and
+`client.host.disconnect` as "Disconnect Host…" with an optional `host`, "a saved host's name or
+identifier"; Velo takes the address the host is saved with, and none names the remote the
+request came through. `client.shells.list` and `client.tab.new.shell` are named in Rex's
+changelog (R21.12) and take none and `shell` here.
 Measured against a server (1.0.1, 2026-12-08; an isolated instance, two WebSocket clients and
 the `rex` CLI):
 
@@ -3115,19 +3135,43 @@ the `rex` CLI):
   two sessions share.
 - `client.keyboard.show` and `client.keyboard.hide` need a pane of this remote on screen
   (`Core.forwardPane`, as a loopback link does): a parked core has none.
+- `client.tab.unread` and `client.tab.mute` act on the tab their `window_id` names, among the
+  tabs this core knows across the sessions it shows or follows (`Core.knownTabs`), else on the
+  tab shown (`Core.shownTab`, the selected session's active tab). Refused, not guessed at: a
+  tab that is not there, a `window_id` that is not a string, an `unread` or a `muted` that is
+  not a boolean (what it would leave them at is the phone's to know), and no tab named while
+  none is shown. An empty `window_id` names none: the tab shown is the one.
+- `client.navigate.back` and `client.navigate.forward` are the two steps of the places history
+  the phone keeps, and read the common gates alone. `client.scroll.top` and
+  `client.scroll.bottom` act on the pane on screen, and need one as the keyboard does.
+  `client.shells.list` is the app's to answer: it needs nothing of the core.
+- `client.tab.new.shell` takes the `shell` the request names, which the app looks for among the
+  entries its remote saves (a value first, else a name that one entry alone has): refused with
+  no shell named, one that is empty or not a string, and answered by the app when it saves no
+  such entry. `client.host.disconnect` takes the `host` the request names by its address, or
+  none for the remote the request came through; which hosts are saved is the app's to know, and
+  an address that is not a string is refused.
 - A request that its rule lets through is kept and marked like a link (`Core.keepAction`,
   #559): the app gets it once the server answered the mark, unless the request ended before.
   Only a link counts for the quiet time.
 
 A request that passes goes to the app (`Host.onAction`, JSON from `handoff`: `call`, `action`,
-and for `session.select` the `session`, by its id). The app looks once more
-(`ui/RemoteActions.kt`): at the switch and the screen (`AppController.receiveAction`,
-`actionStop`), at whether it lists the session, and, for the keyboard, at the remote being the
-one drawn with a terminal that takes the keyboard now. A session is shown with `goToPlace`, as
-the sidebar shows one, of whichever of the app's remotes; the keyboard is the drawn remote's
-alone. It answers with the intent `actionPerformed{call,outcome,detail?}`, and `outcome` words
-the `client.reply` (`performed`; `away`, `failed` → `refused`, `failed` with the app's own
-`detail`; `off` → `not_supported`). `Host.onAction` returns false when the app did not take the
+and for `session.select` the `session`, by its id; for a tab action the `window`, with
+`unread` or `muted` left out when it toggles; for `client.tab.new.shell` the `shell`; for
+`client.host.disconnect` the `host`, empty for the remote the request came through). The app
+looks once more (`ui/RemoteActions.kt`): at the switch and the screen
+(`AppController.receiveAction`, `actionStop`), at whether it lists the session or the tab, and,
+for the keyboard and the scroll, at the remote being the one drawn with a terminal that takes
+them now. A session is shown with `goToPlace`, as the sidebar shows one, of whichever of the
+app's remotes; the keyboard and the scroll are the drawn remote's alone; a tab is marked or
+muted as the tab menu's items do; the places history steps as Previous place and Next place do;
+a tab is started with the saved shell; a saved host is disconnected as Disconnect at the phone
+does, the host the request came through answered before its connection closes. It answers with
+the intent `actionPerformed{call,outcome,detail?,result?}`, and `outcome` words the
+`client.reply` (`performed`; `away`, `failed` → `refused`, `failed` with the app's own
+`detail`; `off` → `not_supported`). A list's answer (`client.shells.list`) rides in `result`,
+which the core puts in the reply's result, and a performed action that answers nothing keeps it
+null. `Host.onAction` returns false when the app did not take the
 handoff: the core answers `internal` at once (`untaken`). The answers the core gives a kept
 request it ends itself are worded for its action (`Core.words`): `UrlOpen`'s for a link,
 `Actions`' (`was_away`, `too_late`) for the others, and the end event that says a kept request

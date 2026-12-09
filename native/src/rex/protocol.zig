@@ -1154,7 +1154,9 @@ pub const ReplyError = struct { code: []const u8, message: []const u8 };
 /// `client.reply` to the `client_perform_requested` event `call`: the action returned nothing
 /// (`"result":null`), or it was not performed, with the code (`not_supported`, `refused`,
 /// `internal`) and the reason the asking client reads.
-pub fn clientReply(gpa: Allocator, call: []const u8, failure: ?ReplyError) Allocator.Error![]u8 {
+/// `client.reply` for `call`: performed, with `result` in the reply's result (a list's
+/// answer, #804; `null` when the action answers nothing), or why not.
+pub fn clientReplyValue(gpa: Allocator, call: []const u8, result: json.Value, failure: ?ReplyError) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
@@ -1165,9 +1167,19 @@ pub fn clientReply(gpa: Allocator, call: []const u8, failure: ?ReplyError) Alloc
         b.field("code", f.code);
         b.field("message", f.message);
         b.end();
-    } else b.fieldValue("result", null);
+    } else if (result == .null) {
+        b.fieldValue("result", null);
+    } else {
+        b.key("result");
+        const jw = b.out() orelse return error.OutOfMemory;
+        jw.write(result) catch return error.OutOfMemory;
+    }
     b.end();
     return b.finish();
+}
+
+pub fn clientReply(gpa: Allocator, call: []const u8, failure: ?ReplyError) Allocator.Error![]u8 {
+    return clientReplyValue(gpa, call, .null, failure);
 }
 
 /// The answer to a `client_prompt_requested` question (#657), as `client.reply`'s `result` holds it.
@@ -1629,8 +1641,10 @@ pub const Intent = union(enum) {
     /// The app's answer to the `client.url.open` request `call` (`UrlOpen.outcome`).
     url_opened: struct { call: []const u8, outcome: []const u8, detail: []const u8 },
     /// The app's answer to a request of another action it performs (`session.select`, the
-    /// keyboard; `Actions.outcome`).
-    action_performed: struct { call: []const u8, outcome: []const u8, detail: []const u8 },
+    /// keyboard, the tabs, the places, the scrolls, the shells, a host's disconnection;
+    /// `Actions.outcome`). A list's answer (`client.shells.list`) rides in `result`, which the
+    /// core puts in the reply's result (#804).
+    action_performed: struct { call: []const u8, outcome: []const u8, detail: []const u8, result: json.Value },
     /// The person's answer to the question `call` (#657): `answer` is `{"text"}`, `{"ids"}` or
     /// `{"cancelled":true}`, and the core checks it against the question (`Prompt.reply`).
     prompt_answered: struct { call: []const u8, answer: json.Value },
@@ -1672,7 +1686,7 @@ pub const UndoMove = union(enum) {
 /// sendText{block,text}, paste{block,text,confirmed?}, setting{key,value},
 /// paneWrite{tag,session,block,text,expect:{id,kind?,updatedAt?}}, paneScreen{tag,session,block},
 /// park, resumeSession{session?}, fence{prefix?},
-/// moveSession{session,before?}, urlOpened{call,outcome,detail?}, actionPerformed{call,outcome,detail?},
+/// moveSession{session,before?}, urlOpened{call,outcome,detail?}, actionPerformed{call,outcome,detail?,result?},
 /// promptAnswered{call,answer:{text}|{ids}|{cancelled}}, promptDeclined{call,busy?},
 /// portsUnfollow.
 /// An unknown op, or one missing a field, is `.unknown`, and so is a newWindow with both
@@ -1898,6 +1912,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
             .call = model.str(model.get(root, "call")) orelse return .unknown,
             .outcome = model.str(model.get(root, "outcome")) orelse return .unknown,
             .detail = model.str(model.get(root, "detail")) orelse "",
+            .result = model.get(root, "result") orelse json.Value.null,
         } },
         .promptAnswered => return .{ .prompt_answered = .{
             .call = model.str(model.get(root, "call")) orelse return .unknown,

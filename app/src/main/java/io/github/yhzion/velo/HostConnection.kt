@@ -49,6 +49,7 @@ import io.github.yhzion.velo.ui.UrlOpenOutcome
 import io.github.yhzion.velo.ui.UrlOpenRequest
 import io.github.yhzion.velo.ui.panePaddingDp
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -906,9 +907,9 @@ open class HostConnection(
 
     /** This remote as the workspace's [RemoteActions] answers it. */
     internal val actionLink: ActionLink = object : ActionLink {
-        override fun actionPerformed(call: String, outcome: ActionOutcome, detail: String) {
+        override fun actionPerformed(call: String, outcome: ActionOutcome, detail: String, result: JsonElement?) {
             Log.i(FORWARD_LOG, "action $call: ${outcome.wire}")
-            op("actionPerformed", "call" to call, "outcome" to outcome.wire, "detail" to detail)
+            op("actionPerformed", "call" to call, "outcome" to outcome.wire, "detail" to detail, "result" to result)
         }
     }
 

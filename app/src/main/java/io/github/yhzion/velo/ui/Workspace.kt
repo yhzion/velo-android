@@ -67,6 +67,7 @@ import io.github.yhzion.velo.newTabShortcut
 import io.github.yhzion.velo.shortcutLabels
 import io.github.yhzion.velo.PaneAddress
 import io.github.yhzion.velo.LocalPaneOpenRules
+import io.github.yhzion.velo.core.PaneJump
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.SessionInfo
 import io.github.yhzion.velo.core.WindowInfo
@@ -408,18 +409,23 @@ internal fun Workspace(
      */
     fun showing(action: () -> Unit): () -> Unit = { action(); if (covers) sidebar = false }
     /**
-     * Previous place ([forward] false) and Next place (#634), for the palette and the two chords: the history names
-     * the nearest entry on that side whose place the remotes still have, and moves to it once it is shown;
-     * [goToPlace] shows it as the sidebar shows a remote's session and tab. At an end of the history, or while an
-     * earlier navigation is on its way, nothing happens.
+     * Previous place ([forward] false) and Next place (#634), for the palette, the two chords and a Rex action's
+     * request (#804): the history names the nearest entry on that side whose place the remotes still have, and moves to
+     * it once it is shown; [goToPlace] shows it as the sidebar shows a remote's session and tab. At an end of the
+     * history, or while an earlier navigation is on its way, nothing happens, and the caller hears it ([RemoteActions]).
      */
-    fun stepPlace(forward: Boolean) = showing {
-        // Read before the step's own intent is: a navigation given up, or a cancelled request's echo, may still move
-        // the screen, so the place is asked for although it looks shown.
-        val inFlight = places.visits.inFlight
-        val target = places.visits.step(forward, placeBeing(app)) ?: return@showing
-        places.visits.own { goToPlace(app, notification, target, inFlight) }
-    }()
+    fun stepPlace(forward: Boolean): Boolean {
+        var stepped = false
+        showing {
+            // Read before the step's own intent is: a navigation given up, or a cancelled request's echo, may still move
+            // the screen, so the place is asked for although it looks shown.
+            val inFlight = places.visits.inFlight
+            val target = places.visits.step(forward, placeBeing(app)) ?: return@showing
+            places.visits.own { goToPlace(app, notification, target, inFlight) }
+            stepped = true
+        }()
+        return stepped
+    }
 
     val activeRemote = app.activeRemote
     // The active remote the user removed: its row and this empty workspace stay until they leave it.
@@ -1028,12 +1034,17 @@ internal fun Workspace(
     fun toggleKeyboard() {
         if (keyboard) input.hideTerminalKeyboard() else if (canType) input.showTerminalKeyboard()
     }
-    // What Rex users ask of this phone other than a link (#803), while this workspace is on screen: a session of any remote is
-    // shown as a tap on it in the sidebar does, and the keyboard of this remote's terminal opens and closes. What the workspace
-    // shows now is read when a request comes, not when this was drawn.
+    // What Rex users ask of this phone other than a link (#803, #804), while this workspace is on screen: a session of any
+    // remote is shown as a tap on it in the sidebar does, the keyboard of this remote's terminal opens and closes, a tab is
+    // marked or muted as the tab menu's items do, the places history steps as the palette's commands do, the pane on screen
+    // scrolls, a tab is started with a saved shell, and a saved host is disconnected. What the workspace shows now is read
+    // when a request comes, not when this was drawn.
     val takeAction by rememberUpdatedState<(HostConnection, ActionRequest) -> Unit> { c, request ->
         RemoteActions(app, notification, keyboard = { show -> if (show) input.showTerminalKeyboard() else input.hideTerminalKeyboard() },
-            sessionShown = { if (covers) sidebar = false }).take(c, request, shown = c === conn, terminal = { canAcceptInput && windowFocused })
+            sessionShown = { if (covers) sidebar = false },
+            stepPlace = { forward -> stepPlace(forward) },
+            scroll = { top -> focused?.let { c.jump(it, if (top) PaneJump.Top else PaneJump.Bottom) } ?: false },
+        ).take(c, request, shown = c === conn, terminal = { canAcceptInput && windowFocused })
     }
     DisposableEffect(app, conn) {
         val taker: (HostConnection, ActionRequest) -> Unit = { c, request -> takeAction(c, request) }

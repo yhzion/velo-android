@@ -587,9 +587,10 @@ class AppController(
     internal var urlOpenTaker: ((HostConnection, io.github.yhzion.velo.ui.UrlOpenRequest) -> Unit)? = null
 
     /**
-     * Where an action a Rex user asked of this phone goes, other than a link (#803): a session of one of its remotes to show, or
-     * the keyboard of the terminal on screen to open or close. The workspace on screen sets it and takes it back
-     * ([io.github.yhzion.velo.ui.RemoteActions]).
+     * Where an action a Rex user asked of this phone goes, other than a link (#803, #804): a session of one of its remotes to show,
+     * the keyboard of the terminal on screen to open or close, a tab to mark or mute, a step of the places history, a scroll of the
+     * pane on screen, a tab started with a saved shell, a saved host disconnected, or the shells a tab can run, listed. The
+     * workspace on screen sets it and takes it back ([io.github.yhzion.velo.ui.RemoteActions]).
      */
     internal var actionTaker: ((HostConnection, io.github.yhzion.velo.ui.ActionRequest) -> Unit)? = null
 

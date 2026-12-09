@@ -220,11 +220,12 @@ class RemoteControlSettingTest {
 
     /**
      * The switch's line is all the consent the person gives this remote, so it names every action the switch lets
-     * through: a web link, a question, a session shown and the keyboard moved (#803). A line narrower than the
-     * actions would let one be allowed without the person ever reading of it.
+     * through: a web link, a question, a session shown, the keyboard moved (#803), the tabs marked or muted, the
+     * places stepped, the pane scrolled, a tab started with a saved shell, and a saved host disconnected (#804). A
+     * line narrower than the actions would let one be allowed without the person ever reading of it.
      */
     @Test fun theSwitchesLineNamesEveryActionItLetsThrough() {
-        for (allowed in listOf("web links", "questions", "sessions", "keyboard")) {
+        for (allowed in listOf("web links", "questions", "sessions", "keyboard", "tabs", "places", "scroll", "shell", "disconnect")) {
             assertTrue("\"$allowed\" is not in \"$REMOTE_OPEN_LINKS_LINE\"", REMOTE_OPEN_LINKS_LINE.contains(allowed))
         }
     }

@@ -10,6 +10,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Iosevka is a new bundled terminal font, with its regular, bold, italic and bold italic faces; Hangul still comes from D2Coding.
 - Settings › Keyboard has a Joystick part: set how long the Arrows key waits before its first arrow, and how far apart its arrows go toward Up and Down and toward Left and Right.
 - Remote Control: `rex do session.select` shows one of a remote's sessions, and Show Keyboard and Hide Keyboard open and close the keyboard, once “Links and questions from Rex” is on for it.
+- Remote Control: `rex do` can also mark or mute a tab, step through the places visited, scroll the pane on screen, list a new tab's shells, start one with a shell, and disconnect a host.
 
 ### Changed
 

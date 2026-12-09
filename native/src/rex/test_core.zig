@@ -20251,9 +20251,22 @@ fn deedAsked(core: *Core, call: []const u8, name: []const u8, args: []const u8) 
     try answerMark(core);
 }
 
-const deed_names = [_][]const u8{ client_actions.select_session, client_actions.show_keyboard, client_actions.hide_keyboard };
+const deed_names = [_][]const u8{
+    client_actions.select_session,  client_actions.show_keyboard, client_actions.hide_keyboard,
+    client_actions.tab_unread,      client_actions.tab_mute,      client_actions.navigate_back,
+    client_actions.navigate_forward, client_actions.scroll_top,   client_actions.scroll_bottom,
+    client_actions.shells_list,     client_actions.tab_new_shell, client_actions.host_disconnect,
+};
 
-test "Core: turning remote control on declares the four actions, once per connection" {
+/// Args each action's own rule accepts, as the tests ask them: a session for
+/// `session.select`, a shell for `client.tab.new.shell`, none for the rest.
+fn deedArgs(name: []const u8) []const u8 {
+    if (std.mem.eql(u8, name, client_actions.select_session)) return "{\"session\":\"a\"}";
+    if (std.mem.eql(u8, name, client_actions.tab_new_shell)) return "{\"shell\":\"fish\"}";
+    return "{}";
+}
+
+test "Core: turning remote control on declares the thirteen actions, once per connection" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
     const core = try withDeedTaker(&recorder, true);
@@ -20269,13 +20282,25 @@ test "Core: turning remote control on declares the four actions, once per connec
     try expectQueued(core, keymap_method, "\"session_id\":{\"type\":\"string\"");
     try expectQueued(core, keymap_method, "{\"name\":\"client.keyboard.show\",\"kind\":\"client\",\"title\":\"Show Keyboard\"");
     try expectQueued(core, keymap_method, "{\"name\":\"client.keyboard.hide\",\"kind\":\"client\",\"title\":\"Hide Keyboard\"");
-    // Four alone: the list holds no fifth action.
+    try expectQueued(core, keymap_method, "{\"name\":\"client.tab.unread\",\"kind\":\"client\",\"title\":\"Mark as Unread\"");
+    try expectQueued(core, keymap_method, "\"unread\":{\"type\":\"boolean\"");
+    try expectQueued(core, keymap_method, "{\"name\":\"client.tab.mute\",\"kind\":\"client\",\"title\":\"Mute Tab\"");
+    try expectQueued(core, keymap_method, "\"muted\":{\"type\":\"boolean\"");
+    try expectQueued(core, keymap_method, "{\"name\":\"client.navigate.back\",\"kind\":\"client\",\"title\":\"Navigate Back\"");
+    try expectQueued(core, keymap_method, "{\"name\":\"client.navigate.forward\",\"kind\":\"client\",\"title\":\"Navigate Forward\"");
+    try expectQueued(core, keymap_method, "{\"name\":\"client.scroll.top\",\"kind\":\"client\",\"title\":\"Scroll to Top\"");
+    try expectQueued(core, keymap_method, "{\"name\":\"client.scroll.bottom\",\"kind\":\"client\",\"title\":\"Scroll to Bottom\"");
+    try expectQueued(core, keymap_method, "{\"name\":\"client.shells.list\",\"kind\":\"client\",\"title\":\"List Shells\"");
+    try expectQueued(core, keymap_method, "{\"name\":\"client.tab.new.shell\",\"kind\":\"client\",\"title\":\"New Tab with Shell\"");
+    try expectQueued(core, keymap_method, "\"required\":[\"shell\"]");
+    try expectQueued(core, keymap_method, "{\"name\":\"client.host.disconnect\",\"kind\":\"client\",\"title\":\"Disconnect Host\"");
+    // Thirteen alone: the list holds no fourteenth action.
     const text = try lastQueued(core, keymap_method);
     defer testing.allocator.free(text);
     var count: usize = 0;
     var rest: []const u8 = text;
     while (std.mem.indexOf(u8, rest, "\"name\":\"")) |at| : (rest = rest[at + 1 ..]) count += 1;
-    try testing.expectEqual(@as(usize, 4), count);
+    try testing.expectEqual(@as(usize, 13), count);
 
     // Off declares nothing more, and each request is answered by this client.
     core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":false}");
@@ -20399,6 +20424,121 @@ test "Core: session.select for a session this core does not have, for none, or w
     try testing.expectEqual(@as(usize, 0), DeedTaker.handed.items.len);
 }
 
+test "Core: a tab action marks or mutes the tab its request names, else the one shown" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withDeedTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+    defer DeedTaker.reset();
+
+    // None named: the tab shown is marked, with the boolean the request named.
+    try deedAsked(core, "1", client_actions.tab_unread, "{\"unread\":true}");
+    try testing.expectEqualStrings("{\"call\":\"1\",\"action\":\"client.tab.unread\",\"window\":\"window:w\",\"unread\":true}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"1\",\"outcome\":\"performed\"}");
+    try expectReply(core, "1", null);
+    // Marked read, and left out to toggle: the boolean is left out of the handoff.
+    try deedAsked(core, "2", client_actions.tab_unread, "{\"window_id\":\"window:w\",\"unread\":false}");
+    try testing.expectEqualStrings("{\"call\":\"2\",\"action\":\"client.tab.unread\",\"window\":\"window:w\",\"unread\":false}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"2\",\"outcome\":\"performed\"}");
+    try deedAsked(core, "3", client_actions.tab_unread, "{\"window_id\":\"window:w\"}");
+    try testing.expectEqualStrings("{\"call\":\"3\",\"action\":\"client.tab.unread\",\"window\":\"window:w\"}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"3\",\"outcome\":\"performed\"}");
+    try expectReply(core, "3", null);
+    // Mute: the same shape, by its own name and switch.
+    try deedAsked(core, "4", client_actions.tab_mute, "{\"muted\":true}");
+    try testing.expectEqualStrings("{\"call\":\"4\",\"action\":\"client.tab.mute\",\"window\":\"window:w\",\"muted\":true}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"4\",\"outcome\":\"performed\"}");
+    try expectReply(core, "4", null);
+
+    // Refused at once: a tab this core does not know, a tab that is not a string, a switch
+    // that is not a boolean, and none shown, as a parked core shows none.
+    try deedRead(core, "5", client_actions.tab_mute, "{\"window_id\":\"window:nope\",\"muted\":true}");
+    try expectReply(core, "5", "refused");
+    try expectQueued(core, reply_method, "Velo has no tab of this remote with this id.");
+    try deedRead(core, "6", client_actions.tab_unread, "{\"window_id\":7}");
+    try expectReply(core, "6", "refused");
+    try expectQueued(core, reply_method, "The request's tab is not a string.");
+    try deedRead(core, "7", client_actions.tab_unread, "{\"unread\":\"yes\"}");
+    try expectReply(core, "7", "refused");
+    try expectQueued(core, reply_method, "The request's unread is not a boolean.");
+    try deedRead(core, "8", client_actions.tab_mute, "{\"muted\":\"no\"}");
+    try expectReply(core, "8", "refused");
+    try expectQueued(core, reply_method, "The request's muted is not a boolean.");
+    core.command("{\"op\":\"park\"}");
+    try deedRead(core, "9", client_actions.tab_unread, "{}");
+    try expectReply(core, "9", "refused");
+    try expectQueued(core, reply_method, "Velo shows no tab of this remote now. Show one, then ask again.");
+    try testing.expectEqual(@as(usize, 4), DeedTaker.handed.items.len);
+    try testing.expectEqual(@as(usize, 9), queued(core, reply_method));
+    try testing.expect(lastMark(core) == null);
+}
+
+test "Core: the places step, the pane on screen scrolls, a tab starts with a shell, and a list's answer rides in the reply's result" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withDeedTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+    defer DeedTaker.reset();
+
+    // The two steps of the places history take nothing, and start no quiet time.
+    try deedAsked(core, "1", client_actions.navigate_back, "null");
+    try testing.expectEqualStrings("{\"call\":\"1\",\"action\":\"client.navigate.back\"}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"1\",\"outcome\":\"performed\"}");
+    try expectReply(core, "1", null);
+    try deedAsked(core, "2", client_actions.navigate_forward, "{}");
+    try testing.expectEqualStrings("{\"call\":\"2\",\"action\":\"client.navigate.forward\"}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"2\",\"outcome\":\"performed\"}");
+    try expectReply(core, "2", null);
+    try testing.expect(paceMark(core) == null);
+    // The scrolls act on the pane on screen; a parked core shows none.
+    try deedAsked(core, "3", client_actions.scroll_top, "null");
+    try testing.expectEqualStrings("{\"call\":\"3\",\"action\":\"client.scroll.top\"}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"3\",\"outcome\":\"performed\"}");
+    try deedAsked(core, "4", client_actions.scroll_bottom, "null");
+    try testing.expectEqualStrings("{\"call\":\"4\",\"action\":\"client.scroll.bottom\"}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"4\",\"outcome\":\"performed\"}");
+    core.command("{\"op\":\"park\"}");
+    try deedRead(core, "5", client_actions.scroll_top, "null");
+    try expectReply(core, "5", "refused");
+    try expectQueued(core, reply_method, "Velo shows no terminal of this remote now. Show one, then ask again.");
+    core.command("{\"op\":\"resume_session\",\"session\":\"session:a\"}");
+    // The shells are the app's to list; its answer goes back in the reply's result, as asked.
+    try deedAsked(core, "6", client_actions.shells_list, "null");
+    try testing.expectEqualStrings("{\"call\":\"6\",\"action\":\"client.shells.list\"}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"6\",\"outcome\":\"performed\",\"result\":{\"shells\":[{\"name\":\"dev\",\"kind\":\"command\",\"value\":\"npm run dev\"}]}}");
+    {
+        const text = try lastQueued(core, reply_method);
+        defer testing.allocator.free(text);
+        const want = "\"payload\":{\"call_id\":\"6\",\"result\":{\"shells\":[{\"name\":\"dev\",\"kind\":\"command\",\"value\":\"npm run dev\"}]}}";
+        if (std.mem.find(u8, text, want) == null) {
+            std.debug.print("reply\n  {s}\nlacks\n  {s}\n", .{ text, want });
+            return error.TestExpectedEqual;
+        }
+    }
+    // A performed action that answers nothing keeps the reply's result null, and a failure
+    // carries no result to pass on.
+    try deedAsked(core, "7", client_actions.tab_new_shell, "{\"shell\":\"fish\"}");
+    try testing.expectEqualStrings("{\"call\":\"7\",\"action\":\"client.tab.new.shell\",\"shell\":\"fish\"}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"7\",\"outcome\":\"performed\"}");
+    try expectReply(core, "7", null);
+    try deedAsked(core, "8", client_actions.shells_list, "null");
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"8\",\"outcome\":\"failed\",\"detail\":\"Velo shows no terminal now.\",\"result\":{\"shells\":[]}}");
+    try expectReply(core, "8", "refused");
+    try expectQueued(core, reply_method, "Velo shows no terminal now.");
+    // A host is disconnected: the app hears the address, or the empty one for this remote.
+    try deedAsked(core, "9", client_actions.host_disconnect, "{\"host\":\"http://192.0.2.61\"}");
+    try testing.expectEqualStrings("{\"call\":\"9\",\"action\":\"client.host.disconnect\",\"host\":\"http://192.0.2.61\"}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"9\",\"outcome\":\"performed\"}");
+    try deedAsked(core, "10", client_actions.host_disconnect, "{}");
+    try testing.expectEqualStrings("{\"call\":\"10\",\"action\":\"client.host.disconnect\",\"host\":\"\"}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"10\",\"outcome\":\"performed\"}");
+    try deedRead(core, "11", client_actions.host_disconnect, "{\"host\":7}");
+    try expectReply(core, "11", "refused");
+    try expectQueued(core, reply_method, "The request's host is not a string.");
+}
+
 test "Core: the gates hold for every action, as for a link" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
@@ -20418,7 +20558,7 @@ test "Core: the gates hold for every action, as for a link" {
     // Read while Velo was away: refused, and no quiet time starts.
     try onScreen(core, false);
     for (deed_names) |name| {
-        try deedAsked(core, "2", name, "{\"session\":\"a\"}");
+        try deedAsked(core, "2", name, deedArgs(name));
         try expectReply(core, "2", "refused");
         try expectQueued(core, reply_method, "Velo was not on the phone's screen when the request came, so the action was not performed.");
         // The server says each ended, and makes the next.

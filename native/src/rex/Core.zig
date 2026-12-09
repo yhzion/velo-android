@@ -2368,7 +2368,7 @@ pub const Core = struct {
             // move every one. The server's `session_moved` has the core list them again.
             .move_session => |m| self.sendFor(m.session, protocol.methods.moveSession, protocol.moveSession(gpa, m.session, m.before), .command),
             .url_opened => |o| self.urlOpened(o.call, o.outcome, o.detail),
-            .action_performed => |a| self.actionPerformed(a.call, a.outcome, a.detail),
+            .action_performed => |a| self.actionPerformed(a.call, a.outcome, a.detail, a.result),
             .prompt_answered => |p| self.promptAnswered(p.call, p.answer),
             .prompt_declined => |d| self.promptDeclined(d.call, d.busy),
             .undo_close => |request| self.undoClose(request),
@@ -3747,6 +3747,26 @@ pub const Core = struct {
         else
             return null;
         return model.absolutePath(buf, cwd, self.home);
+    }
+
+    /// Every tab this core knows, across the sessions it shows or follows: what a tab action's
+    /// `window_id` names (#804). The ids point into the views, which live while this core does,
+    /// so the caller frees the list alone. An allocation that fails is the caller's to read
+    /// (`performRequested`): none is known then, and the tab actions are refused.
+    fn knownTabs(self: *Core) Allocator.Error![][]const u8 {
+        var tabs: std.ArrayList([]const u8) = .empty;
+        errdefer tabs.deinit(self.gpa);
+        if (self.view) |*v| for (v.windows) |w| try tabs.append(self.gpa, w.id);
+        var it = self.follows.iterator();
+        while (it.next()) |kv| if (kv.value_ptr.*.view) |*v| for (v.windows) |w| try tabs.append(self.gpa, w.id);
+        return try tabs.toOwnedSlice(self.gpa);
+    }
+
+    /// The tab of this remote the phone shows now: the selected session's active tab, else its
+    /// first. Null while no view of it is held, as a parked core holds none (#804).
+    fn shownTab(self: *const Core) ?[]const u8 {
+        const selected = self.selected orelse return null;
+        return self.floatingTab(selected, null);
     }
 
     /// The tab a new floating pane of `session` goes to (#664): the tab holding pane `block`,
@@ -7021,6 +7041,11 @@ pub const Core = struct {
         const requester = model.str(model.get(model.get(payload, "requester") orelse .null, "client_id")) orelse "";
         const through = self.forwardPane(block);
         const now = ds.nowMs(self.io);
+        // The tabs a tab action names, and the one shown when none is named. An allocation
+        // that fails leaves none known: such a request is refused then, and nothing is done
+        // on a guess.
+        const tabs = self.knownTabs() catch &.{};
+        defer if (tabs.len > 0) self.gpa.free(tabs);
         switch (client_actions.decide(name, args, .{
             .enabled = self.remote_control,
             .link_taken = self.host.onUrlOpen != null,
@@ -7030,14 +7055,16 @@ pub const Core = struct {
             .soon = self.url_pace.soon(now),
             .there = there,
             .sessions = self.sessions.items,
+            .tabs = tabs,
+            .shown_tab = self.shownTab(),
         })) {
-            .refuse => |refusal| self.replyPerformed(call, refusal),
+            .refuse => |refusal| self.replyPerformed(call, refusal, .null),
             .hold => |refusal| {
                 self.url_pace.mark(now);
-                self.replyPerformed(call, refusal);
+                self.replyPerformed(call, refusal, .null);
             },
             // `decide` lets through only a request the app is to perform; a link is one with a url.
-            .perform => |perform| self.keepAction(call, perform, model.str(model.get(args orelse .null, "url")) orelse "", through, requester) catch self.replyPerformed(call, untakenFor(perform.action())),
+            .perform => |perform| self.keepAction(call, perform, model.str(model.get(args orelse .null, "url")) orelse "", through, requester) catch self.replyPerformed(call, untakenFor(perform.action()), .null),
         }
     }
 
@@ -7097,7 +7124,7 @@ pub const Core = struct {
         // Velo left the screen meanwhile.
         if (!self.url_gate.open()) {
             defer kept.free(self.gpa);
-            return self.replyPerformed(kept.call(), words(kept.action).away);
+            return self.replyPerformed(kept.call(), words(kept.action).away, .null);
         }
         self.handAction(kept);
     }
@@ -7127,7 +7154,7 @@ pub const Core = struct {
         self.url_kept = null;
         defer kept.free(self.gpa);
         self.url_gate.over();
-        self.replyPerformed(kept.call(), words(kept.action).late);
+        self.replyPerformed(kept.call(), words(kept.action).late, .null);
     }
 
     /// The link dropped: the request kept here has no call to answer.
@@ -7182,7 +7209,7 @@ pub const Core = struct {
         const untaken = words(kept.action).untaken;
         const held = gpa.dupe(u8, kept.call()) catch {
             defer gpa.free(kept.text);
-            return self.replyPerformed(kept.call(), untaken);
+            return self.replyPerformed(kept.call(), untaken, .null);
         };
         const note: Note = if (kept.kind != null)
             .{ .url_open = .{ .text = kept.text, .call_len = kept.call_len } }
@@ -7191,7 +7218,7 @@ pub const Core = struct {
         self.notes.append(gpa, note) catch {
             defer gpa.free(kept.text);
             gpa.free(held);
-            return self.replyPerformed(kept.call(), untaken);
+            return self.replyPerformed(kept.call(), untaken, .null);
         };
         self.dropUrlCall();
         self.url_call = held;
@@ -7213,14 +7240,15 @@ pub const Core = struct {
         const refusal = url_open.outcome(self.url_kind, outcome, detail);
         // The quiet time starts with a link that opened, whichever call it answers.
         if (refusal == null) self.url_pace.mark(ds.nowMs(self.io));
-        self.answerUrlCall(call, refusal);
+        self.answerUrlCall(call, refusal, .null);
     }
 
     /// The host's answer to a request of another action that it holds (intent
-    /// `actionPerformed`, #803): `performed`, or why not (`Actions.outcome`). It starts no quiet
-    /// time.
-    fn actionPerformed(self: *Core, call: []const u8, outcome: []const u8, detail: []const u8) void {
-        self.answerUrlCall(call, client_actions.outcome(outcome, detail));
+    /// `actionPerformed`, #803): `performed`, or why not (`Actions.outcome`). A list's answer
+    /// (`client.shells.list`) rides in `result`, which goes back in the reply's result (#804).
+    /// It starts no quiet time.
+    fn actionPerformed(self: *Core, call: []const u8, outcome: []const u8, detail: []const u8, result: json.Value) void {
+        self.answerUrlCall(call, client_actions.outcome(outcome, detail), result);
     }
 
     /// The host did not take the handoff of `call` (`Host.onUrlOpen` or `Host.onAction` said
@@ -7230,22 +7258,23 @@ pub const Core = struct {
     fn urlUntaken(self: *Core, call: []const u8, refusal: url_open.Refusal) void {
         self.lock.lock();
         defer self.release();
-        self.answerUrlCall(call, refusal);
+        self.answerUrlCall(call, refusal, .null);
     }
 
-    fn answerUrlCall(self: *Core, call: []const u8, refusal: ?url_open.Refusal) void {
+    fn answerUrlCall(self: *Core, call: []const u8, refusal: ?url_open.Refusal, result: json.Value) void {
         const held = self.url_call orelse return;
         if (!std.mem.eql(u8, held, call)) return;
         self.url_call = null;
         defer self.gpa.free(held);
-        self.replyPerformed(held, refusal);
+        self.replyPerformed(held, refusal, result);
     }
 
-    /// `client.reply` for `call`: performed (null), or why not.
-    fn replyPerformed(self: *Core, call: []const u8, refusal: ?url_open.Refusal) void {
+    /// `client.reply` for `call`: performed, with a list's answer in the result when the app
+    /// answered one (`actionPerformed`), or why not.
+    fn replyPerformed(self: *Core, call: []const u8, refusal: ?url_open.Refusal, result: json.Value) void {
         const failure: ?protocol.ReplyError = if (refusal) |r| .{ .code = @tagName(r.code), .message = r.message } else null;
         action_log.info("call {s}: {s}", .{ call, if (refusal) |r| @tagName(r.code) else "performed" });
-        const payload = protocol.clientReply(self.gpa, call, failure) catch return;
+        const payload = protocol.clientReplyValue(self.gpa, call, if (refusal == null) result else .null, failure) catch return;
         // Before the link is ready nothing can be sent: the answer waits for it (`applyBootstrap`),
         // and the caller does not wait out its limit (#563).
         if (!self.ready) {
