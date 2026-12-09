@@ -800,7 +800,7 @@ test "an ssh locator dials the ssh dialer and speaks plain HTTP" {
 
 test "an ssh locator without an ssh dialer is SshUnavailable" {
     var problem: conn_mod.SshProblem = .{};
-    try testing.expectError(error.SshUnavailable, Conn.openExplained(gpa, testing.io, "ssh://me@h", .{}, &problem));
+    try testing.expectError(error.SshUnavailable, Conn.openExplained(gpa, testing.io, "ssh://me@h", .{}, &problem, null));
     try testing.expectEqualStrings("ssh_unavailable", problem.code());
     try testing.expectEqualStrings("SSH needs the app's native library.", problem.sentence());
     try testing.expectEqualStrings("", problem.fix());

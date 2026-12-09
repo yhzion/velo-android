@@ -63,10 +63,12 @@ object VeloCore {
     // io.github.yhzion.velo.ui's NativeArrowStickRules, which reads the Long it crosses as (`ArrowStick.pack`).
     /**
      * The Arrows key [state] after [event] (down 0, move 1, up 2, cancel 3, due 4) at [nowMillis] (uptime ms), the finger
-     * [dx], [dy] px from where it landed, with a dead zone of [slop] px and a long-press timeout of [holdMillis]: the key's
-     * next state, the arrow to send and the one whose sends end now, and when to ask again if nothing else comes.
+     * [dx], [dy] px from where it landed, with a dead zone of [slop] px and the hold's timing: [delayMillis] from the
+     * finger's leaving the dead zone to the first send, then [verticalMillis] between sends toward Up or Down and
+     * [horizontalMillis] between sends toward Left or Right (#792): the key's next state, the arrow to send and the one
+     * whose sends end now, and when to ask again if nothing else comes.
      */
-    @JvmStatic external fun arrowStick(state: Long, event: Int, dx: Float, dy: Float, slop: Float, nowMillis: Long, holdMillis: Long): Long
+    @JvmStatic external fun arrowStick(state: Long, event: Int, dx: Float, dy: Float, slop: Float, nowMillis: Long, delayMillis: Long, verticalMillis: Long, horizontalMillis: Long): Long
 
     /** The local effects of a terminal event: post (1), sound (2), mark the tab (4). */
     @JvmStatic external fun terminalEffects(bell: Boolean, muted: Boolean): Int
@@ -187,6 +189,12 @@ interface CoreListener {
      * False when the listener cannot read [json]: the core answers the request itself then.
      */
     fun onUrlOpen(json: String): Boolean
+    /**
+     * An action a Rex user asked this phone to perform, other than a link (`Actions.handoff`): to show one of its sessions, or
+     * to open or close the keyboard of the terminal on screen (#803); the `actionPerformed` op answers it. False when the
+     * listener cannot read [json]: the core answers the request itself then.
+     */
+    fun onAction(json: String): Boolean
     /**
      * A question a Rex action asks the person (`Prompt.read`, #657), or `{"call","ended":true}` when it ended
      * without this phone's answer; the `promptAnswered` op answers it. False when the listener cannot read [json]:

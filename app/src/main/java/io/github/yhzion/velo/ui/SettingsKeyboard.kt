@@ -109,6 +109,7 @@ internal fun KeyboardSettings(s: Settings, sounds: TypingSounds) {
             KeyBarSettings(s)
             MacroSettings(s)
             TypingSettings(s, sounds)
+            JoystickSettings(s)
             TapGestureSettings(s)
         }
     }
@@ -449,6 +450,51 @@ private fun ListKey(key: String, onBar: Boolean, lifted: Boolean, drag: KeyDrag,
             legendRoom = VeloTheme.medium(11.dp))
         if (lifted) ListKeyOrigin(Modifier.matchParentSize())
         else if (onBar) OnBarBadge(Modifier.align(Alignment.TopEnd).offset(x = out, y = -out))
+    }
+}
+
+/**
+ * Joystick (#792): the Arrows key's hold. The repeat delay, then how far apart its sends are toward Up and Down and
+ * toward Left and Right, each a menu of the settings' choices. The defaults are the key's before there was a setting —
+ * Android's long-press timeout, and the 60 ms of every held key — so a person who changes nothing holds the key as
+ * today. The rest of the hold is as it was (#669): a sent arrow is heard and felt as a held arrow key's repeat, and no
+ * send of its own gives a tick.
+ */
+@Composable
+private fun JoystickSettings(s: Settings) {
+    GroupHeader("Joystick", Modifier.testTag("keyboard-joystick-header"))
+    GroupCard(Modifier.testTag("keyboard-joystick-group")) {
+        // The choice that keeps Android's long-press timeout says the phone's own, which accessibility may lengthen.
+        val systemMillis = LocalViewConfiguration.current.longPressTimeoutMillis
+        JoystickRow("Repeat delay", "keyboard-joystick-delay", s.joystickDelay, JoystickDelay.entries, { it.label(systemMillis) }, { it.saved },
+            s::saveJoystickDelay, caption = "How long the Arrows key waits before its first arrow.")
+        GroupDivider()
+        JoystickRow("Up and Down", "keyboard-joystick-vertical", s.joystickVerticalInterval, JoystickInterval.entries, { it.label }, { it.saved },
+            s::saveJoystickVerticalInterval, caption = "How far apart its arrows go toward Up and Down.")
+        GroupDivider()
+        JoystickRow("Left and Right", "keyboard-joystick-horizontal", s.joystickHorizontalInterval, JoystickInterval.entries, { it.label }, { it.saved },
+            s::saveJoystickHorizontalInterval, caption = "How far apart its arrows go toward Left and Right.")
+    }
+}
+
+/** One Joystick setting: its name, the chosen [value] on a menu of [options], and [caption] under them saying what it does. */
+@Composable
+private fun <T> JoystickRow(
+    label: String, tag: String, chosen: T, options: List<T>, value: (T) -> String, id: (T) -> String, onPick: (T) -> Unit, caption: String,
+) {
+    var choosing by remember { mutableStateOf(false) }
+    Column {
+        SettingRow(label, tag = tag, saidByControl = true) {
+            Box {
+                MenuButton(value(chosen), { choosing = true }, contentDescription = "$label: ${value(chosen)}", tag = "$tag-menu")
+                SelectMenu(choosing, { choosing = false }, options, chosen, value, modifier = Modifier.testTag("$tag-choices"),
+                    optionTag = { "$tag-choice-${id(it)}" }, onPick = onPick)
+            }
+        }
+        // The words start where the row's label does, and the same line as the page's other captions.
+        Text(caption, Modifier.groupBleed().testTag("$tag-caption").fillMaxWidth()
+            .padding(start = VeloTheme.space.s16, end = VeloTheme.space.s16, bottom = VeloTheme.space.s12),
+            style = VeloTheme.type.caption.paragraph(CaptionLine), color = VeloTheme.surface.secondary)
     }
 }
 

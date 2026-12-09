@@ -360,6 +360,28 @@ class HostStoreTest {
     }
 
     @Test
+    fun aFailureThatSaysHowFarTheConnectionGotIsShownAsItIsOnOneLine() {
+        // #798: the core names the stage that did not finish, the port it did not finish at and the other port that
+        // was tried. The app puts its code before that sentence and nothing else where the remote is down: no second
+        // line, as the sentence names no HTTP status.
+        val sentences = listOf(
+            "nothing answered at rex.example.ts.net:7297 (ConnectionRefused); port 443 was tried too",
+            "nothing answered at rex.example.com:8443 (ConnectionRefused)",
+            "the TLS handshake with studio.example:443 did not finish (CertificateHostMismatch); port 7297 was tried too",
+            "the server at 127.0.0.1:80 did not answer the upgrade (Timeout); port 17297 was tried too",
+            "the server at 127.0.0.1:80 did not answer the greeting (Timeout); port 17297 was tried too",
+        )
+        for (sentence in sentences) {
+            val shown = "connect_failed: $sentence"
+            assertEquals(shown, errorText("connect_failed", sentence))
+            // The empty pane area and the rail's popover say it too, with no command to copy.
+            val failure = connectionFailure("connect_failed", sentence, "")
+            assertEquals(FailureNotice(shown, null), failureNotice(failure, needsAnswer = false, remote = "studio"))
+            assertFalse(shown.contains('\n'))
+        }
+    }
+
+    @Test
     fun parkKeepsTheFourMostRecent() {
         assertEquals(setOf("u5", "u6"), rowsToPark(order = listOf("u1", "u2", "u3", "u4", "u5", "u6")))
         assertTrue(rowsToPark(order = listOf("u1", "u2", "u3", "u4")).isEmpty())

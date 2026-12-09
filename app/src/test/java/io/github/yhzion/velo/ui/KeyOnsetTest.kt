@@ -12,6 +12,7 @@ import io.github.yhzion.velo.ui.theme.KeyTouch
 import io.github.yhzion.velo.ui.theme.nextRepeat
 import io.github.yhzion.velo.ui.theme.repeatWait
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,7 +36,7 @@ class KeyOnsetTest {
 
     /** Stroke rules of a phone that aligns: the moments [moments] tells, and the plans each test chooses. */
     private class AlignedRules(val moments: FakeKeyStrokeRules = FakeKeyStrokeRules()) : KeyStrokeRules {
-        data class Asked(val shown: KeyShown, val now: Long, val at: Long, val index: Int, val period: Long)
+        data class Asked(val shown: KeyShown, val now: Long, val at: Long, val index: Int, val period: Long, val barSurface: Boolean = false)
 
         val asked = mutableListOf<Asked>()
         /**
@@ -49,8 +50,10 @@ class KeyOnsetTest {
 
         override fun step(state: Int, event: StrokeEvent, repeats: Boolean) = moments.step(state, event, repeats)
         override fun aligns() = true
-        override fun onset(shown: KeyShown, nowNanos: Long, atNanos: Long, repeatIndex: Int, framePeriodNanos: Long): KeyOnset {
-            val q = Asked(shown, nowNanos, atNanos, repeatIndex, framePeriodNanos)
+        override fun onset(
+            shown: KeyShown, nowNanos: Long, atNanos: Long, repeatIndex: Int, framePeriodNanos: Long, barSurface: Boolean,
+        ): KeyOnset {
+            val q = Asked(shown, nowNanos, atNanos, repeatIndex, framePeriodNanos, barSurface)
             asked += q
             return plan(q)
         }
@@ -105,6 +108,7 @@ class KeyOnsetTest {
         hapticsOn: Boolean = true,
         soundsOn: Boolean = true,
         feelRules: FakeKeyFeelRules = FakeKeyFeelRules(),
+        barSurface: (String) -> Boolean = { false },
     ) {
         var clock = 0L
         val frames = ManualFrames()
@@ -114,7 +118,7 @@ class KeyOnsetTest {
         val probe = RecordingProbe()
         val feel = KeyFeelPlayer(feelRules, haptics, { hapticsOn }, { true }, later = timer, nanoTime = { clock }, probe = { probe })
         val sounds = KeySounds(app, core, enabled = { soundsOn }, uptimeMillis = { clock / Ms }) { it() }
-        val strokes = KeyStrokes({ rules }, { listOf(feel, { s: KeyStroke -> sounds.stroke(s, 0.5f) }) }, { frames }, { clock }, { probe })
+        val strokes = KeyStrokes({ rules }, { listOf(feel, { s: KeyStroke -> sounds.stroke(s, 0.5f) }) }, { frames }, { clock }, { probe }, barSurface)
 
         init {
             app.getSystemService(AudioManager::class.java).ringerMode = AudioManager.RINGER_MODE_NORMAL
@@ -289,6 +293,44 @@ class KeyOnsetTest {
         bar.frames.frame(7_017 * Ms, 7_018 * Ms)
         assertEquals(KeyMoment.Cancel, bar.probe.seen.last().first.moment)
         assertEquals(listOf(KeyShown.Press, KeyShown.Lift), rules.asked.map { it.shown })
+    }
+
+    @Test
+    fun aBarOnItsSurfaceTellsTheRuleSoWithEveryLiftItPlansAndOnlyForTheKeysItNames() {
+        // #809: the workspace's bar on its surface plans a lift at the press's display time, so the rule must be told
+        // which bar draws and which key — the bar is asked per key, and its answer stands for that key (the rule of
+        // [surfaceLiftOnTime] names every key of the surface bar since #837 made a modifier's lift frame as light as
+        // another key's; a measured exception can be named again). A press is never a lift and is told false either way.
+        val rules = AlignedRules()
+        val surface = Bar(rules, barSurface = { it == "Tab" })
+        surface.touch("Tab", KeyTouch.Down)
+        surface.frames.frame(8_000 * Ms, 8_001 * Ms)
+        surface.touch("Tab", KeyTouch.Up)
+        surface.frames.frame(8_100 * Ms, 8_101 * Ms)
+        // The press (false: only a lift takes the surface rule) and the lift of the key the marker names.
+        assertEquals(listOf(false, true), rules.asked.map { it.barSurface })
+        // Another key's lift on the same surface bar: the marker is asked with its own key, and this bar's answer
+        // for it is no.
+        surface.touch("Ctrl", KeyTouch.Down)
+        surface.frames.frame(8_200 * Ms, 8_201 * Ms)
+        surface.touch("Ctrl", KeyTouch.Up)
+        surface.frames.frame(8_300 * Ms, 8_301 * Ms)
+        assertEquals(listOf(false, false), rules.asked.drop(2).map { it.barSurface })
+        // The bar in the window: nothing is told of the surface.
+        val window = Bar(rules)
+        window.touch("Tab", KeyTouch.Down)
+        window.frames.frame(8_400 * Ms, 8_401 * Ms)
+        assertEquals(false, rules.asked.last().barSurface)
+    }
+
+    @Test
+    fun everyKeyOfASurfaceBarTakesThePresssDisplayTimeForItsLift() {
+        // The rule the workspace and the preview pass to [rememberKeyStrokes] (#809, #837): every key of a bar on its
+        // surface plans its lift at the press's display time — a sticky modifier's too, whose lift frame carries no
+        // more than another key's since the latch is read where the cap composes and draws; off the surface (or with
+        // no bar) no key does, and the measured late frame stands.
+        for (key in listOf("Tab", "Ctrl", "Alt", "Shift", "Esc")) assertTrue("$key lifts at the press's display time", surfaceLiftOnTime(key, barSurface = true))
+        for (key in listOf("Tab", "Ctrl")) assertFalse(surfaceLiftOnTime(key, barSurface = false))
     }
 
     @Test

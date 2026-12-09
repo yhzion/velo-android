@@ -77,14 +77,14 @@ object OpenSourceLicenses {
         goModule("github.com/x448/float16", "v0.8.4", "MIT"),
         goModule("go4.org/mem", "v0.0.0-20240501181205-ae6ca9944745", "Apache-2.0"),
         goModule("go4.org/netipx", "v0.0.0-20260823151212-3075585bcbeb", "BSD-3-Clause"),
-        goModule("golang.org/x/crypto", "v0.57.0", "BSD-3-Clause", patents = true),
+        goModule("golang.org/x/crypto", "v0.58.0", "BSD-3-Clause", patents = true),
         goModule("golang.org/x/exp", "v0.0.0-20260908205506-85c1c2202aba", "BSD-3-Clause", patents = true),
-        goModule("golang.org/x/net", "v0.59.0", "BSD-3-Clause", patents = true),
+        goModule("golang.org/x/net", "v0.60.0", "BSD-3-Clause", patents = true),
         goModule("golang.org/x/oauth2", "v0.37.0", "BSD-3-Clause"),
-        goModule("golang.org/x/sync", "v0.23.0", "BSD-3-Clause", patents = true),
-        goModule("golang.org/x/sys", "v0.48.0", "BSD-3-Clause", patents = true),
-        goModule("golang.org/x/term", "v0.46.0", "BSD-3-Clause", patents = true),
-        goModule("golang.org/x/text", "v0.42.0", "BSD-3-Clause", patents = true),
+        goModule("golang.org/x/sync", "v0.24.0", "BSD-3-Clause", patents = true),
+        goModule("golang.org/x/sys", "v0.49.0", "BSD-3-Clause", patents = true),
+        goModule("golang.org/x/term", "v0.47.0", "BSD-3-Clause", patents = true),
+        goModule("golang.org/x/text", "v0.43.0", "BSD-3-Clause", patents = true),
         goModule("golang.org/x/time", "v0.16.0", "BSD-3-Clause", patents = true),
         goModule("gvisor.dev/gvisor", "v0.0.0-20260915211658-a6f909f08a72", "Apache-2.0"),
     )
@@ -141,11 +141,11 @@ object OpenSourceLicenses {
         LicenseComponent("android-ndk", "Android NDK", "30.0.16248370", "Apache-2.0 and others", LicenseGroup.TerminalCore, "https://developer.android.com/ndk",
             listOf(third("native/NOTICE", "NDK notices"), third("native/NOTICE.toolchain", "NDK toolchain notices"))),
 
-        LicenseComponent("tailscale", "Tailscale", "1.104.1", "BSD-3-Clause", LicenseGroup.Networking, "https://github.com/tailscale/tailscale",
-            listOf(third("go/tailscale.com/v1.104.1-LICENSE.txt", "License"), third("go/tailscale.com/v1.104.1-PATENTS.txt", "Patents"))),
+        LicenseComponent("tailscale", "Tailscale", "1.104.4", "BSD-3-Clause", LicenseGroup.Networking, "https://github.com/tailscale/tailscale",
+            listOf(third("go/tailscale.com/v1.104.4-LICENSE.txt", "License"), third("go/tailscale.com/v1.104.4-PATENTS.txt", "Patents"))),
         LicenseComponent("libtailscale", "libtailscale", "dacde75057ff", "BSD-3-Clause", LicenseGroup.Networking, "https://github.com/tailscale/libtailscale",
             listOf(third("go/github.com/tailscale/libtailscale/v0.0.0-20261105200826-dacde75057ff-LICENSE.txt", "License"))),
-        LicenseComponent("go", "Go runtime and standard library", "1.27.1", "BSD-3-Clause", LicenseGroup.Networking, "https://go.dev",
+        LicenseComponent("go", "Go runtime and standard library", "1.27.3", "BSD-3-Clause", LicenseGroup.Networking, "https://go.dev",
             listOf(
                 third("go/LICENSE", "License"), third("go/PATENTS", "Patents"),
                 third("go/std-vendor/golang.org/x/crypto/LICENSE", "Vendored golang.org/x/crypto: license"),
@@ -207,6 +207,8 @@ object OpenSourceLicenses {
         // The font is under the OFL; each Nerd Fonts icon set in it is under its own license.
         LicenseComponent("openmono-nerd", "OpenMono Nerd", "1.001", "OFL-1.1, MIT, Apache-2.0, CC-BY-4.0 and others",
             LicenseGroup.Fonts, "https://github.com/anomalyco/openmono", listOf(third("fonts/OpenMono-OFL.txt")), parts = openMonoNerdIcons),
+        LicenseComponent("iosevka", "Iosevka", "34.9.2", OFL, LicenseGroup.Fonts, "https://github.com/be5invis/Iosevka",
+            listOf(third("fonts/Iosevka-OFL.txt"))),
 
         // The tab tiles' logos and the Tailscale logo: their licenses and the trademark note are the NOTICE's section on them.
         LicenseComponent("simple-icons", "Program and Tailscale logos (Simple Icons)", "16.38.1", "CC0-1.0, CC-BY-3.0, CC-BY-SA-3.0", LicenseGroup.Artwork,

@@ -10,8 +10,9 @@ import org.junit.Test
 
 /**
  * The links Rex users ask the phone to open (`client.url.open`, #546), once the core's rules let a request through
- * (`rex/UrlOpen.zig`, tested with `zig build test`): a web link opens at once, and a link to the remote's loopback
- * goes through the forward question a tap on one gets. These check what the workspace does with the person's answer
+ * (`rex/UrlOpen.zig`, tested with `zig build test`): a web link opens at once, a link to the remote's loopback
+ * goes through the forward question a tap on one gets, and a file of the remote or a mail link asks first (#791),
+ * the file through the same download as a tap. These check what the workspace does with the person's answer
  * and what it tells the core: allow, decline, the remote going away, and the workspace leaving the screen.
  */
 class UrlOpensTest {
@@ -31,8 +32,21 @@ class UrlOpensTest {
         override fun notice(text: String) { notices += text }
     }
 
+    /** The workspace's opener of files: what it was asked to download, and the way to say how that ended. */
+    private class Opener : RexFileOpener {
+        val opened = mutableListOf<Triple<String, String, String>>()
+        var done: ((FileOpen) -> Unit)? = null
+
+        override fun open(block: String, path: String, why: String, done: (FileOpen) -> Unit) {
+            opened += Triple(block, path, why)
+            this.done = done
+        }
+    }
+
     private var question: LinkQuestion? = null
-    private val opens = UrlOpens(question = { question }, ask = { question = it })
+    private var fileDialog = false
+    private val opener = Opener()
+    private val opens = UrlOpens(question = { question }, ask = { question = it }, files = opener, fileDialog = { fileDialog })
     private val launched = mutableListOf<String>()
     private var launch = LinkLaunch.Opened
     private val browser: (String) -> LinkLaunch = { uri -> launched += uri; launch }
@@ -40,6 +54,11 @@ class UrlOpensTest {
     private val local = UrlOpenRequest(
         "7", "http://localhost:5173/cb?code=1", UrlOpenRequest.Loopback("http", "localhost", 5173, "/cb?code=1"), block = "block:t",
     )
+
+    /** A file of the remote, as the core hands it on: the path decoded, and the pane the download goes through. */
+    private val notes = UrlOpenRequest("7", "file:///home/u/my%20notes.pdf", block = "block:t", file = UrlOpenRequest.RemoteFile("/home/u/my notes.pdf"))
+
+    private val mail = UrlOpenRequest("8", "mailto:a@b.c?subject=hi", mail = true)
 
     @Test
     fun readsWhatTheCoreHandsOn() {
@@ -52,6 +71,10 @@ class UrlOpensTest {
         assertEquals("block:a", request.block)
         // The parts are the core's: the link is not read again here.
         assertEquals(loopbackLink("http://localhost:5173/x?y#z"), request.link)
+        // A file of the remote (#791): its path as the core decoded it, with the pane of its download.
+        assertEquals(notes, UrlOpenRequest.parse("""{"call":"7","url":"file:///home/u/my%20notes.pdf","file":{"path":"/home/u/my notes.pdf"},"block":"block:t"}"""))
+        assertNull(notes.link)
+        assertEquals(mail, UrlOpenRequest.parse("""{"call":"8","url":"mailto:a@b.c?subject=hi","mail":true}"""))
         assertNull(UrlOpenRequest.parse(null))
         assertNull(UrlOpenRequest.parse("{"))
         assertNull(UrlOpenRequest.parse("""{"url":"https://example.com/"}"""))
@@ -60,7 +83,7 @@ class UrlOpensTest {
     @Test
     fun theOutcomesAreTheNamesTheCoresRulesKnow() {
         assertEquals(
-            listOf("opened", "declined", "away", "busy", "off", "no_app", "blocked", "forward_failed"),
+            listOf("opened", "declined", "away", "busy", "off", "no_app", "blocked", "forward_failed", "download_failed", "no_file"),
             UrlOpenOutcome.entries.map { it.wire },
         )
         assertEquals(UrlOpenOutcome.Opened, LinkLaunch.Opened.outcome())
@@ -83,6 +106,9 @@ class UrlOpensTest {
         assertNull(UrlOpenRequest.parse(""))
         assertNull(UrlOpenRequest.parse("""{"call":7,"url":["https://example.com/"]}"""))
         assertNull(UrlOpenRequest.parse("""{"call":"1","url":"http://localhost:1/","loopback":{"scheme":"http"}}"""))
+        // A file whose path the handoff does not give is no request either.
+        assertNull(UrlOpenRequest.parse("""{"call":"11","url":"file:///x","file":"/x"}"""))
+        assertNull(UrlOpenRequest.parse("""{"call":"12","url":"file:///x","file":{"paths":"/x"}}"""))
     }
 
     @Test
@@ -304,5 +330,230 @@ class UrlOpensTest {
         opens.linkLost(conn)
         conn.pending!!(ForwardAnswer(code = "NotConnected"))
         assertEquals(listOf(Triple("7", UrlOpenOutcome.ForwardFailed, "The remote is not connected.")), conn.answers)
+    }
+
+    @Test
+    fun aFileLinkAsksFirstAndOpenRunsTheDownloadATapRunsThenItsAnswerAnswersTheRequest() {
+        val conn = Link()
+        opens.take(conn, notes, shown = true, remote = "workstation", browser)
+        val asked = question!!
+        assertEquals("Open file?", asked.title)
+        assertEquals("Open", asked.confirm)
+        assertEquals(
+            "/home/u/my notes.pdf\n\nRex on workstation asked Velo to open this file. Velo downloads it from workstation and opens it on this phone.",
+            asked.text,
+        )
+        // Nothing is downloaded, launched or answered until the person answers.
+        assertTrue(opener.opened.isEmpty())
+        assertTrue(launched.isEmpty())
+        assertTrue(conn.answers.isEmpty())
+
+        // Open: the same download as a tap on the link runs, through the pane the core named, with the decoded path.
+        question = null
+        asked.open()
+        assertEquals(listOf(Triple("block:t", "/home/u/my notes.pdf", "Rex on workstation asked Velo to open this file.")), opener.opened)
+        // The file is no link the phone opens itself.
+        assertTrue(launched.isEmpty())
+        // The server waits until the copy opened in its app.
+        assertTrue(conn.answers.isEmpty())
+        opener.done!!(FileOpen.Launched(LinkLaunch.Opened))
+        assertEquals(listOf(Triple("7", UrlOpenOutcome.Opened, "")), conn.answers)
+    }
+
+    @Test
+    fun aFileLinkDeclinedDownloadsNothingAndTheRequestHearsRefused() {
+        val conn = Link()
+        opens.take(conn, notes, shown = true, remote = "workstation", browser)
+        val asked = question!!
+        question = null
+        asked.dismissed()
+        assertTrue(opener.opened.isEmpty())
+        assertEquals(listOf(Triple("7", UrlOpenOutcome.Declined, "")), conn.answers)
+        // The request is over: the remote going away later takes no question off the screen.
+        val other = LinkQuestion("Open ssh link?", "ssh://me@host") {}
+        question = other
+        opens.linkLost(conn)
+        assertSame(other, question)
+    }
+
+    @Test
+    fun aFileThatDidNotOpenAnswersTheServerWithWhy() {
+        // Each way the download can end, once the person took Open.
+        val ends = listOf(
+            FileOpen.Launched(LinkLaunch.NoApp) to UrlOpenOutcome.NoApp,
+            FileOpen.Launched(LinkLaunch.Refused) to UrlOpenOutcome.Blocked,
+            FileOpen.NoFile to UrlOpenOutcome.NoFile,
+            FileOpen.Declined to UrlOpenOutcome.Declined,
+            FileOpen.Replaced to UrlOpenOutcome.Busy,
+        )
+        for ((ended, outcome) in ends) {
+            val conn = Link()
+            opens.take(conn, notes, shown = true, remote = "workstation", browser)
+            question!!.also { question = null }.open()
+            opener.done!!(ended)
+            assertEquals(listOf(Triple("7", outcome, "")), conn.answers)
+        }
+        // A download that failed: the notice's words go to the asking client, as a forward failure's do.
+        val conn = Link()
+        opens.take(conn, notes, shown = true, remote = "workstation", browser)
+        question!!.also { question = null }.open()
+        opener.done!!(FileOpen.Failed("Could not open the file: the remote did not answer."))
+        assertEquals(listOf(Triple("7", UrlOpenOutcome.DownloadFailed, "Could not open the file: the remote did not answer.")), conn.answers)
+    }
+
+    @Test
+    fun aMailLinkAsksFirstAndOpenOpensItAsATapDoes() {
+        val conn = Link()
+        opens.take(conn, mail, shown = true, remote = "workstation", browser)
+        val asked = question!!
+        assertEquals("Open mail link?", asked.title)
+        assertEquals("Open", asked.confirm)
+        assertEquals("mailto:a@b.c?subject=hi\n\nRex on workstation asked Velo to open this link. It opens another app on this phone.", asked.text)
+        // Nothing is opened or answered until the person answers.
+        assertTrue(launched.isEmpty())
+        assertTrue(conn.answers.isEmpty())
+        assertTrue(opener.opened.isEmpty())
+
+        // Open: the link as written goes to the phone's mail app.
+        question = null
+        asked.open()
+        assertEquals(listOf("mailto:a@b.c?subject=hi"), launched)
+        assertEquals(listOf(Triple("8", UrlOpenOutcome.Opened, "")), conn.answers)
+
+        // A phone with no mail app, and one that refuses.
+        launch = LinkLaunch.NoApp
+        opens.take(conn, mail.copy(call = "9", url = "mailto:c@d.e"), shown = true, remote = "workstation", browser)
+        question!!.also { question = null }.open()
+        launch = LinkLaunch.Refused
+        opens.take(conn, mail.copy(call = "10", url = "MAILTO:c@d.e"), shown = true, remote = "workstation", browser)
+        question!!.also { question = null }.open()
+        assertEquals(listOf("mailto:a@b.c?subject=hi", "mailto:c@d.e", "MAILTO:c@d.e"), launched)
+        assertEquals(
+            listOf(Triple("9", UrlOpenOutcome.NoApp, ""), Triple("10", UrlOpenOutcome.Blocked, "")),
+            conn.answers.drop(1),
+        )
+    }
+
+    @Test
+    fun aMailLinkDeclinedOpensNothingAndTheRequestHearsRefused() {
+        val conn = Link()
+        opens.take(conn, mail, shown = true, remote = "workstation", browser)
+        val asked = question!!
+        question = null
+        asked.dismissed()
+        assertTrue(launched.isEmpty())
+        assertEquals(listOf(Triple("8", UrlOpenOutcome.Declined, "")), conn.answers)
+    }
+
+    @Test
+    fun aFileLinkOrAMailLinkOfARemoteThatIsNotOnScreenIsAskedNowhere() {
+        val conn = Link()
+        opens.take(conn, notes, shown = false, remote = "workstation", browser)
+        opens.take(conn, mail, shown = false, remote = "workstation", browser)
+        assertNull(question)
+        assertTrue(opener.opened.isEmpty())
+        assertTrue(launched.isEmpty())
+        assertEquals(listOf(Triple("7", UrlOpenOutcome.Away, ""), Triple("8", UrlOpenOutcome.Away, "")), conn.answers)
+    }
+
+    @Test
+    fun aFileLinkOrAMailLinkIsNotAskedOverAnotherQuestion() {
+        // The person tapped a link in the terminal, and its question waits.
+        val tapped = LinkQuestion("Open ssh link?", "ssh://me@host") {}
+        question = tapped
+        val conn = Link()
+        opens.take(conn, notes, shown = true, remote = "workstation", browser)
+        opens.take(conn, mail, shown = true, remote = "workstation", browser)
+        assertSame(tapped, question)
+        assertTrue(opener.opened.isEmpty())
+        assertTrue(launched.isEmpty())
+        assertEquals(listOf(Triple("7", UrlOpenOutcome.Busy, ""), Triple("8", UrlOpenOutcome.Busy, "")), conn.answers)
+
+        // Nor over the question of an earlier request, whichever kind it is.
+        question = null
+        opens.take(conn, mail, shown = true, remote = "workstation", browser)
+        val first = question
+        opens.take(conn, notes.copy(call = "9"), shown = true, remote = "workstation", browser)
+        assertSame(first, question)
+        assertEquals(Triple("9", UrlOpenOutcome.Busy, ""), conn.answers.last())
+        // A web link still opens: it takes no question.
+        opens.take(conn, UrlOpenRequest("10", "https://example.com/"), shown = true, remote = "workstation", browser)
+        assertEquals(listOf("https://example.com/"), launched)
+        assertSame(first, question)
+    }
+
+    @Test
+    fun aRequestIsNotAskedOverAFileDialogEither() {
+        // The question before an app package (#791) waits, as does a download's dialog: each is a question the
+        // person may be about to answer, and a link's is never put over it (the review of round 1 of #811).
+        val conn = Link()
+        fileDialog = true
+        opens.take(conn, mail, shown = true, remote = "workstation", browser)
+        opens.take(conn, notes, shown = true, remote = "workstation", browser)
+        opens.take(conn, local.copy(call = "9"), shown = true, remote = "workstation", browser)
+        assertNull(question)
+        assertTrue(opener.opened.isEmpty())
+        assertTrue(launched.isEmpty())
+        assertTrue(conn.forwarded.isEmpty())
+        assertEquals(
+            listOf(Triple("8", UrlOpenOutcome.Busy, ""), Triple("7", UrlOpenOutcome.Busy, ""), Triple("9", UrlOpenOutcome.Busy, "")),
+            conn.answers,
+        )
+        // A web link takes no question, so it still opens.
+        opens.take(conn, UrlOpenRequest("10", "https://example.com/"), shown = true, remote = "workstation", browser)
+        assertEquals(listOf("https://example.com/"), launched)
+        // With the dialog gone the request asks, as before.
+        fileDialog = false
+        opens.take(conn, mail.copy(call = "11"), shown = true, remote = "workstation", browser)
+        assertEquals("Open mail link?", question?.title)
+    }
+
+    @Test
+    fun theWorkspaceLeavingTakesTheQuestionOfAFileOrAMailLinkAndAnswersAway() {
+        val conn = Link()
+        opens.take(conn, notes, shown = true, remote = "workstation", browser)
+        assertNotNull(question)
+        // The phone turned to another remote: nobody can answer the question now, and the remote is still there.
+        opens.left()
+        assertNull(question)
+        assertTrue(opener.opened.isEmpty())
+        assertEquals(listOf(Triple("7", UrlOpenOutcome.Away, "")), conn.answers)
+        opens.take(conn, mail, shown = true, remote = "workstation", browser)
+        opens.left()
+        assertNull(question)
+        assertTrue(launched.isEmpty())
+        assertEquals(Triple("8", UrlOpenOutcome.Away, ""), conn.answers.last())
+    }
+
+    @Test
+    fun theRemoteGoingAwayTakesTheQuestionOfAFileOrAMailLinkAndNothingIsAnswered() {
+        val conn = Link()
+        opens.take(conn, notes, shown = true, remote = "workstation", browser)
+        assertNotNull(question)
+        opens.linkLost(conn)
+        assertNull(question)
+        assertTrue(opener.opened.isEmpty())
+        opens.take(conn, mail, shown = true, remote = "workstation", browser)
+        opens.linkLost(conn)
+        assertNull(question)
+        assertTrue(launched.isEmpty())
+        // The server answered the asking client itself when the link dropped.
+        assertTrue(conn.answers.isEmpty())
+    }
+
+    @Test
+    fun afterOpenWasTakenTheDownloadsOwnAnswerEndsAFileRequestHoweverTheScreenGoes() {
+        val conn = Link()
+        opens.take(conn, notes, shown = true, remote = "workstation", browser)
+        question!!.open()
+        // The workspace left, and the remote went away: the request is no longer waiting for a question.
+        opens.left()
+        opens.linkLost(conn)
+        assertTrue(conn.answers.isEmpty())
+        opener.done!!(FileOpen.Launched(LinkLaunch.Opened))
+        assertEquals(listOf(Triple("7", UrlOpenOutcome.Opened, "")), conn.answers)
+        // One answer for the request.
+        opens.left()
+        assertEquals(1, conn.answers.size)
     }
 }
