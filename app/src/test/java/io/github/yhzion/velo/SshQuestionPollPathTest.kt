@@ -13,7 +13,7 @@ import io.github.yhzion.velo.ui.FakeRailRules
 import io.github.yhzion.velo.ui.FakeRailShake
 import io.github.yhzion.velo.ui.FakeRailTapJudges
 import java.time.Duration
-import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -149,8 +149,11 @@ class SshQuestionPollPathTest {
      * the dial rules are asked only as a cold start asks them: an ssh login while the node starts.
      */
     private class ColdStartRules : SshRulesStandIn {
-        /** Each poll asked, as its remotes' bits and times and whether the user was asking. */
-        val polls: MutableList<String> = Collections.synchronizedList(mutableListOf())
+        /**
+         * Each poll asked, as its remotes' bits and times and whether the user was asking. The poller adds to it
+         * while the test reads it, so an iteration runs on a copy (#850).
+         */
+        val polls: MutableList<String> = CopyOnWriteArrayList()
 
         override fun questionPollMs(remotes: IntArray, reconnectingSince: LongArray, asking: Boolean, now: Long): Long {
             polls += "${remotes.toList()} ${reconnectingSince.toList()} $asking"

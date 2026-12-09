@@ -24,7 +24,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
-import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -301,8 +301,11 @@ class ProbingTailnet {
             return statusOverride ?: RUNNING_STATUS
         }
 
-        /** Each probe's address, in the order the sweep made it. */
-        val gets = Collections.synchronizedList(mutableListOf<String>())
+        /**
+         * Each probe's address, in the order the sweep made it. The sweep adds to it while the test reads it, so an
+         * iteration runs on a copy (#850).
+         */
+        val gets = CopyOnWriteArrayList<String>()
 
         /** When set, the next probe waits on it before it goes on, and clears it. */
         @Volatile var hold: CountDownLatch? = null
