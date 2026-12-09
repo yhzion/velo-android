@@ -81,13 +81,118 @@ pub const Reached = struct {
 /// Why no address answered.
 pub const Failure = struct {
     err: anyerror,
+    /// How far the address got when it failed (`Conn.Stage`); `none` when it was not dialed.
+    stage: conn_mod.Stage = .none,
+    /// The address that failed, and every address that was tried (the failed one among
+    /// them): into the `Addresses` given to `dial`, which the caller keeps while it reads
+    /// this.
+    address: []const u8 = "",
+    tried: []const []const u8 = &.{},
     /// The HTTP status of an upgrade the address's server rejected (`error.UpgradeRejected`).
     http_status: u16 = 0,
     /// What the server said with that rejection, when it said something (`WebSocket.Refusal`).
     refusal: ws_mod.Refusal = .{},
     /// The address connected, and its greeting failed.
     in_greet: bool = false,
+
+    /// Room for the longest `sentence`: an address, the stage, an error's name and the
+    /// other ports.
+    pub const sentence_len = endpoint_mod.Endpoint.max_address + 160;
+
+    /// The failure in words for the person, on one line: the stage that did not finish,
+    /// at the address it did not finish at (the name that could not be looked up, where the
+    /// address was never tried); the error's name; and the other ports that were tried.
+    /// Written into `buf`. Null when the failure says nothing of an address: nothing was
+    /// dialed, the phone itself failed (`phoneFailure`), or the greeting failed for another
+    /// reason than its time, which the core tells in its own words.
+    pub fn sentence(self: *const Failure, buf: []u8) ?[]const u8 {
+        var w: std.Io.Writer = .fixed(buf);
+        const told = self.write(&w) catch return null;
+        return if (told) w.buffered() else null;
+    }
+
+    /// `sentence` into `w`; false when there is none.
+    fn write(self: *const Failure, w: *std.Io.Writer) std.Io.Writer.Error!bool {
+        if (phoneFailure(self.err)) return false;
+        if (self.in_greet) {
+            // The server was reached; only its silence is a stage. What else went wrong in
+            // the greeting is told by the core (`Core.connectRefused`).
+            if (self.err != error.Timeout) return false;
+            try w.writeAll("the server at ");
+            try self.writeAddress(w);
+            try w.writeAll(" did not answer the greeting");
+        } else switch (self.stage) {
+            .none => return false,
+            .dial => {
+                // The name is looked up on the way to the address (`Conn.connectTcp`), so a
+                // lookup that failed, or ran out of its time, never tried the address: it is
+                // the phone's, not the server's, and saying that nothing answered there
+                // would blame the server.
+                if (nameFailure(self.err)) {
+                    try w.writeAll("the phone could not look up the name of ");
+                } else {
+                    try w.writeAll("nothing answered at ");
+                }
+                try self.writeAddress(w);
+            },
+            .tls => {
+                try w.writeAll("the TLS handshake with ");
+                try self.writeAddress(w);
+                try w.writeAll(" did not finish");
+            },
+            .upgrade => {
+                try w.writeAll("the server at ");
+                try self.writeAddress(w);
+                try w.writeAll(" did not answer the upgrade");
+            },
+        }
+        try w.print(" ({s})", .{@errorName(self.err)});
+        for (self.tried) |other| {
+            if (std.mem.eql(u8, other, self.address)) continue;
+            const port = (endpoint_mod.parse(other) catch continue).port;
+            try w.print("; port {d} was tried too", .{port});
+        }
+        return true;
+    }
+
+    /// The address that failed as a person reads it: its host and port for an `https` or
+    /// `http` address, the socket's path for one.
+    fn writeAddress(self: *const Failure, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        const endpoint = endpoint_mod.parse(self.address) catch return w.writeAll(self.address);
+        if (endpoint.kind != .https and endpoint.kind != .http) return w.writeAll(self.address);
+        // A parsed host is a name of at most 253 bytes or an IPv6 address of at most 45.
+        var buffer: [endpoint_mod.Endpoint.max_host_header]u8 = undefined;
+        const at = endpoint_mod.joinHostPort(&buffer, endpoint.host, endpoint.port) catch return error.WriteFailed;
+        try w.writeAll(at);
+    }
 };
+
+/// Whether a failure is the phone's own, which no address is to blame for: `Failure.sentence`
+/// says nothing of the address then.
+fn phoneFailure(err: anyerror) bool {
+    return switch (err) {
+        error.OutOfMemory,
+        error.ProcessFdQuotaExceeded,
+        error.SystemFdQuotaExceeded,
+        error.SystemResources,
+        => true,
+        else => false,
+    };
+}
+
+/// Whether the failure is the phone's lookup of the host's name: there was no address for
+/// it, or none came in the time the lookup had. `Failure.sentence` says that instead of
+/// blaming the address; another port is named only when one was tried before it.
+fn nameFailure(err: anyerror) bool {
+    return switch (err) {
+        error.UnknownHostName,
+        error.TemporaryNameServerFailure,
+        error.NameServerFailure,
+        error.NameLookupTimedOut,
+        => true,
+        else => false,
+    };
+}
 
 pub const Result = union(enum) { reached: Reached, failed: Failure };
 
@@ -103,7 +208,8 @@ pub const Result = union(enum) { reached: Reached, failed: Failure };
 ///
 /// When no address answers, the failure is the last one's, unless it only says that nothing
 /// listens there (`ConnectionRefused`) and an earlier address said more: then that one.
-/// When the owner stopped (`Handshake.stopped`), it is error.Canceled.
+/// Whichever it is says how far its address got, and every address that was tried
+/// (`Failure.sentence`). When the owner stopped (`Handshake.stopped`), it is error.Canceled.
 pub fn dial(gpa: std.mem.Allocator, io: std.Io, locator: []const u8, net: Net, handshake: Handshake, problem: ?*SshProblem, found: *Addresses) Result {
     addresses(locator, net.candidates, found) catch |err| return .{ .failed = .{ .err = err } };
     const list = found.all();
@@ -121,12 +227,14 @@ pub fn dial(gpa: std.mem.Allocator, io: std.Io, locator: []const u8, net: Net, h
         var status: u16 = 0;
         var refusal: ws_mod.Refusal = .{};
         var scratch: SshProblem = .{};
+        var stage: conn_mod.Stage = .none;
         const failure: Failure = made: {
             const ws = WebSocket.connectWithOptions(gpa, io, address, handshake.path, handshake.subprotocol, try_net, .{
                 .status_out = &status,
                 .problem_out = if (only) problem else &scratch,
                 .refusal_out = &refusal,
-            }) catch |err| break :made .{ .err = err, .http_status = status, .refusal = refusal };
+                .stage_out = &stage,
+            }) catch |err| break :made .{ .err = err, .stage = stage, .address = address, .http_status = status, .refusal = refusal };
             if (handshake.connected) |take| take(handshake.ctx, ws);
             if (givenUp(handshake)) {
                 drop(handshake, ws);
@@ -134,14 +242,18 @@ pub fn dial(gpa: std.mem.Allocator, io: std.Io, locator: []const u8, net: Net, h
             }
             handshake.greet(handshake.ctx, ws, address) catch |err| {
                 drop(handshake, ws);
-                break :made .{ .err = err, .in_greet = true };
+                break :made .{ .err = err, .stage = stage, .address = address, .in_greet = true };
             };
             if (ws.conn) |conn| conn.unlimit();
             return .{ .reached = .{ .ws = ws, .address = address } };
         };
         if (failure.err != error.ConnectionRefused) said = failure;
         // The last address, or a failure that is the phone's own.
-        if (last or !movesOn(failure.err)) return .{ .failed = said orelse failure };
+        if (last or !movesOn(failure.err)) {
+            var reported = said orelse failure;
+            reported.tried = list[0 .. i + 1];
+            return .{ .failed = reported };
+        }
     }
     unreachable;
 }

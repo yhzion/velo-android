@@ -312,7 +312,8 @@ class TailnetSendLogsTest {
             compose.setContent { VeloTheme(size = UiSize.Medium) { PairingConnection(app, target, app::finishPairing) } }
             // A login would be turned away again: the way out is Turn on, and it turns the switch on and restarts the node.
             compose.onNodeWithText("Log in to Tailscale").assertDoesNotExist()
-            assertFalse(pairingOffersLogin(unreachable, TailnetState.NeedsLogs))
+            // The host is a name a tailnet reaches: only NeedsLogs keeps the login from being offered (#794).
+            assertFalse(pairingOffersLogin(unreachable, TailnetState.NeedsLogs, "fixture.example.ts.net", "", false))
             compose.onNodeWithTag("pairing-send-logs-button").performClick()
             assertTrue(app.settings.tailnetSendLogs)
             awaitNode { RecordingNode.starts.size == 2 }

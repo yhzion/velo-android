@@ -23,8 +23,12 @@ import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.remoteWithUrl
 import io.github.yhzion.velo.core.hostKey
 import io.github.yhzion.velo.core.isSshLocator
+import io.github.yhzion.velo.core.sshHostPort
 import io.github.yhzion.velo.ui.CapsuleCorner
 import io.github.yhzion.velo.ui.FUNCTION_KEY_CODES
+import io.github.yhzion.velo.ui.JoystickDelay
+import io.github.yhzion.velo.ui.JoystickInterval
+import io.github.yhzion.velo.ui.JoystickTiming
 import io.github.yhzion.velo.ui.KeyFeelPreset
 import io.github.yhzion.velo.ui.CursorStyle
 import io.github.yhzion.velo.ui.PaneHighlight
@@ -40,6 +44,7 @@ import io.github.yhzion.velo.ui.hexOf
 import io.github.yhzion.velo.ui.readKeyOrder
 import io.github.yhzion.velo.ui.OverviewLayout
 import io.github.yhzion.velo.ui.LastTabClose
+import io.github.yhzion.velo.ui.UndoCloseLasts
 import io.github.yhzion.velo.ui.NativeRailRules
 import io.github.yhzion.velo.ui.NativeRailTapJudge
 import io.github.yhzion.velo.ui.NativeRailShake
@@ -104,6 +109,13 @@ class Settings internal constructor(
     var lastTabClose by mutableStateOf(LastTabClose.parse(prefs.getString("lastTabClose", null)))
         private set
     /**
+     * How long a close is held for Undo Close (Appearance → Interface → Undo Close lasts, #793): a minute until the
+     * person picks another of [UndoCloseLasts], Off asks the core for no hold. Each core hears it
+     * (`setting{undoCloseSecs}`) and keeps each close for the time it was sent with.
+     */
+    var undoCloseLasts by mutableStateOf(UndoCloseLasts.parse(prefs.getString("undoCloseLasts", null)))
+        private set
+    /**
      * Balance a tab's splits after a split or a close made on this phone (Appearance → Interface, #666). Off until the
      * person turns it on; each core hears it (`setting{autoBalanceSplits}`) and does the balancing.
      */
@@ -123,6 +135,12 @@ class Settings internal constructor(
         private set
     /** The corner the user chose for minimized-pane capsules; null until they choose, so a changed default reaches them. */
     var capsuleCorner by mutableStateOf(CapsuleCorner.parse(prefs.getString("capsuleCorner", null)))
+        private set
+    /**
+     * The Keyboard settings' switch for the key bar on a surface of its own (#809); null until the person
+     * chooses, so the phone's own default stands under it — on for the LG Velvet, off on every other device.
+     */
+    var keyBarSurface by mutableStateOf(prefs.getString("keyBarSurface", null)?.let { it == "on" })
         private set
     init { forgetDialKeys(prefs) }
     internal var macros by mutableStateOf(readMacros(prefs))
@@ -239,6 +257,22 @@ class Settings internal constructor(
     /** The key a triple tap sends while [tapGestures] is on; [TapKey.None] lets a double tap go at once. */
     var tripleTapKey by mutableStateOf(TapKey.parse(prefs.getString("tripleTapKey", null), TapKey.Enter))
         private set
+    /** How long the Arrows key waits before its first arrow (Settings › Keyboard › Joystick, #792): Android's long-press timeout until chosen. */
+    var joystickDelay by mutableStateOf(JoystickDelay.parse(prefs.getString("joystickDelay", null)))
+        private set
+    /** How far apart the Arrows key's sends are toward Up or Down (Settings › Keyboard › Joystick, #792): the bar's 60 ms until chosen. */
+    var joystickVerticalInterval by mutableStateOf(JoystickInterval.parse(prefs.getString("joystickVerticalInterval", null)))
+        private set
+    /** The same toward Left or Right (Settings › Keyboard › Joystick, #792). */
+    var joystickHorizontalInterval by mutableStateOf(JoystickInterval.parse(prefs.getString("joystickHorizontalInterval", null)))
+        private set
+    /**
+     * The Arrows key's hold as the core's rule takes it, from the three settings above; [systemDelayMillis] is the
+     * phone's own long-press timeout (`ViewConfiguration`), which [JoystickDelay.System] keeps.
+     */
+    fun joystickTiming(systemDelayMillis: Long) = JoystickTiming(
+        joystickDelay.millis ?: systemDelayMillis, joystickVerticalInterval.millis, joystickHorizontalInterval.millis,
+    )
     /** Run the app's own Tailscale node and connect through it. */
     var tailnet by mutableStateOf(prefs.getBoolean("tailnet", false))
         private set
@@ -250,6 +284,10 @@ class Settings internal constructor(
         private set
     val tailnetControlUrl get() = tailnetControl.origin
     val tailnetControlLocked get() = tailnetControl.login != null
+    /** The MagicDNS suffix the node last reported for its tailnet ("" when it named none), kept while it is off. */
+    val tailnetMagicDnsSuffix get() = tailnetControl.magicDnsSuffix
+    /** Whether this phone has been on a tailnet at all, which a stopped or logged-out node does not undo (#794). */
+    val tailnetEverJoined get() = tailnetControl.joined
     /** The node has run with its login: at a start the connections wait for it ([HostConnection]). */
     var tailnetRan = prefs.getBoolean("tailnetRan", false)
         private set
@@ -291,6 +329,7 @@ class Settings internal constructor(
     fun saveUiSize(v: UiSize) { uiSize = v; prefs.edit().putString("uiSize", v.saved).apply() }
     fun saveOverviewLayout(v: OverviewLayout) { overviewLayout = v; prefs.edit().putString("overviewLayout", v.saved).apply() }
     fun saveLastTabClose(v: LastTabClose) { lastTabClose = v; prefs.edit().putString("lastTabClose", v.saved).apply() }
+    fun saveUndoCloseLasts(v: UndoCloseLasts) { undoCloseLasts = v; prefs.edit().putString("undoCloseLasts", v.saved).apply() }
     fun saveAutoBalanceSplits(on: Boolean) { autoBalanceSplits = on; prefs.edit().putBoolean("autoBalanceSplits", on).apply() }
     fun saveRailPosition(v: RailPosition) { railPosition = v; prefs.edit().putString("railPosition", v.saved).apply() }
     fun saveRailSwitchAction(v: RailSwitchAction) { railSwitchAction = v; prefs.edit().putString("railSwitchAction", v.saved).apply() }
@@ -303,6 +342,7 @@ class Settings internal constructor(
     }
     fun saveSidebarDocked(v: Boolean) { sidebarDocked = v; prefs.edit().putBoolean("sidebarDocked", v).apply() }
     fun saveCapsuleCorner(v: CapsuleCorner) { capsuleCorner = v; prefs.edit().putString("capsuleCorner", v.saved).apply() }
+    fun saveKeyBarSurface(v: Boolean) { keyBarSurface = v; prefs.edit().putString("keyBarSurface", if (v) "on" else "off").apply() }
     fun saveKeyBar(v: List<String>) { keyBar = v; prefs.edit().putString("keyBar", v.joinToString(",")).putBoolean("keyBarOrdered", true).apply() }
     /** Saves the two-row grid as an edit gave it; null clears it ("Split one row again"), so it is derived again. */
     fun saveKeyBarGrid(v: String?) {
@@ -366,6 +406,9 @@ class Settings internal constructor(
     fun saveTapGestures(v: Boolean) { tapGestures = v; prefs.edit().putBoolean("tapGestures", v).apply() }
     fun saveDoubleTapKey(v: TapKey) { doubleTapKey = v; prefs.edit().putString("doubleTapKey", v.saved).apply() }
     fun saveTripleTapKey(v: TapKey) { tripleTapKey = v; prefs.edit().putString("tripleTapKey", v.saved).apply() }
+    fun saveJoystickDelay(v: JoystickDelay) { joystickDelay = v; prefs.edit().putString("joystickDelay", v.saved).apply() }
+    fun saveJoystickVerticalInterval(v: JoystickInterval) { joystickVerticalInterval = v; prefs.edit().putString("joystickVerticalInterval", v.saved).apply() }
+    fun saveJoystickHorizontalInterval(v: JoystickInterval) { joystickHorizontalInterval = v; prefs.edit().putString("joystickHorizontalInterval", v.saved).apply() }
     fun saveTailnet(v: Boolean) { tailnet = v; prefs.edit().putBoolean("tailnet", v).apply() }
     fun saveTailnetSendLogs(v: Boolean) { tailnetSendLogs = v; prefs.edit().putBoolean("tailnetSendLogs", v).apply() }
     fun saveTailnetName(v: String) { tailnetName = v; prefs.edit().putString("tailnetName", v).apply() }
@@ -468,6 +511,8 @@ class AppController(
      * known, and no binder call of the start waits on the main thread (#336, #640).
      */
     private val cas = TrustedCas.Ready { it.run() }
+    /** Whether the app's window holds the input focus: off while a dialog, a menu window or a system dialog is up (#809's surface key bar swaps to the in-window bar then). */
+    var windowFocused by mutableStateOf(true)
     // The terminal's glyph rasterizer, made as early, with its font files read ahead on a thread of their own: the
     // first connection, made below, asks for the line height at once, and reading the fonts here took a third of the
     // main thread's time before the first frame (#336). Its font is set once the settings are read.
@@ -542,6 +587,13 @@ class AppController(
     internal var urlOpenTaker: ((HostConnection, io.github.yhzion.velo.ui.UrlOpenRequest) -> Unit)? = null
 
     /**
+     * Where an action a Rex user asked of this phone goes, other than a link (#803): a session of one of its remotes to show, or
+     * the keyboard of the terminal on screen to open or close. The workspace on screen sets it and takes it back
+     * ([io.github.yhzion.velo.ui.RemoteActions]).
+     */
+    internal var actionTaker: ((HostConnection, io.github.yhzion.velo.ui.ActionRequest) -> Unit)? = null
+
+    /**
      * What a program on [conn]'s shown, focused pane copied (#650): the core decided that, and read the copy to
      * its end. The app looks once more at the switch, at the remote on screen and at Velo being resumed, then writes
      * the phone's clipboard as Velo's own Copy does. Velo writes nothing while the person is not looking at it: a copy
@@ -564,6 +616,18 @@ class AppController(
         val taker = urlOpenTaker
         val stop = io.github.yhzion.velo.ui.urlOpenStop(enabled = conn.openLinks, onScreen = resumedActivities > 0 && taker != null)
         if (stop != null || taker == null) conn.urlOpenLink.urlOpened(request.call, stop ?: io.github.yhzion.velo.ui.UrlOpenOutcome.Away)
+        else taker(conn, request)
+    }
+
+    /**
+     * An action other than a link, from [conn]'s core (#803). As for a link: off screen, with no workspace to perform it in, or with
+     * the remote's own switch off, the app answers it itself ([io.github.yhzion.velo.ui.actionStop]); the core hears whether Velo is
+     * on the phone's screen ([resumedActivities]) and hands on no request that came while it was not.
+     */
+    private fun receiveAction(conn: HostConnection, request: io.github.yhzion.velo.ui.ActionRequest) {
+        val taker = actionTaker
+        val stop = io.github.yhzion.velo.ui.actionStop(enabled = conn.openLinks, onScreen = resumedActivities > 0 && taker != null)
+        if (stop != null || taker == null) conn.actionLink.actionPerformed(request.call, stop ?: io.github.yhzion.velo.ui.ActionOutcome.Away)
         else taker(conn, request)
     }
 
@@ -785,6 +849,7 @@ class AppController(
             }
             conn.watchPanes(paneAlerts.forRemote(remote.id).map { sub -> sub.target }.toSet())
             conn.receiveUrlOpen = ::receiveUrlOpen
+            conn.receiveAction = ::receiveAction
             conn.receiveProgramCopy = ::receiveProgramCopy
             // The name the pane alerts give this remote.
             conn.receivePrompt = { c, prompt -> receivePrompt(c, prompt, saved.firstOrNull { it.id == remote.id }?.label ?: remote.label) }
@@ -997,7 +1062,9 @@ class AppController(
 
     /**
      * Forget the remote [id]: it leaves the phone with its reconnect token and last session,
-     * and its connection is destroyed. No server is told.
+     * and its connection is destroyed. An ssh remote also forgets the host key trusted for its
+     * computer when no other saved remote reaches it (#795), so the next login there shows the
+     * key and waits for Trust again. No server is told.
      */
     fun removeRemote(id: String) {
         if (pairingRemoteId == id) finishPairing()
@@ -1016,6 +1083,8 @@ class AppController(
             sshQuestions.removed(url)
             sshReconnectingSince.remove(url)
         }
+        // The remote left [saved] already, so a key kept there keeps this one's too.
+        if (url != null) forgottenHostPort(url, saved)?.let(sshSecrets::forgetHostKey)
     }
 
     /**
@@ -1188,6 +1257,8 @@ class AppController(
 
     /** Wake only a core in retry backoff. A first dial, an SSH question or a stopped login has no wait to shorten. */
     private fun retryAfterNetworkReturn() {
+        // The node that is not connected counts its 15 seconds from the network's return (#788).
+        Tailnet.networkReturned()
         for (conn in remotes.all) {
             if (!conn.retryOnNetworkReturn || conn.url in sshQuestions.needsAnswer.value || conn.url in sshKeys.waiting) continue
             conn.reconnect(byUser = false)
@@ -1402,6 +1473,19 @@ internal fun keyRetryDelayMs(tries: Int): Long = KEY_RETRY_MS[(tries - 1).coerce
  */
 internal fun reconnectsAfterKeysChange(remotes: List<SshDialState>, waiting: Set<String> = emptySet()): List<String> =
     remotes.filter { isSshLocator(it.url) && it.stoppedOn == "key_refused" && it.url !in waiting }.map { it.url }
+
+/**
+ * The `host:port` whose trusted host key the removal of the ssh remote [url] forgets (#795), or null
+ * when the key stays. The key is kept by `host:port` and shared by every login to that computer, so
+ * it goes only with the last saved remote that would land there (Rex R74.11): while [saved] holds
+ * another remote to it, the next login must not ask to trust the key again. [url] is no ssh login,
+ * or one whose `host:port` no question names ([sshHostPort]), nothing is forgotten either: no key
+ * is kept under a name the app cannot compute.
+ */
+internal fun forgottenHostPort(url: String, saved: List<Remote>): String? {
+    val hostPort = sshHostPort(url) ?: return null
+    return hostPort.takeIf { saved.none { remote -> sshHostPort(remote.url) == hostPort } }
+}
 
 /** The main thread's queue as [SshKeyGiver] uses it ([Handler] in the app; the JVM tests run their own). */
 internal interface MainQueue {

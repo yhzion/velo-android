@@ -15,6 +15,7 @@ import io.github.yhzion.velo.PaneNotifications
 import io.github.yhzion.velo.Settings
 import io.github.yhzion.velo.SshSecrets
 import io.github.yhzion.velo.Tailnet
+import io.github.yhzion.velo.TailnetConnection
 import io.github.yhzion.velo.TailnetState
 import io.github.yhzion.velo.TerminalFont
 import io.github.yhzion.velo.core.ForwardInfo
@@ -108,6 +109,11 @@ internal interface SettingsHost {
     val tailnetState: TailnetState
     /** Android withholds the network from the app, so the node cannot reach the tailnet. */
     val tailnetPaused: Boolean
+    /**
+     * What the node's last status says of its connection while it is on, with "Can't connect" once the node has waited
+     * 15 seconds (#788); null while it is off ([io.github.yhzion.velo.Tailnet.connection]). A test's fake gives none.
+     */
+    val tailnetConnection: TailnetConnection? get() = null
     val tailnetLogin: TailnetLogin
     fun logInToTailnet(uri: UriHandler, controlUrl: String)
     fun setTailnet(on: Boolean)
@@ -192,6 +198,7 @@ internal class AppSettingsHost(private val app: AppController, context: Context)
     override val checksUpdates get() = UpdateSettings.automatic(appContext)
     override val tailnetState get() = Tailnet.state
     override val tailnetPaused get() = Tailnet.paused
+    override val tailnetConnection get() = Tailnet.connection
     override val tailnetLogin get() = app.tailnetLogin
     override fun logInToTailnet(uri: UriHandler, controlUrl: String) = app.logInToTailnet(uri, controlUrl)
     override fun setTailnet(on: Boolean) = app.setTailnet(on)

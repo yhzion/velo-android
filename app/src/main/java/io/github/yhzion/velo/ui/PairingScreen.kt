@@ -21,6 +21,8 @@ import io.github.yhzion.velo.NeedsLogsReason
 import io.github.yhzion.velo.SendLogsTurnOnNote
 import io.github.yhzion.velo.Tailnet
 import io.github.yhzion.velo.TailnetState
+import io.github.yhzion.velo.core.remoteHost
+import io.github.yhzion.velo.tailnetReaches
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -167,13 +169,21 @@ internal fun scanAndSave(address: RemoteAddressInput, payloads: List<String>, sa
     address.scan(payloads).also { scanned -> scanned.acceptedUrl?.let(save) }
 
 /**
- * Only a failed route can be helped by joining a tailnet. An HTTP response already reached the host. A login does not
- * join a tailnet that requires logs: the node is turned away again. That state ([TailnetState.NeedsLogs]) offers Turn
- * on instead (#787), which sends the node's logs to Tailscale.
+ * Only a failed route can be helped by joining a tailnet. An HTTP response already reached the host, and a route
+ * that a tailnet does not reach — a host on another VPN, or a name nowhere near one — stays as it is (#794). A login
+ * does not join a tailnet that requires logs: the node is turned away again. That state ([TailnetState.NeedsLogs])
+ * offers Turn on instead (#787), which sends the node's logs to Tailscale.
  */
-internal fun pairingOffersLogin(failure: ConnectionFailure?, state: TailnetState): Boolean =
+internal fun pairingOffersLogin(
+    failure: ConnectionFailure?,
+    state: TailnetState,
+    host: String?,
+    magicDnsSuffix: String,
+    everJoined: Boolean,
+): Boolean =
     state !is TailnetState.Running && state != TailnetState.NeedsLogs && failure != null && (failure.code == "unreachable" ||
-        failure.code == "connect_failed" && !failure.text.contains("(HTTP "))
+        failure.code == "connect_failed" && !failure.text.contains("(HTTP ")) &&
+        tailnetReaches(host, magicDnsSuffix, everJoined)
 
 /**
  * Keep the saved address while an optional Tailscale login opens the route to it, or Turn on does where the tailnet
@@ -197,7 +207,8 @@ internal fun PairingConnection(app: AppController, conn: HostConnection, onDone:
     // The leave for the phone's local network (#716), asked for from a remote that was just added and waits for it.
     val localNetworkAsk = rememberLocalNetworkAsk(app)
     val phase = connectionPhase(conn.state.status, removed = false, noNetwork = app.defaultNetwork.noNetwork)
-    val offerLogin = pairingOffersLogin(failure, state)
+    val offerLogin = pairingOffersLogin(failure, state, remoteHost(conn.url),
+        app.settings.tailnetMagicDnsSuffix, app.settings.tailnetEverJoined)
     Column(Modifier.fillMaxSize().background(VeloTheme.surface.surface).windowInsetsPadding(WindowInsets.safeDrawing)
         .verticalScroll(rememberScrollState()).padding(VeloTheme.sizes.rowPadding),
         verticalArrangement = Arrangement.spacedBy(VeloTheme.sizes.menuPadding, Alignment.CenterVertically)) {

@@ -65,6 +65,7 @@ const Handle = struct {
     on_pane_screen: c.jmethodID,
     on_created: c.jmethodID,
     on_url_open: c.jmethodID,
+    on_action: c.jmethodID,
     on_prompt: c.jmethodID,
     on_reconnect_token: c.jmethodID,
     on_error: c.jmethodID,
@@ -96,6 +97,7 @@ const Handle = struct {
             .on_pane_screen = try jni.methodId(env, global, "onPaneScreen", "(Ljava/lang/String;Ljava/lang/String;)V"),
             .on_created = try jni.methodId(env, global, "onCreated", "(Ljava/lang/String;Ljava/lang/String;J)V"),
             .on_url_open = try jni.methodId(env, global, "onUrlOpen", "(Ljava/lang/String;)Z"),
+            .on_action = try jni.methodId(env, global, "onAction", "(Ljava/lang/String;)Z"),
             .on_prompt = try jni.methodId(env, global, "onPrompt", "(Ljava/lang/String;)Z"),
             .on_state = try jni.methodId(env, global, "onState", "(JZLjava/lang/String;)V"),
             .on_reconnect_token = try jni.methodId(env, global, "onReconnectToken", "(Ljava/lang/String;Ljava/lang/String;)V"),
@@ -110,6 +112,7 @@ const Handle = struct {
             .onPaneScreen = onPaneScreen,
             .onCreated = onCreated,
             .onUrlOpen = onUrlOpen,
+            .onAction = onAction,
             .onPrompt = onPrompt,
             .onState = onState,
             .onReconnectToken = onReconnectToken,
@@ -182,6 +185,18 @@ fn onUrlOpen(ctx: *anyopaque, json: []const u8) bool {
     defer jni.popFrame(env);
     const text = jni.newString(gpa, env, json) orelse return false;
     return jni.callBoolean(env, self.listener, self.on_url_open, &.{.{ .l = text }});
+}
+
+/// False when the app did not take an action other than a link, a session to show or the
+/// keyboard (`CoreListener.onAction`, #803): the handoff could not be passed on, or the app
+/// could not read it.
+fn onAction(ctx: *anyopaque, json: []const u8) bool {
+    const self: *Handle = @ptrCast(@alignCast(ctx));
+    const env = jni.attach() orelse return false;
+    if (!jni.pushFrame(env, 2)) return false;
+    defer jni.popFrame(env);
+    const text = jni.newString(gpa, env, json) orelse return false;
+    return jni.callBoolean(env, self.listener, self.on_action, &.{.{ .l = text }});
 }
 
 /// False when the app did not take a question: the handoff could not be passed on, or the app
@@ -576,9 +591,11 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_forwardSweep(_: Env, _: c.jcl
 
 /// panePorts(core: Long, block: String): String?
 /// Blocking: asks the terminal `block` which ports its programs listen to (`Core.panePorts`).
-/// `{"status":"ok"|"partial"|"unsupported","ports":[{port,address,target,process}],"total":N}`, or
-/// `{"status":"error","code","message"}` when the server refused (a pane it no longer knows: `not_found`), nothing answered
-/// or the pane is not shown.
+/// `{"status":"ok"|"partial"|"unsupported","ports":[{port,address,target,process}],"total":N,"read":R}`, or
+/// `{"status":"error","code","message","read":R}` when the server refused (a pane it no longer knows: `not_found`) or
+/// nothing answered, and `{"status":"error","code"}` when the pane is not shown. From the ask on the pane is followed
+/// (#799): each list read again on its `ports_changed` is told as a pane report, `onPaneReport`'s `{"portsChanged":…}`,
+/// until the command `portsUnfollow`.
 export fn Java_io_github_yhzion_velo_core_VeloCore_panePorts(env: Env, _: c.jclass, core: c.jlong, block: c.jstring) callconv(.c) c.jstring {
     const self = handleFrom(core) orelse return null;
     const b = Text.init(env, block) orelse return null;
@@ -1434,10 +1451,11 @@ const arrow_stick = @import("input/ArrowStick.zig");
 
 /// arrowStick(state: Long, event: Int, dx: Float, dy: Float, slop: Float, nowMillis: Long, holdMillis: Long): Long
 /// The Arrows key after `event` (down 0, move 1, up 2, cancel 3, due 4) at `nowMillis`, the finger
-/// `dx`, `dy` px from where it landed, with a dead zone of `slop` px and a long-press timeout of
-/// `holdMillis`.
-export fn Java_io_github_yhzion_velo_core_VeloCore_arrowStick(_: Env, _: c.jclass, state: c.jlong, event: c.jint, dx: c.jfloat, dy: c.jfloat, slop: c.jfloat, now_millis: c.jlong, hold_millis: c.jlong) callconv(.c) c.jlong {
-    return arrow_stick.stepCode(state, event, dx, dy, slop, now_millis, hold_millis);
+/// `dx`, `dy` px from where it landed, with a dead zone of `slop` px and the hold's timing: the
+/// delay from the finger's leaving the dead zone to the first send, and the interval of each axis
+/// (the settings' Joystick part, #792).
+export fn Java_io_github_yhzion_velo_core_VeloCore_arrowStick(_: Env, _: c.jclass, state: c.jlong, event: c.jint, dx: c.jfloat, dy: c.jfloat, slop: c.jfloat, now_millis: c.jlong, delay_millis: c.jlong, vertical_millis: c.jlong, horizontal_millis: c.jlong) callconv(.c) c.jlong {
+    return arrow_stick.stepCode(state, event, dx, dy, slop, now_millis, delay_millis, vertical_millis, horizontal_millis);
 }
 
 // ---- io.github.yhzion.velo.core.VeloCore: the key bar's modifiers (input/ModifierLock.zig, #654) ----
@@ -2139,16 +2157,18 @@ export fn Java_io_github_yhzion_velo_KeyStrokeNative_aligns(env: Env, _: c.jclas
     return if (key_onset.delaysOf(text) != null) c.JNI_TRUE else c.JNI_FALSE;
 }
 
-/// KeyStrokeNative.onset(device: String, shown: Int, now: Long, at: Long, repeatIndex: Int,
-/// framePeriod: Long): LongArray?  When the senses of a moment start on `device`: onset, when to
-/// ask for the vibration, when the sound is heard. `shown` (key_onset.Shown: 1 a press, 2 a
+/// KeyStrokeNative.onset(device: String, barSurface: Boolean, shown: Int, now: Long, at: Long,
+/// repeatIndex: Int, framePeriod: Long): LongArray?  When the senses of a moment start on
+/// `device`: onset, when to ask for the vibration, when the sound is heard. `barSurface` says the
+/// key bar that shows the moment draws on a surface of its own (#809): a lift's frame is then on
+/// time at the press's display time. `shown` (key_onset.Shown: 1 a press, 2 a
 /// lift): a frame whose time is `at` shows it, planned at `now` in that frame's callback; 0: it is
 /// due on a beat whose first is `at`, `repeatIndex` repeats in. Null for a phone never measured,
 /// or without memory.
-export fn Java_io_github_yhzion_velo_KeyStrokeNative_onset(env: Env, _: c.jclass, device: c.jstring, shown: c.jint, now: c.jlong, at: c.jlong, repeat_index: c.jint, frame_period: c.jlong) callconv(.c) c.jlongArray {
+export fn Java_io_github_yhzion_velo_KeyStrokeNative_onset(env: Env, _: c.jclass, device: c.jstring, bar_surface: c.jboolean, shown: c.jint, now: c.jlong, at: c.jlong, repeat_index: c.jint, frame_period: c.jlong) callconv(.c) c.jlongArray {
     const text = (keyLayoutText(env, device) catch null) orelse return null;
     defer gpa.free(text);
-    const plan = key_onset.planCodes(text, shown, now, at, repeat_index, frame_period) orelse return null;
+    const plan = key_onset.planCodes(text, bar_surface != 0, shown, now, at, repeat_index, frame_period) orelse return null;
     const out = env.*.*.NewLongArray.?(env, plan.len) orelse return null;
     env.*.*.SetLongArrayRegion.?(env, out, 0, plan.len, &plan);
     return out;

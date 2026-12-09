@@ -121,7 +121,14 @@ pub const Handshake = struct {
 };
 pub const Reached = struct { ws: *WebSocket, address: []const u8 }; // the address points into `found`
 /// `refusal`: the body of an upgrade the server rejected (`WebSocket.Refusal`), empty when it said none.
-pub const Failure = struct { err: anyerror, http_status: u16 = 0, refusal: WebSocket.Refusal = .{}, in_greet: bool = false };
+/// `stage`: how far the address got when it failed (`Conn.Stage`); `address`: that address; `tried`: every address tried, into `found`.
+pub const Failure = struct {
+    err: anyerror, stage: Conn.Stage = .none, address: []const u8 = "", tried: []const []const u8 = &.{},
+    http_status: u16 = 0, refusal: WebSocket.Refusal = .{}, in_greet: bool = false,
+    /// The failure in words for the person, on one line: `nothing answered at rex.example.ts.net:7297 (TailnetDialFailed); port 443 was tried too`.
+    /// Null when it says nothing of an address: nothing was dialed, the phone itself failed, or the greeting failed for another reason.
+    pub fn sentence(self: *const Failure, buf: []u8) ?[]const u8;
+};
 pub const Result = union(enum) { reached: Reached, failed: Failure };
 pub fn dial(gpa: std.mem.Allocator, io: std.Io, locator: []const u8, net: Net, handshake: Handshake, problem: ?*SshProblem, found: *Addresses) Result;
 ```
@@ -134,7 +141,11 @@ and the last address ends when the whole time is up (`Net.limits`, `Dialer.dial`
 path) is connected without a bound, as before. A failure that is the phone's own (no memory,
 no trust store, no name for the host) ends the tries. When nothing answered, the failure
 reported is the last one's, unless it only says that nothing listens there and an earlier
-address said more. The kept connection is no longer bound (`Conn.unlimit`). For the core
+address said more. Either says how far its address got (`Failure.sentence`: the stage, or
+the name the phone could not look up or did not get in time, the address as `host:port`, the
+error's name, and every other port tried), so that a server that takes the connection and
+stalls no longer looks like an address where nothing answered. The kept connection is no
+longer bound (`Conn.unlimit`). For the core
 `greet` is `ControlGreet`: the hello carries the token that address issued (`rex/Tokens.zig`),
 and the welcome must answer it. A greeting the owner stopped (`stopped`: `Core.destroy`,
 another `Core.connect`) is ended at once by its `connected` connection being shut down, and
@@ -158,8 +169,9 @@ pub const Resolved = struct { first: ?*std.c.addrinfo = null, failure: ?anyerror
 pub fn release(found: Resolved) void;
 /// Blocking, for as long as the resolver takes.
 pub fn resolve(host: []const u8) Resolved;
-/// error.Timeout once the deadline passed; a host that is no name fails at once; without
-/// memory, or without a thread, that failure is returned instead.
+/// error.NameLookupTimedOut once the deadline passed, which no connection's own timeout
+/// shares; a host that is no name fails at once; without memory, or without a thread, that
+/// failure is returned instead.
 pub fn bounded(gpa: std.mem.Allocator, io: std.Io, host: []const u8, deadline: Deadline) Resolved;
 /// `bounded` with the maker of the lookup's thread and the dropper of a late answer given.
 pub fn waitFor(gpa: std.mem.Allocator, io: std.Io, host: []const u8, deadline: Deadline, spawn: Spawn, drop: Drop) Resolved;
@@ -431,7 +443,7 @@ pub const Attach = union(enum) { pick, none, sessions: []const Id }; // the serv
 pub fn bootstrap(gpa, attach: Attach) ![]u8;            // event_scope "all" (every session's events, block events too); data_tickets terminal
 pub fn sessionView(gpa, session: Id) ![]u8;
 pub fn dataConnect(gpa, session: Id, block: Id) ![]u8;  // data_ref_id "terminal", subprotocol rex.data.terminal.v1
-pub fn newSplit(gpa, session: Id, anchor_block: Id, direction: SplitDirection, cwd: ?[]const u8) ![]u8; // direction vertical|horizontal, side before|after, layout one shell block (options.cwd = `cwd` when given), focus true
+pub fn newSplit(gpa, session: Id, anchor_block: Id, direction: SplitDirection, cwd: ?[]const u8, key: []const u8) ![]u8; // direction vertical|horizontal, side before|after, idempotency_key = `key` (#796), layout one shell block (options.cwd = `cwd` when given), focus true
 pub fn floatBlock(gpa, session: Id, block: Id) ![]u8;   // bounds [0.15,0.15,0.7,0.7]
 pub fn resizeLayer(gpa, session: Id, layer: Id, bounds: [4]f64) ![]u8; // session.resize_layer {session_id, layer_id, bounds:[x,y,w,h]}; each number its shortest decimal; a move (#567) and a resize (#571) both send it
 pub fn moveBlock(gpa, session: Id, block: Id, anchor: Id) ![]u8; // dock: moveTo(…, .right, null)
@@ -442,11 +454,11 @@ pub fn moveSession(gpa, session: Id, before: ?Id) ![]u8; // session.move; before
 pub fn zoomBlock(gpa, session: Id, block: Id, zoom: bool) ![]u8;
 pub fn closeBlock(gpa, session: Id, block: Id) ![]u8;   // keep_last true
 pub fn focusBlock(gpa, session: Id, block: Id) ![]u8;
-pub fn newWindow(gpa, session: Id, cwd: ?[]const u8) ![]u8; // layout one shell block, focus true; options.cwd = `cwd` when given
-pub fn newLayer(gpa, session: Id, window: ?Id, bounds: [4]f64, cwd: ?[]const u8) ![]u8; // session.new_layer in tab `window` (null: the active tab): bounds, layout one shell block (options.cwd as newWindow's), focus true
-pub fn newLayerCheck(gpa, bounds: [4]f64) ![]u8;       // newLayer in session `new_layer_check_session` ("session:none", no UUID): asks whether the server has the method
+pub fn newWindow(gpa, session: Id, cwd: ?[]const u8, key: []const u8) ![]u8; // idempotency_key = `key` (#796), layout one shell block, focus true; options.cwd = `cwd` when given
+pub fn newLayer(gpa, session: Id, window: ?Id, bounds: [4]f64, cwd: ?[]const u8, key: []const u8) ![]u8; // session.new_layer in tab `window` (null: the active tab): bounds, idempotency_key = `key` (#796), layout one shell block (options.cwd as newWindow's), focus true
+pub fn newLayerCheck(gpa, bounds: [4]f64, key: []const u8) ![]u8; // newLayer in session `new_layer_check_session` ("session:none", no UUID): asks whether the server has the method
 pub fn methodOffered(err: ?ResponseError) bool;          // false only for `method_not_found`: the server lacks the method
-pub fn newWindowWith(gpa, session: Id, cwd: ?[]const u8, start: ?TabStart) ![]u8; // newWindow running start: options.shell, or options.command ["sh","-c",line] (#672)
+pub fn newWindowWith(gpa, session: Id, cwd: ?[]const u8, start: ?TabStart, key: []const u8) ![]u8; // newWindow running start: options.shell, or options.command ["sh","-c",line] (#672)
 pub fn focusWindow(gpa, session: Id, window: Id) ![]u8;
 pub fn closeWindow(gpa, session: Id, window: Id) ![]u8;  // session.close_window: the window and every block in it
 pub fn destroySession(gpa, session: Id) ![]u8;           // session.destroy
@@ -540,7 +552,8 @@ throwaway client that sent each revision in its hello (evidence in #626).
 
 | Revision the connection runs at | What changes (API 37 server, same test session) |
 |---|---|
-| 22 to 29 | Nothing Velo reads differs from 31 in the answers and events measured. |
+| 22 to 29 | Nothing Velo reads differs from 31 in the answers and events measured, except the create keys below: from 26 the server honours `idempotency_key`, and below it ignores the member. |
+| 26 | `session.create` with an `idempotency_key` makes one session for a key sent twice. At 25 and 22 the member is ignored and the same key makes a second session (measured on stable 1.0.1, preview 1.0.2-preview.1 and preview 1.0.2-preview.2, `Creates and their keys`, #796). |
 | 30 | `server.status` (so `session.bootstrap`'s `server_status`) gains `pairing`. Seen on the API 31 server: 22 to 29 leave it out, 30 and 31 have it. |
 | 31 to 34 | `com.superlogical.terminal.input` fails: `revision_too_low`, status 400, "needs API revision 35" (a 31 server has no such method: `method_not_found`, 404). `terminal.format` ignores `area`. |
 | 35 | `terminal.input` works: `parts` `text` plus `key` `enter`, and `paste` plus `key` `enter`, each answer `{"bytes_written": N}`. A part of an unknown kind fails with `bad_request` and sends nothing. `area` is still ignored. |
@@ -560,8 +573,9 @@ server's maximum. The following compatibility measurements used **hello 22** on 
 | `block.close` with `undoable_for_secs: 60` (a number) | Field ignored: the block closes at once (`block_closed` is sent at once), and `client.undo_close` answers `not_found` 404 "nothing to undo". | Held for the given seconds; undo works. |
 | `block.close` with `undoable: 60` (a number) | `bad_request` 400: "json: cannot unmarshal number into Go struct field BlockCloseInput.undoable of type bool". | Accepted, but nothing is held: close is final. |
 
-Velo sends `undoable: true` at revisions 20–32 and `undoable_for_secs: 60` at revision 33 or later. Below 20 it
-sends an ordinary close and offers no undo. The boolean hold ended after 60.1 s on both servers at hello 22. Only
+Velo sends `undoable: true` at revisions 20–32 and `undoable_for_secs` with the setting's seconds at revision 33 or
+later (60 until the person picks another time, #793). Below 20, and with the setting at Off, it sends an ordinary
+close and offers no undo. The boolean hold ended after 60.1 s on both servers at hello 22. Only
 the connection that requested a hold can undo it; Velo never retries a close to discover the right field.
 
 Consequences for Velo:
@@ -604,8 +618,8 @@ runs it on a forward's worker. The pane `block` must be one the selected session
 `com.superlogical.terminal.ports` (`protocol.methods.terminalPorts`) with `blockCall`, so with the pane's
 `session_id` and `block_id` alone, and waits as `ask` does (`ticket_wait_ms`). The reply is read by
 `protocol.portsAnswer`, and the JNI `panePorts(core, block)` hands the app its JSON:
-`{"status":"ok"|"partial"|"unsupported","ports":[{"port","address","target","process"}],"total":N}`, or, when the server refused
-or nothing answered, `{"status":"error","code","message"}` (the app reads `not_found` as the pane being gone).
+`{"status":"ok"|"partial"|"unsupported","ports":[{"port","address","target","process"}],"total":N,"read":R}`, or, when the server refused
+or nothing answered, `{"status":"error","code","message","read":R}` (the app reads `not_found` as the pane being gone).
 
 `portsAnswer` reads the reply defensively. A port of `ports` is listed when it names a port of 1 to 65535 and
 the protocol `tcp`, which alone a tunnel relays (the server's notes say to skip a protocol the client does not
@@ -615,8 +629,21 @@ its path, by the server's rule for labelling a port (`name` alone shows Vite, Ne
 IPv4 and IPv6 wildcards use their own family's loopback; other non-loopback binds are not offered. A route
 with competing owners is omitted rather than attributed to the first process. `status` is the server's `ok` or `unsupported`, and
 `partial` for the server's `partial`, for a word Velo does not know and for a reply that was `truncated` (its
-stored whole copy is not read with `blob_read`). Only a complete inventory yields selectable rows; otherwise the picker accepts a typed port only. The list is read when
-the dialog opens; `ports_changed` is not followed. Its tests end `rex/test_core.zig`
+stored whole copy is not read with `blob_read`). Only a complete inventory yields selectable rows; otherwise the picker accepts a typed port only.
+
+From its ask on, the pane is followed (`Core.ports_watch`, #799) until the intent `portsUnfollow{}`, which the
+dialog sends when it goes (`HostConnection.unfollowPorts`), until another pane is asked for, and when the link
+goes: nothing is asked while none is followed. Each `ports_changed` of the pane (`block_event`, its `name`, and one
+the server reports as dropped, `event_dropped` of that event) has
+the control thread read the list again (`requestFollowedPorts`: the event carries the list too, but a reply is
+never cut, and replies are read the one way). One read is on its way at a time, timed as a lead's read is
+(`sendAwaited`); an event that comes meanwhile is read after its answer, a read that is lost says nothing, and
+the answer of a read from before the last ask, or of a follow that ended, is dropped. Each answer names its
+read (`read`: a count of the reads of followed panes, the app's asks as the event's): the newest list is the one
+with the greatest, whichever reached the app last, since `panePorts` answers on a thread of its own and the
+others come as reports. A list read again is told as `{"portsChanged":{"block":…,"answer":…}}`, a pane
+report (`Host.onPaneReport`), whose `answer` is what `panePorts` would answer; `HostConnection.panePorts`
+hands each to the dialog that asked, which shows the newest. Its tests end `rex/test_core.zig`
 (`zig build test -Dtest-filter=ports`).
 
 ### Clear or reset a terminal (#647)
@@ -745,6 +772,21 @@ Behaviour:
 - An upgrade the server refused is noted `connect_failed` with `the server refused the
   connection (HTTP N)`, followed by the `error` of a JSON body (`Core.upgradeRefusal`); a
   login server's `account_required` names the accounts it offers instead.
+- Any other failure that says how far its address got is noted `connect_failed` with those
+  words (`Core.connectRefused` asks `Failure.sentence`), on one line: `nothing answered at
+  rex.example.ts.net:7297 (TailnetDialFailed); port 443 was tried too`, `the TLS handshake
+  with studio.example:443 did not finish (CertificateHostMismatch); port 7297 was tried
+  too`, `the server at rex.example.ts.net:443 did not answer the upgrade (Timeout); port
+  7297 was tried too`, `the server at rex.example.ts.net:443 did not answer the greeting
+  (Timeout); port 7297 was tried too`, `the phone could not look up the name of
+  rex.example.ts.net:443 (UnknownHostName)`, and `the phone could not look up the name of
+  rex.example.ts.net:7297 (NameLookupTimedOut); port 443 was tried too` for a name the phone
+  did not get, in the time the address had or at all: no port is named unless an earlier
+  address was tried. The stage is the core's:
+  the dial, the TLS handshake, the upgrade, the greeting. A failure without one keeps
+  `could not reach the server (<error>)`: a locator that does not parse, no CA certificates,
+  an `ssh` dial the pool did not explain, and the phone's own (out of memory, no file
+  descriptor).
 - An ssh connection that fails gets the note of the SSH pool: its code and sentence, and
   `fix` for `onError` (otherwise `connect_failed`, fix ""). Codes retrying cannot fix
   (`declined`, `host_key_changed`, `password_refused`, `key_refused`, `not_installed`,
@@ -981,8 +1023,12 @@ Behaviour:
     end what can be undone: an Undo has no redo.
 - Undo a close (#631). For `close`, `closeLastPane`, `closeWindow` and `closeSession`, and each close that
   `closeOtherTabs` and `closeOtherPanes` send, the core uses
-  `protocol.CloseHold.negotiated` to request a 60-second hold when supported. The server keeps the programs
-  running outside the view. `client.undo_close` on the same control connection restores the original IDs.
+  `protocol.CloseHold.negotiated` to request a hold when supported: the seconds of the setting
+  `undoCloseSecs` (#793), a minute until the person picks another time in Appearance and 0 for Off, which
+  asks for no hold and offers no undo. At revision 33 or later the time goes in `undoable_for_secs`
+  (0 to 600); below it the only field is `undoable`, whose hold is always 60 s, so a longer time is asked
+  for as that field and a shorter one is still kept by the core for the time chosen. The server keeps the
+  programs running outside the view. `client.undo_close` on the same control connection restores the original IDs.
   The closes the core makes itself stay final with the plain builders: a forward's tunnel block, the
   sweep, and a dock tab's temporary anchor. Sending an undoable close suspends every Undo on that
   connection until its outstanding closes settle. Only a successful close replaces the previous hold;
@@ -998,8 +1044,9 @@ Behaviour:
   session), when their session is destroyed (a session kept for an undo is destroyed to every client all
   the same, so its own event ends nothing), and when the link ends (`clearLink`: a new connection's
   history is empty). A destroyed session sends no `block_closed`, nor does a tab whose blocks the core
-  does not know: a kept close also ends `undo_hold_ms` (61 s) after it was queued, the writer waking
-  once for it (`Core.watchLink`).
+  does not know: a kept close also ends the hold it was sent with, plus `undo_hold_grace_ms` (1 s) for the
+  close's way there, after it was queued, the writer waking once for it (`Core.watchLink`). Changing the
+  setting leaves the holds already sent as they are.
   - Android gets the ID of the close queued by its command synchronously (zero if none), not from a
     possibly older state delivery. Its app-wide offer matches both connection and ID; leaving the
     workspace only dismisses the notice. `{"op":"undoClose","request":42}` asks for close 42 only if
@@ -1103,6 +1150,54 @@ Behaviour:
   is lost (#602, below) is told as a lost view request is: `no_answer` for the shown
   session while no view is held, and it stays selected; nothing for one that is not shown.
   One notice at most a turn: an attach and a view request lost at once say it once.
+
+### Creates and their keys (#796)
+
+A create is a request that makes something: `session.create`, `session.new_window`, `session.new_split`, `session.new_layer` and, for a
+forward's dial tunnel, `session.new_block`. Each carries an `idempotency_key` of its own: 16 random bytes in lowercase hex, 32 characters
+(`protocol.createKey`, from `Io.random`). No gate tells a server that knows no key: Velo announces 37, a server below 26 ignores the member,
+and the request behaves as before.
+
+- `Core.sendCreate` and `Core.sendCreateFor` queue the creates whose answer the person waits for: a new session (`newSession`), a tab
+  (`newWindow`, also where the pane's directory was asked first), a split and a floating pane. They keep a copy of the payload
+  (`creates_sent`) until its answer (`createAnswered`), with the remote the create was queued for and the time (`keptCreate`).
+- A connection that ends without the answer (`clearLink`) keeps the create in `creates_again`, with the entry that handles its
+  answer. Its remote is the one taken when the create was queued, not the one current when the link ends: `connect` names another
+  remote under the lock and the old link's end is told only after it, so a create read there would go to the remote connected to
+  now, which its first attempt never went to. The next connection sends each once more as its first requests (`sendCreatesAgain`,
+  right after the bootstrap's answer and before `whoami`, the actions and any other request), in the order of the first attempts
+  and with the key of the first attempt. The server answers with what it made then, so one session or pane is there, not two.
+- A create is sent again only to a connection of revision `protocol.create_key_revision` (26) or higher, whose server honours
+  the key: below it the member is ignored and the resend would be a second create. Only within `create_again_ms` (two minutes) of
+  its first attempt: the server forgets a key in time (below), and a resend it no longer knows makes a second one. Only when the
+  connection is to the remote the first attempt was queued for. Anything else is dropped, and so is one of a core that connects
+  to no remote. A resend is not kept: one that loses its answer too goes as any request does, and nothing is sent a third time.
+- Not kept, so not sent again: the `session.new_window` of a pane moved out to a new tab (`startDockTab`), whose move ends with the link;
+  the `session.new_block` of a forward, whose listener on the phone ends with the attempt that failed; and `newLayerCheck`, which makes
+  nothing. They carry a key all the same.
+- A split sent again is not noted for `autoBalanceSplits`: the note of the first attempt is dropped with the link, as every note of a
+  request on its way is, and nothing notes the resend.
+
+Measured on 2026-12-08 on isolated servers on the loopback, stable 1.0.1 (API 31), preview 1.0.2-preview.1 (API 37) and preview
+1.0.2-preview.2 (API 37), at hello 37 (each line the same on the three):
+
+| Call | What the server did |
+|---|---|
+| `session.create` with key k1, then k1 again on another connection | One session: both answers name the same `session_id`. |
+| `session.create` with key k2 | Another session. |
+| `session.create` with k1 and another `label` | The session of k1: the key, not the payload, is remembered. |
+| `session.new_window`, `session.new_split`, `session.new_layer`, `session.new_block`: one key twice, then another key | The same id twice, then another object: 2 windows, 3 blocks, 2 floating blocks and 2 blocks for three calls under two keys. |
+| One key on `session.new_window`, then on `session.new_split` | The split is made: a key is the method's own. |
+| A key of 128 bytes; of 129 and 256 bytes | Made; refused with `bad_request` 400: "idempotency_key is 129 bytes, and the limit is 128". |
+| An empty key, twice | Two sessions: an empty key is no key. |
+| `session.create` with a member the server was never told of | Made: an unknown member is ignored. |
+| The connection ends after the create ran and before its answer was read; the next connection sends the same key | The answer names the first attempt's session. One session in all: the resend made none. |
+| The first request never reached the server; the next connection sends the same key | One session in all, made by the resend. |
+| The first attempt's answer and the resend's both lost, under one key | One session in all. |
+| The same key 480 s and 540 s after the first create; 600 s after | Still the first session; at 600 s another session (both previews; not measured on stable). |
+
+So a resend after about ten minutes makes a second object, as no resend would have: nothing bounds the wait, and the key is remembered
+for between 9 and 10 minutes on both previews.
 
 ### Sessions and tabs
 
@@ -2035,26 +2130,36 @@ take a `KeyStroke(key, group, moment, latched)`; a JVM test passes `FakeKeyStrok
 The key bar's Arrows key (#669): one key for the four arrows, held like a joystick. Where the
 finger lands is the stick's centre, and within the dead zone around it (the caller passes
 Android's touch slop) nothing is sent. Slid out of it, the finger points to the arrow of the larger
-axis of its offset, sideways on a diagonal itself. Held there, the key sends that arrow one
-long-press timeout after the finger left the dead zone, then once each repeat interval
-(`KeyOnset.repeat_interval_ms`, 60 ms), as a held arrow key does. Slid to another arrow, it sends
+axis of its offset, sideways on a diagonal itself. Held there, the key sends that arrow the
+hold's delay after the finger left the dead zone, then once each interval, as a held arrow key does;
+Up and Down and Left and Right have their own intervals (#792). Slid to another arrow, it sends
 that one from the next place on the beat; back in the dead zone it stops, and the next slide out is
 a new hold. A finger that lifts outside the dead zone sends the arrow it lifts toward, once, unless
 that arrow is the last one the hold sent since the finger left the dead zone: before the hold sent
 anything that is a flick, and right after a turn to an arrow the beat had no place for yet it is
-that turn's one send; a lift on the arrow the hold sent sends nothing more. A send one interval late
-or more starts the beat anew, so the places missed are skipped. Pure, std only, with no state of its
+that turn's one send; a lift on the arrow the hold sent sends nothing more. A send at least
+`min(interval, repeat_interval_ms)` ms late (60 ms for every interval the settings offer) starts the
+beat anew, so the places missed are skipped and a slow interval never bunches two sends together.
+Pure, std only, with no state of its
 own. Its tests are in the file (`zig build test -Dtest-filter=ArrowStick`).
 
 - `Arrow` (`enum(u3)`): `up` 1, `down` 2, `left` 3, `right` 4, with 0 for none. `Event`
   (`enum(u3)`): `down` 0, `move` 1, `up` 2, `cancel` 3, `due` 4 (the time a step named came).
-- `step(state, event, dx, dy, slop, now_ms, hold_ms) Step`: the next state, the arrow to `send` and
+- `Timing`: `delay_ms` from the finger's leaving the dead zone to the first send, then
+  `vertical_ms` between sends toward Up or Down and `horizontal_ms` between sends toward Left or
+  Right (`interval(arrow)` gives the one of the arrow's axis). The settings' Joystick part gives
+  them (#792); until the person chooses, the delay is Android's long-press timeout and both
+  intervals are the 60 ms of every held key.
+- `step(state, event, dx, dy, slop, now_ms, timing) Step`: the next state, the arrow to `send` and
   whether it is sent as a tap (`flick`), the arrow whose run of sends ends (`stop`), and `wake()`,
-  when to tell `due` if nothing else comes first.
+  when to tell `due` if nothing else comes first. A send within `min(interval, repeat_interval_ms)`
+  of its place keeps the beat; a later one starts it anew, so the places missed are not sent all at
+  once and a slow interval does not widen that grace.
 - `toward(dx, dy, slop) ?Arrow`: the arrow an offset from the landing point points to.
 
 JNI (on `object VeloCore`, in `jni.zig`; it needs no core): `arrowStick(state: Long, event: Int,
-dx: Float, dy: Float, slop: Float, nowMillis: Long, holdMillis: Long): Long`. A step crosses as
+dx: Float, dy: Float, slop: Float, nowMillis: Long, delayMillis: Long, verticalMillis: Long,
+horizontalMillis: Long): Long`. A step crosses as
 `pack` gives it: the arrow pointed to in bits 0-2, a finger on the key in bit 3, the hold's run in
 bit 4, the last arrow it sent in bits 5-7, the arrow to send in bits 8-10, sent as a tap in bit 11,
 the arrow whose sends end in bits 12-14, whether there is a wake in bit 15, and the hold's next
@@ -2062,7 +2167,8 @@ send in ms from bit 16 (signed, 48 bits). `ui.KeyBar` gives the Arrows cap its o
 (`ArrowStickRules`, `NativeArrowStickRules`, `LocalArrowStickRules`, `ArrowStep`, `ArrowStickEvent`):
 it takes the finger in the first pass, so the cap sees no tap and the bar no scroll, times each event on
 `LocalUptimeMillis`, waits for the wake, and sends the arrows through `onKey`, a hold's as repeats
-and a lift's as a tap. A screen reader hears the cap by its name with Up, Down, Left and Right as
+and a lift's as a tap. The hold's timing is `LocalJoystickTiming`'s (`ui.JoystickRepeat`): the
+settings' `joystickTiming`, or the phone's long-press timeout and 60 ms in a preview (#792). A screen reader hears the cap by its name with Up, Down, Left and Right as
 its actions, and no click. A JVM test passes `FakeArrowStickRules` with the answers it chooses.
 
 ## `input/ModifierLock.zig` (Input)
@@ -2760,9 +2866,10 @@ rules for reading a copy are `PaneEvents.ClipboardRead`.
 
 ## `rex/UrlOpen.zig` (Open URL from Rex)
 
-The rules for `client.url.open` (#546): the action a Rex user performs to open a web link on
-the phone, as `rex open URL` does. Pure decisions, no I/O; its tests are in the file and in
-`rex/test_core.zig` (`zig build test -Dtest-filter=UrlOpen`, `-Dtest-filter="Core: "`).
+The rules for `client.url.open` (#546): the action a Rex user performs to open a link on the
+phone — a web link, a file of the remote or a mail link (#791) — as `rex open` does. Pure
+decisions, no I/O; its tests are in the file and in `rex/test_core.zig` (`zig build test
+-Dtest-filter=UrlOpen`, `-Dtest-filter="Core: "`).
 
 The server passes a `client.perform` request on from any of its clients as a
 `client_perform_requested` event (`call_id`, `action`, `args`, `session_id`, `block_id`), and
@@ -2772,14 +2879,15 @@ that declared no action too. So `Core.performRequested` answers every request:
 - Off (the default, one switch for each remote since #557), and for any other action:
   `not_supported`, at once. Nothing is declared.
 - On for this remote (setting `remoteControl`, the remote's Details in Velo): the core declares
-  the action with `client.keymap` once per connection (`keymap_payload`). The server keeps a
-  declared list until the client ends, and an empty list does not clear it; a request that
-  comes after the switch went off is answered `not_supported` by the core.
-- `read(url)`: only `http` and `https`. Refused, not guessed at: every other scheme
-  (`intent:`, `file:`, `content:`, `javascript:`, `mailto:` …), a user name before the host, a
-  backslash, a space or control character, a host with characters beyond ASCII letters,
-  digits, `-`, `.` and `_`, an address that is not four decimal numbers, an IPv6 address other
-  than `[::1]`, a port that is not 1 to 65535, more than 8192 bytes. Also a link-local address
+  its actions with `client.keymap` once per connection (`Actions.keymap_payload`, four since
+  #803: this one and three others, `rex/Actions.zig` below). The server keeps a declared list
+  until the client ends, and an empty list does not clear it; a request that comes after the
+  switch went off is answered `not_supported` by the core.
+- `read(url)`: a web link is `http` or `https`. Refused, not guessed at: every other scheme
+  (`intent:`, `content:`, `javascript:`, `tel:` …), a user name before the host, a backslash,
+  a space or control character, a host with characters beyond ASCII letters, digits, `-`, `.`
+  and `_`, an address that is not four decimal numbers, an IPv6 address other than `[::1]`, a
+  port that is not 1 to 65535, more than 8192 bytes. Also a link-local address
   (`169.254.0.0/16`, and `fe80::/10` by its own reason), and a character that turns the
   direction of text (Unicode `Bidi_Control`, raw in the link): a web link's too, since a link
   that means one writes it percent-encoded.
@@ -2792,6 +2900,19 @@ that declared no action too. So `Core.performRequested` answers every request:
   check is one of consistency, not of who asks.
 - A link to the remote's loopback (`localhost`, `*.localhost`, `127.*`, `0.0.0.0`, `[::1]`)
   needs a pane of the remote on screen (`Core.forwardPane`): a parked core refuses it.
+- A `file:` link (#791), as `rex open notes.pdf` sends it (measured on 2026-12-08, with the
+  CLI 1.0.0-snapshot.2913 against Rex Server 1.0.1: the absolute path,
+  `file:///home/u/notes.pdf`, a space as `%20`; a file that does not exist is not sent): a file
+  of the remote itself, with no machine named or `localhost` (`file:///path`, `file:/path`,
+  `file://localhost/path`). Refused: another machine's name (`file://build-box/x`, as an ssh
+  session inside the terminal prints for another machine's file), a machine written with a port
+  or a user name, a path that is not absolute, and a percent escape that is not two hex digits
+  or that stands for a control character, a backslash or a character that turns the direction of
+  text. The app shows the decoded path in its question and asks the remote for it, and a raw one
+  of those characters is refused; an escaped space opens. Like a loopback link it needs a pane
+  of the remote on screen, which its download goes through (`Core.downloadBegin`).
+- A `mailto:` link (#791): anything after `mailto:`, without `//` (read two ways). The phone's
+  mail app opens it as written. It needs no pane.
 - `Pace`: one link opens in `quiet_ms` (3 s) for a core, so for a remote. A request that
   would open a link within the quiet time of a link that opened is answered `refused`
   (`Verdict.hold`), and it starts the quiet time anew: a loop of requests opens one link, also
@@ -2848,7 +2969,8 @@ that declared no action too. So `Core.performRequested` answers every request:
     is (`Core.applyBootstrap`), so its caller does not wait out its limit (#563). The mark
     owed after such a request cannot be sent either: `Core.sendScreenMark` tells the gate
     (`Gate.unsent`), which asks for it again with the link.
-  - A request that would open a link stays with the core (`Core.keepUrlOpen`), which sends a
+  - A request that would open a link stays with the core (`Core.keepAction`, which keeps the
+  other actions' requests the same way), which sends a
     mark after it. The server says when a request ends with a `client_performed` event (the
     event scope `all` brings it; it names the client, the action and the requester, and no
     call). One for this client, this action and the kept request's requester means the
@@ -2948,18 +3070,95 @@ that declared no action too. So `Core.performRequested` answers every request:
       could open.
 
 A request that passes goes to the app (`Host.onUrlOpen`, JSON from `handoff`: `call`, `url`,
-and for a loopback link `loopback{scheme,host,port,rest}` and `block`). The app opens a web
-link as a tap on one does, in the browser or the app the phone uses for it, and puts a
-loopback link through the same forward question as a tap on one (`ui/UrlOpens.kt`,
-`forwardTap`); it answers with the intent `urlOpened{call,outcome,detail?}`, and `outcome`
-words the `client.reply` (`opened`; `declined`, `away`, `busy` → `refused`; `off` →
-`not_supported`; `no_app`, `blocked`, `forward_failed` → `internal`). `away` is also the
+and for a loopback link `loopback{scheme,host,port,rest}` and `block`, the pane the forward is
+made for; for a file link `file{path}` — the path with its percent escapes decoded, the path
+the remote is asked for — and `block`, the pane the download goes through; for a mail link
+`mail:true`). The app opens a web link as a tap on one does, in the browser or the app the phone
+uses for it, and puts a loopback link through the same forward question as a tap on one
+(`ui/UrlOpens.kt`, `forwardTap`). A file link and a mail link bring another app to the front
+for a link the person did not tap, so each asks first, with the kind of question the forward
+gets (`UrlOpens.takeFile`, `takeMail`), and the request is answered with the person's answer.
+Open on a file runs the same download as a tap on such a link (`RemoteFileOpener.open`), with
+the same question before an app package, and how the download ended answers the request; Open
+on a mail link opens it as a tap on one does. It answers with the intent
+`urlOpened{call,outcome,detail?}`, and `outcome` words the `client.reply` by the kind of link
+the core holds (`opened`; `declined`, `away`, `busy`, `no_file` → `refused`; `off` →
+`not_supported`; `no_app`, `blocked`, `forward_failed`, `download_failed` → `internal`).
+`declined` says the port was not forwarded for a loopback link, and that the link was declined
+for the others; `no_app` names what no app on the phone opens; `download_failed` carries the
+app's own words, as `forward_failed` does. `away` is also the
 answer when the workspace leaves the screen under the question, as when the phone turns to
 another remote (`UrlOpens.left`), and `off` is the app's own look at the switch
 (`urlOpenStop`). `Host.onUrlOpen` returns false when the app did not take the handoff (it
 could not be passed on, or the app could not read it): the core answers `internal` at once
 (`untaken`). The core holds one call: a newer request takes its place, and a dropped link
 ends it, since the server answers for a client that went away.
+
+## `rex/Actions.zig` (the other actions Rex asks of this phone)
+
+What this client declares to the server, and the rules of the actions that are not a link
+(#803). Pure decisions, no I/O; its tests are in the file and in `rex/test_core.zig`
+(`zig build test -Dtest-filter=Actions`, `-Dtest-filter="Core: "`). `decide` answers a request
+by its action's rule: a link goes to `UrlOpen.decide`, and every request reads the same gates
+first, in the link's order (the switch off is `not_supported`, a host that takes no action is
+`not_supported`, and a session or a pane the request names and this core does not have is
+`refused`).
+
+The `client.keymap` payload (`keymap_payload`) declares four actions, each with its name, a
+title, a description and the schema of its arguments:
+
+| Action | Title | Arguments |
+| --- | --- | --- |
+| `client.url.open` | Open URL | `url`, a required string |
+| `session.select` | Go to Session | `session` or `session_id`, strings: either, not both |
+| `client.keyboard.show` | Show Keyboard | none |
+| `client.keyboard.hide` | Hide Keyboard | none |
+
+What Rex publishes of these names is followed. Its reference of iOS actions
+(`https://www.superlogical.com/rex/docs/reference/ios-actions`, read on 2026-12-08) lists
+`client.keyboard.show` and `client.keyboard.hide` without arguments, and `session.select` as
+"Go to Session", with `session_id` (required there: the identifier the server assigned) and an
+optional `window_id`. Velo's `session.select` takes `session`, an id or a label (#803), and
+reads `session_id` as the same, so that a request written either way reaches this phone.
+Measured against a server (1.0.1, 2026-12-08; an isolated instance, two WebSocket clients and
+the `rex` CLI):
+
+- The server checks a request's `args` against the schema the target client declared, and
+  answers `bad_request` itself for one that does not fit (`"session" must be string, not
+  integer`; `client.url.open` without `url`), with a `client_performed` event of that outcome.
+  An argument the schema does not name is passed on.
+- The `rex` CLI refuses an argument the target did not declare before it sends anything
+  (`rex -C <velo> do session.select session=<id> window_id=<w>`: `no argument named
+  "window_id"; the action takes session?, session_id?`), and sends no `args` at all for an
+  action that declares none.
+- Once a client declared its actions, the server answers `not_supported` itself for an action
+  that is not listed (`"probe-A" does not offer "session.rename"`): the client is not asked.
+
+- `session.select` shows a session of this remote on the phone, as a tap on it in the sidebar
+  does. The session is looked for among the sessions this core lists (`Core.sessions`): by its
+  id first, else by a label that one session alone has (`sessionNamed`). Refused, not guessed
+  at: a `window_id` (Velo shows a session as it was last shown), both names at once, a name
+  that is not a string, no name at all, an id or a label that no session has, and a label that
+  two sessions share.
+- `client.keyboard.show` and `client.keyboard.hide` need a pane of this remote on screen
+  (`Core.forwardPane`, as a loopback link does): a parked core has none.
+- A request that its rule lets through is kept and marked like a link (`Core.keepAction`,
+  #559): the app gets it once the server answered the mark, unless the request ended before.
+  Only a link counts for the quiet time.
+
+A request that passes goes to the app (`Host.onAction`, JSON from `handoff`: `call`, `action`,
+and for `session.select` the `session`, by its id). The app looks once more
+(`ui/RemoteActions.kt`): at the switch and the screen (`AppController.receiveAction`,
+`actionStop`), at whether it lists the session, and, for the keyboard, at the remote being the
+one drawn with a terminal that takes the keyboard now. A session is shown with `goToPlace`, as
+the sidebar shows one, of whichever of the app's remotes; the keyboard is the drawn remote's
+alone. It answers with the intent `actionPerformed{call,outcome,detail?}`, and `outcome` words
+the `client.reply` (`performed`; `away`, `failed` → `refused`, `failed` with the app's own
+`detail`; `off` → `not_supported`). `Host.onAction` returns false when the app did not take the
+handoff: the core answers `internal` at once (`untaken`). The answers the core gives a kept
+request it ends itself are worded for its action (`Core.words`): `UrlOpen`'s for a link,
+`Actions`' (`was_away`, `too_late`) for the others, and the end event that says a kept request
+is over has to name its own action (`Core.performEnded`).
 
 ## The question for Rex
 
@@ -3065,7 +3264,8 @@ paneBracketedPaste,paneHasSelection,paneClearSelection,paneSwaps,paneReady}` and
 (caches `JavaVM`). Signatures per `app/src/main/java/io/github/yhzion/velo/core/VeloCore.kt`.
 `start` keeps a global ref to the listener and method IDs for `onState(long,boolean,String)`,
 `onReconnectToken(String,String)` (the address that issued the token, the token), `onError(String,String,String)` (code, message, fix),
-`onUrlOpen(String)Z` and `onPrompt(String)Z` (`rex/UrlOpen.zig`, `rex/Prompt.zig`),
+`onUrlOpen(String)Z`, `onAction(String)Z` and `onPrompt(String)Z` (`rex/UrlOpen.zig`,
+`rex/Actions.zig`, `rex/Prompt.zig`),
 `rasterizeGlyph([BZZIII)[B`. Callbacks attach the calling native thread
 (`AttachCurrentThread`, detach via a pthread key destructor). `paneSurface`,
 `panePreview` and `paneResume` convert `Surface` with `ANativeWindow_fromSurface` (Pane owns and releases
@@ -3077,7 +3277,8 @@ collections. The core still serializes the model once to compare group bytes. Ge
 count changes in callback order. A missing baseline or generation gap needs a new full
 snapshot; post `requestState` outside the callback, which holds the host delivery lock.
 The command-line probe continues to print full snapshots.
-`onPaneReport(String)` carries watch reports and the core's program copy, `{"copy":…}` (#650).
+`onPaneReport(String)` carries watch reports, the core's program copy, `{"copy":…}` (#650), and the
+list it read again for a pane whose ports the app follows, `{"portsChanged":…}` (#799).
 A write completion instead calls
 `onPaneWrite(tag, result, message)`. The tag identifies the pending write; the result
 is `sent`, `changed`, `not_sent`, or `unconfirmed`. Neither side encodes the reply as JSON.

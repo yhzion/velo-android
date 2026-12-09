@@ -97,9 +97,13 @@ interface KeyStrokeRules {
      * A press or a lift ([shown]) is drawn by a frame whose time is [atNanos], and this is asked in that frame's
      * callback at [nowNanos]. A moment no frame shows ([KeyShown.None]) is due on a beat whose first is [atNanos],
      * [repeatIndex] repeats in (0 for a click), told at [nowNanos]. [framePeriodNanos] is the display's.
+     * [barSurface] says the bar that shows the moment draws on a surface of its own (#809): a lift's frame is then on
+     * time, and the lift is planned at the press's display time.
      * [KeyOnset.AtOnce] on a phone that does not [aligns].
      */
-    fun onset(shown: KeyShown, nowNanos: Long, atNanos: Long, repeatIndex: Int, framePeriodNanos: Long): KeyOnset = KeyOnset.AtOnce
+    fun onset(
+        shown: KeyShown, nowNanos: Long, atNanos: Long, repeatIndex: Int, framePeriodNanos: Long, barSurface: Boolean = false,
+    ): KeyOnset = KeyOnset.AtOnce
 }
 
 /** The core's stroke rules ([KeyStrokeNative]). */
@@ -112,8 +116,9 @@ object NativeKeyStrokeRules : KeyStrokeRules {
 
     override fun aligns() = aligned
 
-    override fun onset(shown: KeyShown, nowNanos: Long, atNanos: Long, repeatIndex: Int, framePeriodNanos: Long): KeyOnset =
-        KeyOnset.unpack(KeyStrokeNative.onset(device, shown.code, nowNanos, atNanos, repeatIndex, framePeriodNanos))
+    override fun onset(
+        shown: KeyShown, nowNanos: Long, atNanos: Long, repeatIndex: Int, framePeriodNanos: Long, barSurface: Boolean,
+    ): KeyOnset = KeyOnset.unpack(KeyStrokeNative.onset(device, barSurface, shown.code, nowNanos, atNanos, repeatIndex, framePeriodNanos))
 }
 
 /**
@@ -223,7 +228,9 @@ data class KeyStroke(val key: String, val group: KeyCapGroup, val moment: KeyMom
  * the one that draws the face they moved, planned from that frame's time. A held key's repeats are told as they come,
  * each on the hold's beat: the n-th one is due n repeat intervals after the first, however late it is told. A click
  * with no finger is due as it is told. On any other phone every moment is told at once, with no time of its own.
- * [nanoTime] is [System.nanoTime] unless a test gives its own; [probe] sees each moment as it is told.
+ * [barSurface] says, for the key it is asked about, that this key's lift is drawn on a surface of its own (#809) and
+ * is planned at the press's display time ([surfaceLiftOnTime]); the bar passes the key. [nanoTime] is
+ * [System.nanoTime] unless a test gives its own; [probe] sees each moment as it is told.
  */
 class KeyStrokes(
     private val rules: () -> KeyStrokeRules,
@@ -231,6 +238,7 @@ class KeyStrokes(
     private val frames: () -> KeyFrames? = { null },
     private val nanoTime: () -> Long = System::nanoTime,
     private val probe: () -> KeyOnsetProbe? = { null },
+    private val barSurface: (String) -> Boolean = { false },
 ) {
     /** Each key's state; a key not here is idle. */
     private val states = HashMap<String, Int>()
@@ -259,16 +267,19 @@ class KeyStrokes(
         val shown = KeyShown.of(moment)
         when {
             shown != KeyShown.None -> clock.next { frame ->
-                tell(stroke.at(r.onset(shown, frame.nowNanos, frame.timeNanos, 0, clock.periodNanos)), frame)
+                // A lift's surface rule is asked per key: the bar answers for the key, so a measured exception can
+                // be named again (#837's rule, [surfaceLiftOnTime], is every key of the surface bar).
+                val surface = shown == KeyShown.Lift && barSurface(key)
+                tell(stroke.at(r.onset(shown, frame.nowNanos, frame.timeNanos, 0, clock.periodNanos, surface)), frame)
             }
             moment == KeyMoment.Repeat -> {
                 val now = nanoTime()
                 val run = runs.getOrPut(key) { Run(now) }
-                tell(stroke.at(r.onset(KeyShown.None, now, run.firstNanos, run.count++, clock.periodNanos)), null)
+                tell(stroke.at(r.onset(KeyShown.None, now, run.firstNanos, run.count++, clock.periodNanos, false)), null)
             }
             else -> {
                 val now = nanoTime()
-                tell(stroke.at(r.onset(KeyShown.None, now, now, 0, clock.periodNanos)), null)
+                tell(stroke.at(r.onset(KeyShown.None, now, now, 0, clock.periodNanos, false)), null)
             }
         }
     }
@@ -293,9 +304,11 @@ class KeyStrokes(
 /**
  * The strokes of the key bar's keys, told to each of [outputs] ([KeyStrokes]), with [LocalKeyStrokeRules], planned in
  * the frames of [LocalKeyFrames] (the display's unless a test gives its own) and seen by [LocalKeyOnsetProbe].
+ * [barSurface]: whether the bar draws on a surface of its own (#809), asked per key as each lift is planned
+ * ([surfaceLiftOnTime], [KeyBar.kt] — every key of the surface bar since #837).
  */
 @Composable
-fun rememberKeyStrokes(vararg outputs: (KeyStroke) -> Unit): KeyStrokes {
+fun rememberKeyStrokes(vararg outputs: (KeyStroke) -> Unit, barSurface: (String) -> Boolean = { false }): KeyStrokes {
     val now by rememberUpdatedState(outputs.toList())
     val rules by rememberUpdatedState(LocalKeyStrokeRules.current)
     val given = LocalKeyFrames.current
@@ -303,5 +316,6 @@ fun rememberKeyStrokes(vararg outputs: (KeyStroke) -> Unit): KeyStrokes {
     val display = remember(view) { ChoreographerFrames(view.display?.refreshRate ?: 60f) }
     val frames by rememberUpdatedState(given ?: display)
     val probe by rememberUpdatedState(LocalKeyOnsetProbe.current)
-    return remember { KeyStrokes({ rules }, { now }, { frames }, probe = { probe }) }
+    val surfaceOf = rememberUpdatedState(barSurface)
+    return remember { KeyStrokes({ rules }, { now }, { frames }, probe = { probe }, barSurface = { surfaceOf.value(it) }) }
 }

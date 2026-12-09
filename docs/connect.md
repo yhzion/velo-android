@@ -16,6 +16,8 @@ On Tailscale, the tailnet needs MagicDNS and HTTPS certificates. Its admin turns
 2. In Velo, tap **Log in to Tailscale** and log in once, in the browser, with the Tailscale account that owns the server's node. If the server lets other members in (step 1), a member logs in with their own account.
 3. Velo lists the Rex servers it finds on that tailnet. Tap **Connect** beside one; Velo saves it and connects.
 
+**Settings → Remotes → Tailscale** shows what the node is doing: *Contacting Tailscale…*, *Waiting for the sign-in…*, *Finding a relay…* or *Connected*. Under it are the relay in use (the code of the region whose relay the node uses, such as `fra`), how many devices are visible (the ones online), and whether UDP works. Tailscale's health warnings stand under them, sorted (the node collects them from a map, so its own order changes between reads). After 15 seconds without connecting, the first line says **Can't connect** and gives the reason: the first warning, or what the node says it is doing. The start screen's first step says the same after the same 15 seconds. A connection counts from the node's start, or from the network's return.
+
 Instead of step 3, you can scan the server's QR code. On the computer, run `rex server tailscale pair`. In Velo, choose **Add by QR code or address**, then **Scan QR code**. The code holds only the server's tailnet address, so the phone must be on the tailnet first (step 2).
 
 **Log in to Tailscale** and **Add by QR code or address** are on the start screen, which Velo shows while no server is saved, or while you disconnected every saved server ([Disconnect a server](#disconnect-a-server)). After that, log in under **Settings → Remotes → Tailscale**, and add a server with **Add Remote…** in the sidebar or in **Settings → Remotes**. The sidebar also lists the servers found on the tailnet.
@@ -34,6 +36,8 @@ While Velo's Tailscale node is running, Velo opens every `https://` and `http://
 
 An address outside a tailnet needs no Tailscale login. A tailnet name such as `rex.example.ts.net` resolves only on the tailnet: log in to Tailscale in Velo, or run the Tailscale app on the phone, with an account the server admits (step 2).
 
+When a newly added address does not answer, Velo offers **Log in to Tailscale** only where a tailnet reaches it: a name under `.ts.net`, a name under the MagicDNS suffix of the tailnet Velo last joined (which a self-hosted control server names itself), or an address in 100.64.0.0/10 on a phone that has been on a tailnet. Another VPN's name or address, such as NetBird's or ZeroTier's, belongs to that network, which a Tailscale login cannot open, so Velo offers no sign-in for it. The offer is also gone while Velo's node is running, and when the host answered at all.
+
 | You type | Velo connects to |
 | --- | --- |
 | `rex.example.ts.net` | HTTPS on port 443, then on port 7297 if nothing there answers: an address without a scheme is HTTPS |
@@ -44,7 +48,7 @@ An address outside a tailnet needs no Tailscale login. A tailnet name such as `r
 | `https://alice@studio.example` | the account `alice` on that machine, when its Rex runs a login server: each account is a separate remote |
 | `ssh://user@rex.example.com`, `ssh://user@host:2222` | that user's Rex server on that host, over SSH (port 22 unless you give one) |
 
-An address without a port is tried on 443 first, then on 7297, the port Tailscale Serve uses by default. Velo keeps the first port where a Rex server answers, so a server on 443 connects as before, a port that stays silent gives way after half the wait, and a computer that is off is reported after one wait, not one per port. Every later connection of that remote goes to the port that answered, and each port's server gets only the reconnect token it issued itself. An address that names a port is used as it is, `:443` too. The search for servers on the tailnet asks 7297 only after 443 did not answer, within the same time for both.
+An address without a port is tried on 443 first, then on 7297, the port Tailscale Serve uses by default. Velo keeps the first port where a Rex server answers, so a server on 443 connects as before, a port that stays silent gives way after half the wait, and a computer that is off is reported after one wait, not one per port. When neither port reaches a server, the failure says how far the connection got and which other port was tried, such as `nothing answered at rex.example.ts.net:7297 (TailnetDialFailed); port 443 was tried too` or `the server at rex.example.ts.net:443 did not answer the upgrade (Timeout); port 7297 was tried too`, so a computer that is off does not look like a server that stalls. Every later connection of that remote goes to the port that answered, and each port's server gets only the reconnect token it issued itself. An address that names a port is used as it is, `:443` too. The search for servers on the tailnet asks 7297 only after 443 did not answer, within the same time for both.
 
 HTTPS to an IP address works only when the server's certificate names that address. Rex's tailnet certificate names only its `ts.net` name, so `https://100.x.y.z` fails the certificate check: use the `ts.net` name instead.
 

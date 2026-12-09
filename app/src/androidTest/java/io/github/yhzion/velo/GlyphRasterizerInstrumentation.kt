@@ -142,7 +142,7 @@ class GlyphRasterizerInstrumentation : Instrumentation() {
     private fun followsAChangeOfFont() {
         val r = GlyphRasterizer(targetContext.assets)
         for (font in listOf(TerminalFont.FIRA_CODE, TerminalFont.D2CODING, TerminalFont.JETBRAINS, TerminalFont.CASCADIA_CODE,
-            TerminalFont.OPENMONO, TerminalFont.OPENMONO_NERD)) {
+            TerminalFont.OPENMONO, TerminalFont.OPENMONO_NERD, TerminalFont.IOSEVKA)) {
             r.font = font
             val (height, expected) = reference(font)
             for ((i, g) in glyphs.withIndex()) check(same(draw(r, g), expected[i])) { "after a change to ${font.id}: $g differs" }
@@ -158,7 +158,7 @@ class GlyphRasterizerInstrumentation : Instrumentation() {
      */
     private fun drawsAfterEveryFont() {
         val fonts = listOf(TerminalFont.JETBRAINS, TerminalFont.FIRA_CODE, TerminalFont.CASCADIA_CODE, TerminalFont.D2CODING,
-            TerminalFont.OPENMONO, TerminalFont.OPENMONO_NERD, TerminalFont.SYSTEM)
+            TerminalFont.OPENMONO, TerminalFont.OPENMONO_NERD, TerminalFont.IOSEVKA, TerminalFont.SYSTEM)
         val r = GlyphRasterizer(targetContext.assets)
         for (after in fonts) for (font in fonts) if (font != after) {
             r.font = after
@@ -267,7 +267,7 @@ class GlyphRasterizerInstrumentation : Instrumentation() {
     private fun cellsKeepTheProportionsOfTheirFont() {
         val r = GlyphRasterizer(targetContext.assets)
         for (font in listOf(TerminalFont.JETBRAINS, TerminalFont.FIRA_CODE, TerminalFont.CASCADIA_CODE, TerminalFont.D2CODING,
-            TerminalFont.OPENMONO, TerminalFont.OPENMONO_NERD)) {
+            TerminalFont.OPENMONO, TerminalFont.OPENMONO_NERD, TerminalFont.IOSEVKA)) {
             r.font = font
             r.rasterize("한".toByteArray(), false, false, 18, 38, 2) // Leaves a stretched paint behind.
             val paint = Paint().apply { typeface = r.regularFaceOf(font); textSize = 100f }
@@ -279,13 +279,13 @@ class GlyphRasterizerInstrumentation : Instrumentation() {
     }
 
     /**
-     * OpenMono draws some symbols two cells wide (the arrows, the em dash, the ellipsis, the geometric shapes) and the
-     * core asks for one column, so the rasterizer shrinks the glyph to its cell: its bitmap is one cell wide, starts at
-     * the cell's left edge and has ink. OpenMono Nerd draws the same symbols one cell wide.
+     * OpenMono and Iosevka draw some symbols two cells wide (the arrows, the em dash, the ellipsis, the geometric shapes)
+     * and the core asks for one column, so the rasterizer shrinks the glyph to its cell: its bitmap is one cell wide,
+     * starts at the cell's left edge and has ink. OpenMono Nerd draws the same symbols one cell wide.
      */
     private fun wideGlyphsFitOneCell() {
         val r = GlyphRasterizer(targetContext.assets)
-        for (font in listOf(TerminalFont.OPENMONO, TerminalFont.OPENMONO_NERD)) {
+        for (font in listOf(TerminalFont.OPENMONO, TerminalFont.OPENMONO_NERD, TerminalFont.IOSEVKA)) {
             r.font = font
             for (text in listOf("→", "—", "…", "▲", "┌")) for (bold in listOf(false, true)) {
                 val d = Decoded(checkNotNull(draw(r, Glyph(text, bold, false, 1))) { "${font.id}: $text drew nothing" }, 38)

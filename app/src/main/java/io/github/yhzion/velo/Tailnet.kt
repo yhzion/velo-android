@@ -18,6 +18,7 @@ import io.github.yhzion.velo.core.remoteWithUrl
 import io.github.yhzion.velo.core.usableUrl
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -70,6 +71,48 @@ data class DiscoveredServer(val name: String, val url: String)
  */
 data class TailnetPeer(val name: String, val dns: String, val ips: List<String> = emptyList(), val uniqueHostName: Boolean = true)
 
+/** What the node is doing to reach the tailnet, from one status read (#788). */
+enum class TailnetStep(val text: String) {
+    /** Asking Tailscale's control server for the tailnet: the node has no network map and no login page yet. */
+    Contacting("Contacting Tailscale…"),
+    /** The node has its login page and waits for its owner to sign in. */
+    WaitingForSignIn("Waiting for the sign-in…"),
+    /** On the tailnet, looking for the relay it reaches the other devices through. */
+    FindingRelay("Finding a relay…"),
+    /** On the tailnet, with its relay. */
+    Connected("Connected"),
+}
+
+/**
+ * The relay a node reaches the other devices through: the region of its home relay, by its code as the node writes it
+ * ("fra"). A direct connection has no row of its own: tailscale.com v1.104.1 never writes the node's own `CurAddr`
+ * (magicsock's `UpdateStatus` gives it only its addresses and its home region), so the status cannot tell one (#788).
+ */
+sealed interface TailnetRelay {
+    /** None yet: the node is not on the tailnet, or still finds one. */
+    data object None : TailnetRelay
+    /** Through Tailscale's relay of a region, by its code as the node writes it ("fra"). */
+    data class Region(val region: String) : TailnetRelay
+}
+
+/** Whether UDP carries the node's packets, as far as its status says ([parseTailnetConnection]). */
+enum class TailnetUdp { Works, DoesNotWork, Unknown }
+
+/**
+ * What one status read says of the node's connection, for Settings › Tailscale (#788): the [step] the node is on, the
+ * [relay] in use, how many devices are [visible] (the peers that are online), whether [udp] works, and Tailscale's
+ * health [warnings], sorted (the node collects them from a map, so its own order is not stable). [cantConnect] is why
+ * it can't connect once it has waited ([ConnectWait]); null while it is connected or still has time.
+ */
+data class TailnetConnection(
+    val step: TailnetStep,
+    val relay: TailnetRelay,
+    val visible: Int,
+    val udp: TailnetUdp,
+    val warnings: List<String>,
+    val cantConnect: String? = null,
+)
+
 /**
  * JNI bridge to the process-wide node (native/src/sys/tailnet.zig) and to the ports an address without one is
  * tried on (native/src/net/Ports.zig). Calls block.
@@ -117,6 +160,12 @@ object Tailnet {
     var discovered by mutableStateOf<List<DiscoveredServer>>(emptyList())
         private set
     /**
+     * What the node's last status says of its connection while it is on, with "Can't connect" once the node has waited
+     * [CONNECT_WAIT_MS] (#788, [TailnetConnection]); null while it is off. Main-thread Compose state, as [state].
+     */
+    var connection by mutableStateOf<TailnetConnection?>(null)
+        private set
+    /**
      * Hosts of disconnected remotes. Checked just before each probe, including in a sweep already under way.
      * The main thread writes; the sweeper reads.
      */
@@ -160,7 +209,11 @@ object Tailnet {
             val cm = context.getSystemService(ConnectivityManager::class.java) ?: return@submit
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
-                    main.post { paused = blocked }
+                    main.post {
+                        // Held back no more: to the node the network just returned (#788).
+                        if (paused && !blocked) networkReturned()
+                        paused = blocked
+                    }
                 }
                 override fun onLost(network: Network) {
                     main.post { paused = false }
@@ -195,6 +248,17 @@ object Tailnet {
     /** A sweep is probing; set by the thread that starts one (compareAndSet), cleared when it ends. */
     private val sweeping = AtomicBoolean(false)
 
+    /**
+     * The clock [connectWait] measures the node's 15 seconds with: the wall clock, as the node's sweeps read it.
+     * A test moves it (TailnetConnectionTest).
+     */
+    @Volatile internal var clock: () -> Long = System::currentTimeMillis
+    /** Main thread only. */
+    private val connectWait = ConnectWait { clock() }
+    /** What the last status said of the connection, before "Can't connect" is added; null while the node is off. Main thread. */
+    private var lastConnection: TailnetConnection? = null
+    private val connectTick = Runnable { updateCantConnect() }
+
     /** [f] runs (main thread) each time the node's state changes. */
     fun addStateListener(f: (was: TailnetState, now: TailnetState) -> Unit) { stateListeners += f }
     fun removeStateListener(f: (was: TailnetState, now: TailnetState) -> Unit) { stateListeners -= f }
@@ -211,7 +275,44 @@ object Tailnet {
         state = next
         nodeState = next
         Log.i(TAG, "state: ${tailnetLogText(next)}")
+        // Off means the node is closed: nothing waits to connect, and its last connection is not its any more (#788).
+        if (next == TailnetState.Off) { connectWait.stop(); showConnection(null) }
         stateListeners.toList().forEach { it(was, next) }
+    }
+
+    /**
+     * Main thread: the node's last status said [raw] of its connection; null when the node is off or gave no status.
+     * The 15 seconds follow the step ([ConnectWait.follow]), and "Can't connect" is added or asked for.
+     */
+    private fun showConnection(raw: TailnetConnection?) {
+        lastConnection = raw
+        connectWait.follow(raw?.step)
+        updateCantConnect()
+    }
+
+    /**
+     * Main thread: [connection] with "Can't connect" once the node has waited long enough. The poll publishes only
+     * a status that changed, so when the last one alone does not show it yet, the time is asked for at the deadline.
+     */
+    private fun updateCantConnect() {
+        main.removeCallbacks(connectTick)
+        val raw = lastConnection
+        val shown = raw?.copy(cantConnect = connectWait.cantConnect(raw, state))
+        if (shown != connection) connection = shown
+        val left = connectWait.leftMs()
+        if (left > 0) main.postDelayed(connectTick, left)
+    }
+
+    /** Main thread: the phone's network is back, so a node that is not connected counts its 15 seconds from now (#788). */
+    fun networkReturned() {
+        connectWait.networkReturned()
+        updateCantConnect()
+    }
+
+    /** Main thread: the node starts over: its 15 seconds count from now, and what the node before it showed is gone (#788). */
+    private fun nodeRestarts() {
+        connectWait.start()
+        showConnection(null)
     }
 
     /** Main thread: no sweep of a node that started, stopped or left Running says anything about the tailnet now. */
@@ -229,6 +330,7 @@ object Tailnet {
     fun start(dir: File, hostname: String, controlUrl: String, sendLogs: Boolean = false) {
         val gen = generation.incrementAndGet()
         publish(TailnetState.Starting)
+        nodeRestarts()
         forgetDiscovery()
         worker.execute {
             TailnetNative.stop()
@@ -276,7 +378,7 @@ object Tailnet {
         }
         val gen = generation.incrementAndGet()
         loggingOut = LogoutAttempt(login, gen)
-        if (enabled) publish(TailnetState.Starting)
+        if (enabled) { publish(TailnetState.Starting); nodeRestarts() }
         forgetDiscovery()
         worker.execute {
             if (gen != generation.get()) {
@@ -397,14 +499,16 @@ object Tailnet {
     }
 
     /**
-     * On the worker: read the status, publish it, read it again soon. [loggedInBefore] is what the
-     * reads since this start have seen ([loggedInSince]); each start, stop and logout begins a new
-     * chain of reads (a new [generation]) with it false.
+     * On the worker: read the status, publish it with what it says of the connection (#788), read it again soon.
+     * [loggedInBefore] is what the reads since this start have seen ([loggedInSince]); each start, stop and logout
+     * begins a new chain of reads (a new [generation]) with it false.
      */
     private fun readStatus(gen: Int, controlUrl: String, loggedInBefore: Boolean) {
         if (generation.get() != gen) return
         val text = TailnetNative.statusJson()
-        val next = parseTailnetStatus(text, loggedInBefore, controlUrl)
+        val read = readTailnetStatus(text, loggedInBefore, controlUrl)
+        val next = read.state
+        val suffix = parseMagicDnsSuffix(text)
         val loggedIn = loggedInSince(loggedInBefore, next)
         // The gap is decided before the publish below can run, so it does not depend on whether the main thread
         // has got there yet: a node that reports Running on the first read of a restart is young on that read,
@@ -413,7 +517,9 @@ object Tailnet {
         val youngSince = if (runningSinceMs > 0L) runningSinceMs else if (next is TailnetState.Running) now else 0L
         main.post {
             if (generation.get() != gen) return@post
+            control?.sawTailnet(suffix, next is TailnetState.Running)
             publish(next)
+            showConnection(read.connection)
             if (next !is TailnetState.Running) forgetDiscovery()
         }
         // `paused` and `serverFound` are main-thread state; a stale read costs a sweep held a poll longer or
@@ -513,18 +619,27 @@ private fun restoreLogoutCheckpoint(dir: File) {
     Files.deleteIfExists(checkpoint)
 }
 
+/** One status read: the node's [state], and what the same status says of its [connection] (null without a status). */
+internal data class TailnetRead(val state: TailnetState, val connection: TailnetConnection?)
+
 /**
  * [TailnetState] from [TailnetNative.statusJson]'s text. [loggedInBefore]: since the node started,
  * it has been Running or has needed a login at an address ([loggedInSince]). A node that needs a
  * login without an address is still starting at first, and logged out after that: its key expired
  * while the app ran, and a new login page comes only when the node starts again.
  */
-fun parseTailnetStatus(text: String, loggedInBefore: Boolean = false, controlUrl: String = ""): TailnetState {
-    val root = parseStatusObject(text)
-        ?: return TailnetState.Error("unreadable node status")
-    if (root.isEmpty()) return TailnetState.Off
-    val status = root["status"] as? JsonObject
-        ?: return TailnetState.Error("Could not read the node status.")
+fun parseTailnetStatus(text: String, loggedInBefore: Boolean = false, controlUrl: String = ""): TailnetState =
+    readTailnetStatus(text, loggedInBefore, controlUrl).state
+
+/** [parseTailnetStatus] and [parseTailnetConnection] of one status text, parsed once. */
+internal fun readTailnetStatus(text: String, loggedInBefore: Boolean = false, controlUrl: String = ""): TailnetRead {
+    val root = parseStatusObject(text) ?: return TailnetRead(TailnetState.Error("unreadable node status"), null)
+    if (root.isEmpty()) return TailnetRead(TailnetState.Off, null)
+    val status = root["status"] as? JsonObject ?: return TailnetRead(TailnetState.Error("Could not read the node status."), null)
+    return TailnetRead(tailnetStateOf(status, loggedInBefore, controlUrl), parseTailnetConnection(status))
+}
+
+private fun tailnetStateOf(status: JsonObject, loggedInBefore: Boolean, controlUrl: String): TailnetState {
     val backend = status.string("BackendState") ?: ""
     val authUrl = status.string("AuthURL") ?: ""
     return when (backend) {
@@ -552,6 +667,208 @@ internal fun tailnetLogText(state: TailnetState): String = if (state is TailnetS
 /** [loggedInBefore] after a read that found [now]: Running, or a login at an address, shows the node was logged in. */
 fun loggedInSince(loggedInBefore: Boolean, now: TailnetState): Boolean =
     loggedInBefore || now is TailnetState.Running || now is TailnetState.NeedsLogin
+
+/**
+ * The step a node is on, from its status (#788): `BackendState`, `AuthURL`, and the node's own `Online` and `Relay`.
+ * A node that runs is in contact with Tailscale's control server while it has its map poll open (`Self.Online`); out
+ * of contact, whatever relay it had, it is contacting Tailscale again. In contact, it finds its [region]'s relay
+ * until the node has one it reaches ([relayUnreachable] tells [parseTailnetConnection] when its health says it could
+ * not), and is connected from then on: a home region alone is not a relay in use, as tailscale picks one before it
+ * connects. A node that was given a login page waits for the sign-in. Everything else is contacting Tailscale.
+ */
+fun tailnetStep(backend: String, authUrl: String, online: Boolean?, region: String?): TailnetStep = when {
+    backend == "Running" -> when {
+        online != true -> TailnetStep.Contacting
+        region.isNullOrEmpty() -> TailnetStep.FindingRelay
+        else -> TailnetStep.Connected
+    }
+    backend == "NeedsLogin" && authUrl.isNotEmpty() -> TailnetStep.WaitingForSignIn
+    else -> TailnetStep.Contacting
+}
+
+/**
+ * The starts of the health warnings tailscale.com v1.104.1 writes when it has no relay it can reach: no home relay
+ * (health/warnings.go, `noDERPHomeWarnable`), one it could not connect to (`noDERPConnectionWarnable`), one it has
+ * not heard from for too long (`derpTimeoutWarnable`).
+ */
+private val RelayWarnings = listOf("Tailscale could not connect to ", "Tailscale hasn't heard from the")
+
+/** Whether one of the node's [warnings] says its relay cannot be reached ([parseTailnetConnection]). */
+internal fun relayUnreachable(warnings: List<String>): Boolean = warnings.any { w -> RelayWarnings.any { w.startsWith(it) } }
+
+/** What tailscale.com v1.104.1 writes when it could not bind its UDP socket (health/warnings.go, `noUDP4BindWarnable`). */
+internal const val NoUdpWarning = "Tailscale couldn't listen for incoming UDP connections."
+
+/**
+ * [TailnetConnection] from the `status` object of [TailnetNative.statusJson]'s text (#788). The relay in use is the
+ * node's own region ([TailnetRelay.Region]): v1.104.1 writes no `Self.CurAddr` (magicsock's `UpdateStatus` gives the
+ * node only its addresses and that region), and the region is the node's home, picked before it connects, so a node
+ * whose health says it could not reach its relay ([relayUnreachable]) is still finding one. The status holds no
+ * netcheck report (ipnstate.Status leaves the network info out), so whether UDP works is read from what only UDP gives
+ * the node ([tailnetUdp]).
+ */
+fun parseTailnetConnection(status: JsonObject): TailnetConnection {
+    val self = status["Self"] as? JsonObject
+    val peers = (status["Peer"] as? JsonObject)?.values?.mapNotNull { it as? JsonObject }.orEmpty()
+    // Tailscale collects the warnings from a Go map, so their order changes from one read to the next; sorted, the
+    // reason says the same thing on every read, and a reader hears the same order (#788, the first round's review).
+    val warnings = strings(status["Health"]).filter { it.isNotBlank() }.sorted()
+    val region = self?.string("Relay")?.takeIf(String::isNotEmpty)
+    val step = when (val fromState = tailnetStep(status.string("BackendState") ?: "", status.string("AuthURL") ?: "", bool(self?.get("Online")), region)) {
+        TailnetStep.Connected -> if (relayUnreachable(warnings)) TailnetStep.FindingRelay else fromState
+        else -> fromState
+    }
+    return TailnetConnection(
+        step = step,
+        relay = region?.let(TailnetRelay::Region) ?: TailnetRelay.None,
+        // Every peer that is online, shared-to nodes too: what the status shows of the tailnet.
+        visible = peers.count { bool(it["Online"]) == true },
+        udp = tailnetUdp(
+            reachedTailscale = step == TailnetStep.Connected || step == TailnetStep.FindingRelay,
+            ownAddresses = strings(self?.get("Addrs")),
+            overUdp = peers.any { p -> !p.string("CurAddr").isNullOrEmpty() || !p.string("PeerRelay").isNullOrEmpty() },
+            warnings = warnings,
+        ),
+        warnings = warnings,
+    )
+}
+
+/**
+ * Whether UDP works, from what only UDP gives the node (#788): tailscale.com puts the addresses a STUN server or a
+ * port mapping gave it among its own before the local ones (`determineEndpoints`, in wgengine/magicsock), and a local
+ * address is private ([isPublicAddress]); a peer the node reaches at a direct address or a peer relay shows the same
+ * ([overUdp]). A node that reached Tailscale ([reachedTailscale]) and lists its [ownAddresses] without any of that has
+ * had no answer over UDP, as one that says it could not listen for UDP ([NoUdpWarning]). Before that, nothing was
+ * looked for.
+ */
+internal fun tailnetUdp(reachedTailscale: Boolean, ownAddresses: List<String>, overUdp: Boolean, warnings: List<String>): TailnetUdp = when {
+    ownAddresses.any(::isPublicAddress) || overUdp -> TailnetUdp.Works
+    NoUdpWarning in warnings || reachedTailscale && ownAddresses.isNotEmpty() -> TailnetUdp.DoesNotWork
+    else -> TailnetUdp.Unknown
+}
+
+/**
+ * Whether [endpoint], an address of the node as its status writes it ("192.0.2.10:41641", "[2001:db8::9]:41641"), is
+ * a public IPv4 one ([tailnetUdp]): not private, shared with a carrier's other customers, local, or an address the
+ * phone holds without any STUN answer. An IPv6 address never counts, public or not: Velo gives the node the phone's
+ * own IPv6 address as one of its interfaces (`outboundInterfaces` in native/tailscale/android.go), and the status puts
+ * it among the node's addresses whatever STUN answers, so a global one says nothing of UDP (#788, the first round's
+ * review). An IPv4 one of the phone's own is the same: the CLAT address of IPv6-only cellular (192.0.0.0/24, RFC
+ * 7335) and a VPN app's benchmarking range (198.18.0.0/15) are local too (#788, the second round's review).
+ */
+internal fun isPublicAddress(endpoint: String): Boolean {
+    val inBrackets = endpoint.substringAfter("[", "").substringBefore("]")
+    val host = (if (inBrackets.isNotEmpty()) inBrackets else if (endpoint.count { it == ':' } > 1) endpoint else endpoint.substringBeforeLast(':'))
+        .substringBefore('%')
+    val v4 = if (host.startsWith("::ffff:", ignoreCase = true)) host.substringAfter("::ffff:") else if (':' !in host) host else null
+    return v4 != null && isPublicV4(v4)
+}
+
+private fun isPublicV4(text: String): Boolean {
+    val n = text.split('.')
+    if (n.size != 4 || n.any { it.toIntOrNull()?.let { v -> v in 0..255 } != true }) return false
+    val a = n[0].toInt()
+    val b = n[1].toInt()
+    val c = n[2].toInt()
+    return !(a == 10 || a == 0 || a == 127 || a >= 224 || a == 172 && b in 16..31 || a == 192 && (b == 168 || b == 0 && c == 0) ||
+        a == 169 && b == 254 || a == 100 && b in 64..127 || a == 198 && b in 18..19)
+}
+
+/** The strings of a status's [value], as a list gives them; nothing else counts. */
+private fun strings(value: JsonElement?): List<String> =
+    (value as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { it.isString }?.content }.orEmpty()
+
+private fun bool(value: JsonElement?): Boolean? = (value as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
+
+/** How long a node that is on has to connect before it says it can't (#788). */
+const val CONNECT_WAIT_MS = 15_000L
+
+/**
+ * The 15 seconds a node that is on gets before it says it can't connect (#788). They count from the node's last start
+ * ([start]), from the network's return ([networkReturned]), and again from the moment a connected node is no longer
+ * ([follow]). [clock] gives the time in ms, so a test moves it.
+ */
+internal class ConnectWait(private val clock: () -> Long) {
+    /** When the node began to wait; 0 while it is off or connected. */
+    var sinceMs = 0L
+        private set
+
+    /** The node started: it waits from now, also after it was connected. */
+    fun start() { sinceMs = clock() }
+
+    /** The node is off, or connected: nothing waits. */
+    fun stop() { sinceMs = 0L }
+
+    /** The network returned: a node that waits counts from now. */
+    fun networkReturned() { if (sinceMs != 0L) sinceMs = clock() }
+
+    /**
+     * The node is on [step]: a connected one stops waiting, and one that stopped being connected begins again. A node
+     * that waits keeps its place when its step changes, as one that gave no status (null) does.
+     */
+    fun follow(step: TailnetStep?) {
+        if (step == TailnetStep.Connected) stop() else if (sinceMs == 0L && step != null) start()
+    }
+
+    /** How long until the node says it can't connect: 0 once it should, and below 0 while nothing waits. */
+    fun leftMs(): Long = if (sinceMs == 0L) -1L else maxOf(0L, sinceMs + CONNECT_WAIT_MS - clock())
+
+    /**
+     * Why the node in [connection], in [state], can't connect ([cantConnectReason]) once its time is up; null while
+     * it is connected or off, and while it still has time.
+     */
+    fun cantConnect(connection: TailnetConnection, state: TailnetState): String? =
+        if (connection.step == TailnetStep.Connected || leftMs() != 0L) null else cantConnectReason(connection, state)
+}
+
+/**
+ * Why a node that waits can't connect (#788): in a tailnet that needs logs, Velo's own sentence (Tailscale's warning
+ * there names a command line, and a phone has none); else Tailscale's first health warning; else what the state says:
+ * an error's message, why the tailnet needs logs, or the step the node is on.
+ */
+fun cantConnectReason(connection: TailnetConnection, state: TailnetState): String = when {
+    state == TailnetState.NeedsLogs -> NeedsLogsReason
+    connection.warnings.isNotEmpty() -> connection.warnings.first()
+    state is TailnetState.Error -> state.message
+    else -> connection.step.text.trimEnd('…')
+}
+
+/**
+ * The MagicDNS suffix of the tailnet that a status ([TailnetNative.statusJson] or `tailscale status --json`)
+ * names, without its dots; "" when it names none. A self-hosted control server names its own (#794).
+ */
+fun parseMagicDnsSuffix(text: String): String {
+    val root = parseStatusObject(text) ?: return ""
+    val status = root["status"] as? JsonObject ?: root
+    val current = (status["CurrentTailnet"] as? JsonObject)?.string("MagicDNSSuffix")
+    return (status.string("MagicDNSSuffix") ?: current ?: "").trim('.').lowercase()
+}
+
+/**
+ * Whether a tailnet reaches [host]: a name under `ts.net` or under the tailnet whose MagicDNS [suffix] the node
+ * last reported, or, on a phone that has been on a tailnet ([everJoined]), an address of 100.64.0.0/10, the
+ * space a tailnet numbers its nodes in. Another VPN such as NetBird or ZeroTier hands out its own names and
+ * addresses, which joining a tailnet does not reach (#794).
+ */
+fun tailnetReaches(host: String?, suffix: String, everJoined: Boolean): Boolean {
+    val name = host?.trimEnd('.')?.lowercase() ?: return false
+    if (name.isEmpty()) return false
+    if (name.endsWith(".ts.net")) return true
+    val tailnet = suffix.trim('.').lowercase()
+    if (tailnet.isNotEmpty() && name.endsWith(".$tailnet")) return true
+    return everJoined && sharedAddress(name)
+}
+
+/** Whether [host] is an address of 100.64.0.0/10 (RFC 6598), from 100.64.0.0 to 100.127.255.255. */
+private fun sharedAddress(host: String): Boolean {
+    val parts = host.split('.')
+    if (parts.size != 4) return false
+    val numbers = parts.map { part ->
+        if (part.isEmpty() || part.length > 3 || !part.all { it in '0'..'9' }) return false
+        part.toInt()
+    }
+    return numbers[0] == 100 && numbers[1] in 64..127
+}
 
 /** The online peers with a MagicDNS name in a status ([TailnetNative.statusJson] or `tailscale status --json`). */
 fun parsePeers(text: String): List<TailnetPeer> {

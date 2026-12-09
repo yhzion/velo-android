@@ -19,6 +19,7 @@ FONT_FILES = {
         'FiraCode': ('Regular', 'Bold'),
         'OpenMono': ('Regular', 'Bold', 'Italic', 'BoldItalic'),
         'OpenMonoNerd': ('Regular', 'Bold', 'Italic', 'BoldItalic'),
+        'Iosevka': ('Regular', 'Bold', 'Italic', 'BoldItalic'),
     }.items()
     for style in styles
 } | {'Noto-COLRv1.ttf', 'JetBrainsMono-SemiBold.ttf'}  # SemiBold: the key bar's word legends
@@ -31,7 +32,7 @@ OPENMONO_NERD_ICON_LICENSES = {
 }
 FONT_NOTICES = {
     'JetBrainsMono-OFL.txt', 'CascadiaCode-OFL.txt', 'D2Coding-OFL.txt', 'Nanum-OFL.txt',
-    'FiraCode-OFL.txt', 'Noto-LICENSE.txt', 'Powerline-MIT.txt', 'OpenMono-OFL.txt',
+    'FiraCode-OFL.txt', 'Noto-LICENSE.txt', 'Powerline-MIT.txt', 'OpenMono-OFL.txt', 'Iosevka-OFL.txt',
     'openmono-nerd/NERD-FONTS.md',
 } | {f'openmono-nerd/licenses/{name}' for name in OPENMONO_NERD_ICON_LICENSES}
 
