@@ -195,14 +195,16 @@ val LocalArrowStickRules = staticCompositionLocalOf<ArrowStickRules> { NativeArr
 private val ModifierCodes = mapOf("Ctrl" to 0, "Alt" to 1, "Shift" to 2)
 
 /**
- * Whether [key]'s lift is drawn on a surface of its own with its first frame on time (#809, `KeyOnset.onSurface`): the
- * bar draws on the surface for every key but its sticky modifiers. A modifier's lift frame carries the latch's
- * recomposition as well — the cap's armed look, the bar's keys and the shadow's nodes re-measured — and on the Velvet
- * that frame misses its deadline for about a third of the taps (32 of 90 in three runs on 2026-12-09, at 32.2 ms p50
- * and 46.1 ms p90), so its measured 51 ms stands and its sound never comes before its face (#419). Every other key's
- * lift frame carries only the face's rise and is on time at the press's 33 ms.
+ * Whether a key's lift is drawn on a surface of its own with its first frame on time (#809, `KeyOnset.onSurface`):
+ * every key of a bar on its surface. It was every key but its sticky modifiers: a modifier's lift frame carried the
+ * latch's recomposition — the bar's keys and the shadow's nodes re-measured — and missed its deadline for about a
+ * third of the taps on the Velvet, so its measured 51 ms stood (#419). #837 made that frame as light as another
+ * key's — the latch is read where the cap composes and draws, and the window's own readers follow a frame behind —
+ * and on the same hours' interleaved runs a modifier's lift is late no more than the others', so it takes the
+ * press's 33 ms too. The rule stays per key so that a measured exception can be named again; the in-window bar
+ * keeps its measured late frame for every key.
  */
-internal fun surfaceLiftOnTime(key: String, barSurface: Boolean): Boolean = barSurface && key !in StickyKeys
+internal fun surfaceLiftOnTime(key: String, barSurface: Boolean): Boolean = barSurface
 
 /** The latch of a cap no tap arms: one instance, so that a cap whose armed answer never changes is skipped as before (#837). */
 private val NeverLatched: () -> Boolean = { false }

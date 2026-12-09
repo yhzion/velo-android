@@ -11,6 +11,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Fixed
 
 - New session, tab, split or floating pane: when the connection drops before the answer comes, the request is sent once more if Velo reconnects within two minutes, so the server makes one, not two.
+- Key bar: on the LG Velvet a Ctrl, Alt or Shift key lifts on time with the others.
 
 ## 2.32.0 - 2026-12-07
 

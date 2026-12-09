@@ -298,8 +298,9 @@ class KeyOnsetTest {
     @Test
     fun aBarOnItsSurfaceTellsTheRuleSoWithEveryLiftItPlansAndOnlyForTheKeysItNames() {
         // #809: the workspace's bar on its surface plans a lift at the press's display time, so the rule must be told
-        // which bar draws and which key. A sticky modifier is left out there (its lift frame still carries the latch's
-        // recomposition and keeps the measured 51 ms); a press is never a lift and is told false either way.
+        // which bar draws and which key — the bar is asked per key, and its answer stands for that key (the rule of
+        // [surfaceLiftOnTime] names every key of the surface bar since #837 made a modifier's lift frame as light as
+        // another key's; a measured exception can be named again). A press is never a lift and is told false either way.
         val rules = AlignedRules()
         val surface = Bar(rules, barSurface = { it == "Tab" })
         surface.touch("Tab", KeyTouch.Down)
@@ -308,7 +309,8 @@ class KeyOnsetTest {
         surface.frames.frame(8_100 * Ms, 8_101 * Ms)
         // The press (false: only a lift takes the surface rule) and the lift of the key the marker names.
         assertEquals(listOf(false, true), rules.asked.map { it.barSurface })
-        // A sticky modifier's lift on the same surface bar: the marker says no, and the rule keeps 51 ms.
+        // Another key's lift on the same surface bar: the marker is asked with its own key, and this bar's answer
+        // for it is no.
         surface.touch("Ctrl", KeyTouch.Down)
         surface.frames.frame(8_200 * Ms, 8_201 * Ms)
         surface.touch("Ctrl", KeyTouch.Up)
@@ -322,11 +324,12 @@ class KeyOnsetTest {
     }
 
     @Test
-    fun aStickyModifierKeepsTheMeasuredLiftDelayOnTheSurfaceAndEveryOtherKeyDoesNot() {
-        // The rule the workspace and the preview pass to [rememberKeyStrokes] (#809): every key of a surface bar but
-        // its sticky modifiers plans its lift at the press's display time; off the surface (or with no bar) none does.
-        assertTrue(surfaceLiftOnTime("Tab", barSurface = true))
-        for (key in listOf("Ctrl", "Alt", "Shift")) assertFalse("$key keeps its measured lift", surfaceLiftOnTime(key, barSurface = true))
+    fun everyKeyOfASurfaceBarTakesThePresssDisplayTimeForItsLift() {
+        // The rule the workspace and the preview pass to [rememberKeyStrokes] (#809, #837): every key of a bar on its
+        // surface plans its lift at the press's display time — a sticky modifier's too, whose lift frame carries no
+        // more than another key's since the latch is read where the cap composes and draws; off the surface (or with
+        // no bar) no key does, and the measured late frame stands.
+        for (key in listOf("Tab", "Ctrl", "Alt", "Shift", "Esc")) assertTrue("$key lifts at the press's display time", surfaceLiftOnTime(key, barSurface = true))
         for (key in listOf("Tab", "Ctrl")) assertFalse(surfaceLiftOnTime(key, barSurface = false))
     }
 
