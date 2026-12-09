@@ -125,6 +125,15 @@ jobs:
           '-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8'
           :app:testDebugUnitTest -x zigCore -x tailscale
 
+      # The instrumentation tests live in app/src/androidTest and no other job compiles them:
+      # a Kotlin error there stayed hidden on main until the APKs were built by hand (#839).
+      # Compiling them needs no zig, Go or NDK, since the native tasks are skipped as above.
+      - name: Compile the instrumentation tests
+        run: >-
+          gradle --no-daemon --no-scan
+          '-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8'
+          :app:compileDebugAndroidTestKotlin -x zigCore -x tailscale
+
       - name: Show the size of the dependency cache
         if: steps.restore.outputs.cache-hit != 'true'
         run: du -sh ~/.gradle/caches/modules-2 || true

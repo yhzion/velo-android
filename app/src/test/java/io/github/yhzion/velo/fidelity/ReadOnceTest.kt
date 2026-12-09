@@ -516,6 +516,28 @@ class ReadOnceTest {
         assertStillActs("tab-row-zsh", null)
     }
 
+    // #788: the Connection part of the Tailscale page. Each row is one stop that says its label and its value (#151);
+    // the step and its reason are one stop that announces a change; the warning used as the reason is not said twice.
+
+    @Test fun eachConnectionRowOfANodeOnTheTailnetSaysItsLabelAndValueOnce() {
+        scene("settings-tailscale")
+        assertEquals(listOf("Connected"), said("tailscale-connection-step"))
+        assertEquals(listOf("Relay: fra"), said("tailscale-connection-relay"))
+        assertEquals(listOf("Devices: 2 visible"), said("tailscale-connection-devices"))
+        assertEquals(listOf("UDP: Works"), said("tailscale-connection-udp"))
+    }
+
+    @Test fun aNodeThatCantConnectSaysWhyOnceAndListsItsOtherWarnings() {
+        scene("settings-tailscale-cant-connect")
+        val step = said("tailscale-connection-step")
+        assertEquals(listOf("Can't connect", NoRelayWarning), step)
+        assertEquals(listOf(UnstableVersionWarning), said("tailscale-connection-warning-1"))
+        // The warning given as the reason is not listed among them again.
+        compose.onNodeWithTag("tailscale-connection-warning-0", useUnmergedTree = true).assertDoesNotExist()
+        assertEquals(listOf("UDP: Not known yet"), said("tailscale-connection-udp"))
+        assertEquals("the reason is said once, among $step", 1, step.count { it == NoRelayWarning })
+    }
+
     // #201: a remote row whose note says its connection says it once; the row says the dot's words where no note does (#238).
 
     @Test fun aRemoteRowSaysItsConnectionOnce() {

@@ -98,11 +98,11 @@ class AttentionAnimationTest {
         val waiting = TabInfo("w", block = "one", activity = "blocked", statusSummary = "Approve deploy?", kind = "permission")
         val state = UiState(status = "connected", sessions = listOf(SessionInfo("s", "s", listOf(waiting))), session = "s")
         val blocked = row.copy(activity = "blocked")
-        assertEquals("Approve deploy?", tabMessage(state, blocked))
-        assertNull("not waiting", tabMessage(state, row.copy(activity = "done")))
-        assertNull("the words are already its name", tabMessage(state, blocked.copy(name = "Approve deploy?")))
+        assertEquals("Approve deploy?", tabMessage(state, blocked, row.block))
+        assertNull("not waiting", tabMessage(state, row.copy(activity = "done"), row.block))
+        assertNull("the words are already its name", tabMessage(state, blocked.copy(name = "Approve deploy?"), row.block))
         val silent = state.copy(sessions = listOf(SessionInfo("s", "s", listOf(waiting.copy(statusSummary = "")))))
-        assertNull(tabMessage(silent, blocked))
+        assertNull(tabMessage(silent, blocked, row.block))
     }
 
     @Test fun aMessageThatFitsStandsAndOneThatDoesNotRunsLeftAfterAPause() {

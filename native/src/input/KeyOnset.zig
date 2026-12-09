@@ -71,6 +71,15 @@ pub fn delaysOf(device: []const u8) ?Delays {
     return null;
 }
 
+/// The delays of a phone whose key bar draws on a surface of its own (#809): a lift's first
+/// frame is then drawn as a press's frame is — one bar-sized frame on the surface's own
+/// renderer, measured on the Velvet at the press's 32 to 33 ms — and the run of frames that
+/// kept the display a frame further behind (the lift's measured 46 to 51 ms) does not happen.
+/// The lift is planned at the press's display time, so its senses start when its face is seen.
+pub fn onSurface(d: Delays) Delays {
+    return .{ .press_display = d.press_display, .lift_display = d.press_display, .haptic = d.haptic, .audio = d.audio };
+}
+
 /// When the three senses of a moment start, each in ns.
 pub const Plan = struct {
     /// When the face is seen, the vibration felt and the sound heard.
@@ -126,11 +135,13 @@ pub fn beat(first: i64, index: u32) i64 {
 pub const plan_len = 3;
 
 /// The plan of a moment on `device`, from values as they cross JNI; null for a phone never
-/// measured. `shown` is a `Shown` code: a press or a lift is shown by a frame whose time is `at`;
-/// anything else is due on a beat whose first is `at`, `repeat_index` repeats in (0 for a click),
-/// and takes one `frame_period` of slack.
-pub fn planCodes(device: []const u8, shown: i32, now: i64, at: i64, repeat_index: i32, frame_period: i64) ?[plan_len]i64 {
-    const d = delaysOf(device) orelse return null;
+/// measured. `bar_surface` says whether the key bar that shows the moment draws on a surface of
+/// its own (#809): a lift is then planned at the press's display time. `shown` is a `Shown` code:
+/// a press or a lift is shown by a frame whose time is `at`; anything else is due on a beat whose
+/// first is `at`, `repeat_index` repeats in (0 for a click), and takes one `frame_period` of slack.
+pub fn planCodes(device: []const u8, bar_surface: bool, shown: i32, now: i64, at: i64, repeat_index: i32, frame_period: i64) ?[plan_len]i64 {
+    const measured_delays = delaysOf(device) orelse return null;
+    const d = if (bar_surface) onSurface(measured_delays) else measured_delays;
     const kind = std.enums.fromInt(Shown, shown) orelse .none;
     const p = if (kind != .none)
         framed(now, at, kind, d)
@@ -151,7 +162,8 @@ test "only a measured phone is aligned; any other starts each sense as it is tol
     try testing.expect(delaysOf("caymanlm") != null);
     for ([_][]const u8{ "generic", "", "q7q", "CAYMANLM", "caymanlm " }) |device| {
         try testing.expectEqual(@as(?Delays, null), delaysOf(device));
-        for ([_]i32{ 0, 1, 2 }) |shown| try testing.expectEqual(@as(?[plan_len]i64, null), planCodes(device, shown, 1, 1, 3, period_60));
+        for ([_]i32{ 0, 1, 2 }) |shown| try testing.expectEqual(@as(?[plan_len]i64, null), planCodes(device, false, shown, 1, 1, 3, period_60));
+        for ([_]i32{ 0, 1, 2 }) |shown| try testing.expectEqual(@as(?[plan_len]i64, null), planCodes(device, true, shown, 1, 1, 3, period_60));
     }
 }
 
@@ -246,19 +258,20 @@ test "the repeat interval is the app's and the key sounds'" {
 
 test "planCodes: as it crosses JNI" {
     const velvet = delaysOf("caymanlm").?;
-    const press = planCodes("caymanlm", @backingInt(Shown.press), 1_001 * ms, 1_000 * ms, 0, period_60).?;
+    const press = planCodes("caymanlm", false, @backingInt(Shown.press), 1_001 * ms, 1_000 * ms, 0, period_60).?;
     try testing.expectEqual([plan_len]i64{ 1_000 * ms + velvet.press_display, 1_000 * ms + velvet.press_display - velvet.haptic, 1_000 * ms + velvet.press_display }, press);
-    const lift = planCodes("caymanlm", @backingInt(Shown.lift), 1_001 * ms, 1_000 * ms, 0, period_60).?;
+    const lift = planCodes("caymanlm", false, @backingInt(Shown.lift), 1_001 * ms, 1_000 * ms, 0, period_60).?;
     try testing.expectEqual(1_000 * ms + velvet.lift_display, lift[0]);
     // The third repeat of a hold whose first was at 2 s: on its beat, a frame period of slack.
-    const repeat = planCodes("caymanlm", @backingInt(Shown.none), 2_121 * ms, 2_000 * ms, 2, period_60).?;
+    const repeat = planCodes("caymanlm", false, @backingInt(Shown.none), 2_121 * ms, 2_000 * ms, 2, period_60).?;
     const due = 2_000 * ms + 2 * repeat_interval_ms * ms;
     try testing.expectEqual(due + velvet.lead() + period_60, repeat[0]);
     try testing.expectEqual(repeat[0] - velvet.haptic, repeat[1]);
     try testing.expectEqual(repeat[0], repeat[2]);
     // A negative index is the first; a code that is no `Shown` is shown by no frame.
-    try testing.expectEqual(planCodes("caymanlm", 0, 5, 5, 0, period_60), planCodes("caymanlm", 0, 5, 5, -4, period_60));
-    try testing.expectEqual(planCodes("caymanlm", 0, 5, 5, 0, period_60), planCodes("caymanlm", 9, 5, 5, 0, period_60));
+    try testing.expectEqual(planCodes("caymanlm", false, 0, 5, 5, 0, period_60), planCodes("caymanlm", false, 0, 5, 5, -4, period_60));
+    try testing.expectEqual(planCodes("caymanlm", false, 0, 5, 5, 0, period_60), planCodes("caymanlm", false, 9, 5, 5, 0, period_60));
+    try testing.expectEqual(planCodes("caymanlm", true, 0, 5, 5, 0, period_60), planCodes("caymanlm", true, 0, 5, 5, -4, period_60));
 }
 
 test "far times saturate instead of wrapping" {
@@ -275,6 +288,38 @@ test "the Velvet's lift is taken a frame after its press: a lift's first frame t
     // docs/perf.md, "Key press feel": no sound before the face outranks a tight spread (#419).
     const velvet = delaysOf("caymanlm").?;
     try testing.expect(velvet.lift_display >= velvet.press_display + 16 * ms);
+}
+
+test "on the surface a lift is planned at the press's display time, and a press is as it was" {
+    // #809: with the bar on its surface, the Velvet's lift frame is on time at the press's two
+    // frames, and the extra frame the in-window bar needs is not taken.
+    const velvet = delaysOf("caymanlm").?;
+    const frame: i64 = 1_000 * ms;
+    const surface_lift = planCodes("caymanlm", true, @backingInt(Shown.lift), frame + 1 * ms, frame, 0, period_60).?;
+    try testing.expectEqual(frame + velvet.press_display, surface_lift[0]);
+    try testing.expectEqual(surface_lift[0] - velvet.haptic, surface_lift[1]);
+    try testing.expectEqual(surface_lift[0], surface_lift[2]);
+    // Without the surface, the measured lift's own, later time stands.
+    const window_lift = planCodes("caymanlm", false, @backingInt(Shown.lift), frame + 1 * ms, frame, 0, period_60).?;
+    try testing.expectEqual(frame + velvet.lift_display, window_lift[0]);
+    // A press does not change with the bar's surface, and a repeat keeps its beat.
+    for ([_]bool{ false, true }) |surface| {
+        const press = planCodes("caymanlm", surface, @backingInt(Shown.press), frame + 1 * ms, frame, 0, period_60).?;
+        try testing.expectEqual(frame + velvet.press_display, press[0]);
+        const repeat = planCodes("caymanlm", surface, @backingInt(Shown.none), frame + 7 * ms, frame, 1, period_60).?;
+        try testing.expectEqual(frame + repeat_interval_ms * ms + velvet.lead() + period_60, repeat[0]);
+    }
+}
+
+test "every measured phone draws its lift as fast as its press on a surface of its own" {
+    // The surface rule takes a lift's display time from the press's, on every phone, so that a
+    // surface bar nowhere plans a sound or a feel past the face's own frame.
+    for (measured) |m| try testing.expectEqual(m.delays.press_display, onSurface(m.delays).lift_display);
+    const d: Delays = .{ .press_display = 31 * ms, .lift_display = 48 * ms, .haptic = 13 * ms, .audio = 15 * ms };
+    const surfaced = onSurface(d);
+    try testing.expectEqual(d.press_display, surfaced.press_display);
+    try testing.expectEqual(d.haptic, surfaced.haptic);
+    try testing.expectEqual(d.audio, surfaced.audio);
 }
 
 test "a slack below zero is none: a repeat never comes before its beat's own lead" {
