@@ -14,10 +14,6 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - A saved server that stays down is tried again further apart: 1, 2, 4, 8, 8, then 30 seconds, then every 2 minutes instead of every 15. A success, Reconnect and opening Velo start over from 1 second.
 
-### Fixed
-
-- Rex's scroll of a pane already at its end succeeds, a new tab with a shell shows a remote that is not drawn first, and an unnamed tab action names the tab or shows the remote.
-
 ## 2.32.0 - 2026-12-07
 
 ### Added

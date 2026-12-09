@@ -220,14 +220,15 @@ internal class RemoteActions(
                 val start = starts(conn).firstOrNull { it.value == step.shell } ?: starts(conn).singleOrNull { it.name == step.shell }
                 if (start == null) link.actionPerformed(request.call, ActionOutcome.Failed, NO_SUCH_SHELL)
                 else {
-                    // A remote that is not drawn is shown first, as New Tab with… is at the sidebar (#804): the activation
-                    // wakes a parked connection or replaces it, so the tab is asked of the connection that leaves, and
-                    // nothing is answered before it is asked for.
-                    val target = if (shown) conn else {
+                    // A remote that is not drawn is shown first, as New Tab with… is at the sidebar (#804). As every
+                    // activation of another remote there does, the pane a notification opened is left first; the
+                    // activation wakes a parked connection and keeps the connection the request came through, and
+                    // nothing is answered before the tab is asked of it.
+                    if (!shown) {
+                        notification?.leave?.invoke()
                         app.activate(conn.url)
-                        savedRemote(conn)?.let { app.connectionOf(it) } ?: conn
                     }
-                    target.op("newWindow", *newTabWithArgs(null, start))
+                    conn.op("newWindow", *newTabWithArgs(null, start))
                     link.actionPerformed(request.call, ActionOutcome.Performed)
                 }
             }

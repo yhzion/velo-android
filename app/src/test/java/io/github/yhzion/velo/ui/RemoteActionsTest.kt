@@ -14,6 +14,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.FakeKeySoundCore
 import io.github.yhzion.velo.FakePaneMoveRules
+import io.github.yhzion.velo.PaneNotificationGate
 import io.github.yhzion.velo.PaneNotificationLaunches
 import io.github.yhzion.velo.ShadowTailnetNative
 import io.github.yhzion.velo.core.BlockInfo
@@ -589,6 +590,53 @@ class RemoteActionsTest {
             assertEquals(0, ShadowVeloCore.commands.count { it.contains("\"op\":\"newWindow\"") })
             assertEquals(other.id, app.activeRemote?.id)
             answered("call:2", ActionOutcome.Failed, NO_SUCH_SHELL)
+        } finally {
+            conn.destroy()
+            otherConn.destroy()
+        }
+    }
+
+    /** A new tab of a remote that is not drawn leaves the pane a notification opened first, as the sidebar's row of
+     *  another remote does before it activates it (#804): the gate hears the leave while the drawn remote is still drawn,
+     *  and the remote already drawn keeps its pane. */
+    @Test fun aNewTabOfARemoteThatIsNotDrawnLeavesThePaneANotificationOpenedFirst() {
+        app = AppController(context, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), FakeGlobalTabRules())
+        app.addRemote("example-label", url)
+        val remote = app.saved.single()
+        app.addRemote("another-label", otherUrl)
+        val other = app.saved.last()
+        app.store.saveOpenLinks(remote.id, true)
+        app.store.saveOpenLinks(other.id, true)
+        app.store.addTabStart(remote.id, TabStart("fish", TabStart.Kind.Shell, "fish"))
+        app.store.addTabStart(other.id, TabStart("fish", TabStart.Kind.Shell, "fish"))
+        idle()
+        val conn = checkNotNull(app.connectionOf(remote))
+        val otherConn = checkNotNull(app.connectionOf(other))
+        conn.publish(state("one", listOf(SessionInfo("session:a", "a"))))
+        otherConn.publish(state("two", listOf(SessionInfo("session:p", "p"))))
+        idle()
+        assertEquals(remote.id, app.activeRemote?.id)
+        var leaves = 0
+        var leftWhileTheOtherWasDrawn = false
+        val gate = PaneNotificationGate(opened = true, opening = false, targetIsOpen = { true }, leave = {
+            leaves += 1
+            leftWhileTheOtherWasDrawn = app.activeRemote?.id == remote.id
+        })
+        val actions = RemoteActions(app, gate, keyboard = {})
+        try {
+            // The request came through the remote that is not drawn: its pane-notification gate is left before the
+            // remote is made the one drawn, then the tab starts and the caller hears performed.
+            actions.take(otherConn, ActionRequest("call:1", ActionRequest.TAB_NEW_SHELL, shell = "fish"), shown = false, terminal = { true })
+            idle()
+            assertEquals(1, leaves)
+            assertTrue(leftWhileTheOtherWasDrawn)
+            assertEquals(other.id, app.activeRemote?.id)
+            answered("call:1", ActionOutcome.Performed)
+            // The remote drawn is the one on screen: its pane is not left, and the tab starts all the same.
+            actions.take(conn, ActionRequest("call:2", ActionRequest.TAB_NEW_SHELL, shell = "fish"), shown = true, terminal = { true })
+            idle()
+            assertEquals(1, leaves)
+            assertEquals(2, ShadowVeloCore.commands.count { it.contains("\"op\":\"newWindow\"") && it.contains("\"shell\":\"fish\"") })
         } finally {
             conn.destroy()
             otherConn.destroy()
