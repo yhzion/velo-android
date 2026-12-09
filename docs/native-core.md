@@ -584,7 +584,7 @@ Consequences for Velo:
   `api_revision` (`Core.control_api_revision`, the same value `canTransferWindow` reads against 22) is at or above it.
   That one check also covers an older server, because the welcome is lowered to the server's revision. Velo does not
   need `server.version` or `help.all` to tell servers apart.
-- The composer's single `terminal.input` call (#625) needs 35. Reading only the live screen with `area` (#624) needs 37.
+- The composer's single `terminal.input` call (Send and submit, #797) needs 35. Reading only the live screen with `area` (#624) needs 37.
   Announce the highest revision a shipped feature uses and no higher: a revision Velo announces but does not handle
   changes what the server sends. At revision 30, `server_status` gains `pairing`, which Velo does not read. At 36,
   `block_created` and `block_closed` gain fields. `Core.handleEvent` uses only the existing `block_id` on
@@ -1173,11 +1173,38 @@ Behaviour:
   Insert File…, #656): the draft's files go one after another, each as a
   `com.superlogical.terminal.upload_begin` (`ref`, `name`, `size`) and its `rex.data.bytes.v1`
   stream; the server types each file's path, then a space, once the file has arrived. The
-  text goes last as one terminal write (bracketed when the pane has bracketed paste), with no
-  Enter. Every name, size and the text are checked before the first file goes. A failure stops
-  the send there, and the app gets how many files went and which one failed. Upload batches
-  (`batch`, `index`, `count`, which both 1.0.1 and 1.0.2-preview.1 take at revision 22) are
-  not used: a batch types no path until its last file has arrived.
+  text goes last as one terminal write (bracketed when the pane has bracketed paste), and
+  Send stops there, with no Enter. Every name, size and the text are checked before the first
+  file goes. A failure stops the send there, and the app gets how many files went and which
+  one failed. Upload batches (`batch`, `index`, `count`, which both 1.0.1 and 1.0.2-preview.1
+  take at revision 22) are not used: a batch types no path until its last file has arrived.
+- Send and submit (#797) is the same send with Return after the text, so a long prompt is not
+  left for the person to submit by hand. From revision 35 the text and Return go in one
+  `com.superlogical.terminal.input` request, `args` being
+  `{"parts":[{"text":"…"},{"key":"enter"}]}`: the `text` part holds the very bytes `composerInput`
+  makes, paste marks and all, so the marks close before Return; a draft of files only has no
+  `text` part. The server's own `paste` part is not used. Below revision 35 the core makes two
+  `com.superlogical.terminal.write` calls: the text, then `\r`. Measured on 2026-12-08 on the
+  loopback, with a program that reads its terminal raw; the evidence is in #797.
+  - Rex Server 1.0.2-preview.2 (API 37): `text` `echo hello` and `key` `enter` answer
+    `{"bytes_written":11}`, and the program reads `echo hello` and one CR.
+  - A `paste` part of two lines and the composer's bytes of the same text as one `text` part
+    both write 24 bytes to a terminal with bracketed paste: `ESC[200~`, the two lines, and
+    `ESC[201~`, then CR. On a terminal without bracketed paste a `paste` part writes a CR for
+    each line break, and a space in place of a control character (`0x03` came out as `0x20`),
+    where the composer refuses such a text: so the bytes stay the composer's own.
+  - The answer counts what was written, the text's bytes and Return's. The core takes the
+    request as confirmed when `bytes_written` is greater than the text's own length (a file
+    only, with Return alone: 1), and reports `Unconfirmed` otherwise.
+  - A part must hold exactly one of `text`, `paste` and `key`. One with none, one with two, or
+    no part at all is `bad_request` 400, and nothing is written.
+  - At hello 34 the method fails with `revision_too_low` 400, "needs API revision 35", and
+    nothing is written; at hello 35 it works. On Rex Server 1.0.1 (API 31) it is
+    `method_not_found` 404, and the two `terminal.write` calls answer 10 and 1 for `echo hello`
+    and `\r`. So the core sends `terminal.input` only where the welcome's `api_revision` is 35
+    or more (`canTerminalInput`, the gate of "The announced control API revision" above), and
+    a `terminal.input` that fails is never followed by the two writes: one that failed sent
+    nothing, and one that timed out may have sent everything.
 - Terminal size: see "Terminal size" below. Failed `session.own_block` and
   `com.superlogical.terminal.resize` requests are never reported to the host.
 - Errors from requests → `host.onError(code, message)`. Not reported: a `closeWindow` or
@@ -2921,10 +2948,10 @@ that declared no action too. So `Core.performRequested` answers every request:
 - Off (the default, one switch for each remote since #557), and for any other action:
   `not_supported`, at once. Nothing is declared.
 - On for this remote (setting `remoteControl`, the remote's Details in Velo): the core declares
-  its actions with `client.keymap` once per connection (`Actions.keymap_payload`, four since
-  #803: this one and three others, `rex/Actions.zig` below). The server keeps a declared list
-  until the client ends, and an empty list does not clear it; a request that comes after the
-  switch went off is answered `not_supported` by the core.
+  its actions with `client.keymap` once per connection (`Actions.keymap_payload`, thirteen
+  since #804: this one and twelve others, `rex/Actions.zig` below). The server keeps a declared
+  list until the client ends, and an empty list does not clear it; a request that comes after
+  the switch went off is answered `not_supported` by the core.
 - `read(url)`: a web link is `http` or `https`. Refused, not guessed at: every other scheme
   (`intent:`, `content:`, `javascript:`, `tel:` …), a user name before the host, a backslash,
   a space or control character, a host with characters beyond ASCII letters, digits, `-`, `.`
@@ -3146,7 +3173,7 @@ first, in the link's order (the switch off is `not_supported`, a host that takes
 `not_supported`, and a session or a pane the request names and this core does not have is
 `refused`).
 
-The `client.keymap` payload (`keymap_payload`) declares four actions, each with its name, a
+The `client.keymap` payload (`keymap_payload`) declares thirteen actions, each with its name, a
 title, a description and the schema of its arguments:
 
 | Action | Title | Arguments |
@@ -3155,6 +3182,15 @@ title, a description and the schema of its arguments:
 | `session.select` | Go to Session | `session` or `session_id`, strings: either, not both |
 | `client.keyboard.show` | Show Keyboard | none |
 | `client.keyboard.hide` | Hide Keyboard | none |
+| `client.tab.unread` | Mark as Unread | `window_id` (string) and `unread` (boolean), both optional |
+| `client.tab.mute` | Mute Tab | `window_id` (string) and `muted` (boolean), both optional |
+| `client.navigate.back` | Navigate Back | none |
+| `client.navigate.forward` | Navigate Forward | none |
+| `client.scroll.top` | Scroll to Top | none |
+| `client.scroll.bottom` | Scroll to Bottom | none |
+| `client.shells.list` | List Shells | none |
+| `client.tab.new.shell` | New Tab with Shell | `shell`, a required string |
+| `client.host.disconnect` | Disconnect Host | `host`, an optional string |
 
 What Rex publishes of these names is followed. Its reference of iOS actions
 (`https://www.superlogical.com/rex/docs/reference/ios-actions`, read on 2026-12-08) lists
@@ -3162,6 +3198,17 @@ What Rex publishes of these names is followed. Its reference of iOS actions
 "Go to Session", with `session_id` (required there: the identifier the server assigned) and an
 optional `window_id`. Velo's `session.select` takes `session`, an id or a label (#803), and
 reads `session_id` as the same, so that a request written either way reaches this phone.
+`client.tab.unread` and `client.tab.mute` are "Mark as Unread" and "Mute Tab" of its reference
+of Mac actions (`https://www.superlogical.com/rex/docs/reference/mac-actions`, read on
+2026-12-09), which take an optional `window_id` (the selected tab without one) and an optional
+boolean the phone toggles when it is left out; the Mac reference also takes a `block_id` for
+the pane to mark, which Velo does not declare. The same reference names the two places' steps
+"Navigate Back" and "Navigate Forward" (there they step through panes; Velo's are the places
+history, #804), the two scrolls "Scroll to Top" and "Scroll to Bottom" of the focused pane, and
+`client.host.disconnect` as "Disconnect Host…" with an optional `host`, "a saved host's name or
+identifier"; Velo takes the address the host is saved with, and none names the remote the
+request came through. `client.shells.list` and `client.tab.new.shell` are named in Rex's
+changelog (R21.12) and take none and `shell` here.
 Measured against a server (1.0.1, 2026-12-08; an isolated instance, two WebSocket clients and
 the `rex` CLI):
 
@@ -3184,19 +3231,50 @@ the `rex` CLI):
   two sessions share.
 - `client.keyboard.show` and `client.keyboard.hide` need a pane of this remote on screen
   (`Core.forwardPane`, as a loopback link does): a parked core has none.
+- `client.tab.unread` and `client.tab.mute` act on the tab their `window_id` names, among the
+  tabs this core knows across the sessions it shows or follows (`Core.knownTabs`), else on the
+  tab shown (`Core.shownTab`, the selected session's active tab). Refused, not guessed at: a
+  tab that is not there, a `window_id` that is not a string, an `unread` or a `muted` that is
+  not a boolean (what it would leave them at is the phone's to know), and no tab named while
+  none is shown. An empty `window_id` names none: the tab shown is the one. Whether the tab
+  was named rides in the handoff (`"named"`), and the app answers an unnamed one `failed`
+  while it shows another remote: the tab shown is the tab on screen only for the remote drawn.
+- `client.navigate.back` and `client.navigate.forward` are the two steps of the places history
+  the phone keeps, and read the common gates alone. `client.scroll.top` and
+  `client.scroll.bottom` act on the pane on screen, and need one as the keyboard does; a pane
+  that is already at the end the request asks for is answered `performed` as the keyboard's
+  is, and `failed` says no pane is there.
+  `client.shells.list` is the app's to answer: it needs nothing of the core.
+- `client.tab.new.shell` takes the `shell` the request names, which the app looks for among the
+  entries its remote saves (a value first, else a name that one entry alone has): refused with
+  no shell named, one that is empty or not a string, and answered by the app when it saves no
+  such entry. A remote that is not drawn is shown first, as New Tab with… is at the sidebar,
+  so a parked remote's tab is started all the same. `client.host.disconnect` takes the `host`
+  the request names by its address, or
+  none for the remote the request came through; which hosts are saved is the app's to know, and
+  an address that is not a string is refused.
 - A request that its rule lets through is kept and marked like a link (`Core.keepAction`,
   #559): the app gets it once the server answered the mark, unless the request ended before.
   Only a link counts for the quiet time.
 
 A request that passes goes to the app (`Host.onAction`, JSON from `handoff`: `call`, `action`,
-and for `session.select` the `session`, by its id). The app looks once more
-(`ui/RemoteActions.kt`): at the switch and the screen (`AppController.receiveAction`,
-`actionStop`), at whether it lists the session, and, for the keyboard, at the remote being the
-one drawn with a terminal that takes the keyboard now. A session is shown with `goToPlace`, as
-the sidebar shows one, of whichever of the app's remotes; the keyboard is the drawn remote's
-alone. It answers with the intent `actionPerformed{call,outcome,detail?}`, and `outcome` words
-the `client.reply` (`performed`; `away`, `failed` → `refused`, `failed` with the app's own
-`detail`; `off` → `not_supported`). `Host.onAction` returns false when the app did not take the
+and for `session.select` the `session`, by its id; for a tab action the `window`, with
+`unread` or `muted` left out when it toggles and `named` saying whether the request named the
+tab; for `client.tab.new.shell` the `shell`; for
+`client.host.disconnect` the `host`, empty for the remote the request came through). The app
+looks once more (`ui/RemoteActions.kt`): at the switch and the screen
+(`AppController.receiveAction`, `actionStop`), at whether it lists the session or the tab, and,
+for the keyboard and the scroll, at the remote being the one drawn with a terminal that takes
+them now. A session is shown with `goToPlace`, as the sidebar shows one, of whichever of the
+app's remotes; the keyboard and the scroll are the drawn remote's alone; a tab is marked or
+muted as the tab menu's items do, its id on any remote, the unnamed one refused for another; the places history steps as Previous place and Next place do;
+a tab is started with the saved shell, a remote that is not drawn shown first, as New Tab with… is at the sidebar; a saved host is disconnected as Disconnect at the phone
+does, the host the request came through answered before its connection closes. It answers with
+the intent `actionPerformed{call,outcome,detail?,result?}`, and `outcome` words the
+`client.reply` (`performed`; `away`, `failed` → `refused`, `failed` with the app's own
+`detail`; `off` → `not_supported`). A list's answer (`client.shells.list`) rides in `result`,
+which the core puts in the reply's result, and a performed action that answers nothing keeps it
+null. `Host.onAction` returns false when the app did not take the
 handoff: the core answers `internal` at once (`untaken`). The answers the core gives a kept
 request it ends itself are worded for its action (`Core.words`): `UrlOpen`'s for a link,
 `Actions`' (`was_away`, `too_late`) for the others, and the end event that says a kept request

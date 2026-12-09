@@ -8,6 +8,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Added
 
+- Compose has "Send and submit": it sends the draft and presses Enter with it in one go, so a long prompt is not left for you to submit by hand.
+- Remote Control: `rex do` can also mark or mute a tab, step through the places visited, scroll the pane on screen, list a new tab's shells, start one with a shell, and disconnect a host.
 - A pane's row says under its name when its program resumes after a restart, with the program's name, in the pane switcher, the full-screen picker and the palette's pane commands.
 - Forward Port: while the dialog is open, a port that starts listening appears and one that stops goes, without opening the dialog again.
 - Iosevka is a new bundled terminal font, with its regular, bold, italic and bold italic faces; Hangul still comes from D2Coding.

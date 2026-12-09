@@ -1155,6 +1155,10 @@ fn serveDataWelcome(fd: std.posix.fd_t, close_code: u16, data: ?[]const u8, spli
     wire.upgrade() catch return;
     var message: [64]u8 = undefined;
     const hello = wire.frame(&message) catch return;
+    // The first frame is the stream's HELLO. When the test's stop lands between the stream's
+    // connect and its HELLO, the only frame the core sends is its answer to the stop, a CLOSE
+    // whose payload is the 2-byte status: a stream stopped so early is not welcomed.
+    if (hello.len < 17) return;
     // WELCOME: 0x81, the token, 3 zero bytes, the resume window (u32 LE), a nonzero nonce.
     var welcome: [32]u8 = @splat(0);
     welcome[0] = protocol.data_welcome;
@@ -4123,9 +4127,16 @@ fn sizeView(buf: []u8, revision: u32, owner: ?[]const u8) ![]const u8 {
 /// A bootstrapped core that is `client:me` and attached `session:a`, whose view has
 /// the terminal `block:t` owned by `owner`. Its font is 13 px with a cell of 8 x 16 px.
 fn withTerminal(recorder: *Recorder, owner: ?[]const u8) !*Core {
+    return withTerminalAtRevision(recorder, owner, 18);
+}
+
+/// [withTerminal] at a welcome of `revision`: a connection runs at the revision its
+/// welcome names, which is what holds a method back from an older server (#626).
+fn withTerminalAtRevision(recorder: *Recorder, owner: ?[]const u8, revision: u32) !*Core {
     const core = try bootstrapped(recorder);
     errdefer core.destroy();
-    core.receive("{\"type\":\"welcome\",\"protocol\":\"rex.control.v1\",\"client\":{\"id\":\"" ++ me ++ "\",\"reconnect_token\":\"\"},\"api_revision\":18}");
+    var welcome: [256]u8 = undefined;
+    core.receive(try std.fmt.bufPrint(&welcome, "{{\"type\":\"welcome\",\"protocol\":\"rex.control.v1\",\"client\":{{\"id\":\"" ++ me ++ "\",\"reconnect_token\":\"\"}},\"api_revision\":{d}}}", .{revision}));
     const id = try shownAttachId(core);
     var buf: [1024]u8 = undefined;
     try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{{\"client_id\":\"" ++ me ++ "\",\"view\":{s}}}}}", .{ id, try sizeView(&buf, 1, owner) });
@@ -4302,8 +4313,8 @@ test "composer reads the terminal's current paste mode and rejects a superseded 
     core.lock.unlock();
     // Found before anything is written: a name of its own, so the app need not warn of a partial write.
     var progress: Core.ComposerProgress = .{};
-    try testing.expectError(error.TargetChangedBeforeWrite, core.sendComposer(epoch, "session:a", term_block, "no", &.{}, &progress));
-    try testing.expectError(error.TargetChangedBeforeWrite, core.sendComposer(0, "session:a", term_block, "no", &.{}, &progress));
+    try testing.expectError(error.TargetChangedBeforeWrite, core.sendComposer(epoch, "session:a", term_block, "no", &.{}, &progress, false));
+    try testing.expectError(error.TargetChangedBeforeWrite, core.sendComposer(0, "session:a", term_block, "no", &.{}, &progress, false));
 }
 
 test "composer upload_begin uses one canonical ref, basename and exact size under args" {
@@ -4318,7 +4329,7 @@ test "composer confirms only an exact matching write; a dropped link abandons th
         err: ?anyerror = null,
         fn send(w: *@This(), core: *Core, generation: u64) void {
             var progress: Core.ComposerProgress = .{};
-            core.sendComposer(generation, "session:a", term_block, "ok", &.{}, &progress) catch |err| {
+            core.sendComposer(generation, "session:a", term_block, "ok", &.{}, &progress, false) catch |err| {
                 w.err = err;
             };
         }
@@ -4338,7 +4349,7 @@ test "composer confirms only an exact matching write; a dropped link abandons th
                 try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
             } else return error.NoComposerRequest;
             var progress: Core.ComposerProgress = .{};
-            try testing.expectError(error.InputBusy, core.sendComposer(generation, "session:a", term_block, "again", &.{}, &progress));
+            try testing.expectError(error.InputBusy, core.sendComposer(generation, "session:a", term_block, "again", &.{}, &progress, false));
             switch (i) {
                 0 => try answer(core, id, "{\"bytes_written\":2}"),
                 1 => try answer(core, id, "{\"bytes_written\":1}"),
@@ -4365,6 +4376,13 @@ fn bracketedPasteOn(core: *Core, block: []const u8) void {
     const entry = core.entries.get(block).?;
     entry.pane.write("\x1b[?2004h");
     entry.stream.?.live_snapshot.store(true, .release);
+}
+
+/// Turn bracketed paste off again, as its program would when it ends.
+fn bracketedPasteOff(core: *Core, block: []const u8) void {
+    core.lock.lock();
+    defer core.lock.unlock();
+    core.entries.get(block).?.pane.write("\x1b[?2004l");
 }
 
 /// Paste `text` into a new core's terminal, whose bracketed paste is
@@ -20632,9 +20650,22 @@ fn deedAsked(core: *Core, call: []const u8, name: []const u8, args: []const u8) 
     try answerMark(core);
 }
 
-const deed_names = [_][]const u8{ client_actions.select_session, client_actions.show_keyboard, client_actions.hide_keyboard };
+const deed_names = [_][]const u8{
+    client_actions.select_session,  client_actions.show_keyboard, client_actions.hide_keyboard,
+    client_actions.tab_unread,      client_actions.tab_mute,      client_actions.navigate_back,
+    client_actions.navigate_forward, client_actions.scroll_top,   client_actions.scroll_bottom,
+    client_actions.shells_list,     client_actions.tab_new_shell, client_actions.host_disconnect,
+};
 
-test "Core: turning remote control on declares the four actions, once per connection" {
+/// Args each action's own rule accepts, as the tests ask them: a session for
+/// `session.select`, a shell for `client.tab.new.shell`, none for the rest.
+fn deedArgs(name: []const u8) []const u8 {
+    if (std.mem.eql(u8, name, client_actions.select_session)) return "{\"session\":\"a\"}";
+    if (std.mem.eql(u8, name, client_actions.tab_new_shell)) return "{\"shell\":\"fish\"}";
+    return "{}";
+}
+
+test "Core: turning remote control on declares the thirteen actions, once per connection" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
     const core = try withDeedTaker(&recorder, true);
@@ -20650,13 +20681,25 @@ test "Core: turning remote control on declares the four actions, once per connec
     try expectQueued(core, keymap_method, "\"session_id\":{\"type\":\"string\"");
     try expectQueued(core, keymap_method, "{\"name\":\"client.keyboard.show\",\"kind\":\"client\",\"title\":\"Show Keyboard\"");
     try expectQueued(core, keymap_method, "{\"name\":\"client.keyboard.hide\",\"kind\":\"client\",\"title\":\"Hide Keyboard\"");
-    // Four alone: the list holds no fifth action.
+    try expectQueued(core, keymap_method, "{\"name\":\"client.tab.unread\",\"kind\":\"client\",\"title\":\"Mark as Unread\"");
+    try expectQueued(core, keymap_method, "\"unread\":{\"type\":\"boolean\"");
+    try expectQueued(core, keymap_method, "{\"name\":\"client.tab.mute\",\"kind\":\"client\",\"title\":\"Mute Tab\"");
+    try expectQueued(core, keymap_method, "\"muted\":{\"type\":\"boolean\"");
+    try expectQueued(core, keymap_method, "{\"name\":\"client.navigate.back\",\"kind\":\"client\",\"title\":\"Navigate Back\"");
+    try expectQueued(core, keymap_method, "{\"name\":\"client.navigate.forward\",\"kind\":\"client\",\"title\":\"Navigate Forward\"");
+    try expectQueued(core, keymap_method, "{\"name\":\"client.scroll.top\",\"kind\":\"client\",\"title\":\"Scroll to Top\"");
+    try expectQueued(core, keymap_method, "{\"name\":\"client.scroll.bottom\",\"kind\":\"client\",\"title\":\"Scroll to Bottom\"");
+    try expectQueued(core, keymap_method, "{\"name\":\"client.shells.list\",\"kind\":\"client\",\"title\":\"List Shells\"");
+    try expectQueued(core, keymap_method, "{\"name\":\"client.tab.new.shell\",\"kind\":\"client\",\"title\":\"New Tab with Shell\"");
+    try expectQueued(core, keymap_method, "\"required\":[\"shell\"]");
+    try expectQueued(core, keymap_method, "{\"name\":\"client.host.disconnect\",\"kind\":\"client\",\"title\":\"Disconnect Host\"");
+    // Thirteen alone: the list holds no fourteenth action.
     const text = try lastQueued(core, keymap_method);
     defer testing.allocator.free(text);
     var count: usize = 0;
     var rest: []const u8 = text;
     while (std.mem.indexOf(u8, rest, "\"name\":\"")) |at| : (rest = rest[at + 1 ..]) count += 1;
-    try testing.expectEqual(@as(usize, 4), count);
+    try testing.expectEqual(@as(usize, 13), count);
 
     // Off declares nothing more, and each request is answered by this client.
     core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":false}");
@@ -20780,6 +20823,122 @@ test "Core: session.select for a session this core does not have, for none, or w
     try testing.expectEqual(@as(usize, 0), DeedTaker.handed.items.len);
 }
 
+test "Core: a tab action marks or mutes the tab its request names, else the one shown" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withDeedTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+    defer DeedTaker.reset();
+
+    // None named: the tab shown is marked, with the boolean the request named, and the handoff
+    // says the tab was not named.
+    try deedAsked(core, "1", client_actions.tab_unread, "{\"unread\":true}");
+    try testing.expectEqualStrings("{\"call\":\"1\",\"action\":\"client.tab.unread\",\"window\":\"window:w\",\"unread\":true,\"named\":false}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"1\",\"outcome\":\"performed\"}");
+    try expectReply(core, "1", null);
+    // Marked read, and left out to toggle: the boolean is left out of the handoff.
+    try deedAsked(core, "2", client_actions.tab_unread, "{\"window_id\":\"window:w\",\"unread\":false}");
+    try testing.expectEqualStrings("{\"call\":\"2\",\"action\":\"client.tab.unread\",\"window\":\"window:w\",\"unread\":false,\"named\":true}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"2\",\"outcome\":\"performed\"}");
+    try deedAsked(core, "3", client_actions.tab_unread, "{\"window_id\":\"window:w\"}");
+    try testing.expectEqualStrings("{\"call\":\"3\",\"action\":\"client.tab.unread\",\"window\":\"window:w\",\"named\":true}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"3\",\"outcome\":\"performed\"}");
+    try expectReply(core, "3", null);
+    // Mute: the same shape, by its own name and switch.
+    try deedAsked(core, "4", client_actions.tab_mute, "{\"muted\":true}");
+    try testing.expectEqualStrings("{\"call\":\"4\",\"action\":\"client.tab.mute\",\"window\":\"window:w\",\"muted\":true,\"named\":false}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"4\",\"outcome\":\"performed\"}");
+    try expectReply(core, "4", null);
+
+    // Refused at once: a tab this core does not know, a tab that is not a string, a switch
+    // that is not a boolean, and none shown, as a parked core shows none.
+    try deedRead(core, "5", client_actions.tab_mute, "{\"window_id\":\"window:nope\",\"muted\":true}");
+    try expectReply(core, "5", "refused");
+    try expectQueued(core, reply_method, "Velo has no tab of this remote with this id.");
+    try deedRead(core, "6", client_actions.tab_unread, "{\"window_id\":7}");
+    try expectReply(core, "6", "refused");
+    try expectQueued(core, reply_method, "The request's tab is not a string.");
+    try deedRead(core, "7", client_actions.tab_unread, "{\"unread\":\"yes\"}");
+    try expectReply(core, "7", "refused");
+    try expectQueued(core, reply_method, "The request's unread is not a boolean.");
+    try deedRead(core, "8", client_actions.tab_mute, "{\"muted\":\"no\"}");
+    try expectReply(core, "8", "refused");
+    try expectQueued(core, reply_method, "The request's muted is not a boolean.");
+    core.command("{\"op\":\"park\"}");
+    try deedRead(core, "9", client_actions.tab_unread, "{}");
+    try expectReply(core, "9", "refused");
+    try expectQueued(core, reply_method, "Velo shows no tab of this remote now. Show one, then ask again.");
+    try testing.expectEqual(@as(usize, 4), DeedTaker.handed.items.len);
+    try testing.expectEqual(@as(usize, 9), queued(core, reply_method));
+    try testing.expect(lastMark(core) == null);
+}
+
+test "Core: the places step, the pane on screen scrolls, a tab starts with a shell, and a list's answer rides in the reply's result" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withDeedTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+    defer DeedTaker.reset();
+
+    // The two steps of the places history take nothing, and start no quiet time.
+    try deedAsked(core, "1", client_actions.navigate_back, "null");
+    try testing.expectEqualStrings("{\"call\":\"1\",\"action\":\"client.navigate.back\"}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"1\",\"outcome\":\"performed\"}");
+    try expectReply(core, "1", null);
+    try deedAsked(core, "2", client_actions.navigate_forward, "{}");
+    try testing.expectEqualStrings("{\"call\":\"2\",\"action\":\"client.navigate.forward\"}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"2\",\"outcome\":\"performed\"}");
+    try expectReply(core, "2", null);
+    try testing.expect(paceMark(core) == null);
+    // The scrolls act on the pane on screen; a parked core shows none.
+    try deedAsked(core, "3", client_actions.scroll_top, "null");
+    try testing.expectEqualStrings("{\"call\":\"3\",\"action\":\"client.scroll.top\"}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"3\",\"outcome\":\"performed\"}");
+    try deedAsked(core, "4", client_actions.scroll_bottom, "null");
+    try testing.expectEqualStrings("{\"call\":\"4\",\"action\":\"client.scroll.bottom\"}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"4\",\"outcome\":\"performed\"}");
+    core.command("{\"op\":\"park\"}");
+    try deedRead(core, "5", client_actions.scroll_top, "null");
+    try expectReply(core, "5", "refused");
+    try expectQueued(core, reply_method, "Velo shows no terminal of this remote now. Show one, then ask again.");
+    core.command("{\"op\":\"resume_session\",\"session\":\"session:a\"}");
+    // The shells are the app's to list; its answer goes back in the reply's result, as asked.
+    try deedAsked(core, "6", client_actions.shells_list, "null");
+    try testing.expectEqualStrings("{\"call\":\"6\",\"action\":\"client.shells.list\"}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"6\",\"outcome\":\"performed\",\"result\":{\"shells\":[{\"name\":\"dev\",\"kind\":\"command\",\"value\":\"npm run dev\"}]}}");
+    {
+        const text = try lastQueued(core, reply_method);
+        defer testing.allocator.free(text);
+        const want = "\"payload\":{\"call_id\":\"6\",\"result\":{\"shells\":[{\"name\":\"dev\",\"kind\":\"command\",\"value\":\"npm run dev\"}]}}";
+        if (std.mem.find(u8, text, want) == null) {
+            std.debug.print("reply\n  {s}\nlacks\n  {s}\n", .{ text, want });
+            return error.TestExpectedEqual;
+        }
+    }
+    // A performed action that answers nothing keeps the reply's result null, and a failure
+    // carries no result to pass on.
+    try deedAsked(core, "7", client_actions.tab_new_shell, "{\"shell\":\"fish\"}");
+    try testing.expectEqualStrings("{\"call\":\"7\",\"action\":\"client.tab.new.shell\",\"shell\":\"fish\"}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"7\",\"outcome\":\"performed\"}");
+    try expectReply(core, "7", null);
+    try deedAsked(core, "8", client_actions.shells_list, "null");
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"8\",\"outcome\":\"failed\",\"detail\":\"Velo shows no terminal now.\",\"result\":{\"shells\":[]}}");
+    try expectReply(core, "8", "refused");
+    try expectQueued(core, reply_method, "Velo shows no terminal now.");
+    // A host is disconnected: the app hears the address, or the empty one for this remote.
+    try deedAsked(core, "9", client_actions.host_disconnect, "{\"host\":\"http://192.0.2.61\"}");
+    try testing.expectEqualStrings("{\"call\":\"9\",\"action\":\"client.host.disconnect\",\"host\":\"http://192.0.2.61\"}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"9\",\"outcome\":\"performed\"}");
+    try deedAsked(core, "10", client_actions.host_disconnect, "{}");
+    try testing.expectEqualStrings("{\"call\":\"10\",\"action\":\"client.host.disconnect\",\"host\":\"\"}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"10\",\"outcome\":\"performed\"}");
+    try deedRead(core, "11", client_actions.host_disconnect, "{\"host\":7}");
+    try expectReply(core, "11", "refused");
+    try expectQueued(core, reply_method, "The request's host is not a string.");
+}
+
 test "Core: the gates hold for every action, as for a link" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
@@ -20799,7 +20958,7 @@ test "Core: the gates hold for every action, as for a link" {
     // Read while Velo was away: refused, and no quiet time starts.
     try onScreen(core, false);
     for (deed_names) |name| {
-        try deedAsked(core, "2", name, "{\"session\":\"a\"}");
+        try deedAsked(core, "2", name, deedArgs(name));
         try expectReply(core, "2", "refused");
         try expectQueued(core, reply_method, "Velo was not on the phone's screen when the request came, so the action was not performed.");
         // The server says each ended, and makes the next.
@@ -21278,7 +21437,12 @@ const UploadFake = struct {
 /// A core of `withTerminal` whose uploads go to `fake`: its control connection reached the
 /// fake's address, which the upload tickets are kept with (`Issued`).
 fn uploadingCore(recorder: *Recorder, fake: *UploadFake) !*Core {
-    const core = try withTerminal(recorder, me);
+    return uploadingCoreAtRevision(recorder, fake, 18);
+}
+
+/// [uploadingCore] at the welcome's `revision` ([withTerminalAtRevision]).
+fn uploadingCoreAtRevision(recorder: *Recorder, fake: *UploadFake, revision: u32) !*Core {
+    const core = try withTerminalAtRevision(recorder, me, revision);
     core.lock.lock();
     defer core.lock.unlock();
     core.gpa.free(core.server);
@@ -21295,11 +21459,12 @@ const upload_ticket = "{\"ticket\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"expires_in_ms\":
 const ComposerWorker = struct {
     text: []const u8,
     files: []const Core.ComposerFile,
+    submit: bool = false,
     progress: Core.ComposerProgress = .{},
     err: ?anyerror = null,
 
     fn send(w: *ComposerWorker, core: *Core, generation: u64) void {
-        core.sendComposer(generation, "session:a", term_block, w.text, w.files, &w.progress) catch |err| {
+        core.sendComposer(generation, "session:a", term_block, w.text, w.files, &w.progress, w.submit) catch |err| {
             w.err = err;
         };
     }
@@ -21398,14 +21563,14 @@ test "composer files: a file that cannot go fails the send before anything is as
     const big = try testing.allocator.alloc(u8, 8 * 1024 * 1024 + 1);
     defer testing.allocator.free(big);
     var progress: Core.ComposerProgress = .{};
-    try testing.expectError(error.FileTooLarge, core.sendComposer(generation, "session:a", term_block, "hi", &.{ .{ .name = "a.png", .data = "a" }, .{ .name = "b.bin", .data = big } }, &progress));
+    try testing.expectError(error.FileTooLarge, core.sendComposer(generation, "session:a", term_block, "hi", &.{ .{ .name = "a.png", .data = "a" }, .{ .name = "b.bin", .data = big } }, &progress, false));
     try testing.expectEqual(Core.ComposerProgress{ .sent = 0, .failed = 1 }, progress);
-    try testing.expectError(error.BadFileName, core.sendComposer(generation, "session:a", term_block, "", &.{ .{ .name = "a.png", .data = "a" }, .{ .name = "../b", .data = "b" } }, &progress));
+    try testing.expectError(error.BadFileName, core.sendComposer(generation, "session:a", term_block, "", &.{ .{ .name = "a.png", .data = "a" }, .{ .name = "../b", .data = "b" } }, &progress, false));
     try testing.expectEqual(Core.ComposerProgress{ .sent = 0, .failed = 1 }, progress);
     // A text the pane cannot take (a line break with no bracketed paste) sends no file either.
-    try testing.expectError(error.PasteModeRequired, core.sendComposer(generation, "session:a", term_block, "two\nlines", &.{.{ .name = "a.png", .data = "a" }}, &progress));
+    try testing.expectError(error.PasteModeRequired, core.sendComposer(generation, "session:a", term_block, "two\nlines", &.{.{ .name = "a.png", .data = "a" }}, &progress, false));
     try testing.expectEqual(Core.ComposerProgress{}, progress);
-    try testing.expectError(error.EmptyDraft, core.sendComposer(generation, "session:a", term_block, "", &.{}, &progress));
+    try testing.expectError(error.EmptyDraft, core.sendComposer(generation, "session:a", term_block, "", &.{}, &progress, false));
     try testing.expectEqual(0, fake.uploadCount());
     try testing.expectEqual(null, try pendingId(core, .composer));
 }
@@ -21428,6 +21593,148 @@ test "composer files: with no file a text goes as today, alone and with nothing 
     try testing.expectEqual(null, worker.err);
     try testing.expectEqual(Core.ComposerProgress{}, worker.progress);
     try testing.expectEqual(0, fake.uploadCount());
+}
+
+test "composer: Send and submit carries the text and the enter key in one terminal.input, paste marks and all" {
+    const gpa = testing.allocator;
+    const plain = try protocol.terminalInput(gpa, "session:a", term_block, "echo hello");
+    defer gpa.free(plain);
+    try testing.expectEqualStrings(
+        "{\"session_id\":\"session:a\",\"block_id\":\"block:t\",\"args\":{\"parts\":[{\"text\":\"echo hello\"},{\"key\":\"enter\"}]}}",
+        plain,
+    );
+    // The bytes are the composer's own (`composerInput`): a draft the pane takes as a paste keeps
+    // its marks, around the text and not around Return.
+    const pasted = try protocol.terminalInput(gpa, "session:a", term_block, "\x1b[200~line\n\ttwo\x1b[201~");
+    defer gpa.free(pasted);
+    try testing.expectEqualStrings(
+        "{\"session_id\":\"session:a\",\"block_id\":\"block:t\",\"args\":{\"parts\":[{\"text\":\"\\u001b[200~line\\n\\ttwo\\u001b[201~\"},{\"key\":\"enter\"}]}}",
+        pasted,
+    );
+    // A draft of files only has no text: Return goes alone.
+    const alone = try protocol.terminalInput(gpa, "session:a", term_block, "");
+    defer gpa.free(alone);
+    try testing.expectEqualStrings(
+        "{\"session_id\":\"session:a\",\"block_id\":\"block:t\",\"args\":{\"parts\":[{\"key\":\"enter\"}]}}",
+        alone,
+    );
+}
+
+test "composer: from revision 35, Send and submit goes as one terminal.input and nothing follows it" {
+    for ([_]u32{ 35, 37 }) |revision| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try withTerminalAtRevision(&recorder, me, revision);
+        defer core.destroy();
+        // A pane with bracketed paste takes the draft as a paste, marks and all.
+        bracketedPasteOn(core, term_block);
+        var worker: ComposerWorker = .{ .text = "line\ntwo", .files = &.{}, .submit = true };
+        const t = try std.Thread.spawn(.{}, ComposerWorker.send, .{ &worker, core, core.composerTarget("session:a", term_block, false) });
+        {
+            defer t.join();
+            const input = try composerAsks(core, 0, protocol.methods.terminalInput,
+                "\"parts\":[{\"text\":\"\\u001b[200~line\\ntwo\\u001b[201~\"},{\"key\":\"enter\"}]");
+            // 6 + 8 + 6 bytes of text, and Return's one.
+            try answer(core, input, "{\"bytes_written\":21}");
+        }
+        // One request, answered: no write of Return follows the input.
+        try testing.expectEqual(null, worker.err);
+        try testing.expectEqual(Core.ComposerProgress{}, worker.progress);
+        try testing.expectEqual(null, try pendingId(core, .composer));
+    }
+}
+
+test "composer: a terminal.input is confirmed only by an answer that counts Return too" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminalAtRevision(&recorder, me, 37);
+    defer core.destroy();
+    var worker: ComposerWorker = .{ .text = "echo hello", .files = &.{}, .submit = true };
+    const t = try std.Thread.spawn(.{}, ComposerWorker.send, .{ &worker, core, core.composerTarget("session:a", term_block, false) });
+    {
+        defer t.join();
+        const input = try composerAsks(core, 0, protocol.methods.terminalInput, "\"parts\":[{\"text\":\"echo hello\"},{\"key\":\"enter\"}]");
+        // The text's own 10 bytes: the answer does not say that Return went, so the send is not confirmed.
+        try answer(core, input, "{\"bytes_written\":10}");
+    }
+    try testing.expectEqual(@as(?anyerror, error.Unconfirmed), worker.err);
+    try testing.expectEqual(null, try pendingId(core, .composer));
+}
+
+test "composer: a terminal.input made as a paste is not sent once the pane leaves bracketed paste" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminalAtRevision(&recorder, me, 37);
+    defer core.destroy();
+    bracketedPasteOn(core, term_block);
+    var worker: ComposerWorker = .{ .text = "line\ntwo", .files = &.{}, .submit = true };
+    const t = try std.Thread.spawn(.{}, ComposerWorker.send, .{ &worker, core, core.composerTarget("session:a", term_block, false) });
+    {
+        defer t.join();
+        _ = try composerAsks(core, 0, protocol.methods.terminalInput, "\"parts\":[{\"text\":\"\\u001b[200~line\\ntwo");
+        // Typed as keys, each line break would run a line: the frame is dropped before the writer takes it.
+        bracketedPasteOff(core, term_block);
+        core.lock.lock();
+        defer core.lock.unlock();
+        try testing.expectEqual(null, core.takeComposerFrame());
+    }
+    // Nothing was written, as before the first request: the app need not warn of a partial write.
+    try testing.expectEqual(@as(?anyerror, error.PasteModeRequired), worker.err);
+    try testing.expectEqual(Core.ComposerProgress{}, worker.progress);
+}
+
+test "composer: Send and submit of files only asks for Return alone, after the uploads" {
+    var fake: UploadFake = .{};
+    defer fake.deinit();
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try uploadingCoreAtRevision(&recorder, &fake, 37);
+    defer core.destroy();
+    defer fake.release();
+    var worker: ComposerWorker = .{ .text = "", .files = &.{.{ .name = "one.png", .data = "first image" }}, .submit = true };
+    const t = try std.Thread.spawn(.{}, ComposerWorker.send, .{ &worker, core, core.composerTarget("session:a", term_block, false) });
+    {
+        defer t.join();
+        // The path is typed as today: the server types it once the upload has arrived.
+        const first = try composerAsks(core, 0, protocol.methods.uploadBegin, "\"name\":\"one.png\",\"size\":11");
+        try answer(core, first, upload_ticket);
+        const input = try composerAsks(core, first, protocol.methods.terminalInput, "\"parts\":[{\"key\":\"enter\"}]");
+        try answer(core, input, "{\"bytes_written\":1}");
+    }
+    try testing.expectEqual(null, worker.err);
+    try testing.expectEqual(Core.ComposerProgress{ .sent = 1, .failed = null }, worker.progress);
+    try testing.expectEqualStrings("first image", fake.received.items[0]);
+    try testing.expectEqual(null, try pendingId(core, .composer));
+}
+
+test "composer: below revision 35, Send and submit writes the text and then Return, as two writes" {
+    for ([_]u32{ 18, 34 }) |revision| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try withTerminalAtRevision(&recorder, me, revision);
+        defer core.destroy();
+        bracketedPasteOn(core, term_block);
+        var worker: ComposerWorker = .{ .text = "line\ntwo", .files = &.{}, .submit = true };
+        const t = try std.Thread.spawn(.{}, ComposerWorker.send, .{ &worker, core, core.composerTarget("session:a", term_block, false) });
+        {
+            defer t.join();
+            // The text goes as Send writes it today.
+            const text = try composerAsks(core, 0, protocol.methods.terminalWrite, "\"data\":\"\\u001b[200~line\\ntwo\\u001b[201~\"");
+            try answer(core, text, "{\"bytes_written\":20}");
+            // Return is its own write, outside the marks. The pane leaving bracketed paste since
+            // must not drop it: the text is written already.
+            bracketedPasteOff(core, term_block);
+            const ret = try composerAsks(core, text, protocol.methods.terminalWrite, "\"data\":\"\\r\"}");
+            core.lock.lock();
+            const frame = core.takeComposerFrame();
+            core.lock.unlock();
+            if (frame) |bytes| core.gpa.free(bytes) else return error.ReturnDropped;
+            try answer(core, ret, "{\"bytes_written\":1}");
+        }
+        try testing.expectEqual(null, worker.err);
+        try testing.expectEqual(Core.ComposerProgress{}, worker.progress);
+        try testing.expectEqual(null, try pendingId(core, .composer));
+    }
 }
 
 // ---- An account in the address (#641) ----

@@ -49,6 +49,7 @@ import io.github.yhzion.velo.ui.UrlOpenOutcome
 import io.github.yhzion.velo.ui.UrlOpenRequest
 import io.github.yhzion.velo.ui.panePaddingDp
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -574,14 +575,15 @@ open class HostConnection(
 
     /** [sendComposer] of at most one file: [name] and [data] together, or neither. */
     fun sendComposer(session: String, block: String, text: String, name: String?, data: ByteArray?, epoch: Long, done: (ComposerFailure?) -> Unit): Boolean =
-        sendComposer(session, block, text, if (name != null && data != null) listOf(ComposerAttachment(name, data)) else emptyList(), epoch, done)
+        sendComposer(session, block, text, if (name != null && data != null) listOf(ComposerAttachment(name, data)) else emptyList(), epoch, submit = false, done)
 
     /** Main-thread API. The [files] go one after another, each path typed once its upload is
-     * done, then the [text]. Keep the data immutable until done, which runs once on main; null
-     * means confirmed. A failure can be partial ([ComposerFailure.sent] files went, and
-     * [ComposerFailure.wroteNothing] is false when the failed step may have written): never
-     * automatically retry it. */
-    internal fun sendComposer(session: String, block: String, text: String, files: List<ComposerAttachment>, epoch: Long, done: (ComposerFailure?) -> Unit): Boolean {
+     * done, then the [text]. With [submit], Return follows the text: in the same request on a
+     * server of API revision 35 or later, and as a second request on an older one (#797). Keep
+     * the data immutable until done, which runs once on main; null means confirmed. A failure can
+     * be partial ([ComposerFailure.sent] files went, and [ComposerFailure.wroteNothing] is false
+     * when the failed step may have written): never automatically retry it. */
+    internal fun sendComposer(session: String, block: String, text: String, files: List<ComposerAttachment>, epoch: Long, submit: Boolean, done: (ComposerFailure?) -> Unit): Boolean {
         fun reject(failure: ComposerFailure): Boolean {
             done(failure)
             return false
@@ -596,7 +598,7 @@ open class HostConnection(
         val names = Array(files.size) { files[it].name }
         val data = Array(files.size) { files[it].bytes }
         val worker = Runnable {
-            val code = runCatching { VeloCore.sendComposer(core, epoch, session, block, text, names, data) }.getOrNull()
+            val code = runCatching { VeloCore.sendComposer(core, epoch, session, block, text, names, data, submit) }.getOrNull()
             main.post {
                 composerRunning = false
                 if (destroyed && idle()) destroyCore()
@@ -920,9 +922,9 @@ open class HostConnection(
 
     /** This remote as the workspace's [RemoteActions] answers it. */
     internal val actionLink: ActionLink = object : ActionLink {
-        override fun actionPerformed(call: String, outcome: ActionOutcome, detail: String) {
+        override fun actionPerformed(call: String, outcome: ActionOutcome, detail: String, result: JsonElement?) {
             Log.i(FORWARD_LOG, "action $call: ${outcome.wire}")
-            op("actionPerformed", "call" to call, "outcome" to outcome.wire, "detail" to detail)
+            op("actionPerformed", "call" to call, "outcome" to outcome.wire, "detail" to detail, "result" to result)
         }
     }
 
