@@ -126,7 +126,7 @@ private fun Keys() {
             Spacer(Modifier.width(VeloTheme.sizes.keyGap))
             KeyCap("Esc", {}, Modifier.testTag("sample-key"), contentDescription = spokenKeyName("Esc"))
             Spacer(Modifier.width(VeloTheme.sizes.keyGap))
-            KeyCap("Ctrl", {}, Modifier.testTag("sample-key-latched"), armed = true, contentDescription = spokenKeyName("Ctrl"))
+            KeyCap("Ctrl", {}, Modifier.testTag("sample-key-latched"), armed = { true }, contentDescription = spokenKeyName("Ctrl"))
         }
     }
 }

@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- Key bar: on the LG Velvet a Ctrl, Alt or Shift key lifts on time with the others.
+
 ## 2.32.0 - 2026-12-07
 
 ### Added
