@@ -60,7 +60,7 @@ Velo also takes a socket path (`/path/to/rex.sock` or `unix:///path/to/rex.sock`
 
 When Velo cannot reach a saved server, it tries again on its own for as long as the server stays down. The first tries come quickly: after 1 second, then after 2, 4 and 8 seconds. The later ones are far apart, so that a computer that is asleep or off cannot fill up the phone's Tailscale connection: 8 seconds, then 30 seconds, then every 2 minutes. Velo does not check quietly first whether the computer answers: a try is the connection itself. A terminal's own stream is tried again on the same gaps.
 
-When a try succeeds, when you choose **Reconnect**, and when Velo starts, the gaps start again from 1 second. **Reconnect** also ends the wait for the next try at once. Without it, a computer that has just woken up is reached at the next try, up to 2 minutes later. Velo can keep running while you are in another app: opening it again then changes nothing. When the phone's network comes back, Velo tries the servers it could not reach again at once too.
+When a try succeeds, when you choose **Reconnect**, and when Velo starts, the gaps start again from 1 second. **Reconnect** also ends the wait for the next try at once. Without it, a computer that has just woken up is reached at the next try, up to 2 minutes later. Velo can keep running while you are in another app: opening it again starts the gaps over from 1 second too, and tries at once. When the phone's network comes back, Velo tries the servers it could not reach again at once too.
 
 A failure that trying again cannot mend, such as an SSH host key that changed, is not retried: that server waits for **Reconnect**.
 

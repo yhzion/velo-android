@@ -339,6 +339,10 @@ class MainActivity : ComponentActivity() {
         AutoUpdateCheck.onForeground(this)
         // And the latest Rex Stable, which the remotes' servers are compared with (#620), as often and only while it does.
         app.rexStable.onForeground()
+        // A remote that is waiting out a backoff gap: opening the app starts its tries over from the
+        // first gap, as a new process's do (#801), also while the background connection kept the
+        // core alive.
+        app.retryOnForeground()
     }
 
     override fun onResume() {

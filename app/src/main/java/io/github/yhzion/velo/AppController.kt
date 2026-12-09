@@ -1163,6 +1163,16 @@ class AppController(
         for (conn in conns) if (conn.url in urls) conn.reconnect(byUser = false)
     }
 
+    /**
+     * The app came to the foreground (#801): a core that is waiting out a backoff gap is dialled
+     * now, so opening the app starts its tries over from the first gap as a new process's do, also
+     * while [BackgroundConnection] kept the process, and its cores, alive. What it changes nothing
+     * for is the same as a returning network's: a connected remote, an SSH question still waiting
+     * for its answer, a login waiting for its keys, or one stopped on a failure retrying cannot fix.
+     * Main thread.
+     */
+    fun retryOnForeground() = retryAfterNetworkReturn()
+
     /** Wake only a core in retry backoff. A first dial, an SSH question or a stopped login has no wait to shorten. */
     private fun retryAfterNetworkReturn() {
         for (conn in remotes.all) {

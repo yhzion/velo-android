@@ -6,7 +6,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Changed
 
-- A saved server that stays down is tried again further apart: 1, 2, 4, 8, 8, then 30 seconds, then every 2 minutes instead of every 15. A success, Reconnect and starting Velo start over from 1 second.
+- A saved server that stays down is tried again further apart: 1, 2, 4, 8, 8, then 30 seconds, then every 2 minutes instead of every 15. A success, Reconnect and opening Velo start over from 1 second.
 
 ## 2.32.0 - 2026-12-07
 
