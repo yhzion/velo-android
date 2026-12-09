@@ -1155,6 +1155,10 @@ fn serveDataWelcome(fd: std.posix.fd_t, close_code: u16, data: ?[]const u8, spli
     wire.upgrade() catch return;
     var message: [64]u8 = undefined;
     const hello = wire.frame(&message) catch return;
+    // The first frame is the stream's HELLO. When the test's stop lands between the stream's
+    // connect and its HELLO, the only frame the core sends is its answer to the stop, a CLOSE
+    // whose payload is the 2-byte status: a stream stopped so early is not welcomed.
+    if (hello.len < 17) return;
     // WELCOME: 0x81, the token, 3 zero bytes, the resume window (u32 LE), a nonzero nonce.
     var welcome: [32]u8 = @splat(0);
     welcome[0] = protocol.data_welcome;
