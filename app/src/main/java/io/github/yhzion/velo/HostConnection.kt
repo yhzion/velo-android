@@ -28,6 +28,7 @@ import io.github.yhzion.velo.core.steady
 import io.github.yhzion.velo.core.PlaceVisits
 import io.github.yhzion.velo.core.hostKey
 import io.github.yhzion.velo.ui.CURSOR_SETTING
+import io.github.yhzion.velo.ui.UNDO_CLOSE_SETTING
 import io.github.yhzion.velo.ui.cursorSetting
 import io.github.yhzion.velo.ui.ComposerAttachment
 import io.github.yhzion.velo.ui.ForwardAnswer
@@ -528,6 +529,8 @@ open class HostConnection(
         // Off until the person turns it on: no program's copy reaches the phone's clipboard (#650).
         setting("programCopy", env.settings.programCopy)
         setting("autoBalanceSplits", env.settings.autoBalanceSplits)
+        // How long a close is held for Undo Close (#793): a minute until the person picks another of UndoCloseLasts.
+        setting(UNDO_CLOSE_SETTING, env.settings.undoCloseLasts.secs)
         setting("onScreen", env.onScreen)
     }
 

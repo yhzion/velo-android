@@ -8,7 +8,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalAccessibilityManager
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.core.UiState
 import kotlinx.coroutines.delay
@@ -99,25 +98,25 @@ internal fun UndoCloseNotice(offers: CloseOffers<HostConnection>, notice: Closed
 
 /**
  * How long [notice] stays, apart from where [UndoCloseNotice] draws it, so that a move between the pane column and the
- * sidebar does not start its time again (#662). If the matching state does not arrive within [LandWaitMillis], it is
- * dismissed unseen. Once shown it stays [UndoNoticeMillis] (longer with the accessibility timeout setting), until the
- * state says nothing is held any more (the hold ended, or the undo was asked for elsewhere), or until the next close,
- * which replaces [notice].
+ * sidebar does not start its wait again (#662). If the matching state does not arrive within [LandWaitMillis], it is
+ * dismissed unseen. Once shown it stays as long as the server keeps the close (#793): until the state says nothing
+ * is held any more (the hold ended, or the undo was asked for elsewhere), or until the next close, which replaces
+ * [notice]. It has no time of its own, so the accessibility timeout is not asked: that lengthens a notice that leaves
+ * by itself, and this one leaves when its Undo Close would answer nothing.
  */
 @Composable
 internal fun UndoCloseNoticeTimer(offers: CloseOffers<HostConnection>, notice: ClosedNotice<HostConnection>?, dismiss: (ClosedNotice<HostConnection>) -> Unit) {
     if (notice == null) return
     var held by remember(notice) { mutableStateOf(false) }
     val available = undoCloseShows(offers, notice)
-    val accessibility = LocalAccessibilityManager.current
+    // Keyed by whether the close is still offered too: the effect starts again when that turns, and dismisses then.
     LaunchedEffect(notice, available) {
         if (available) {
             held = true
-            delay(accessibility?.calculateRecommendedTimeoutMillis(UndoNoticeMillis, containsIcons = false, containsText = true, containsControls = true) ?: UndoNoticeMillis)
-        } else if (!held) {
-            delay(LandWaitMillis)
+        } else {
+            if (!held) delay(LandWaitMillis)
+            dismiss(notice)
         }
-        dismiss(notice)
     }
 }
 

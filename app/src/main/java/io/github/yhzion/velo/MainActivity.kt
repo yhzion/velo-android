@@ -254,6 +254,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        // The surface key bar reads this: another window with the focus (a dialog, a menu, a
+        // system dialog) is a covering state, and the bar draws in the window while it lasts (#809).
+        if (::app.isInitialized) app.windowFocused = hasFocus
         // The layout info alone did not keep the bars hidden: after a first start the navigation
         // bar stayed on screen, with no fold change to hide it again. Each time the window gets
         // the focus back (first start, another app, a system dialog), the bars are hidden again.

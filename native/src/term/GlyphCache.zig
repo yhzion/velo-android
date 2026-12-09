@@ -8,10 +8,25 @@
 //! drawn at. Another font drops them all (`invalidate`); past `cap` bytes, everything kept goes
 //! before the next bitmap is kept.
 const std = @import("std");
+const builtin = @import("builtin");
+
+/// velo-web's wasm32 module: no pthread there, and one thread.
+const is_wasm = builtin.cpu.arch == .wasm32;
+
+/// The lock around the kept bitmaps. wasm32 has no pthread: every call is a no-op there.
+const Lock = struct {
+    mutex: if (is_wasm) u8 else std.c.pthread_mutex_t = .{},
+    fn lock(l: *Lock) void {
+        if (comptime !is_wasm) _ = std.c.pthread_mutex_lock(&l.mutex);
+    }
+    fn unlock(l: *Lock) void {
+        if (comptime !is_wasm) _ = std.c.pthread_mutex_unlock(&l.mutex);
+    }
+};
 
 const GlyphCache = @This();
 
-lock: std.c.pthread_mutex_t = .{},
+lock: Lock = .{},
 /// Keys and pixels; reset whenever everything kept goes.
 arena: std.heap.ArenaAllocator,
 map: std.HashMapUnmanaged(Key, Bitmap, KeyContext, std.hash_map.default_max_load_percentage) = .empty,
@@ -54,16 +69,16 @@ pub fn deinit(self: *GlyphCache) void {
 
 /// The epoch to give `keep` for a glyph about to be drawn: read it before drawing.
 pub fn epochNow(self: *GlyphCache) u64 {
-    _ = std.c.pthread_mutex_lock(&self.lock);
-    defer _ = std.c.pthread_mutex_unlock(&self.lock);
+    self.lock.lock();
+    defer self.lock.unlock();
     return self.epoch;
 }
 
 /// Copies into `out` the bitmap kept for `atlas_key` at that size, and gives its size; null
 /// when there is none. The copy is the caller's: nothing kept is borrowed past the lock.
 pub fn find(self: *GlyphCache, atlas_key: []const u8, cell_w: u32, cell_h: u32, columns: u32, gpa: std.mem.Allocator, out: *std.ArrayList(u8)) ?Size {
-    _ = std.c.pthread_mutex_lock(&self.lock);
-    defer _ = std.c.pthread_mutex_unlock(&self.lock);
+    self.lock.lock();
+    defer self.lock.unlock();
     const b = self.map.get(.{ .atlas_key = atlas_key, .cell_w = cell_w, .cell_h = cell_h, .columns = columns }) orelse return null;
     out.clearRetainingCapacity();
     out.appendSlice(gpa, b.pixels) catch return null;
@@ -74,8 +89,8 @@ pub fn find(self: *GlyphCache, atlas_key: []const u8, cell_w: u32, cell_h: u32, 
 /// font came since `epoch` (`epochNow` before it was drawn): the bitmap may be of the old one.
 /// A bitmap kept already stays as it is. Out of memory, nothing is kept.
 pub fn keep(self: *GlyphCache, epoch: u64, atlas_key: []const u8, cell_w: u32, cell_h: u32, columns: u32, pixels: []const u8, w: u32, h: u32, offset_x: i16) void {
-    _ = std.c.pthread_mutex_lock(&self.lock);
-    defer _ = std.c.pthread_mutex_unlock(&self.lock);
+    self.lock.lock();
+    defer self.lock.unlock();
     if (epoch != self.epoch) return;
     const key: Key = .{ .atlas_key = atlas_key, .cell_w = cell_w, .cell_h = cell_h, .columns = columns };
     if (self.map.contains(key)) return;
@@ -93,8 +108,8 @@ pub fn keep(self: *GlyphCache, epoch: u64, atlas_key: []const u8, cell_w: u32, c
 /// The glyph source draws another font: everything kept goes, and a bitmap drawn before
 /// this is not kept.
 pub fn invalidate(self: *GlyphCache) void {
-    _ = std.c.pthread_mutex_lock(&self.lock);
-    defer _ = std.c.pthread_mutex_unlock(&self.lock);
+    self.lock.lock();
+    defer self.lock.unlock();
     self.epoch += 1;
     self.clearLocked();
 }

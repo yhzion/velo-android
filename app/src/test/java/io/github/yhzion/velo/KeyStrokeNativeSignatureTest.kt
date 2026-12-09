@@ -34,8 +34,8 @@ class KeyStrokeNativeSignatureTest {
     @Test fun everyFunctionIsRead() {
         val kotlin = kotlinExternals()
         assertEquals(setOf("step", "aligns", "onset"), kotlin.keys)
-        assertEquals(listOf("device", "shown", "now", "at", "repeatIndex", "framePeriod"), kotlin.getValue("onset").names)
-        assertEquals(listOf("jstring", "jint", "jlong", "jlong", "jint", "jlong"), kotlin.getValue("onset").types)
+        assertEquals(listOf("device", "barSurface", "shown", "now", "at", "repeatIndex", "framePeriod"), kotlin.getValue("onset").names)
+        assertEquals(listOf("jstring", "jboolean", "jint", "jlong", "jlong", "jint", "jlong"), kotlin.getValue("onset").types)
         assertEquals("jlongArray", kotlin.getValue("onset").returns)
         val exports = Regex("""export fn ${Regex.escape(EXPORT_PREFIX)}""")
         assertEquals(exports.findAll(zigSource()).count(), zigExports().size)
@@ -44,10 +44,10 @@ class KeyStrokeNativeSignatureTest {
     @Test fun eachExportHandsItsArgumentsOnInTheOrderTheRuleTakesThem() {
         // The exports are thin: what they pass on is read here, since a JVM test cannot call them.
         val zig = zigSource()
-        assertTrue(zig.contains("key_onset.planCodes(text, shown, now, at, repeat_index, frame_period)"))
+        assertTrue(zig.contains("key_onset.planCodes(text, bar_surface != 0, shown, now, at, repeat_index, frame_period)"))
         assertTrue(zig.contains("key_onset.delaysOf(text) != null"))
         val rule = source("../native/src/input/KeyOnset.zig", "native/src/input/KeyOnset.zig")
-        assertTrue(rule.contains("pub fn planCodes(device: []const u8, shown: i32, now: i64, at: i64, repeat_index: i32, frame_period: i64) ?[plan_len]i64"))
+        assertTrue(rule.contains("pub fn planCodes(device: []const u8, bar_surface: bool, shown: i32, now: i64, at: i64, repeat_index: i32, frame_period: i64) ?[plan_len]i64"))
         // KeyShown's codes are the core's Shown's.
         val shown = Regex("""pub const Shown = enum\(u8\) \{(.*?)\n\};""", RegexOption.DOT_MATCHES_ALL).find(rule)!!.groupValues[1]
         val codes = Regex("""^\s*(\w+) = (\d+),""", RegexOption.MULTILINE).findAll(shown).associate { it.groupValues[1] to it.groupValues[2].toInt() }
