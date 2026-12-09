@@ -86,6 +86,7 @@ names each icon set's code points, copyright line, source commit and license, an
 icons are the Nerd Fonts patcher's modified versions of each icon font, as NERD-FONTS.md says. Preserve all seventeen files.
 
 Iosevka-{Regular,Bold,Italic,BoldItalic}.ttf — Iosevka 34.9.2, the plain family at its default spacing, the hinted TTFs.
+Upstream's PACKAGE-LIST.md calls Default a variant whose symbols, such as arrows and geometric shapes, are two cells wide, Terminal a narrower variant for terminal use, and Fixed an exact monospace without wide glyphs or ligatures; these are the Default files.
 https://github.com/be5invis/Iosevka/releases/download/v34.9.2/PkgTTF-Iosevka-34.9.2.zip (tag commit 81f991a8e4bae8c973f070dc3c4e593df0b195ea)
 Archive SHA-256: 76620515a293be7f7ea389d2e95c7d88c8ff3bebeb32222a8390867f338ac37a (matches the GitHub release digest)
 Archive members: Iosevka-{Regular,Bold,Italic,BoldItalic}.ttf
@@ -97,9 +98,10 @@ TTF SHA-256:
 Iosevka-OFL.txt is LICENSE.md at tag v34.9.2 (SIL Open Font License 1.1), Copyright (c) 2015-2026, Renzhi Li (aka. Belleve Invis).
 Git blob: a6234602b285cb351feaa2a3abd5c5f5797dba98 (verified against upstream). It declares no Reserved Font Name.
 Iosevka's 'M' is 500 of 1000 units, as D2Coding's. 646 glyphs up to U+27FF are two cells wide, among them all 112 arrows U+2190
-to U+21FF, the em dash, the ellipsis and 94 of the 96 geometric shapes U+25A0 to U+25FF; box drawing and block elements are one
-cell wide. The rasterizer scales a glyph wider than its cells down to fit. The font has no Hangul. It is not a Nerd Fonts build;
-it carries the basic Powerline slots as upstream ships them.
+to U+21FF, the em dash, the ellipsis, the check marks U+2713 U+2714 U+2717 U+2718, the stars U+2605 U+2606, 94 of the 96 geometric
+shapes U+25A0 to U+25FF, 46 of the 85 Miscellaneous Symbols U+2600 to U+26FF and 95 of the 102 Dingbats U+2700 to U+27BF it maps;
+box drawing and block elements are one cell wide. The rasterizer scales a glyph wider than its cells down to fit. The font has no
+Hangul. It is not a Nerd Fonts build; it carries the basic Powerline slots as upstream ships them.
 
 Powerline Symbols 1.000 (2013), glyphs by Fabrizio Schiavi:
 https://github.com/powerline/powerline/tree/c1bf60dbcea9029be7e1eb492b570aaa248acf41/font
