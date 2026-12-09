@@ -403,8 +403,10 @@ open class HostConnection(
      * The app came to the foreground (#801): the core dials now if it is waiting between two tries,
      * and the tries after it start over from the first gap. The core decides: a dial in progress, a
      * connected link, a login stopped on a failure retrying cannot fix and a stream's own wait are
-     * left as they are. It changes no epoch, so nothing is replaced, and it writes no status or
-     * note, so no SSH question and no "This host is waiting" notice is cleared.
+     * left as they are (a wake that comes while a dial is in progress is remembered for the
+     * failure that dial ends in, which starts over from the first gap). It changes no epoch, so
+     * nothing is replaced, and it writes no status or note, so no SSH question and no "This host
+     * is waiting" notice is cleared.
      */
     fun wakeBetweenTries() {
         if (destroyed) return

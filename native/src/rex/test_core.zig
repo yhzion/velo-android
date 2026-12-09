@@ -1493,6 +1493,34 @@ test "Core: a wake while the control connection dials does nothing" {
     try testing.expect(fake.enteredAt(2) - released >= 700);
 }
 
+// #801: a wake that comes while a dial is in progress, when no wait is under way to end, is
+// remembered: the failure that dial ends in starts the tries over from the first gap. Opening
+// Velo while an automatic retry dials a down host must not leave the grown gap in place.
+test "Core: a wake during a dial starts the failure after it from the first gap again" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var fake: SshFake = .{ .problem = .{ .code = "unreachable", .sentence = "Velo couldn't reach h on port 22.", .fix = "" } };
+    const core = try Core.create(testing.allocator, recorder.host(), fake.net(), 1);
+    defer core.destroy();
+
+    // Three failures, with gaps of 1 s, 2 s and 4 s between them. The fourth dial is held while
+    // it dials, and the wake comes then, too late to end the 4 s wait that led to it.
+    core.connect("ssh://me@h", null);
+    try recorder.waitErrors(3, 10_000);
+    fake.holdDials();
+    _ = try fake.waitEntered(4, 10_000);
+    core.wakeBetweenTries();
+    core.lock.lock();
+    const kept = core.woken;
+    core.lock.unlock();
+    try testing.expect(!kept);
+    // Released, the dial fails too: the fifth comes after the first gap (1 s), not after the
+    // 8 s the failures before the wake had earned.
+    fake.release();
+    try recorder.waitErrors(4, 5000);
+    _ = try fake.waitEntered(5, 2500);
+}
+
 test "Core: a dial that works and an upgrade that fails is connect_failed, without the dialer's problem" {
     var recorder: Recorder = .{};
     defer recorder.deinit();

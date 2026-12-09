@@ -1561,10 +1561,15 @@ pub const Core = struct {
     /// disconnect or destroy changes the epoch.
     stopped: ?u64 = null,
     /// True while the control thread waits between two tries (`Core.sleep`), under `lock`: a
-    /// `wakeBetweenTries` ends that wait, and at any other time it does nothing.
+    /// `wakeBetweenTries` ends that wait, and at any other time it is only remembered.
     in_backoff: bool = false,
     /// A `wakeBetweenTries` that came while waiting: the wait ends and the tries start over (#801). Under `lock`.
     woken: bool = false,
+    /// A `wakeBetweenTries` that came while no wait was under way — while a dial was in
+    /// progress, say — remembered for the failure that dial ends in: the tries start over
+    /// from the first gap then (#801). Cleared when the wait for a failure begins, when the
+    /// epoch changes and when a connection that reached its bootstrap ends. Under `lock`.
+    wake_pending: bool = false,
 
     // Control connection.
     ws: ?*WebSocket = null,
@@ -4670,6 +4675,7 @@ pub const Core = struct {
             }
             if (outcome == .replaced or self.epoch != epoch) {
                 attempt = 0;
+                self.wake_pending = false;
                 self.release();
                 continue;
             }
@@ -4685,10 +4691,24 @@ pub const Core = struct {
                 attempt = 0;
                 continue;
             }
-            if (outcome == .dropped) attempt = 0;
+            if (outcome == .dropped) {
+                attempt = 0;
+                // The connection had reached its bootstrap: a wake remembered under it has
+                // nothing left to start over (#801).
+                self.wake_pending = false;
+            }
             self.status = if (self.ever_connected) .reconnecting else .@"error";
             self.dirty = true;
             self.release();
+
+            // A wake that came while this failure's dial was in progress, too late to end a
+            // wait, was remembered: the tries start over from the first gap (#801). A wake
+            // from here on is taken by `sleep` itself.
+            self.lock.lock();
+            const woke_dialing = self.wake_pending;
+            self.wake_pending = false;
+            self.lock.unlock();
+            if (woke_dialing) attempt = 0;
 
             const delay = backoffMs(attempt);
             attempt +|= 1;
@@ -4704,6 +4724,8 @@ pub const Core = struct {
         self.lock.lock();
         defer self.lock.unlock();
         self.in_backoff = true;
+        // The wait takes a wake over from here, so one remembered before it is dropped (#801).
+        self.wake_pending = false;
         while (!self.quit and self.epoch == epoch and !self.woken) {
             const now = ds.nowMs(self.io);
             if (now >= deadline) break;
@@ -4719,11 +4741,16 @@ pub const Core = struct {
     /// and the tries after it start over from the first gap. Nothing else is touched: a dial in
     /// progress, a connected link, a login stopped on a failure retrying cannot fix and a stream's
     /// own wait are left as they are, and no epoch, status or note changes, so no login is
-    /// replaced and no SSH notice is cleared.
+    /// replaced and no SSH notice is cleared. A wake that comes while no wait is under way — while
+    /// a dial is in progress, say — is remembered: from the failure that dial ends in, the tries
+    /// start over from the first gap.
     pub fn wakeBetweenTries(self: *Core) void {
         self.lock.lock();
         defer self.lock.unlock();
-        if (!self.in_backoff) return;
+        if (!self.in_backoff) {
+            self.wake_pending = true;
+            return;
+        }
         self.woken = true;
         self.lock.signal();
     }

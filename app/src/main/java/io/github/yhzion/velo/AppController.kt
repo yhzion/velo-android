@@ -1169,7 +1169,8 @@ class AppController(
      * [BackgroundConnection] kept the process, and its cores, alive. The core wakes only that wait:
      * a dial in progress, a connected remote, a login stopped on a failure retrying cannot fix, a
      * waiting SSH question and a stream's own wait are left as they are, and nothing is replaced or
-     * cleared ([HostConnection.wakeBetweenTries]). Main thread.
+     * cleared — a wake that comes while a dial is in progress is only remembered for the failure
+     * that dial ends in ([HostConnection.wakeBetweenTries]). Main thread.
      */
     fun retryOnForeground() {
         for (conn in remotes.all) conn.wakeBetweenTries()

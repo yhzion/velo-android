@@ -734,7 +734,9 @@ Behaviour:
   latest tokens. The gaps start over from 1 s after a connection that reached its bootstrap,
   after a stop, at every `connect` (Reconnect), and at `wake`: the app came to the foreground,
   which ends a wait between two tries and nothing else (a dial in progress, a connected link, a
-  stopped login and a stream's own wait stay as they are; no epoch, status or note changes).
+  stopped login and a stream's own wait stay as they are; no epoch, status or note changes). A
+  wake that came while no wait was under way is remembered: the failure the dial in progress
+  ends in starts the tries over from 1 s (#801).
 - A ticket is kept with the address that issued it, as one value (`Issued`): what the
   control connection reached when it answered the request. The ticket is sent to that
   address, and nowhere else, whatever address the control connection reaches later. A
