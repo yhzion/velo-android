@@ -955,6 +955,9 @@ class MenuModelTest {
         for (units in listOf(full, full.copy(pane = false, paneCount = 0))) assertFalse(PaletteAction.UndoClose in units.enabled())
         // The state says the server holds what was closed last: offered then, also with no pane left to show.
         for (units in listOf(full, full.copy(pane = false, paneCount = 0))) assertTrue(PaletteAction.UndoClose in units.copy(canUndoClose = true).enabled())
+        // With Undo Close lasts at Off no close is held, so the command is not listed at all (#793), whatever the state says.
+        assertFalse(PaletteAction.UndoClose in full.copy(undoCloseOffered = false).listed())
+        assertFalse(PaletteAction.UndoClose in full.copy(undoCloseOffered = false, canUndoClose = true).listed())
     }
 
     @Test

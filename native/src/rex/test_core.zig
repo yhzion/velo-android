@@ -19002,13 +19002,13 @@ fn buildUndoClose(gpa: std.mem.Allocator) !void {
     defer gpa.free(plain_tab);
     const plain_session = try protocol.destroySession(gpa, "session:s");
     defer gpa.free(plain_session);
-    const kept_pane = try protocol.blockClose(gpa, "session:s", "block:b", true, .boolean);
+    const kept_pane = try protocol.blockClose(gpa, "session:s", "block:b", true, .{ .field = .boolean, .secs = 60 });
     defer gpa.free(kept_pane);
-    const kept_last = try protocol.blockClose(gpa, "session:s", "block:b", false, .boolean);
+    const kept_last = try protocol.blockClose(gpa, "session:s", "block:b", false, .{ .field = .boolean, .secs = 60 });
     defer gpa.free(kept_last);
-    const kept_tab = try protocol.windowClose(gpa, "session:s", "window:w", .boolean);
+    const kept_tab = try protocol.windowClose(gpa, "session:s", "window:w", .{ .field = .boolean, .secs = 60 });
     defer gpa.free(kept_tab);
-    const kept_session = try protocol.sessionDestroy(gpa, "session:s", .boolean);
+    const kept_session = try protocol.sessionDestroy(gpa, "session:s", .{ .field = .boolean, .secs = 60 });
     defer gpa.free(kept_session);
     const undo = try protocol.clientUndoClose(gpa);
     defer gpa.free(undo);
@@ -19266,13 +19266,13 @@ test "undo close (#631): a kept close the server says nothing of ends with its h
     try expectKept(core, a, "session:b", &.{});
     const now = ds.nowMs(core.io);
     core.lock.lock();
-    core.kept_close.?.sent_ms = now - core_mod.undo_hold_ms + 500;
+    core.kept_close.?.sent_ms = now - core.kept_close.?.hold_ms + 500;
     core.lock.unlock();
     try testing.expectEqual(@as(i64, 500), core.watchLink(now).wait);
     try testing.expectEqual(true, try undoOffered(&recorder, a));
     // The writer wakes for the hold's end: said once, and nothing is kept to wake for again.
     core.lock.lock();
-    core.kept_close.?.sent_ms = now - core_mod.undo_hold_ms;
+    core.kept_close.?.sent_ms = now - core.kept_close.?.hold_ms;
     core.lock.unlock();
     try testing.expect(core.watchLink(now) == .deliver);
     try expectKept(core, a, null, &.{});
@@ -19300,6 +19300,116 @@ test "undo close (#631): negotiated revision gates the offer and selects the ser
         try undoPublished(core, &recorder, arena.allocator());
         try testing.expectEqual(@as(usize, @intFromBool(rev >= 20)), queued(core, undo_method));
     }
+}
+
+test "undo close (#793): the time the setting asks is the time the server is asked to hold, at each revision" {
+    inline for (.{ 19, 20, 32, 33, 37 }) |rev| {
+        inline for (.{ 30, 60, 120, 300 }) |secs| {
+            var recorder: Recorder = .{};
+            defer recorder.deinit();
+            var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+            defer arena.deinit();
+            const core = try bootstrapped(&recorder);
+            defer core.destroy();
+            undoWelcome(core, rev);
+            try commandFmt(core, "{{\"op\":\"setting\",\"key\":\"undoCloseSecs\",\"value\":{d}}}", .{secs});
+            const receipt = core.commandWithReceipt("{\"op\":\"closeSession\",\"session\":\"session:b\"}");
+            // Below revision 20 there is no field for a hold, whatever the time: the close is the plain
+            // one, which is sent with no receipt, and nothing is kept.
+            if (rev >= 20) try answer(core, receipt, "{}") else try answer(core, try requestId(core, "session.destroy", "\"id\""), "{}");
+            // Below revision 33 the only field is the boolean one, whose hold is always 60 s: a
+            // shorter time is what the core keeps the close for, and a longer one is asked for as it.
+            const extra = if (rev < 20) "" else if (rev < 33) ",\"undoable\":true" else std.fmt.comptimePrint(",\"undoable_for_secs\":{d}", .{secs});
+            try expectRequest(core, "session.destroy", "{\"session_id\":\"session:b\"" ++ extra ++ "}");
+            try testing.expectEqual(rev >= 20, try undoOffered(&recorder, arena.allocator()));
+            if (rev >= 20) {
+                const kept: i64 = if (rev < 33) @min(secs, 60) else secs;
+                // Read under the lock and say it outside: a failed check must not hold the lock from `destroy`.
+                core.lock.lock();
+                const held: i64 = core.kept_close.?.hold_ms;
+                core.lock.unlock();
+                try testing.expectEqual(kept * 1_000 + core_mod.undo_hold_grace_ms, held);
+            } else {
+                try expectKept(core, arena.allocator(), null, &.{});
+            }
+        }
+    }
+}
+
+test "undo close (#793): Off asks the server for no hold, closes finally and offers no undo" {
+    inline for (.{ 19, 20, 32, 33, 37 }) |rev| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const core = try bootstrapped(&recorder);
+        defer core.destroy();
+        undoWelcome(core, rev);
+        core.command("{\"op\":\"setting\",\"key\":\"undoCloseSecs\",\"value\":0}");
+        const receipt = core.commandWithReceipt("{\"op\":\"closeSession\",\"session\":\"session:b\"}");
+        try testing.expectEqual(@as(u64, 0), receipt);
+        try answer(core, try requestId(core, "session.destroy", "\"id\""), "{}");
+        // The close is the plain one a Velo-made close sends: nothing asks the server to hold it.
+        try expectRequest(core, "session.destroy", "{\"session_id\":\"session:b\"}");
+        try expectKept(core, arena.allocator(), null, &.{});
+        try testing.expect(!try undoOffered(&recorder, arena.allocator()));
+        try testing.expectEqual(@as(usize, 0), queued(core, undo_method));
+    }
+}
+
+test "undo close (#793): a close is kept for the time it was sent with, also after the setting changes" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    undoWelcome(core, 37);
+    core.command("{\"op\":\"setting\",\"key\":\"undoCloseSecs\",\"value\":120}");
+    try confirmedClose(core, "{\"op\":\"closeWindow\",\"session\":\"session:b\",\"window\":\"window:b1\"}");
+    try expectKept(core, a, "session:b", &.{});
+    core.lock.lock();
+    const held = core.kept_close.?.hold_ms;
+    core.lock.unlock();
+    try testing.expectEqual(@as(i64, 121_000), held);
+    core.command("{\"op\":\"setting\",\"key\":\"undoCloseSecs\",\"value\":30}");
+    core.lock.lock();
+    const stillHeld = core.kept_close.?.hold_ms;
+    core.lock.unlock();
+    try testing.expectEqual(held, stillHeld);
+    const now = ds.nowMs(core.io);
+    // 60 s in, longer than the 30 s the setting now says and shorter than the 120 s asked for.
+    core.lock.lock();
+    core.kept_close.?.sent_ms = now - 60_000;
+    core.lock.unlock();
+    try testing.expect(try undoOffered(&recorder, a));
+    // The hold ends 120 s after the close was sent, not the 30 s the setting says now.
+    core.lock.lock();
+    core.kept_close.?.sent_ms = now - held + 500;
+    core.lock.unlock();
+    try testing.expectEqual(@as(i64, 500), core.watchLink(now).wait);
+    core.lock.lock();
+    core.kept_close.?.sent_ms = now - held;
+    core.lock.unlock();
+    try testing.expect(core.watchLink(now) == .deliver);
+    try expectKept(core, a, null, &.{});
+}
+
+test "undo close (#793): a setting outside 0 to 600 seconds is ignored" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    undoWelcome(core, 37);
+    for ([_]i64{ -1, 601 }) |secs| {
+        try commandFmt(core, "{{\"op\":\"setting\",\"key\":\"undoCloseSecs\",\"value\":{d}}}", .{secs});
+        try testing.expectEqual(@as(u16, 60), core.undo_close_secs);
+    }
+    core.command("{\"op\":\"setting\",\"key\":\"undoCloseSecs\",\"value\":\"off\"}");
+    try testing.expectEqual(@as(u16, 60), core.undo_close_secs);
+    core.command("{\"op\":\"setting\",\"key\":\"undoCloseSecs\",\"value\":600}");
+    try testing.expectEqual(@as(u16, 600), core.undo_close_secs);
 }
 
 fn confirmedClose(core: *Core, text: []const u8) !void {
@@ -19403,7 +19513,7 @@ test "undo close: the server must confirm a close before a targetless undo can b
             },
             .expired => {
                 core.lock.lock();
-                core.kept_close.?.sent_ms -= core_mod.undo_hold_ms;
+                core.kept_close.?.sent_ms -= core.kept_close.?.hold_ms;
                 core.lock.unlock();
                 try answerError(core, second, "conflict");
             },

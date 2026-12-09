@@ -456,7 +456,8 @@ internal fun Workspace(
     /**
      * Close [target] on [c] now. The server keeps what was closed for Undo Close, which [closeOffers] offers while
      * it can be asked for (#631); after Close Other Tabs or Panes only when it closed one tab or pane, since an undo
-     * would bring back only the last of several ([closedNoticeText], #663). When that changes what the panes show
+     * would bring back only the last of several ([closedNoticeText], #663). With Undo Close lasts at Off the core asks
+     * for no hold, so no notice shows (#793). When that changes what the panes show
      * ([closeChangesThePanes]: the shown tab, the shown session, a pane) the rule of [showing] applies; closing
      * anything else edits the sidebar's list, which stays open.
      */
@@ -464,7 +465,7 @@ internal fun Workspace(
         val batch = target is CloseTarget.OtherTabs || target is CloseTarget.OtherPanes
         if ((batch || target is CloseTarget.Pane || target is CloseTarget.LastPane) && closeQuestion(c.state, target) == null) return
         // Named while the state still holds what closes; null for a close of several, which offers no undo.
-        val noticeText = closedNoticeText(c.state, target)
+        val noticeText = if (s.undoCloseLasts == UndoCloseLasts.Off) null else closedNoticeText(c.state, target)
         val seen = closeChangesThePanes(c.state, active = c === conn, target)
         val receipt = when (target) {
             is CloseTarget.Pane -> c.op("close", "block" to target.block)
@@ -1644,6 +1645,8 @@ internal fun Workspace(
         val units = PaletteUnits(
             saved = app.saved, removable = activeRemote != null && !removedActive, connected = connected, tunnels = state.canForwardPorts(),
             canUndoClose = undo != null,
+            // With Undo Close lasts at Off no close is held, so the command is not listed at all (#793).
+            undoCloseOffered = s.undoCloseLasts != UndoCloseLasts.Off,
             session = state.session != null, tab = tab != null, pane = pane != null, paneCount = paneCount, floating = floating, zoomed = zoomed,
             hasTiledPane = window?.layout != null, canReconnect = mark.canReconnect, capsuleCorner = shownCorner(s.capsuleCorner),
             tabForward = tab?.let { tabStep(sessionTabOrder(state, it.session), it.tab, true) } != null,
@@ -1920,7 +1923,8 @@ internal fun Workspace(
         else LaunchedEffect(asked) { remoteDetailsFor = null }
     }
     ErrorNoticeTimer(conn, heard)
-    // Beside the notice, wherever that is drawn: a move between the pane column and the sidebar keeps its time (#662).
+    // Beside the notice, wherever that is drawn: a move between the pane column and the sidebar does not start its wait
+    // for the state again (#662).
     UndoCloseNoticeTimer(closeOffers, closeNotice, dismiss = { if (closeNotice === it) closeNotice = null })
 }
 

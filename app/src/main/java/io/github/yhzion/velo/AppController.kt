@@ -40,6 +40,7 @@ import io.github.yhzion.velo.ui.hexOf
 import io.github.yhzion.velo.ui.readKeyOrder
 import io.github.yhzion.velo.ui.OverviewLayout
 import io.github.yhzion.velo.ui.LastTabClose
+import io.github.yhzion.velo.ui.UndoCloseLasts
 import io.github.yhzion.velo.ui.NativeRailRules
 import io.github.yhzion.velo.ui.NativeRailTapJudge
 import io.github.yhzion.velo.ui.NativeRailShake
@@ -102,6 +103,13 @@ class Settings internal constructor(
         private set
     /** What closing a session's last tab does (Appearance → Interface → Closing last tab); phone only, not sent with `app.setting`. */
     var lastTabClose by mutableStateOf(LastTabClose.parse(prefs.getString("lastTabClose", null)))
+        private set
+    /**
+     * How long a close is held for Undo Close (Appearance → Interface → Undo Close lasts, #793): a minute until the
+     * person picks another of [UndoCloseLasts], Off asks the core for no hold. Each core hears it
+     * (`setting{undoCloseSecs}`) and keeps each close for the time it was sent with.
+     */
+    var undoCloseLasts by mutableStateOf(UndoCloseLasts.parse(prefs.getString("undoCloseLasts", null)))
         private set
     /**
      * Balance a tab's splits after a split or a close made on this phone (Appearance → Interface, #666). Off until the
@@ -297,6 +305,7 @@ class Settings internal constructor(
     fun saveUiSize(v: UiSize) { uiSize = v; prefs.edit().putString("uiSize", v.saved).apply() }
     fun saveOverviewLayout(v: OverviewLayout) { overviewLayout = v; prefs.edit().putString("overviewLayout", v.saved).apply() }
     fun saveLastTabClose(v: LastTabClose) { lastTabClose = v; prefs.edit().putString("lastTabClose", v.saved).apply() }
+    fun saveUndoCloseLasts(v: UndoCloseLasts) { undoCloseLasts = v; prefs.edit().putString("undoCloseLasts", v.saved).apply() }
     fun saveAutoBalanceSplits(on: Boolean) { autoBalanceSplits = on; prefs.edit().putBoolean("autoBalanceSplits", on).apply() }
     fun saveRailPosition(v: RailPosition) { railPosition = v; prefs.edit().putString("railPosition", v.saved).apply() }
     fun saveRailSwitchAction(v: RailSwitchAction) { railSwitchAction = v; prefs.edit().putString("railSwitchAction", v.saved).apply() }

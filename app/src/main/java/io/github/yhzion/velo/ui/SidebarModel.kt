@@ -765,6 +765,33 @@ enum class LastTabClose(
 }
 
 /**
+ * How long a close is held for Undo Close (Appearance › Interface › Undo Close lasts, #793); kept on this phone only
+ * and sent to each core as `undoCloseSecs`. Rex's range, Off to 5 minutes, at the steps it offers; [Default] is a
+ * minute, as every close asked before there was a setting.
+ */
+enum class UndoCloseLasts(
+    /** The value kept in the settings. */
+    val saved: String,
+    /** The label on the control. */
+    val label: String,
+    /** The seconds the server is asked to hold a close for; 0 is Off. */
+    val secs: Int,
+) {
+    Off("off", "Off", 0),
+    Seconds30("30s", "30 seconds", 30),
+    Minute("1m", "1 minute", 60),
+    Minutes2("2m", "2 minutes", 120),
+    Minutes5("5m", "5 minutes", 300);
+
+    companion object {
+        val Default = Minute
+
+        /** The choice a saved value stands for; a missing or unknown one is [Default]. */
+        fun parse(value: String?): UndoCloseLasts = entries.firstOrNull { it.saved == value } ?: Default
+    }
+}
+
+/**
  * What a person's close of the tab [tab] of [session] acts on. With [lastTab] at [LastTabClose.CloseSession] the
  * session's only tab, as the state knows it now, stands for its session: the close asks the session's question
  * ([closeSessionQuestion]) first, always, since another device may have added a tab meanwhile. Otherwise, and when

@@ -560,8 +560,9 @@ server's maximum. The following compatibility measurements used **hello 22** on 
 | `block.close` with `undoable_for_secs: 60` (a number) | Field ignored: the block closes at once (`block_closed` is sent at once), and `client.undo_close` answers `not_found` 404 "nothing to undo". | Held for the given seconds; undo works. |
 | `block.close` with `undoable: 60` (a number) | `bad_request` 400: "json: cannot unmarshal number into Go struct field BlockCloseInput.undoable of type bool". | Accepted, but nothing is held: close is final. |
 
-Velo sends `undoable: true` at revisions 20–32 and `undoable_for_secs: 60` at revision 33 or later. Below 20 it
-sends an ordinary close and offers no undo. The boolean hold ended after 60.1 s on both servers at hello 22. Only
+Velo sends `undoable: true` at revisions 20–32 and `undoable_for_secs` with the setting's seconds at revision 33 or
+later (60 until the person picks another time, #793). Below 20, and with the setting at Off, it sends an ordinary
+close and offers no undo. The boolean hold ended after 60.1 s on both servers at hello 22. Only
 the connection that requested a hold can undo it; Velo never retries a close to discover the right field.
 
 Consequences for Velo:
@@ -981,8 +982,12 @@ Behaviour:
     end what can be undone: an Undo has no redo.
 - Undo a close (#631). For `close`, `closeLastPane`, `closeWindow` and `closeSession`, and each close that
   `closeOtherTabs` and `closeOtherPanes` send, the core uses
-  `protocol.CloseHold.negotiated` to request a 60-second hold when supported. The server keeps the programs
-  running outside the view. `client.undo_close` on the same control connection restores the original IDs.
+  `protocol.CloseHold.negotiated` to request a hold when supported: the seconds of the setting
+  `undoCloseSecs` (#793), a minute until the person picks another time in Appearance and 0 for Off, which
+  asks for no hold and offers no undo. At revision 33 or later the time goes in `undoable_for_secs`
+  (0 to 600); below it the only field is `undoable`, whose hold is always 60 s, so a longer time is asked
+  for as that field and a shorter one is still kept by the core for the time chosen. The server keeps the
+  programs running outside the view. `client.undo_close` on the same control connection restores the original IDs.
   The closes the core makes itself stay final with the plain builders: a forward's tunnel block, the
   sweep, and a dock tab's temporary anchor. Sending an undoable close suspends every Undo on that
   connection until its outstanding closes settle. Only a successful close replaces the previous hold;
@@ -998,8 +1003,9 @@ Behaviour:
   session), when their session is destroyed (a session kept for an undo is destroyed to every client all
   the same, so its own event ends nothing), and when the link ends (`clearLink`: a new connection's
   history is empty). A destroyed session sends no `block_closed`, nor does a tab whose blocks the core
-  does not know: a kept close also ends `undo_hold_ms` (61 s) after it was queued, the writer waking
-  once for it (`Core.watchLink`).
+  does not know: a kept close also ends the hold it was sent with, plus `undo_hold_grace_ms` (1 s) for the
+  close's way there, after it was queued, the writer waking once for it (`Core.watchLink`). Changing the
+  setting leaves the holds already sent as they are.
   - Android gets the ID of the close queued by its command synchronously (zero if none), not from a
     possibly older state delivery. Its app-wide offer matches both connection and ID; leaving the
     workspace only dismisses the notice. `{"op":"undoClose","request":42}` asks for close 42 only if
