@@ -4,18 +4,11 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
-### Added
-
-- A pane's row says under its name when its program resumes after a restart, with the program's name, in the pane switcher, the full-screen picker and the palette's pane commands.
-
-### Changed
-
-- A saved server that stays down is tried again further apart: 1, 2, 4, 8, 8, then 30 seconds, then every 2 minutes instead of every 15. A success, Reconnect and opening Velo start over from 1 second.
-
 ## 2.32.0 - 2026-12-07
 
 ### Added
 
+- A pane's row says under its name when its program resumes after a restart, with the program's name, in the pane switcher, the full-screen picker and the palette's pane commands.
 - Forward Port: while the dialog is open, a port that starts listening appears and one that stops goes, without opening the dialog again.
 - Iosevka is a new bundled terminal font, with its regular, bold, italic and bold italic faces; Hangul still comes from D2Coding.
 - Settings › Keyboard has a Joystick part: set how long the Arrows key waits before its first arrow, and how far apart its arrows go toward Up and Down and toward Left and Right.
@@ -30,6 +23,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Changed
 
+- A saved server that stays down is tried again further apart: 1, 2, 4, 8, 8, then 30 seconds, then every 2 minutes instead of every 15. A success, Reconnect and opening Velo start over from 1 second.
 - A remote that cannot be reached says how far its connection got (nothing answered, the TLS handshake did not finish, the server did not answer the upgrade) and which ports were tried.
 - A remote whose name the phone cannot look up is reported as that, instead of as an address where nothing answered.
 - A new address that does not answer offers Log in to Tailscale only when a tailnet reaches it: a .ts.net or tailnet name, or a 100.64.0.0/10 address on a phone that had a tailnet.
