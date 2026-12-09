@@ -60,19 +60,18 @@ pub fn program(proc: std.json.Value) []const u8 {
 
 /// The name of the program a restart of the terminal runs again, from a
 /// `com.superlogical.terminal.program_resume_records` result (#800): that of the record marked
-/// `chosen`, else of the first, as the server lists them newest first; "" when it has none.
+/// `chosen`, and "" when none is. The server marks the one record a restart would resume and
+/// leaves `chosen` out of the others, so a list without it resumes nothing.
 /// Only this is read: a record's command and variables can hold secrets, such as a token
 /// passed as a flag, so none of them is kept.
 pub fn resumeProgram(result: std.json.Value) []const u8 {
-    var newest: ?std.json.Value = null;
     for (model.items(model.get(result, "records"))) |record| {
-        if (newest == null) newest = record;
         if (model.boolean(model.get(record, "chosen")) == true) return string(record, "program");
     }
-    return if (newest) |record| string(record, "program") else "";
+    return "";
 }
 
-test "a resume record is named by its program, the chosen one before the first" {
+test "a resume record is named by the program it marks as chosen, and only by that" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     // The shape measured on Rex Server 1.0.2-preview.2.
@@ -83,8 +82,9 @@ test "a resume record is named by its program, the chosen one before the first" 
     , .{});
     try std.testing.expectEqualStrings("claude", resumeProgram(chosen_second));
     for ([_][2][]const u8{
-        .{ "{\"records\":[{\"owner\":{\"pid\":1,\"name\":\"zsh\"},\"program\":\"vim\",\"reported_at\":\"2026-12-08T11:56:43Z\",\"command\":[\"vim\"]}]}", "vim" },
-        .{ "{\"records\":[{\"program\":\"a\",\"chosen\":false},{\"program\":\"b\"}]}", "a" },
+        .{ "{\"records\":[{\"program\":\"a\",\"chosen\":false},{\"program\":\"b\"}]}", "" },
+        .{ "{\"records\":[{\"owner\":{\"pid\":1,\"name\":\"zsh\"},\"program\":\"vim\",\"reported_at\":\"2026-12-08T11:56:43Z\"}]}", "" },
+        .{ "{\"records\":[{\"program\":\"a\"},{\"program\":\"b\",\"chosen\":true}]}", "b" },
         .{ "{\"records\":[]}", "" },
         .{ "{}", "" },
         .{ "null", "" },

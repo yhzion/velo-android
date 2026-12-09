@@ -197,7 +197,9 @@ internal fun KeyboardPanePicker(
                 modifier = if (index == 0) Modifier.focusRequester(first) else Modifier)
         }
         minimized.forEach { block ->
-            MenuItem("View on This Device: ${paneName(blocks[block])}", onClick = { onPick(block) })
+            // A minimized pane's row says it here too, as its capsule cannot (#800).
+            MenuItem("View on This Device: ${paneName(blocks[block])}", onClick = { onPick(block) },
+                note = resumeLine(blocks[block]?.resume.orEmpty()))
         }
         LaunchedEffect(panes.first()) { first.requestFocus() }
     }

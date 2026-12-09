@@ -6,7 +6,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Added
 
-- The keyboard's pane switcher and the full-screen pane picker say under a pane's name when its program resumes after a restart, as it reported to Rex, with the program's name.
+- A pane's row says under its name when its program resumes after a restart, with the program's name, in the pane switcher, the full-screen picker and the palette's pane commands.
 
 ### Changed
 

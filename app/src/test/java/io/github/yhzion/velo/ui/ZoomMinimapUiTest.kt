@@ -127,15 +127,15 @@ class ZoomMinimapUiTest {
     // [low]: the caption at the screen's bottom, under the panes, as in the app; else at its top, as over the keyboard.
     // [under]: the room under the caption, as the key bar's.
     private fun show(layout: LayoutNode = this.layout, rtl: Boolean = false, layered: Boolean = true, low: Boolean = false, under: Dp = 0.dp,
-                     blocks: Map<String, BlockInfo> = this.blocks) = compose.setContent {
-        val window = WindowInfo(tab, layout = layout, zoomed = zoomed, floating = floating)
+                     blocks: Map<String, BlockInfo> = this.blocks, minimized: List<String> = emptyList()) = compose.setContent {
+        val window = WindowInfo(tab, layout = layout, zoomed = zoomed, floating = floating, minimizedLayers = listOf(minimized).filter { it.isNotEmpty() })
         val state = UiState(
             status = "connected", session = "s", window = tab, windows = listOf(window),
             sessions = listOf(SessionInfo("s", tabs = listOf(TabInfo(tab, label = "velo", program = "zsh", panes = 3)))),
             blocks = blocks,
         )
         val row = sessionGroups(state, false, emptySet(), false, "").single().rows.single()
-        val map = zoomMap(window, rtl, rules = paneRules) { block -> TabIndicator.Done.takeIf { block == "c" } }
+        val map = zoomMap(window, rtl, minimized, rules = paneRules) { block -> TabIndicator.Done.takeIf { block == "c" } }
         val layer = remember { OverlayLayer() }
         view = LocalView.current
         CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
@@ -239,6 +239,19 @@ class ZoomMinimapUiTest {
         compose.onNodeWithTag("minimap-picker-cell-a").assertContentDescriptionEquals("Pane 1 of 3, claude, claude resumes after a restart")
         compose.onNodeWithTag("minimap-picker-cell-b").assertContentDescriptionEquals("Pane 2 of 3, build")
         compose.onNodeWithTag("minimap-picker-cell-c").assertContentDescriptionEquals("Pane 3 of 3, logcat, Completed, vim resumes after a restart")
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun aMinimizedPaneCapsuleKeepsItsNameBesideALongResumeLine() {
+        // The line of a minimized pane far wider than its capsule: it takes half the capsule, not the name's width (#800).
+        val resume = "claude-with-a-name-long-enough-to-take-the-whole-capsule-if-it-had-it"
+        show(blocks = blocks + ("m" to BlockInfo(title = "claude", resume = resume)), minimized = listOf("m"))
+        compose.onNodeWithTag("caption-minimap").performClick()
+        val name = compose.onNodeWithTag("minimap-picker-minimized-m-name", useUnmergedTree = true).getBoundsInRoot()
+        val line = compose.onNodeWithTag("minimap-picker-minimized-m-line", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue("the name keeps its width: $name", name.right - name.left > 20.dp)
+        assertTrue("the line shares the capsule: $line", line.right - line.left > 20.dp)
+        assertTrue("the line shares the capsule: $line", line.right - line.left > 20.dp)
     }
 
     @Test fun aPaneTheServerLabelledFromItsIdIsNamedTerminalOnTheMapAndInTheRow() {

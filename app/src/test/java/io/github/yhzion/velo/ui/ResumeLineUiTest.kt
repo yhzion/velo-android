@@ -31,12 +31,13 @@ class ResumeLineUiTest {
     private val compose = createComposeRule()
     @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
 
-    private fun switcher(blocks: Map<String, BlockInfo>) = compose.setContent {
+    private fun switcher(blocks: Map<String, BlockInfo>, minimized: List<String> = emptyList()) = compose.setContent {
         VeloTheme(UiSize.Medium) {
             // The menu opens over the content, as it does over the workspace, for the test to see it.
             val layer = remember { OverlayLayer() }
             OverlayLayerBox(layer, Modifier.fillMaxSize()) {
-                KeyboardPanePicker(listOf("a", "b"), listOf("a", "b"), focused = "b", blocks = blocks, onDismiss = {}, onPick = {})
+                KeyboardPanePicker(listOf("a", "b"), listOf("a", "b"), focused = "b", blocks = blocks,
+                    minimized = minimized, onDismiss = {}, onPick = {})
             }
         }
     }
@@ -54,5 +55,11 @@ class ResumeLineUiTest {
         compose.onNode(hasText("Pane 1 · claude")).assertExists()
         compose.onNode(hasText("Pane 2 (focused) · build")).assertExists()
         compose.onAllNodesWithText("resumes after a restart", substring = true).assertCountEquals(0)
+    }
+    @Test fun aMinimizedPanesViewRowSaysWhatItResumesToo() {
+        // A minimized pane's capsule cannot hold the line, so the switcher's row under it says it (#800).
+        switcher(mapOf("a" to BlockInfo(title = "claude"), "b" to BlockInfo(title = "build"),
+            "m" to BlockInfo(title = "claude", resume = "claude")), minimized = listOf("m"))
+        compose.onNode(hasText("View on This Device: claude") and hasText("claude resumes after a restart")).assertExists()
     }
 }

@@ -21411,7 +21411,7 @@ test "Core: a program_resume_changed event has the pane's resume records read ag
     );
     try testing.expectEqual(@as(usize, 3), queuedFor(core, resume_method, term_block));
     try answer(core, try requestId(core, resume_method, "\"block:t\""),
-        \\{"records":[{"owner":{"pid":3513885,"name":"bash"},"program":"htop","reported_at":"2026-12-08T11:58:43Z","command":["htop"]}]}
+        \\{"records":[{"owner":{"pid":3513885,"name":"bash"},"program":"htop","reported_at":"2026-12-08T11:58:43Z","chosen":true,"command":["htop"]}]}
     );
     try testing.expectEqualStrings("htop", field(try blockOf(&recorder, a, term_block), "resume"));
 
@@ -21482,7 +21482,7 @@ test "Core: a pane minimized and shown again keeps what resumes, and minimizing 
     try testing.expectEqualStrings("claude", field(try blockOf(&recorder, a, "block:m"), "resume"));
     try testing.expectEqual(@as(usize, 2), queuedFor(core, resume_method, "block:m"));
     // What that read says replaces it, with nothing when the record is gone.
-    try answer(core, try requestId(core, resume_method, "\"block:m\""), "{\"records\":[{\"owner\":{\"pid\":7,\"name\":\"htop\"},\"program\":\"htop\",\"reported_at\":\"2026-12-08T11:58:43Z\",\"command\":[\"htop\"]}]}");
+    try answer(core, try requestId(core, resume_method, "\"block:m\""), "{\"records\":[{\"owner\":{\"pid\":7,\"name\":\"htop\"},\"program\":\"htop\",\"reported_at\":\"2026-12-08T11:58:43Z\",\"chosen\":true,\"command\":[\"htop\"]}]}");
     try testing.expectEqualStrings("htop", field(try blockOf(&recorder, a, "block:m"), "resume"));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
@@ -21507,5 +21507,62 @@ test "Core: a minimized pane the view names after the server's answer is asked w
     try testing.expectEqual(@as(usize, 1), queuedFor(core, resume_method, "block:m"));
     try answer(core, try requestId(core, resume_method, "\"block:m\""), resume_record);
     try testing.expectEqualStrings("claude", field(try blockOf(&recorder, a, "block:m"), "resume"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a minimized pane's resume read lost with the link is asked again when it returns (#800)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withStashed(&recorder, true);
+    defer core.destroy();
+    try answer(core, (try pendingId(core, .creators)).?, creators_with_resume);
+    try answer(core, try requestId(core, resume_method, "\"block:m\""), resume_record);
+    try testing.expectEqualStrings("claude", field(try blockOf(&recorder, a, "block:m"), "resume"));
+    // A change asks again; the link drops before the answer comes.
+    try blockEvent(core, "session:a", "block:m", "program_resume_changed", "{\"records\":[],\"reason\":\"clear\"}");
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, resume_method, "block:m"));
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    // The read's time ends with the link, as a lead's other reads' do.
+    try expectAwaitedHeld(core);
+    // The new connection lists the method again, and the minimized pane asks once more.
+    var buf: [1024]u8 = undefined;
+    try receiveFmt(core,
+        \\{{"type":"response","id":"{d}","payload":{{"attach_all":{{"sessions":[
+        \\{{"session_id":"session:a","label":"a"}},{{"session_id":"session:b","label":"b"}}]}},
+        \\"attached_sessions":[{{"session":{{"session_id":"session:a","label":"a"}},"view":{s}}}],"data_tickets":[]}}}}
+    , .{ registerBootstrap(core), try stashedView(&buf, 2, true) });
+    try answer(core, (try pendingId(core, .creators)).?, creators_with_resume);
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resume_method, "block:m"));
+    try answer(core, try requestId(core, resume_method, "\"block:m\""), "{\"records\":[]}");
+    try testing.expect(model.get(try blockOf(&recorder, a, "block:m"), "resume") == null);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a minimized pane's local view and its row say the same of its records (#800)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withStashed(&recorder, true);
+    defer core.destroy();
+    try answer(core, (try pendingId(core, .creators)).?, creators_with_resume);
+    try answer(core, try requestId(core, resume_method, "\"block:m\""), resume_record);
+    try testing.expectEqualStrings("claude", field(try blockOf(&recorder, a, "block:m"), "resume"));
+    // The user opens the minimized pane on this device: a pane of its own, which the events reach.
+    core.minimizedPreview("block:m", &fake_window, 600, 400);
+    try testing.expect(core.entries.get("block:m").?.minimized_preview);
+    try blockEvent(core, "session:a", "block:m", "program_resume_changed", "{\"records\":[],\"reason\":\"clear\"}");
+    try answer(core, try requestId(core, resume_method, "\"block:m\""), "{\"records\":[]}");
+    try testing.expect(model.get(try blockOf(&recorder, a, "block:m"), "resume") == null);
+    // Closed, the row says what the view last learned, not the record it had before.
+    core.minimizedPreview("block:m", null, 0, 0);
+    try testing.expect(core.entries.get("block:m") == null);
+    try testing.expect(model.get(try blockOf(&recorder, a, "block:m"), "resume") == null);
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }

@@ -5152,6 +5152,7 @@ pub const Core = struct {
                 l.*.process = .{};
                 l.*.status = .{};
                 l.*.title_refresh = .{};
+                l.*.resume_refresh = .{};
             }
         }
         self.resume_pending = false;
@@ -5964,8 +5965,7 @@ pub const Core = struct {
                 const entry = self.entryBySerial(serial) orelse return;
                 if (err != null or request_id < entry.last_resume_response) return;
                 entry.last_resume_response = request_id;
-                self.setText(&entry.resume_program, tab_meta.resumeProgram(payload orelse .null));
-                self.syncBlockInfo(entry);
+                self.setResumeProgram(entry.id, tab_meta.resumeProgram(payload orelse .null));
             },
             .ticket => |serial| {
                 const entry = self.entryBySerial(serial) orelse return;
@@ -6044,7 +6044,7 @@ pub const Core = struct {
                 lead.resume_refresh.inflight = false;
                 if (lead.resume_refresh.again) self.requestLeadResume(lead);
                 if (err != null) return;
-                self.setText(&lead.resume_program, tab_meta.resumeProgram(payload orelse .null));
+                self.setResumeProgram(lead.id, tab_meta.resumeProgram(payload orelse .null));
             },
             .entry_title => |q| {
                 const entry = self.entryBySerial(q.serial) orelse return;
@@ -7223,6 +7223,16 @@ pub const Core = struct {
             _ = self.blocks.remove(entry.id);
         };
         self.dirty = true;
+    }
+
+    /// Keep what a terminal resumes in step between a minimized pane's local view and the row the
+    /// pane has while it is minimized: either one may learn it, and the row outlives the view (#800).
+    fn setResumeProgram(self: *Core, block: []const u8, program: []const u8) void {
+        if (self.stashed.get(block)) |lead| self.setText(&lead.resume_program, program);
+        if (self.entries.get(block)) |entry| {
+            self.setText(&entry.resume_program, program);
+            self.syncBlockInfo(entry);
+        }
     }
 
     // ------------------------------------------------------------------- model

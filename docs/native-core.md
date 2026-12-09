@@ -671,23 +671,29 @@ Measured on a Rex Server 1.0.2-preview.2 (commit `08104eed`, API revision 37) on
   Its `records` are the whole list without each `command` and `env`. `reason` was `report` for a
   program's report, `clear` for its clear, and `owner_exited` some seconds after the process that
   owned a record exited in a terminal that stayed open. One event came for each of the three.
-- A server started with `--restore=false` (it logs that it neither restores nor saves sessions)
-  gave none of the blocks made in it `OSC7577_TOKEN`, started in three ways, so nothing in them
-  could report; one that saves sessions gave it to the blocks made in it.
+- Whether a block gets `OSC7577_TOKEN` is the server's, measured on 2026-12-09 with four isolated
+  servers on the loopback, a block in each printing whether the variable is set: `--restore=false`
+  (it logs that it neither restores nor saves sessions) left it unset, with or without
+  `resume.enabled`; a server without that flag, with an empty `init.lua` or with
+  `rex.set("resume.enabled", true)`, set it. A program in a block without the token cannot report,
+  so nothing in it resumes; the config line changes nothing about that.
 
 The core asks the method for a pane when the pane is made or the link returns (`requestBlockInfo`),
 and again at each `program_resume_changed` of its block (`handleBlockEvent`), as it reads a status
 change: the event says that the records changed, and the method is read. Only a server whose
 terminal creator lists the method is asked (`resume_records_offered`, from the `creators` answer;
 a pane made before that answer asks at it, `requestAllResume`). `tab_meta.resumeProgram` reads the
-answer: the `program` of the record marked `chosen`, else of the first; "" for none. Nothing else of
-a record is kept. It is the pane's `resume_program` (pending `resume_records`), written into the
+answer: the `program` of the record marked `chosen`, and "" when no record is, since the server
+leaves `chosen` out of every record when a restart would resume nothing. Nothing else of a record
+is kept. It is the pane's `resume_program` (pending `resume_records`), written into the
 state's block record as `"resume"` when it is not empty (`model.BlockInfo.resume_program`). A
 minimized pane of the selected session is read the same way (`Lead.resume_program`, pending
 `lead_resume`, timed as its other reads are, and read again when an event comes meanwhile or its
 answer is lost), since its row is a pane's row; a followed session's tab and a block beside its
 lead are not asked. The app says it on a pane's row (`BlockInfo.resume`, `resumeLine` in
-`ui/SidebarModel.kt`): "<program> resumes after a restart".
+`ui/SidebarModel.kt`): "<program> resumes after a restart", in the hardware keys' pane switcher,
+the full-screen picker's cells and capsules, and the palette's `Focus Pane`, `Full Screen Pane`
+and `View on This Device` commands.
 
 Tests: `zig build test -Dtest-filter=resume`.
 

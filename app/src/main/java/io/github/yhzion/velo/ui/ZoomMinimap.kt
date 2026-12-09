@@ -55,6 +55,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -601,14 +602,16 @@ private fun PickerCapsules(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(sizes.gapCompact),
             ) {
-                Row(Modifier.clearAndSetSemantics { }, verticalAlignment = Alignment.CenterVertically,
+                Row(verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(sizes.gapCompact)) {
                     cell.alert?.let(::tileDot)?.let { dot ->
                         Box(Modifier.size(unit * 6).background(dotTint(dot, sheet.accent, sheet.warning, sheet.danger), CircleShape))
                     }
-                    Text(named, Modifier.weight(1f, fill = false), color = if (on) c.onAccent else c.text,
+                    // The name keeps its width; the line takes what the capsule has left and no more (#800).
+                    Text(named, Modifier.clearAndSetSemantics { testTag = "$tag-${cell.block}-name" }, color = if (on) c.onAccent else c.text,
                         style = VeloTheme.type.caption.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(zoomCellLine(index, resume), color = if (on) c.onAccent.copy(alpha = 0.7f) else c.secondary, style = VeloTheme.type.caption,
+                    Text(zoomCellLine(index, resume), Modifier.weight(1f, fill = false).clearAndSetSemantics { testTag = "$tag-${cell.block}-line" },
+                        color = if (on) c.onAccent.copy(alpha = 0.7f) else c.secondary, style = VeloTheme.type.caption,
                         maxLines = 1)
                 }
             }
