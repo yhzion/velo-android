@@ -97,5 +97,7 @@ test {
     _ = @import("rex/ServerVersion.zig");
     // Which links a Rex user may open on the phone, and what each request is answered (#546).
     _ = @import("rex/UrlOpen.zig");
+    // The other actions Rex users ask of the phone, and the list the client declares (#803).
+    _ = @import("rex/Actions.zig");
     _ = @import("rex/test_terminal_alert.zig");
 }

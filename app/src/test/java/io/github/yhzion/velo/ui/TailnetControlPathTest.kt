@@ -439,6 +439,25 @@ class TailnetControlPathTest {
         } finally { release.countDown(); app.destroy(); Tailnet.stop() }
     }
 
+    @Test fun aRunningNodeKeepsTheSuffixAndTheJoinTheOfferReads() {
+        prefs.edit().putBoolean("tailnet", true).apply()
+        RecordingNode.running = true
+        RecordingNode.statusOverride = """{"status":{"BackendState":"Running","Self":{"HostName":"phone"},"MagicDNSSuffix":"tailnet.example"}}"""
+        val app = controller()
+        try {
+            awaitNode { Tailnet.state is TailnetState.Running }
+            assertEquals("tailnet.example", app.settings.tailnetMagicDnsSuffix)
+            assertTrue(app.settings.tailnetEverJoined)
+            // Off, then a fresh store: both facts outlive the node and the process.
+            compose.runOnIdle { app.setTailnet(false) }
+            awaitNode { Tailnet.state is TailnetState.Off }
+            val cold = Settings(prefs)
+            assertEquals("tailnet.example", cold.tailnetMagicDnsSuffix)
+            assertTrue(cold.tailnetEverJoined)
+            assertTrue("the suffix stays while the node names none", app.settings.tailnetMagicDnsSuffix == "tailnet.example")
+        } finally { app.destroy(); Tailnet.stop() }
+    }
+
     @Test fun settingsOffersLogoutForAKeptLoginEvenWhilePausedOrFailed() {
         val host = FakeSettingsHost(context)
         host.tailnetState = TailnetState.Running("phone", emptyList())
@@ -581,6 +600,8 @@ class RecordingNode {
         val starts = CopyOnWriteArrayList<Triple<String, String, String>>()
         val operations = CopyOnWriteArrayList<String>()
         val logoutOnlyStarts = CopyOnWriteArrayList<Boolean>()
+        /** The logs switch each start was given (#787). */
+        val sendLogsStarts = CopyOnWriteArrayList<Boolean>()
         const val registrationError = "registration refused: https://hs.example/register/test-secret"
         private var store: File? = null
         private var lostKeys = false
@@ -602,6 +623,7 @@ class RecordingNode {
             onlinePeer = null
             operations.clear()
             logoutOnlyStarts.clear()
+            sendLogsStarts.clear()
             store = null
             lostKeys = false
             running = false
@@ -613,10 +635,11 @@ class RecordingNode {
             statusOverride = null
         }
         @JvmStatic @Implementation fun __staticInitializer__() {}
-        @JvmStatic @Implementation fun start(dir: String, hostname: String, controlUrl: String, logoutOnly: Boolean): String? {
+        @JvmStatic @Implementation fun start(dir: String, hostname: String, controlUrl: String, logoutOnly: Boolean, sendLogs: Boolean): String? {
             operations += "start"
             starts += Triple(dir, hostname, controlUrl)
             logoutOnlyStarts += logoutOnly
+            sendLogsStarts += sendLogs
             if (startError == null) {
                 store = File(dir, "tailscaled.state").apply {
                     parentFile!!.mkdirs()

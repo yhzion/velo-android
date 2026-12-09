@@ -1,0 +1,117 @@
+package io.github.yhzion.velo
+
+import android.app.Application
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.fidelity.CorePackage
+import io.github.yhzion.velo.fidelity.ShadowVeloCore
+import io.github.yhzion.velo.ui.FakeRailRules
+import io.github.yhzion.velo.ui.FakeRailShake
+import io.github.yhzion.velo.ui.FakeRailTapJudges
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+private const val studio = "ssh://alice@studio.example:2222"
+private const val studioOtherUser = "ssh://root@studio.example:2222"
+private const val studioOtherPort = "ssh://alice@studio.example:2223"
+private const val studioHostPort = "studio.example:2222"
+private const val macHostPort = "mac.example:2222"
+private const val trusted = "ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
+
+/**
+ * R74.11 of the Rex releases: removing a host forgets its trusted SSH host key unless another saved host
+ * reaches the same computer (#795). The key is kept by `host:port` and shared by every login to that
+ * computer, so it goes only with the last remote that would land there, and the next login to that
+ * computer asks to trust its key again.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, shadows = [ShadowVeloCore::class], instrumentedPackages = [CorePackage])
+class RemoteRemoveHostKeyTest {
+    private lateinit var context: Context
+    private lateinit var app: AppController
+
+    @Before fun start() {
+        context = ApplicationProvider.getApplicationContext()
+        app = AppController(context, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore())
+    }
+
+    @After fun stop() {
+        if (::app.isInitialized) app.destroy()
+    }
+
+    /** Every value the phone keeps for SSH logins, as one text: a removal that forgets nothing leaves it the same. */
+    private fun sshPrefsText(): String =
+        context.getSharedPreferences(SshSecrets.PREFS, Context.MODE_PRIVATE).all.entries.joinToString("\n") { (k, v) -> "$k=$v" }
+
+    @Test fun removingTheOnlyRemoteOfAComputerForgetsItsHostKey() {
+        app.addRemote("Studio", studio)
+        app.sshSecrets.trustHostKey(studioHostPort, trusted)
+        app.sshSecrets.trustHostKey(macHostPort, trusted)
+
+        app.removeRemote(app.saved.single().id)
+
+        assertNull("the key of the removed remote's computer goes", app.sshSecrets.hostKey(studioHostPort))
+        assertEquals("another computer's key stays", trusted, app.sshSecrets.hostKey(macHostPort))
+    }
+
+    @Test fun removingOneOfTwoRemotesToTheSameComputerKeepsItsHostKey() {
+        // The same host and port under another user: one key, one computer, so the key stays for the other.
+        app.addRemote("Studio", studio)
+        app.addRemote("Studio root", studioOtherUser)
+        app.sshSecrets.trustHostKey(studioHostPort, trusted)
+
+        app.removeRemote(app.saved.first { it.url == studio }.id)
+
+        assertEquals(listOf(studioOtherUser), app.saved.map { it.url })
+        assertEquals("the other saved remote reaches the same computer, so its key stays", trusted, app.sshSecrets.hostKey(studioHostPort))
+
+        // Its last remote now: the key goes with it.
+        app.removeRemote(app.saved.single().id)
+        assertNull(app.sshSecrets.hostKey(studioHostPort))
+    }
+
+    @Test fun removingARemoteThatIsNotAnSshLoginForgetsNoHostKey() {
+        // Its authority spells the very `host:port` the trusted key is kept under, and no ssh remote is left there: a
+        // rule that reads the authority without asking whether the remote is an ssh login would forget a key this
+        // remote never used.
+        app.addRemote("Web", "https://studio.example:2222")
+        app.sshSecrets.trustHostKey(studioHostPort, trusted)
+        app.sshSecrets.trustHostKey(macHostPort, trusted)
+        val before = sshPrefsText()
+
+        app.removeRemote(app.saved.single().id)
+
+        assertEquals(emptyList<String>(), app.saved.map { it.url })
+        assertEquals("nothing the phone keeps for SSH logins changed", before, sshPrefsText())
+        assertEquals("an https remote keeps every host key", trusted, app.sshSecrets.hostKey(studioHostPort))
+    }
+
+    @Test fun anotherPortOfTheSameComputerIsNotTheSameHostKey() {
+        // The key is kept by host and port, so a remote on another port of that host is another key: it keeps none.
+        app.addRemote("Studio", studio)
+        app.addRemote("Studio 2223", studioOtherPort)
+        app.sshSecrets.trustHostKey(studioHostPort, trusted)
+
+        app.removeRemote(app.saved.first { it.url == studio }.id)
+
+        assertNull("another port is not the same computer", app.sshSecrets.hostKey(studioHostPort))
+        assertEquals(listOf(studioOtherPort), app.saved.map { it.url })
+    }
+
+    @Test fun theRuleNamesTheHostPortOnlyForTheLastRemoteThatReachesIt() {
+        assertEquals(studioHostPort, forgottenHostPort(studio, emptyList()))
+        assertNull("a saved remote to the same user and port keeps it", forgottenHostPort(studio, listOf(Remote("remote:a", "A", studio))))
+        assertNull("so does another user's", forgottenHostPort(studio, listOf(Remote("remote:b", "B", studioOtherUser))))
+        assertEquals("another port is another key", studioHostPort, forgottenHostPort(studio, listOf(Remote("remote:c", "C", studioOtherPort))))
+        assertEquals("another computer is another key", studioHostPort, forgottenHostPort(studio, listOf(Remote("remote:d", "D", "ssh://alice@mac.example:2222"))))
+        assertNull("an https remote forgets no host key", forgottenHostPort("https://web.example.com", emptyList()))
+        assertNull("a socket path is not an ssh login", forgottenHostPort("/tmp/rex.sock", emptyList()))
+    }
+}

@@ -3,6 +3,7 @@ package io.github.yhzion.velo.ui
 import android.app.Application
 import android.content.pm.PackageManager
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.hasSetTextAction
@@ -14,6 +15,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.ConnectionFailure
 import io.github.yhzion.velo.FakeKeySoundCore
+import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.Tailnet
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.fidelity.CorePackage
@@ -99,13 +101,60 @@ class PairingRecoveryTest {
 
     @Test fun onlyAHostThatCouldNotBeReachedOffersLogin() {
         val unreachable = ConnectionFailure("connect_failed", "could not reach the server")
-        assertTrue(pairingOffersLogin(unreachable, TailnetState.Off))
-        assertTrue(pairingOffersLogin(ConnectionFailure("unreachable", "unreachable"), TailnetState.LoggedOut))
-        assertFalse(pairingOffersLogin(ConnectionFailure("connect_failed", "refused (HTTP 403)"), TailnetState.Off))
+        val tailnet = "tailnet.example"
+        assertTrue(pairingOffersLogin(unreachable, TailnetState.Off, "rex.tailnet.example", tailnet, false))
+        assertTrue(pairingOffersLogin(ConnectionFailure("unreachable", "unreachable"), TailnetState.LoggedOut, "rex.tailnet.example", tailnet, false))
+        assertFalse(pairingOffersLogin(ConnectionFailure("connect_failed", "refused (HTTP 403)"), TailnetState.Off, "rex.tailnet.example", tailnet, false))
         // A login server answered: an account, not a tailnet, fixes these (#641).
-        assertFalse(pairingOffersLogin(ConnectionFailure("connect_failed", "the server refused the connection (HTTP 403): anonymous may not act as bob"), TailnetState.Off))
-        assertFalse(pairingOffersLogin(ConnectionFailure("connect_failed", "the server refused the connection (HTTP 400): it needs an account in the address, one of: nobody, user"), TailnetState.Off))
-        assertFalse(pairingOffersLogin(unreachable, TailnetState.Running("device", emptyList())))
-        assertFalse(pairingOffersLogin(null, TailnetState.Off))
+        assertFalse(pairingOffersLogin(ConnectionFailure("connect_failed", "the server refused the connection (HTTP 403): anonymous may not act as bob"), TailnetState.Off, "rex.tailnet.example", tailnet, false))
+        assertFalse(pairingOffersLogin(ConnectionFailure("connect_failed", "the server refused the connection (HTTP 400): it needs an account in the address, one of: nobody, user"), TailnetState.Off, "rex.tailnet.example", tailnet, false))
+        assertFalse(pairingOffersLogin(unreachable, TailnetState.Running("device", emptyList()), "rex.tailnet.example", tailnet, false))
+        assertFalse(pairingOffersLogin(null, TailnetState.Off, "rex.tailnet.example", tailnet, false))
+    }
+
+    @Test fun aTailnetNameIsOfferedTheSignIn() {
+        val unreachable = ConnectionFailure("unreachable", "unreachable")
+        assertTrue(pairingOffersLogin(unreachable, TailnetState.Off, "host.tail1234.ts.net", "", false))
+        assertTrue(pairingOffersLogin(unreachable, TailnetState.Off, "rex.rex.example", "rex.example", false))
+        assertFalse("another VPN's name is not on the tailnet", pairingOffersLogin(unreachable, TailnetState.Off, "rex.example.com", "rex.example", false))
+        assertFalse("a name that only ends like the tailnet is another one", pairingOffersLogin(unreachable, TailnetState.Off, "rex.notrex.example", "rex.example", false))
+    }
+
+    @Test fun aSharedAddressIsOfferedTheSignInOnlyOnAPhoneThatHadATailnet() {
+        val unreachable = ConnectionFailure("unreachable", "unreachable")
+        assertTrue(pairingOffersLogin(unreachable, TailnetState.Off, "100.101.12.7", "", true))
+        assertFalse(pairingOffersLogin(unreachable, TailnetState.Off, "100.101.12.7", "", false))
+        assertFalse("just outside 100.64.0.0/10", pairingOffersLogin(unreachable, TailnetState.Off, "100.128.0.1", "", true))
+        assertFalse("just outside 100.64.0.0/10", pairingOffersLogin(unreachable, TailnetState.Off, "100.63.255.255", "", true))
+    }
+
+    @Test fun aHostOnAnotherVpnIsNotOfferedTheTailscaleSignIn() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val app = AppController(context, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore())
+        val publish = Tailnet::class.java.getDeclaredMethod("publish", TailnetState::class.java).apply { isAccessible = true }
+        fun connection(url: String): HostConnection {
+            assertNull(app.pairRemote("", url))
+            return checkNotNull(app.savedConnection(checkNotNull(app.pairingRemoteId)))
+        }
+        try {
+            val other = connection("https://rex.othervpn.example")
+            val tailnet = connection("https://rex.tailnet.example")
+            other.onError("unreachable", "unreachable", "")
+            tailnet.onError("unreachable", "unreachable", "")
+            publish.invoke(Tailnet, TailnetState.Off)
+            app.settings.tailnetControl.sawTailnet("tailnet.example", running = false)
+            val shown = mutableStateOf(other)
+            compose.setContent {
+                VeloTheme(size = UiSize.Medium) { PairingConnection(app, shown.value, app::finishPairing) }
+            }
+            compose.waitForIdle()
+            compose.onNodeWithText("Log in to Tailscale").assertDoesNotExist()
+            compose.runOnIdle { shown.value = tailnet }
+            compose.waitForIdle()
+            compose.onNodeWithText("Log in to Tailscale").assertExists()
+        } finally {
+            app.destroy()
+            publish.invoke(Tailnet, TailnetState.Off)
+        }
     }
 }

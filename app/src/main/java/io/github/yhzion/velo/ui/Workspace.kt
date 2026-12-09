@@ -19,6 +19,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Text
+import android.os.Build
 import android.os.SystemClock
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -52,6 +53,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.filterNotNull
@@ -73,6 +75,8 @@ import io.github.yhzion.velo.ui.theme.ButtonKind
 import io.github.yhzion.velo.ui.theme.Feel
 import io.github.yhzion.velo.ui.theme.ToastSurface
 import io.github.yhzion.velo.ui.theme.VeloButton
+import io.github.yhzion.velo.ui.theme.KeyTouch
+import io.github.yhzion.velo.ui.theme.ShownTap
 import io.github.yhzion.velo.ui.theme.VeloDialog
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.UiSize
@@ -287,9 +291,17 @@ internal fun Workspace(
         if (linkQuestion != null || forwardPort != null) return
         conn.steady.session?.let { ForwardTarget(conn.linkGeneration, it, block) }?.takeIf(::current)?.let { forwardPort = it }
     }
+    val fileContext = LocalContext.current
+    val files = remember { RemoteFileOpener.of(fileContext) }
     // The links Rex users ask this phone to open (`rex open`, #546), while this workspace is on screen: a web link
-    // opens at once, and one to the remote's loopback asks with the forward question, as a tap on one does.
-    val urlOpens = remember(conn) { UrlOpens(question = { linkQuestionOnScreen(linkQuestion, forwardPort) }, ask = { linkQuestion = it }) }
+    // opens at once, one to the remote's loopback asks with the forward question, as a tap on one does, and a file
+    // of the remote or a mail link asks first too (#791). The file dialogs are questions as well: a request that comes
+    // while the question before an app package or a download's dialog waits is answered `busy` (#791).
+    val urlOpens = remember(conn) {
+        UrlOpens(question = { linkQuestionOnScreen(linkQuestion, forwardPort) }, ask = { linkQuestion = it },
+            files = RexFileOpener { block, path, why, done -> files.open(conn, block, path, why = why, done = done) },
+            fileDialog = { files.question != null || files.download?.shown == true })
+    }
     val urlContext = LocalContext.current
     // A port chosen in Forward Port… goes to its page as a tapped loopback link does, through the link question above.
     val forwardPortContext by rememberUpdatedState(urlContext)
@@ -310,7 +322,6 @@ internal fun Workspace(
     // The remote went away under a request's question: the server answered for it, and nothing can be forwarded.
     val urlLinked = conn.connected
     LaunchedEffect(urlLinked) { if (!urlLinked) urlOpens.linkLost(conn.urlOpenLink) }
-    val fileContext = LocalContext.current
     // Whether the home screen app pins shortcuts (#545). The default home screen app changes only while Velo is in the
     // background, so it is asked again each time Velo comes back: the menus never offer what the new one refuses.
     var homeScreen by remember(fileContext) { mutableStateOf(HomeShortcuts.supported(fileContext)) }
@@ -318,7 +329,6 @@ internal fun Workspace(
         homeScreen = HomeShortcuts.supported(fileContext)
         onPauseOrDispose { }
     }
-    val files = remember { RemoteFileOpener.of(fileContext) }
     DisposableEffect(fileContext) {
         val activity = fileContext as? android.app.Activity
         files.activity = activity
@@ -446,7 +456,8 @@ internal fun Workspace(
     /**
      * Close [target] on [c] now. The server keeps what was closed for Undo Close, which [closeOffers] offers while
      * it can be asked for (#631); after Close Other Tabs or Panes only when it closed one tab or pane, since an undo
-     * would bring back only the last of several ([closedNoticeText], #663). When that changes what the panes show
+     * would bring back only the last of several ([closedNoticeText], #663). With Undo Close lasts at Off the core asks
+     * for no hold, so no notice shows (#793). When that changes what the panes show
      * ([closeChangesThePanes]: the shown tab, the shown session, a pane) the rule of [showing] applies; closing
      * anything else edits the sidebar's list, which stays open.
      */
@@ -454,7 +465,7 @@ internal fun Workspace(
         val batch = target is CloseTarget.OtherTabs || target is CloseTarget.OtherPanes
         if ((batch || target is CloseTarget.Pane || target is CloseTarget.LastPane) && closeQuestion(c.state, target) == null) return
         // Named while the state still holds what closes; null for a close of several, which offers no undo.
-        val noticeText = closedNoticeText(c.state, target)
+        val noticeText = if (s.undoCloseLasts == UndoCloseLasts.Off) null else closedNoticeText(c.state, target)
         val seen = closeChangesThePanes(c.state, active = c === conn, target)
         val receipt = when (target) {
             is CloseTarget.Pane -> c.op("close", "block" to target.block)
@@ -763,7 +774,16 @@ internal fun Workspace(
     val keyPlaces = remember { KeyPlaces() }
     val keySounds = app.keySounds
     val keySound = remember(keySounds, keyPlaces) { { stroke: KeyStroke -> keySounds.stroke(stroke, keyPlaces.of(stroke.key)) } }
-    val keyStrokes = rememberKeyStrokes(rememberKeyFeel(s.haptics, s.keyFeelPreset), keySound)
+    // The key bar on a surface of its own (#809): the debugging flag wins while it is set, else the Keyboard
+    // settings' switch, else the phone's own default — the LG Velvet on, every other device off. A lift is planned
+    // by the bar that drew it: on the surface every key's lift frame is on time at the press's display time (#837
+    // made a modifier's as light as the others'); in the window (covered, hosting failed, or the setting off) the
+    // measured late frame stands for every key. The slot says which bar draws, right below, at each composition.
+    val surfaceBarFlag = rememberSurfaceKeyBarFlag()
+    val surfaceBarNow = { surfaceKeyBarOn(surfaceBarFlag.value, s.keyBarSurface, Build.DEVICE) }
+    val surfaceDrewBar = remember { mutableStateOf(false) }
+    val keyStrokes = rememberKeyStrokes(rememberKeyFeel(s.haptics, s.keyFeelPreset), keySound,
+        barSurface = { k -> surfaceLiftOnTime(k, surfaceDrewBar.value) })
 
     composer?.let { target ->
         key(target) {
@@ -1007,6 +1027,18 @@ internal fun Workspace(
     }
     fun toggleKeyboard() {
         if (keyboard) input.hideTerminalKeyboard() else if (canType) input.showTerminalKeyboard()
+    }
+    // What Rex users ask of this phone other than a link (#803), while this workspace is on screen: a session of any remote is
+    // shown as a tap on it in the sidebar does, and the keyboard of this remote's terminal opens and closes. What the workspace
+    // shows now is read when a request comes, not when this was drawn.
+    val takeAction by rememberUpdatedState<(HostConnection, ActionRequest) -> Unit> { c, request ->
+        RemoteActions(app, notification, keyboard = { show -> if (show) input.showTerminalKeyboard() else input.hideTerminalKeyboard() },
+            sessionShown = { if (covers) sidebar = false }).take(c, request, shown = c === conn, terminal = { canAcceptInput && windowFocused })
+    }
+    DisposableEffect(app, conn) {
+        val taker: (HostConnection, ActionRequest) -> Unit = { c, request -> takeAction(c, request) }
+        app.actionTaker = taker
+        onDispose { if (app.actionTaker === taker) app.actionTaker = null }
     }
 
     // Edge to edge: keep panes, key bar and rail clear of the soft keyboard and system bars.
@@ -1354,29 +1386,41 @@ internal fun Workspace(
                         viewLocal = { localView = it })
                 }
                 if (keyBarShown) {
+                    // The Arrows key's hold is the settings' (#792); the choice that keeps the phone's own long-press
+                    // timeout takes the one the view is configured with, as Android's accessibility can lengthen it.
+                    val holdMillis = LocalViewConfiguration.current.longPressTimeoutMillis
+                    val chosenTiming = remember(s.joystickDelay, s.joystickVerticalInterval, s.joystickHorizontalInterval, holdMillis) {
+                        s.joystickTiming(holdMillis)
+                    }
                     // The key sounds' stream is open only while a key bar is on screen (#385).
                     DisposableEffect(keySounds, keyPlaces) {
                         keySounds.barShown(keyPlaces, true)
                         onDispose { keySounds.barShown(keyPlaces, false) }
                     }
+                    // The key bar on a surface of its own (#809), drawn here only when nothing covers
+                    // the bar: the overview over it, the covering sidebar, another window with the focus
+                    // (a dialog, a menu). Covered, the in-window bar draws exactly as the product always
+                    // drew it — the overview and the dialogs dim and cover it the same.
+                    val surfaceBarOn = surfaceBarNow()
+                    val barCovered = overviewVisible || overview.wheel || overview.paneMove != null || panesHidden || !app.windowFocused
+                    val barEnabled = !paused && activeSearch == null && pendingSearch == null
+                    val barGrid = rememberKeyBarGrid(s)
+                    val barSlot = keyBarSlot(gap, keyBarClearance(compactStyle, outerY, sizes.gapCompact)).onPlaced { keyBarBox.value = it.boundsInParent() }
                     // Where the one row breaks into two on an upright window, the bar shows the two-row grid, and tells its width to the
                     // Keyboard settings' two-row preview (#380).
-                    KeyBar(s.keyBar, modifiers.latched, keyBarSlot(gap, keyBarClearance(compactStyle, outerY, sizes.gapCompact)).onPlaced { keyBarBox.value = it.boundsInParent() },
-                        enabled = !paused && activeSearch == null && pendingSearch == null, locked = modifiers.locked, radius = radius,
-                        grid = rememberKeyBarGrid(s), onTwoRows = s::saveTwoRowWidth,
-                        // A modifier armed on one layout and missing from the one now shown lets go, so that it does not
-                        // reach the next key unseen (#380).
-                        onShown = { shown ->
-                            val armed = modifiers.latched
-                            if (armed.isNotEmpty()) keyRules.keepArmed(armed, shown)?.let { kept ->
-                                modifiers.only(kept)
-                                input.stickyMeta = stickyMeta(modifiers.latched)
-                            }
-                        },
-                        // A key is felt and heard as the finger lands and as it leaves; a modifier's catch as it latches or
-                        // locks, its release as it lets go (#384, #385, #654).
-                        onTouch = { k, touch -> keyStrokes.touch(k, keyGroup(k), touch, k in REPEAT_KEYS, modifiers.touched(k, touch)) },
-                        places = keyPlaces) { k, repeated ->
+                    // A modifier armed on one layout and missing from the one now shown lets go, so that it does not
+                    // reach the next key unseen (#380).
+                    val barOnShown: (List<String>) -> Unit = { shown ->
+                        val armed = modifiers.latched
+                        if (armed.isNotEmpty()) keyRules.keepArmed(armed, shown)?.let { kept ->
+                            modifiers.only(kept)
+                            input.stickyMeta = stickyMeta(modifiers.latched)
+                        }
+                    }
+                    // A key is felt and heard as the finger lands and as it leaves; a modifier's catch as it latches or
+                    // locks, its release as it lets go (#384, #385, #654).
+                    val barOnTouch: (String, KeyTouch) -> Unit = { k, touch -> keyStrokes.touch(k, keyGroup(k), touch, k in REPEAT_KEYS, modifiers.touched(k, touch)) }
+                    val barOnKey: (String, Boolean) -> Unit = { k, repeated ->
                         // A modifier's tap as the core answers it, at the time its finger left.
                         val tap = if (k in StickyKeys) modifiers.tapped(k) else null
                         keyStrokes.sent(k, keyGroup(k), repeated, k in REPEAT_KEYS, tap != null && k !in tap.latched)
@@ -1401,6 +1445,82 @@ internal fun Workspace(
                             // Shift+Tab is Tab with Shift; an armed Ctrl or Alt joins it ([TerminalInputView.sendKey]).
                             if (code != null) input.sendKey(code, keyMeta(k), barKeyChar(code)) else input.sendText(k)
                         }
+                    }
+                    // The Arrows key's hold is the settings' (#792): a change reaches the next hold, and one
+                    // already on the key keeps its timing.
+                    CompositionLocalProvider(LocalJoystickTiming provides chosenTiming) {
+                    if (!surfaceBarOn) {
+                        // The in-window bar draws here: its lifts are the window's, planned at its measured late
+                        // frame (#419). Told at each composition, before a touch on the bar is planned.
+                        SideEffect { surfaceDrewBar.value = false }
+                        KeyBar(s.keyBar, modifiers.latched, barSlot,
+                            enabled = barEnabled, locked = modifiers.locked, radius = radius,
+                            grid = barGrid, onTwoRows = s::saveTwoRowWidth, onShown = barOnShown,
+                            onTouch = barOnTouch, places = keyPlaces, onKey = barOnKey)
+                    } else {
+                        // The host stays composed while something covers the bar: the in-window bar
+                        // draws over it — opaque window content covers the surface's rect (the
+                        // z-order evidence of the stage's design) — so every covering state looks as
+                        // it always did, and no cover flip rebuilds the host, loses the slot's
+                        // height or takes the bar's nodes away (#809). When hosting fails, the host
+                        // is not composed at all and the slot is the in-window bar, exactly as with
+                        // the setting off. Before the hosted bar has reported its size, the in-window
+                        // bar sets the slot's height and the host is laid over it at that size, so
+                        // the slot never takes the column's height and the pane area below keeps
+                        // its place, at a mount or at an uncover (#809, P1-2 and P2-1).
+                        var hostedBarSize by remember { mutableStateOf(IntSize.Zero) }
+                        var hostingFailed by remember { mutableStateOf(false) }
+                        val barCoveredNow = barCovered || hostingFailed || hostedBarSize.height <= 0
+                        // Which bar a lift's frame is drawn by (#809): the surface's while it shows, the
+                        // in-window bar's while the in-window bar is over it (covered, not yet reporting,
+                        // hosting failed). The strokes plan a lift by it — every key's at the press's
+                        // display time on the surface (#837), and all of them at the window's measured
+                        // late frame here — so a covered lift keeps the window's number and its sound
+                        // never comes before its face (#419).
+                        SideEffect { surfaceDrewBar.value = !barCoveredNow }
+                        // The surface bar's shadow nodes carry a shown press for a click that was no
+                        // finger: the screen reader's and the hardware keyboard's, drawn by the
+                        // surface with the cap's own release (#402's way).
+                        val barTaps = remember(s.keyBar, barGrid) { (s.keyBar + barGrid.cells.filterNotNull()).distinct().associateWith { ShownTap() } }
+                        val barWatcher = LocalKeyOnsetProbe.current as? KeyBarSurfaceWatcher
+                        // The window's own copy of the latch, one frame behind (#837): the shadow's nodes and
+                        // this branch's recomposition read it, so a tap on a modifier recomposes the window in
+                        // the frame after the lift's — the lift's frame carries the cap's look alone, which the
+                        // caps draw from the latch's state. It reaches speech alone; the covered bar below
+                        // draws its face from the state itself, and the sounds are planned from neither.
+                        val windowLatch = remember(modifiers) { WindowLatch({ modifiers.latched }, { modifiers.locked }) }
+                        LaunchedEffect(windowLatch) { windowLatch.follow() }
+                        Box(barSlot) {
+                            // A hosting failure composes no host: the in-window bar below is the
+                            // slot, exactly as with the setting off (#809). Until the hosted bar
+                            // reports, the in-window bar sets the slot's height and the host fills
+                            // it, so no frame is taller than the bar.
+                            if (!hostingFailed) {
+                                KeyBarSurfaceHost(s.keyBar, windowLatch.armed,
+                                    if (hostedBarSize.height <= 0) Modifier.matchParentSize() else Modifier,
+                                    enabled = barEnabled, locked = windowLatch.locked,
+                                    radius = radius, upright = LocalConfiguration.current.let { it.screenHeightDp > it.screenWidthDp },
+                                    grid = barGrid, uiSize = s.uiSize, hapticsOn = s.haptics, taps = barTaps,
+                                    onTouch = barOnTouch, onKey = barOnKey, places = keyPlaces,
+                                    barSize = hostedBarSize,
+                                    onBarSize = { if (it != hostedBarSize) hostedBarSize = it },
+                                    onShown = barOnShown, onTwoRows = s::saveTwoRowWidth, covered = barCoveredNow,
+                                    // The hosted caps read the latch where they draw (#837): a tap on a modifier
+                                    // recomposes that cap alone, not this bar into the lift's frame. The one
+                                    // instance, so handing it over the bridge recomposes nothing.
+                                    latched = modifiers.latchedOf,
+                                    timing = chosenTiming,
+                                    onHostedView = { view -> barWatcher?.hostedBarView(view) },
+                                    onHostingFailed = { hostingFailed = true })
+                            }
+                            if (barCoveredNow) {
+                                KeyBar(s.keyBar, modifiers.latched, Modifier,
+                                    enabled = barEnabled, locked = modifiers.locked, radius = radius,
+                                    grid = barGrid, onTwoRows = s::saveTwoRowWidth, onShown = barOnShown,
+                                    onTouch = barOnTouch, places = keyPlaces, onKey = barOnKey)
+                            }
+                        }
+                    }
                     }
                 }
             }
@@ -1558,6 +1678,8 @@ internal fun Workspace(
         val units = PaletteUnits(
             saved = app.saved, removable = activeRemote != null && !removedActive, connected = connected, tunnels = state.canForwardPorts(),
             canUndoClose = undo != null,
+            // With Undo Close lasts at Off no close is held, so the command is not listed at all (#793).
+            undoCloseOffered = s.undoCloseLasts != UndoCloseLasts.Off,
             session = state.session != null, tab = tab != null, pane = pane != null, paneCount = paneCount, floating = floating, zoomed = zoomed,
             hasTiledPane = window?.layout != null, canReconnect = mark.canReconnect, capsuleCorner = shownCorner(s.capsuleCorner),
             tabForward = tab?.let { tabStep(sessionTabOrder(state, it.session), it.tab, true) } != null,
@@ -1748,9 +1870,8 @@ internal fun Workspace(
             destructive = true, text = "$got$of")
     }
     files.question?.let { q ->
-        VeloDialog("Install ${q.file.name}?", { files.question = null }, confirmText = "Open", focusCancel = true,
-            text = "A program in the terminal printed this path. Opening an app package starts installing it.",
-            onConfirm = { files.answer(q) })
+        VeloDialog("Install ${q.file.name}?", { files.dismiss(q) }, confirmText = "Open", focusCancel = true,
+            text = "${q.why} Opening an app package starts installing it.", onConfirm = { files.answer(q) })
     }
     linkQuestion?.let { q ->
         VeloDialog(q.title, { if (linkQuestion === q) { linkQuestion = null; q.dismissed() } }, confirmText = q.confirm, focusCancel = true,
@@ -1770,7 +1891,9 @@ internal fun Workspace(
         // The endpoint chosen there goes the way of a tapped loopback link: the forward question, which shows the target,
         // then the forward on that pane, then the page. A forward of that endpoint that exists already opens the page at once.
         ForwardPortDialog(target, ports = conn::panePorts, current = { forwardPort === target && current(target) },
-            onDismiss = { if (forwardPort === target) forwardPort = null }, onForward = { port, typed ->
+            onDismiss = { if (forwardPort === target) forwardPort = null },
+            // The picker goes: the core reads the pane's ports no more on its changes (#799).
+            unfollow = conn::unfollowPorts, onForward = { port, typed ->
                 if (forwardPort === target && linkQuestion == null) {
                     forwardPortFlow.choose(target, port, typed) { current(target) }
                     forwardPort = null
@@ -1837,7 +1960,8 @@ internal fun Workspace(
         else LaunchedEffect(asked) { remoteDetailsFor = null }
     }
     ErrorNoticeTimer(conn, heard)
-    // Beside the notice, wherever that is drawn: a move between the pane column and the sidebar keeps its time (#662).
+    // Beside the notice, wherever that is drawn: a move between the pane column and the sidebar does not start its wait
+    // for the state again (#662).
     UndoCloseNoticeTimer(closeOffers, closeNotice, dismiss = { if (closeNotice === it) closeNotice = null })
 }
 

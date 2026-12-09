@@ -282,7 +282,7 @@ class ProbingTailnet {
     companion object {
         @JvmStatic @Implementation fun __staticInitializer__() {}
 
-        @JvmStatic @Implementation fun start(dir: String, hostname: String, controlUrl: String, logoutOnly: Boolean): String? = null
+        @JvmStatic @Implementation fun start(dir: String, hostname: String, controlUrl: String, logoutOnly: Boolean, sendLogs: Boolean): String? = null
 
         private const val RUNNING_STATUS = """{"status":{"BackendState":"Running","Self":{"DNSName":"phone.example.ts.net."},
             "TailscaleIPs":["100.64.0.80"],"Peer":{

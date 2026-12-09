@@ -60,7 +60,7 @@ internal const val UnrestrictedExplanation =
  * row that asks Android to let Velo run without its restrictions.
  */
 @Composable
-internal fun BackgroundSettings(host: SettingsHost) {
+internal fun BackgroundSettings(host: SettingsHost, staySpeech: Modifier = Modifier, batterySpeech: Modifier = Modifier) {
     val settings = host.settings
     val background = host.background
     val space = VeloTheme.space
@@ -68,7 +68,8 @@ internal fun BackgroundSettings(host: SettingsHost) {
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { unrestricted = background.unrestricted() }
     LifecycleResumeEffect(Unit) { unrestricted = background.unrestricted(); onPauseOrDispose { } }
     SwitchRow("Stay connected in the background", settings.stayConnected, { settings.saveStayConnected(it) },
-        subtitle = "Android shows a quiet notification while Velo stays connected.", tag = "notifications-stay-connected", paragraph = true)
+        modifier = staySpeech, subtitle = "Android shows a quiet notification while Velo stays connected.",
+        tag = "notifications-stay-connected", paragraph = true)
     if (settings.stayConnected) {
         GroupDivider()
         if (unrestricted) Row(
@@ -78,7 +79,8 @@ internal fun BackgroundSettings(host: SettingsHost) {
             Text("Battery", Modifier.weight(1f).testTag("notifications-battery-label"), style = VeloTheme.type.body, color = VeloTheme.surface.text)
             Icon(Icons.Default.Check, null, Modifier.size(VeloTheme.medium(18.dp)), tint = VeloTheme.surface.ok)
             Text("Unrestricted", Modifier.testTag("notifications-battery-status"), style = VeloTheme.type.value, color = VeloTheme.colors.textOnRaised)
-        } else ActionRow("Allow background running", Icons.Default.BatteryAlert, { ask.askUnrestricted(background) }, tag = "notifications-battery-row")
+        } else ActionRow("Allow background running", Icons.Default.BatteryAlert, { ask.askUnrestricted(background) },
+            batterySpeech, tag = "notifications-battery-row")
     }
 }
 

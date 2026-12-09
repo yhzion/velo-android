@@ -7,14 +7,22 @@ import kotlinx.serialization.json.Json
 /**
  * A link a Rex user asked this phone to open (`client.url.open`, as `rex open` sends it, #546), as
  * the core hands it on once its rules let it through (`UrlOpen.handoff` in `rex/UrlOpen.zig`):
- * the server's [call], the [url], and for a link to the remote's own loopback its parts
- * ([loopback]) with the pane the forward is made through ([block]). The core answers every other
- * request itself, so what arrives here is an http or https link the person let Rex open.
+ * the server's [call], the [url], for a link to the remote's own loopback its parts
+ * ([loopback]) with the pane the forward is made through ([block]), for a `file:` link the
+ * [file] with the pane its download goes through, and for a `mailto:` link [mail] (#791). The
+ * core answers every other request itself, so what arrives here is a link the person let Rex open.
  */
 @Serializable
-internal data class UrlOpenRequest(val call: String, val url: String, val loopback: Loopback? = null, val block: String = "") {
+internal data class UrlOpenRequest(
+    val call: String, val url: String, val loopback: Loopback? = null, val block: String = "",
+    val file: RemoteFile? = null, val mail: Boolean = false,
+) {
     @Serializable
     data class Loopback(val scheme: String, val host: String, val port: Int, val rest: String = "")
+
+    /** A file of the remote that a `file:` link names: its [path], decoded, as the remote is asked for it. */
+    @Serializable
+    data class RemoteFile(val path: String)
 
     /** The link to forward first; null for a web link, which the phone opens as written. */
     val link: LoopbackLink? get() = loopback?.let { LoopbackLink(it.scheme, it.host, it.port, it.rest) }
@@ -30,7 +38,7 @@ internal data class UrlOpenRequest(val call: String, val url: String, val loopba
 /** How a request ended, by the name the core's rules word for the server (`UrlOpen.Outcome`). */
 internal enum class UrlOpenOutcome(val wire: String) {
     Opened("opened"),
-    /** The person answered the forward question with Cancel. */
+    /** The person answered the question with Cancel. */
     Declined("declined"),
     /** Velo, or the remote the link is forwarded from, is not on the phone's screen, or left it under the question. */
     Away("away"),
@@ -41,12 +49,37 @@ internal enum class UrlOpenOutcome(val wire: String) {
     NoApp("no_app"),
     Blocked("blocked"),
     ForwardFailed("forward_failed"),
+    /** The file was not downloaded, or its copy did not open; [UrlOpenLink.urlOpened]'s detail says why. */
+    DownloadFailed("download_failed"),
+    /** The remote has no file at the link's path, or its server cannot send it. */
+    NoFile("no_file"),
 }
 
 internal fun LinkLaunch.outcome(): UrlOpenOutcome = when (this) {
     LinkLaunch.Opened -> UrlOpenOutcome.Opened
     LinkLaunch.NoApp -> UrlOpenOutcome.NoApp
     LinkLaunch.Refused -> UrlOpenOutcome.Blocked
+}
+
+/** The answer for a request whose file was opened, as [launchTerminalLink]'s is for a link; [second] is the detail, the notice's words. */
+internal fun FileOpen.answer(): Pair<UrlOpenOutcome, String> = when (this) {
+    is FileOpen.Launched -> how.outcome() to ""
+    FileOpen.NoFile -> UrlOpenOutcome.NoFile to ""
+    FileOpen.Replaced -> UrlOpenOutcome.Busy to ""
+    FileOpen.Declined -> UrlOpenOutcome.Declined to ""
+    is FileOpen.Failed -> UrlOpenOutcome.DownloadFailed to why
+}
+
+/**
+ * Opens a file of the remote for a request of Rex, as a tap on a file link does ([RemoteFileOpener.open]):
+ * the workspace gives [UrlOpens] the process's opener with the remote on screen.
+ */
+internal fun interface RexFileOpener {
+    /**
+     * Downloads the file at [path] through the pane [block] and opens the copy. [why] is the first sentence of
+     * the question before an app package opens; [done] hears how the opening ended.
+     */
+    fun open(block: String, path: String, why: String, done: (FileOpen) -> Unit)
 }
 
 /**
@@ -77,28 +110,67 @@ internal interface UrlOpenLink {
 }
 
 /**
+ * Where a link came from, for a question about it: Rex on [remote] asked for it, as a tap's question says a program
+ * printed it. [what] is `link` or `file`.
+ */
+internal fun rexAsked(remote: String, what: String = "link"): String = "Rex on $remote asked Velo to open this $what."
+
+/** The question before a mail link a Rex user on [remote] asked for opens another app: worded as one a program printed is ([linkQuestionTitle]). */
+internal const val MAIL_QUESTION_TITLE = "Open mail link?"
+
+/** The link (cut after [LINK_QUESTION_CHARS]) and where it came from; the mail app on this phone opens it. */
+internal fun mailQuestionText(uri: String, remote: String): String =
+    "${cutForQuestion(uri)}\n\n${rexAsked(remote)} It opens another app on this phone."
+
+/** The question before a file a Rex user on [remote] asked for is downloaded: worded as one a program set a link to is ([HIDDEN_FILE_TITLE]). */
+internal const val FILE_QUESTION_TITLE = "Open file?"
+
+/** The file's [path] on the remote named [remote] (cut after [LINK_QUESTION_CHARS]), and what Open does. */
+internal fun fileQuestionText(path: String, remote: String): String =
+    "${cutForQuestion(path)}\n\n${rexAsked(remote, "file")} Velo downloads it from $remote and opens it on this phone."
+
+/**
  * Opens the links Rex users ask one workspace for. A web link goes to the phone's app for it at once. A link
  * to the remote's loopback is forwarded first through [forwardTap], which asks the person before
- * it makes a new forward, as a tap on such a link in the terminal does.
+ * it makes a new forward, as a tap on such a link in the terminal does. A mail link, which brings the mail app
+ * to the front, asks first too (#791), and so does a file of the remote: Open runs the same download as a tap
+ * on such a link, through [files].
  *
- * [question] reads the link question on screen and [ask] shows one, or takes it away with null.
+ * [question] reads the link question on screen and [ask] shows one, or takes it away with null. [fileDialog]
+ * reads the workspace's own dialogs of a file: the question before an app package and a download's dialog.
+ * They are questions too: a request that comes over one is answered `busy`, so that its question is not put
+ * over the one the person may be about to answer, and a download that ends does not replace a question
+ * ([RemoteFileOpener.ask], #791).
  */
-internal class UrlOpens(private val question: () -> LinkQuestion?, private val ask: (LinkQuestion?) -> Unit) {
+internal class UrlOpens(
+    private val question: () -> LinkQuestion?, private val ask: (LinkQuestion?) -> Unit,
+    private val files: RexFileOpener,
+    private val fileDialog: () -> Boolean = { false },
+) {
     /** The question of the request [call], with its remote, while it waits for the person. */
     private class Waiting(val conn: UrlOpenLink, val call: String, val asked: LinkQuestion)
 
     private var waiting: Waiting? = null
 
     /**
+     * Whether a question the person may be about to answer is on screen: a link's, the one before an app package,
+     * or a download's dialog. A request that comes then is answered `busy`: a download that ends under its question
+     * would else replace it ([RemoteFileOpener.ask]).
+     */
+    private fun questionOnScreen(): Boolean = question() != null || fileDialog()
+
+    /**
      * Takes [request] from [conn], the remote named [remote]. [shown] says [conn] is the remote on
-     * screen: only its ports are forwarded, and its panes are where the person sees the question.
-     * [launch] opens a link on the phone, as a tap on one in the terminal does.
+     * screen: only its ports are forwarded, its panes are where the person sees the question, and only
+     * through them a file is downloaded. [launch] opens a link on the phone, as a tap on one in the terminal does.
      */
     fun take(conn: UrlOpenLink, request: UrlOpenRequest, shown: Boolean, remote: String, launch: (String) -> LinkLaunch) {
+        request.file?.let { return takeFile(conn, request, it, shown, remote) }
+        if (request.mail) return takeMail(conn, request, shown, remote, launch)
         val link = request.link ?: return conn.urlOpened(request.call, launch(request.url).outcome())
         if (!shown) return conn.urlOpened(request.call, UrlOpenOutcome.Away)
         // A question is never swapped for another while the person may be about to answer it.
-        if (question() != null) return conn.urlOpened(request.call, UrlOpenOutcome.Busy)
+        if (questionOnScreen()) return conn.urlOpened(request.call, UrlOpenOutcome.Busy)
         val asked = forwardTap(link, hidden = false, conn.forwards, remote, asked = true, declined = {
             waiting = null
             conn.urlOpened(request.call, UrlOpenOutcome.Declined)
@@ -113,6 +185,49 @@ internal class UrlOpens(private val question: () -> LinkQuestion?, private val a
             }
         } ?: return
         waiting = Waiting(conn, request.call, asked)
+        ask(asked)
+    }
+
+    /**
+     * A file of the remote (#791): another app comes to the front with the copy, so the person is asked first.
+     * Open runs the same download as a tap on such a link, with its question before a risky type, and how that
+     * ended answers the request, as a forward's answer does after Forward.
+     */
+    private fun takeFile(conn: UrlOpenLink, request: UrlOpenRequest, file: UrlOpenRequest.RemoteFile, shown: Boolean, remote: String) {
+        val asked = LinkQuestion(FILE_QUESTION_TITLE, fileQuestionText(file.path, remote), dismissed = {
+            waiting = null
+            conn.urlOpened(request.call, UrlOpenOutcome.Declined)
+        }) {
+            waiting = null
+            files.open(request.block, file.path, rexAsked(remote, "file")) { opened ->
+                val (outcome, detail) = opened.answer()
+                conn.urlOpened(request.call, outcome, detail)
+            }
+        }
+        show(conn, request.call, shown, asked)
+    }
+
+    /** A mail link (#791): the mail app comes to the front, so the person is asked first; Open opens it as a tap on one does. */
+    private fun takeMail(conn: UrlOpenLink, request: UrlOpenRequest, shown: Boolean, remote: String, launch: (String) -> LinkLaunch) {
+        val asked = LinkQuestion(MAIL_QUESTION_TITLE, mailQuestionText(request.url, remote), dismissed = {
+            waiting = null
+            conn.urlOpened(request.call, UrlOpenOutcome.Declined)
+        }) {
+            waiting = null
+            conn.urlOpened(request.call, launch(request.url).outcome())
+        }
+        show(conn, request.call, shown, asked)
+    }
+
+    /**
+     * The question [asked] of the request [call] from [conn]: shown where the remote's panes are ([shown]), and
+     * while no other question is on screen. Its `open` and `dismissed` end the request themselves.
+     */
+    private fun show(conn: UrlOpenLink, call: String, shown: Boolean, asked: LinkQuestion) {
+        if (!shown) return conn.urlOpened(call, UrlOpenOutcome.Away)
+        // A question is never swapped for another while the person may be about to answer it.
+        if (questionOnScreen()) return conn.urlOpened(call, UrlOpenOutcome.Busy)
+        waiting = Waiting(conn, call, asked)
         ask(asked)
     }
 

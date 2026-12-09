@@ -14,6 +14,10 @@ pub const undo_close_revision = 20;
 pub const transfer_revision = 22;
 /// `terminal.format` honours `area` from revision 37 and ignores it below (#624).
 pub const format_area_revision = 37;
+/// The server honours a create's `idempotency_key` from revision 26. Below it the member is
+/// ignored (measured at 25 and 22), so a request sent again there makes a second object: the
+/// core sends a lost create again only to a connection of this revision or higher (#796).
+pub const create_key_revision = 26;
 /// The revision the hello announces: the highest one a shipped feature uses, and no higher,
 /// because the server changes what it sends to a connection at a higher revision (#626).
 pub const api_revision = format_area_revision;
@@ -26,6 +30,19 @@ pub const shell_flavor = "com.superlogical.terminal.shell";
 /// The server rejects a hello of 512 bytes or more.
 pub const max_hello_bytes = 511;
 const max_version_bytes = 64;
+
+/// The bytes behind a create's `idempotency_key`, and the key's length in hex (#796). The
+/// server takes a key of up to 128 bytes and refuses a longer one with `bad_request`
+/// (measured on 1.0.1 and 1.0.2-preview.1); 16 random bytes tell two creates apart as well
+/// as a UUID does.
+pub const create_key_bytes = 16;
+pub const create_key_len = create_key_bytes * 2;
+
+/// The `idempotency_key` of one create request, from `random`: lowercase hex, which the
+/// server takes as a string of up to 128 bytes (#796).
+pub fn createKey(random: [create_key_bytes]u8) [create_key_len]u8 {
+    return std.fmt.bytesToHex(random, .lower);
+}
 
 /// Method names, one per payload builder below (same identifier as the builder).
 pub const methods = struct {
@@ -97,7 +114,7 @@ pub const methods = struct {
     /// its blocks: read before a terminal action is offered (#647).
     pub const listCreators = "block_creator.list";
     pub const moveSession = "session.move";
-    /// Takes `UrlOpen.keymap_payload`: the actions this client performs itself (#546).
+    /// Takes `Actions.keymap_payload`: the actions this client performs itself (#546, #803).
     pub const clientKeymap = "client.keymap";
     pub const clientReply = "client.reply";
     /// Takes `clientUndoClose` (no fields): brings back what the person closed last on this connection (#631).
@@ -351,12 +368,15 @@ pub fn bootstrap(gpa: Allocator, attach: Attach) Allocator.Error![]u8 {
 }
 
 /// `session.create` with one window holding a shell, so the session is usable at once.
-/// Without `label` the server names the session (`quiet-meadow` and the like).
-pub fn createSession(gpa: Allocator, label: ?[]const u8) Allocator.Error![]u8 {
+/// Without `label` the server names the session (`quiet-meadow` and the like). `key` is the
+/// request's `idempotency_key` (`createKey`): a server that runs the same key twice makes one
+/// session (#796).
+pub fn createSession(gpa: Allocator, label: ?[]const u8, key: []const u8) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
     if (label) |l| if (l.len > 0) b.field("label", l);
+    b.field("idempotency_key", key);
     b.key("initial_windows");
     b.beginArray();
     b.begin();
@@ -407,14 +427,16 @@ pub fn streamConnect(gpa: Allocator, session: Id, block: Id, data_ref: []const u
 pub const tunnel_dial = "com.superlogical.tunnel.dial";
 
 /// `session.new_block` of a dial tunnel to `host`:`port` of the remote, which the phone
-/// forwards from `127.0.0.1:client_port` (`client_address` is only shown to people).
-pub fn newTunnel(gpa: Allocator, session: Id, host: []const u8, port: u16, client_port: u16) Allocator.Error![]u8 {
+/// forwards from `127.0.0.1:client_port` (`client_address` is only shown to people). `key`
+/// is the request's `idempotency_key` (#796).
+pub fn newTunnel(gpa: Allocator, session: Id, host: []const u8, port: u16, client_port: u16, key: []const u8) Allocator.Error![]u8 {
     var address: [32]u8 = undefined;
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
     b.field("session_id", session);
     b.field("flavor", tunnel_dial);
+    b.field("idempotency_key", key);
     b.key("options");
     b.begin();
     b.field("host", host);
@@ -440,8 +462,8 @@ fn splitSide(direction: SplitDirection) []const u8 {
 
 /// `session.new_split`: insert and focus one shell on the chosen side of the anchor,
 /// started in `cwd` when it is given. Without one the server starts the shell in the
-/// account's home directory.
-pub fn newSplit(gpa: Allocator, session: Id, anchor_block: Id, direction: SplitDirection, cwd: ?[]const u8) Allocator.Error![]u8 {
+/// account's home directory. `key` is the request's `idempotency_key` (#796).
+pub fn newSplit(gpa: Allocator, session: Id, anchor_block: Id, direction: SplitDirection, cwd: ?[]const u8, key: []const u8) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
@@ -449,6 +471,7 @@ pub fn newSplit(gpa: Allocator, session: Id, anchor_block: Id, direction: SplitD
     b.field("anchor_id", anchor_block);
     b.field("direction", splitAxis(direction));
     b.field("side", splitSide(direction));
+    b.field("idempotency_key", key);
     b.key("layout");
     shellLayout(&b, cwd, null);
     b.fieldValue("focus", true);
@@ -574,7 +597,7 @@ pub fn zoomBlock(gpa: Allocator, session: Id, block: Id, zoom: bool) Allocator.E
 /// `block.close`; never closes the last block of a window. Final: for a close Velo makes
 /// itself (a tunnel block, a dock tab's anchor), which no undo brings back.
 pub fn closeBlock(gpa: Allocator, session: Id, block: Id) Allocator.Error![]u8 {
-    return blockClose(gpa, session, block, true, .none);
+    return blockClose(gpa, session, block, true, CloseHold.none);
 }
 
 /// `keep_last` prevents closing a window's last block. Only a person's close requests a hold.
@@ -601,17 +624,19 @@ pub fn focusBlock(gpa: Allocator, session: Id, block: Id) Allocator.Error![]u8 {
 }
 
 /// `session.new_window` holding one shell, started in `cwd` when it is given. Without one
-/// the server starts the shell in the account's home directory.
-pub fn newWindow(gpa: Allocator, session: Id, cwd: ?[]const u8) Allocator.Error![]u8 {
-    return newWindowWith(gpa, session, cwd, null);
+/// the server starts the shell in the account's home directory. `key` is the request's
+/// `idempotency_key` (#796).
+pub fn newWindow(gpa: Allocator, session: Id, cwd: ?[]const u8, key: []const u8) Allocator.Error![]u8 {
+    return newWindowWith(gpa, session, cwd, null, key);
 }
 
 /// `newWindow` whose block runs `start` in place of the host's default shell (#672).
-pub fn newWindowWith(gpa: Allocator, session: Id, cwd: ?[]const u8, start: ?TabStart) Allocator.Error![]u8 {
+pub fn newWindowWith(gpa: Allocator, session: Id, cwd: ?[]const u8, start: ?TabStart, key: []const u8) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
     b.field("session_id", session);
+    b.field("idempotency_key", key);
     b.key("layout");
     shellLayout(&b, cwd, start);
     b.fieldValue("focus", true);
@@ -622,8 +647,8 @@ pub fn newWindowWith(gpa: Allocator, session: Id, cwd: ?[]const u8, start: ?TabS
 /// `session.new_layer` holding one shell in a floating layer of tab `window` (the session's
 /// active tab when null) at `bounds` (`[x, y, w, h]`, fractions of the window, as
 /// `floatBlock`'s), started in `cwd` when it is given, as `newWindow`'s. The new shell takes
-/// the focus, and with it the tab.
-pub fn newLayer(gpa: Allocator, session: Id, window: ?Id, bounds: [4]f64, cwd: ?[]const u8) Allocator.Error![]u8 {
+/// the focus, and with it the tab. `key` is the request's `idempotency_key` (#796).
+pub fn newLayer(gpa: Allocator, session: Id, window: ?Id, bounds: [4]f64, cwd: ?[]const u8, key: []const u8) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
@@ -633,6 +658,7 @@ pub fn newLayer(gpa: Allocator, session: Id, window: ?Id, bounds: [4]f64, cwd: ?
     b.beginArray();
     for (bounds) |v| b.number(v);
     b.endArray();
+    b.field("idempotency_key", key);
     b.key("layout");
     shellLayout(&b, cwd, null);
     b.fieldValue("focus", true);
@@ -650,8 +676,8 @@ pub const new_layer_check_session = "session:none";
 /// answers `method_not_found` to the same payload. A valid UUID of no session would not do:
 /// the server looks a valid session id up before the method, so an unknown method answers
 /// `session_not_found` too.
-pub fn newLayerCheck(gpa: Allocator, bounds: [4]f64) Allocator.Error![]u8 {
-    return newLayer(gpa, new_layer_check_session, null, bounds, null);
+pub fn newLayerCheck(gpa: Allocator, bounds: [4]f64, key: []const u8) Allocator.Error![]u8 {
+    return newLayer(gpa, new_layer_check_session, null, bounds, null, key);
 }
 
 /// Whether the server has a method, from its answer to a call of it whose session id is no
@@ -690,12 +716,14 @@ pub const TabStart = union(enum) {
 };
 
 /// An unfocused tab with one temporary tiled anchor. The program exits on its own
-/// so a lost connection cannot leave the anchor running indefinitely.
-pub fn newDockTab(gpa: Allocator, session: Id) Allocator.Error![]u8 {
+/// so a lost connection cannot leave the anchor running indefinitely. `key` is the
+/// request's `idempotency_key` (#796).
+pub fn newDockTab(gpa: Allocator, session: Id, key: []const u8) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
     b.field("session_id", session);
+    b.field("idempotency_key", key);
     b.fieldValue("focus", false);
     b.key("layout");
     b.raw(
@@ -747,32 +775,49 @@ pub fn moveSession(gpa: Allocator, session: Id, before: ?Id) Allocator.Error![]u
 /// `block.close` which can close the tab if the named block is its last block. Final, as
 /// `closeBlock`.
 pub fn closeBlockAllowLast(gpa: Allocator, session: Id, block: Id) Allocator.Error![]u8 {
-    return blockClose(gpa, session, block, false, .none);
+    return blockClose(gpa, session, block, false, CloseHold.none);
 }
 
-/// Revision 33 replaced the boolean hold flag with a duration; unknown fields are silently ignored.
-pub const CloseHold = enum {
-    none,
-    boolean,
-    seconds,
+/// How long the server is asked to keep what a person closed (#631, #793). Revision 33 replaced
+/// the boolean hold flag with a duration, which the server reads up to 600 seconds; below it the
+/// only field is the boolean one, which always ends at 60 s. Unknown fields are silently ignored.
+pub const CloseHold = struct {
+    /// The field the negotiated revision has for the hold.
+    field: Field,
+    /// What the server keeps: the seconds asked for, or the boolean field's 60 s, never more.
+    secs: u16,
 
-    pub fn negotiated(revision: ?i64) CloseHold {
-        const rev = revision orelse return .none;
-        return if (rev < undo_close_revision) .none else if (rev < 33) .boolean else .seconds;
+    pub const Field = enum { none, boolean, seconds };
+
+    /// Nothing is held: the close is final and no undo is offered.
+    pub const none: CloseHold = .{ .field = .none, .secs = 0 };
+
+    /// The hold for `seconds` at `revision`; Off (0) and a server below revision 20 hold nothing.
+    /// A server that has only the boolean field keeps the close for 60 s: a longer choice is
+    /// asked for as that hold and kept no longer, and a shorter one is kept as long as it asked.
+    pub fn negotiated(revision: ?i64, seconds: u16) CloseHold {
+        const rev = revision orelse return none;
+        if (seconds == 0 or rev < undo_close_revision) return none;
+        if (rev < 33) return .{ .field = .boolean, .secs = @min(seconds, 60) };
+        return .{ .field = .seconds, .secs = seconds };
+    }
+
+    pub fn isNone(self: CloseHold) bool {
+        return self.field == .none;
     }
 
     fn write(self: CloseHold, b: *Builder) void {
-        switch (self) {
+        switch (self.field) {
             .none => {},
             .boolean => b.fieldValue("undoable", true),
-            .seconds => b.fieldValue("undoable_for_secs", 60),
+            .seconds => b.fieldValue("undoable_for_secs", self.secs),
         }
     }
 };
 
 /// `session.close_window`: the window and every block in it. Final, as `closeBlock`.
 pub fn closeWindow(gpa: Allocator, session: Id, window: Id) Allocator.Error![]u8 {
-    return windowClose(gpa, session, window, .none);
+    return windowClose(gpa, session, window, CloseHold.none);
 }
 
 pub fn windowClose(gpa: Allocator, session: Id, window: Id, hold: CloseHold) Allocator.Error![]u8 {
@@ -1586,6 +1631,9 @@ pub const Intent = union(enum) {
     move_session: struct { session: Id, before: ?Id },
     /// The app's answer to the `client.url.open` request `call` (`UrlOpen.outcome`).
     url_opened: struct { call: []const u8, outcome: []const u8, detail: []const u8 },
+    /// The app's answer to a request of another action it performs (`session.select`, the
+    /// keyboard; `Actions.outcome`).
+    action_performed: struct { call: []const u8, outcome: []const u8, detail: []const u8 },
     /// The person's answer to the question `call` (#657): `answer` is `{"text"}`, `{"ids"}` or
     /// `{"cancelled":true}`, and the core checks it against the question (`Prompt.reply`).
     prompt_answered: struct { call: []const u8, answer: json.Value },
@@ -1593,6 +1641,9 @@ pub const Intent = union(enum) {
     /// screen: the core answers it `not_supported`, which takes only this phone out of it.
     /// `busy`: the phone shows another remote's question, which a new one does not replace.
     prompt_declined: struct { call: []const u8, busy: bool },
+    /// The app shows no pane's ports any more: a pane it asked for (`Core.panePorts`) is not
+    /// followed from now on, so its `ports_changed` asks for nothing (#799).
+    ports_unfollow,
     unknown,
 };
 
@@ -1624,8 +1675,9 @@ pub const UndoMove = union(enum) {
 /// sendText{block,text}, paste{block,text,confirmed?}, setting{key,value},
 /// paneWrite{tag,session,block,text,expect:{id,kind?,updatedAt?}}, paneScreen{tag,session,block},
 /// park, resumeSession{session?}, fence{prefix?},
-/// moveSession{session,before?}, urlOpened{call,outcome,detail?},
-/// promptAnswered{call,answer:{text}|{ids}|{cancelled}}, promptDeclined{call,busy?}.
+/// moveSession{session,before?}, urlOpened{call,outcome,detail?}, actionPerformed{call,outcome,detail?},
+/// promptAnswered{call,answer:{text}|{ids}|{cancelled}}, promptDeclined{call,busy?},
+/// portsUnfollow.
 /// An unknown op, or one missing a field, is `.unknown`, and so is a newWindow with both
 /// `shell` and `command` or with one that is blank, an undoMove beside with a
 /// ratio outside (0, 1), a moveLayer to an x or y that is not finite, a float with one of x
@@ -1640,7 +1692,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const session = model.str(model.get(root, "session"));
     const window = model.str(model.get(root, "window"));
 
-    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, closeOtherPanes, focus, fit, touch, clearTerminal, resetTerminal, newWindow, newFloating, newSession, selectWindow, closeWindow, closeOtherTabs, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, renameBlock, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened, promptAnswered, promptDeclined };
+    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, closeOtherPanes, focus, fit, touch, clearTerminal, resetTerminal, newWindow, newFloating, newSession, selectWindow, closeWindow, closeOtherTabs, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, renameBlock, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened, actionPerformed, promptAnswered, promptDeclined, portsUnfollow };
     switch (std.meta.stringToEnum(Op, op) orelse return .unknown) {
         .resizePane => {
             const direction = model.str(model.get(root, "direction")) orelse return .unknown;
@@ -1845,6 +1897,11 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
             .outcome = model.str(model.get(root, "outcome")) orelse return .unknown,
             .detail = model.str(model.get(root, "detail")) orelse "",
         } },
+        .actionPerformed => return .{ .action_performed = .{
+            .call = model.str(model.get(root, "call")) orelse return .unknown,
+            .outcome = model.str(model.get(root, "outcome")) orelse return .unknown,
+            .detail = model.str(model.get(root, "detail")) orelse "",
+        } },
         .promptAnswered => return .{ .prompt_answered = .{
             .call = model.str(model.get(root, "call")) orelse return .unknown,
             .answer = model.get(root, "answer") orelse return .unknown,
@@ -1853,5 +1910,6 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
             .call = model.str(model.get(root, "call")) orelse return .unknown,
             .busy = model.boolean(model.get(root, "busy")) orelse false,
         } },
+        .portsUnfollow => return .ports_unfollow,
     }
 }
