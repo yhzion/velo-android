@@ -1256,6 +1256,19 @@ class AppController(
         for (conn in conns) if (conn.url in urls) conn.reconnect(byUser = false)
     }
 
+    /**
+     * The app came to the foreground (#801): a core that is waiting between two tries dials now, so
+     * opening the app starts its tries over from the first gap as a new process's do, also while
+     * [BackgroundConnection] kept the process, and its cores, alive. The core wakes only that wait:
+     * a dial in progress, a connected remote, a login stopped on a failure retrying cannot fix, a
+     * waiting SSH question and a stream's own wait are left as they are, and nothing is replaced or
+     * cleared — a wake that comes while a dial is in progress is only remembered for the failure
+     * that dial ends in ([HostConnection.wakeBetweenTries]). Main thread.
+     */
+    fun retryOnForeground() {
+        for (conn in remotes.all) conn.wakeBetweenTries()
+    }
+
     /** Wake only a core in retry backoff. A first dial, an SSH question or a stopped login has no wait to shorten. */
     private fun retryAfterNetworkReturn() {
         // The node that is not connected counts its 15 seconds from the network's return (#788).

@@ -359,6 +359,16 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_requestState(_: Env, _: c.jcl
     self.core.requestState();
 }
 
+/// wake(core: Long)
+///
+/// The app came to the foreground (#801): a control thread waiting between two tries dials now,
+/// and the tries after it start over from the first gap. A dial in progress, a connected link, a
+/// stopped login and a stream's own wait are left alone, since no epoch, status or note changes.
+export fn Java_io_github_yhzion_velo_core_VeloCore_wake(_: Env, _: c.jclass, core: c.jlong) callconv(.c) void {
+    const self = handleFrom(core) orelse return;
+    self.core.wakeBetweenTries();
+}
+
 /// retireCloses(core: Long): Long
 export fn Java_io_github_yhzion_velo_core_VeloCore_retireCloses(_: Env, _: c.jclass, core: c.jlong) callconv(.c) c.jlong {
     const self = handleFrom(core) orelse return 0;
