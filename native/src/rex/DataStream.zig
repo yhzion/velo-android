@@ -353,9 +353,12 @@ pub const DataStream = struct {
         generation: u64 = 0,
         title: [256]u8 = undefined,
         title_len: usize = 0,
-        /// Tries in a row that failed; each failure waits `backoffMs` of the count before it.
-        /// A WELCOME starts it over (#801), as does a `restart`.
+        /// Tries in a row that failed to reach the host; each failure waits `backoffMs` of the
+        /// count before it. The first data of a stream starts it over (#801), as does a `restart`.
         attempt: u32 = 0,
+        /// REJECT `busy`s in a row, counted apart from `attempt`: the host answers a busy one, so
+        /// neither kind of try lengthens the other's gap (#801).
+        busy_attempt: u32 = 0,
     };
 
     const Outcome = enum { finished, retry_soon, retry_backoff, retry_busy };
@@ -371,30 +374,34 @@ pub const DataStream = struct {
         var st: State = .{ .consumer = .init(self.gpa, self.pane) };
         defer st.consumer.deinit();
         while (!self.stopping.load(.acquire)) {
-            const delay: u32 = switch (self.connectOnce(&st)) {
-                .finished => return,
-                .retry_soon => blk: {
-                    st.attempt = 0;
-                    break :blk quick_retry_ms;
-                },
-                .retry_backoff => blk: {
-                    const d = backoffMs(st.attempt);
-                    st.attempt +|= 1;
-                    break :blk d;
-                },
-                .retry_busy => blk: {
-                    const d = busyBackoffMs(st.attempt);
-                    st.attempt +|= 1;
-                    break :blk d;
-                },
-            };
-            if (!self.sleep(delay, &st.attempt)) return;
+            const outcome = self.connectOnce(&st);
+            if (outcome == .finished) return;
+            const wait = after(outcome, st.attempt, st.busy_attempt);
+            st.attempt = wait.attempt;
+            st.busy_attempt = wait.busy_attempt;
+            if (!self.sleep(wait.delay, &st)) return;
         }
+    }
+
+    /// What the loop does after [`connectOnce`] returns `outcome`: the wait, and the counts of
+    /// tries in a row that failed and of busy rejections in a row. A busy rejection means the
+    /// host answered, so it starts the failures over; a failed try means it may not have, so it
+    /// starts the busy rejections over. Without that, the rejections a killed app's held
+    /// connections earn for a minute or two would make one real failure wait 2 minutes (#801).
+    pub const Wait = struct { delay: u32, attempt: u32, busy_attempt: u32 };
+
+    pub fn after(outcome: Outcome, attempt: u32, busy_attempt: u32) Wait {
+        return switch (outcome) {
+            .finished => .{ .delay = 0, .attempt = attempt, .busy_attempt = busy_attempt },
+            .retry_soon => .{ .delay = quick_retry_ms, .attempt = 0, .busy_attempt = 0 },
+            .retry_backoff => .{ .delay = backoffMs(attempt), .attempt = attempt +| 1, .busy_attempt = 0 },
+            .retry_busy => .{ .delay = busyBackoffMs(busy_attempt), .attempt = 0, .busy_attempt = busy_attempt +| 1 },
+        };
     }
 
     /// Wait `ms`, or until `restart`, which also starts the stream's tries over. False when
     /// the stream is stopping.
-    fn sleep(self: *DataStream, ms: u32, attempt: *u32) bool {
+    fn sleep(self: *DataStream, ms: u32, st: *State) bool {
         const deadline = nowMs(self.io) + ms;
         self.lock.lock();
         defer self.lock.unlock();
@@ -408,7 +415,10 @@ pub const DataStream = struct {
         // the first gap, as a Reconnect's do.
         const restarted = self.woken;
         self.woken = false;
-        if (restarted) attempt.* = 0;
+        if (restarted) {
+            st.attempt = 0;
+            st.busy_attempt = 0;
+        }
         return !self.stopping.load(.acquire);
     }
 
@@ -482,9 +492,9 @@ pub const DataStream = struct {
                 st.resume_ms = w.resume_ms;
                 st.have_token = true;
                 st.alive_ms = nowMs(self.io);
-                // The host took the stream: a failure from here on starts over from the first
-                // gap (#801).
-                st.attempt = 0;
+                // The host took the stream. Its tries start over at the first data, not here: a
+                // server that closes right after the WELCOME, or a snapshot the pane cannot take,
+                // must go on waiting longer and longer instead of every second forever (#801).
                 if (!resuming) {
                     st.nonce = w.nonce;
                     st.consumer.begin(w.nonce);
@@ -503,6 +513,8 @@ pub const DataStream = struct {
             .invalid => return .retry_backoff,
         }
 
+        // The host sent something on this stream: from here on its tries start over (#801).
+        var delivered = false;
         while (true) {
             const message = (ws.recv() catch return .retry_soon) orelse return closed(st, ws);
             if (message.opcode != .binary) continue;
@@ -512,6 +524,11 @@ pub const DataStream = struct {
                 st.have_token = false;
                 return .retry_backoff;
             };
+            if (!delivered) {
+                delivered = true;
+                st.attempt = 0;
+                st.busy_attempt = 0;
+            }
             if (st.consumer.restored) {
                 self.restored.store(true, .release);
                 self.lock.lock();
