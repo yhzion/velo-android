@@ -573,14 +573,14 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
  * A palette command that moves the focus to [block], with the line its row says of what resumes after a restart
  * ([resumeLine]), if any (#800).
  */
-data class FocusPaneCommand(val label: String, val block: String, val note: String? = null)
+data class FocusPaneCommand(val label: String, val block: String, val description: String? = null)
 
 /**
  * The palette's `Focus Pane` commands: one for every pane the shown tab [window] of [state] draws
  * ([keyboardPaneBlocks]: a zoomed tab draws only the zoomed pane and the floating ones), but the
  * [focused] one. Each is named as the minimap's picker names it (#172): the pane's label ([paneLabel], its
  * number in the whole tab, which the pane menu shows as its target), then its row's name ([zoomPaneName]),
- * and its note is the line that row says of what resumes (#800).
+ * and its description is the line that row says of what resumes (#800).
  */
 fun focusPaneCommands(window: WindowInfo, state: UiState, focused: String?): List<FocusPaneCommand> {
     val tabPanes = tabBlocks(window)
@@ -595,7 +595,7 @@ fun focusPaneCommands(window: WindowInfo, state: UiState, focused: String?): Lis
  * A palette command that makes [block] the full screen pane in place of the one that is (#157), with the line its
  * row says of what resumes after a restart ([resumeLine]), if any (#800).
  */
-data class FullScreenPaneCommand(val label: String, val block: String, val note: String? = null)
+data class FullScreenPaneCommand(val label: String, val block: String, val description: String? = null)
 
 /**
  * The palette's `Full Screen Pane` commands while the shown tab [window] is zoomed: one for every other pane of the

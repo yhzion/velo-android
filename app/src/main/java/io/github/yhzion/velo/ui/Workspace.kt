@@ -1687,12 +1687,14 @@ internal fun Workspace(
             }
         } else null) + window?.let { focusPaneCommands(it, live, focused) }.orEmpty().map { c ->
             // What a tap on that pane does: it leaves the pane a notification opened, then moves the focus.
-            PaletteCommand(c.label, connected, c.note) { notification?.leave?.invoke(); conn.op("focus", "block" to c.block) }
+            PaletteCommand(c.label, connected, description = c.description) { notification?.leave?.invoke(); conn.op("focus", "block" to c.block) }
         } + minimizedTerminals.map { block ->
-            PaletteCommand("View on This Device: ${paneName(live.blocks[block])}", connected, resumeLine(live.blocks[block]?.resume.orEmpty())) { localView = block }
+            PaletteCommand("View on This Device: ${paneName(live.blocks[block])}", connected, description = resumeLine(live.blocks[block]?.resume.orEmpty())) {
+                localView = block
+            }
         } + window?.let { fullScreenPaneCommands(it, live) }.orEmpty().map { c ->
             // What the minimap's picker does with that pane (#157): it leaves the pane a notification opened, too.
-            PaletteCommand(c.label, connected, c.note) { notification?.leave?.invoke(); conn.op("zoom", "block" to c.block) }
+            PaletteCommand(c.label, connected, description = c.description) { notification?.leave?.invoke(); conn.op("zoom", "block" to c.block) }
         } + state.sessions.filter { it.id != state.session }.map { s ->
             PaletteCommand("Switch to Session: ${s.label.ifEmpty { "Session" }}") { notification?.leave?.invoke(); conn.selectSession(s.id) }
         } + state.windows.filter { it.id != state.window }.map { w ->

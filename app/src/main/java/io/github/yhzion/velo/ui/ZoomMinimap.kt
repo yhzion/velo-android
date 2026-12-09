@@ -608,7 +608,8 @@ private fun PickerCapsules(
                         Box(Modifier.size(unit * 6).background(dotTint(dot, sheet.accent, sheet.warning, sheet.danger), CircleShape))
                     }
                     // The name keeps its width; the line takes what the capsule has left and no more (#800).
-                    Text(named, Modifier.clearAndSetSemantics { testTag = "$tag-${cell.block}-name" }, color = if (on) c.onAccent else c.text,
+                    // Both share what the capsule has, so neither a long name nor a long line takes the other's width (#800).
+                    Text(named, Modifier.weight(1f, fill = false).clearAndSetSemantics { testTag = "$tag-${cell.block}-name" }, color = if (on) c.onAccent else c.text,
                         style = VeloTheme.type.caption.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(zoomCellLine(index, resume), Modifier.weight(1f, fill = false).clearAndSetSemantics { testTag = "$tag-${cell.block}-line" },
                         color = if (on) c.onAccent.copy(alpha = 0.7f) else c.secondary, style = VeloTheme.type.caption,

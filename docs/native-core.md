@@ -692,8 +692,9 @@ minimized pane of the selected session is read the same way (`Lead.resume_progra
 answer is lost), since its row is a pane's row; a followed session's tab and a block beside its
 lead are not asked. The app says it on a pane's row (`BlockInfo.resume`, `resumeLine` in
 `ui/SidebarModel.kt`): "<program> resumes after a restart", in the hardware keys' pane switcher,
-the full-screen picker's cells and capsules, and the palette's `Focus Pane`, `Full Screen Pane`
-and `View on This Device` commands.
+the full-screen picker's cells and capsules, and under the title of the palette's `Focus Pane`,
+`Full Screen Pane` and `View on This Device` commands (`PaletteCommand.description`, a line the
+palette draws whether the row can run or not; its `note` stays the reason a disabled row cannot).
 
 Tests: `zig build test -Dtest-filter=resume`.
 

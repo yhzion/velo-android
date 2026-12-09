@@ -243,15 +243,27 @@ class ZoomMinimapUiTest {
 
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test fun aMinimizedPaneCapsuleKeepsItsNameBesideALongResumeLine() {
-        // The line of a minimized pane far wider than its capsule: it takes half the capsule, not the name's width (#800).
+        // The line of a minimized pane far wider than its capsule: it shares the capsule with the name, which keeps
+        // its own width (#800).
         val resume = "claude-with-a-name-long-enough-to-take-the-whole-capsule-if-it-had-it"
         show(blocks = blocks + ("m" to BlockInfo(title = "claude", resume = resume)), minimized = listOf("m"))
         compose.onNodeWithTag("caption-minimap").performClick()
         val name = compose.onNodeWithTag("minimap-picker-minimized-m-name", useUnmergedTree = true).getBoundsInRoot()
         val line = compose.onNodeWithTag("minimap-picker-minimized-m-line", useUnmergedTree = true).getBoundsInRoot()
         assertTrue("the name keeps its width: $name", name.right - name.left > 20.dp)
-        assertTrue("the line shares the capsule: $line", line.right - line.left > 20.dp)
-        assertTrue("the line shares the capsule: $line", line.right - line.left > 20.dp)
+        assertTrue("the line keeps its width: $line", line.right - line.left > 20.dp)
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun aLongPaneNameLeavesTheCapsuleItsPaneNumber() {
+        // A name wider than the capsule: the line beside it still says which pane it is, as it did before #800.
+        val workdir = "~/yhzion/velo-wt/800-resume-records"
+        show(blocks = blocks + ("m" to BlockInfo(title = "vim", givenName = workdir)), minimized = listOf("m"))
+        compose.onNodeWithTag("caption-minimap").performClick()
+        val name = compose.onNodeWithTag("minimap-picker-minimized-m-name", useUnmergedTree = true).getBoundsInRoot()
+        val line = compose.onNodeWithTag("minimap-picker-minimized-m-line", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue("the name is cut by the capsule: $name", name.right - name.left < 200.dp)
+        assertTrue("the pane's number keeps its width: $line", line.right - line.left > 20.dp)
     }
 
     @Test fun aPaneTheServerLabelledFromItsIdIsNamedTerminalOnTheMapAndInTheRow() {

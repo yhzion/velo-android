@@ -589,23 +589,23 @@ class MenuModelTest {
     }
 
     @Test
-    fun aFocusCommandSaysInItsNoteWhatThatPaneResumes() {
+    fun aFocusCommandSaysWhatThatPaneResumes() {
         // The palette's pane commands carry the line the pane's row says, so a touch user meets it there (#800).
         val blocks = mapOf("a" to BlockInfo(title = "zsh"), "b" to BlockInfo(title = "claude", resume = "claude"),
             "c" to BlockInfo(title = "htop"))
         val state = UiState(session = "s", blocks = blocks)
         assertEquals(
             listOf(
-                FocusPaneCommand("Focus Pane: Pane 2 · claude", "b", note = "claude resumes after a restart"),
-                FocusPaneCommand("Focus Pane: Pane 3 · htop", "c", note = null),
+                FocusPaneCommand("Focus Pane: Pane 2 · claude", "b", description = "claude resumes after a restart"),
+                FocusPaneCommand("Focus Pane: Pane 3 · htop", "c", description = null),
             ),
             focusPaneCommands(tiled("a", "b", "c"), state, focused = "a"),
         )
         val window = tiled("a", "b", "c").copy(zoomed = "a")
         assertEquals(
             listOf(
-                FullScreenPaneCommand("Full Screen Pane: Pane 2 · claude", "b", note = "claude resumes after a restart"),
-                FullScreenPaneCommand("Full Screen Pane: Pane 3 · htop", "c", note = null),
+                FullScreenPaneCommand("Full Screen Pane: Pane 2 · claude", "b", description = "claude resumes after a restart"),
+                FullScreenPaneCommand("Full Screen Pane: Pane 3 · htop", "c", description = null),
             ),
             fullScreenPaneCommands(window, state),
         )

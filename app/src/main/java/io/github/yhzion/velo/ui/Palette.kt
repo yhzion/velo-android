@@ -10,24 +10,32 @@ import io.github.yhzion.velo.ui.theme.PaletteRow
 import io.github.yhzion.velo.ui.theme.VeloPalette
 import io.github.yhzion.velo.ui.theme.VeloTheme
 
-/** One entry of the command palette. `enabled` false keeps it listed but greyed out; a `note` says why, under the title. */
-data class PaletteCommand(val title: String, val enabled: Boolean = true, val note: String? = null, val run: () -> Unit)
+/**
+ * One entry of the command palette. `enabled` false keeps it listed but greyed out, and a `note` says why, under the
+ * title; a `description` is a line about the command itself, drawn whether it is enabled or not (#800).
+ */
+data class PaletteCommand(
+    val title: String, val enabled: Boolean = true, val note: String? = null, val description: String? = null, val run: () -> Unit,
+)
 
 private sealed interface PaletteEntry {
     val title: String
     val enabled: Boolean
     val note: String?
+    val description: String?
 
     data class Command(val command: PaletteCommand) : PaletteEntry {
         override val title: String get() = command.title
         override val enabled: Boolean get() = command.enabled
         override val note: String? get() = command.note
+        override val description: String? get() = command.description
     }
 
     data object PickNewSessionRemote : PaletteEntry {
         override val title: String get() = NewSessionOnCommand
         override val enabled: Boolean get() = true
         override val note: String? get() = null
+        override val description: String? get() = null
     }
 }
 
@@ -110,7 +118,8 @@ internal fun CommandPalette(
         } else {
             // Titles repeat (two tabs named "zsh", two hosts with one label): no title keys.
             items(mainMatches) { entry ->
-                PaletteRow(entry.title, onClick = { runEntry(entry) }, enabled = entry.enabled, note = entry.note)
+                PaletteRow(entry.title, onClick = { runEntry(entry) }, enabled = entry.enabled, note = entry.note,
+                    description = entry.description)
             }
             if (mainMatches.isEmpty()) item {
                 Text(
