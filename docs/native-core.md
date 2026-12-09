@@ -774,7 +774,9 @@ Behaviour:
   `pane.setTheme`. Count consumed stream bytes; on drop RESUME within the resume window,
   else new ticket + HELLO (pane gets a fresh snapshot). Close code 4000 = block closed.
   A failed attempt waits `backoffMs` (the control connection's gaps, #801; the count starts
-  over at the stream's first data and at a `restart`), except REJECT `0x02`
+  over when the pane has taken the stream — a RESUME's first data, a HELLO's snapshot once
+  the pane takes it whole, however many messages it came in — and at a `restart`), except
+  REJECT `0x02`
   (`protocol.reject_busy`): the server holds this client's connection to the block. The app
   comes back as the same client after its process was killed (its reconnect token), with no
   RESUME token for the old process's streams, and the server lets go of one only when it
