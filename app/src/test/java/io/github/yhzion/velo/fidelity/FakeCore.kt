@@ -122,9 +122,13 @@ class ShadowVeloCore {
             return true
         }
 
+        /** What `paneJump` answers, as the real core's `Pane.jump` does: whether the jump moved anything. A test that
+         *  sets it puts it back; false is a pane already at the end it jumped to (`Pane.jump`). */
+        @JvmStatic var jumpMoves: Boolean = true
+
         @JvmStatic @Implementation fun paneJump(core: Long, block: String, to: Int): Boolean {
             events += "jump $block $to"
-            return true
+            return jumpMoves
         }
 
         var selection = ""

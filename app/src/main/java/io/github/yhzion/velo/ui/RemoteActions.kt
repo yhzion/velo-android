@@ -15,9 +15,10 @@ import kotlinx.serialization.json.JsonElement
 /**
  * An action a Rex user asked this phone to perform, other than a link (#803), as the core hands it on once its rules let it
  * through (`Actions.handoff` in `rex/Actions.zig`): the server's [call], the [action], and for `session.select` the [session] to
- * show, for the tab actions the [window] to mark or mute with [unread] or [muted] (null: toggle), for `client.tab.new.shell` the
- * [shell], for `client.host.disconnect` the saved host's [host] address (empty: the remote the request came through). The core
- * answers every other request itself, so what arrives here is one the person let Rex ask.
+ * show, for the tab actions the [window] to mark or mute with [unread] or [muted] (null: toggle) and [named], whether the
+ * request named the tab (false: the core filled the tab shown in), for `client.tab.new.shell` the [shell], for
+ * `client.host.disconnect` the saved host's [host] address (empty: the remote the request came through). The core answers every
+ * other request itself, so what arrives here is one the person let Rex ask.
  */
 @Serializable
 internal data class ActionRequest(
@@ -27,6 +28,7 @@ internal data class ActionRequest(
     val window: String? = null,
     val unread: Boolean? = null,
     val muted: Boolean? = null,
+    val named: Boolean = false,
     val shell: String? = null,
     val host: String? = null,
 ) {
@@ -108,7 +110,7 @@ internal sealed interface ActionStep {
     data class Scroll(val top: Boolean) : ActionStep
     /** The shells and commands a new tab of the remote can run are answered. */
     data object ListShells : ActionStep
-    /** A new tab starts with [shell], one this remote saves. */
+    /** A new tab starts with [shell], one this remote saves; a remote that is not drawn is shown first. */
     data class NewShell(val shell: String) : ActionStep
     /** The saved host at the address [host] is disconnected; empty is the remote the request came through. */
     data class Disconnect(val host: String) : ActionStep
@@ -118,6 +120,7 @@ internal sealed interface ActionStep {
 
 internal const val NO_SUCH_SESSION = "Velo does not have this session on this phone."
 internal const val NO_SUCH_TAB = "Velo does not have this tab on this phone."
+internal const val NO_TAB_SHOWN = "Velo shows no tab of this remote now. Name the tab's id, or show the remote."
 internal const val NO_SUCH_SHELL = "Velo has no shell or command of this remote with this name or value."
 internal const val NO_SUCH_HOST = "Velo has no saved host with this address."
 internal const val NO_PLACE = "Velo has no place to step to now, or a step is on its way. Ask again once the screen is still."
@@ -130,8 +133,10 @@ internal const val REMOTE_GONE = "Velo cannot show this remote now: it is not sa
  * What [request] asks of the workspace, from what it knows and the core does not: [sessions] are the ids of the sessions the
  * phone lists for the remote, [tabs] the ids of its tabs, [shown] says the remote is the one drawn, and [terminal] that its
  * terminal takes the keyboard now (a pane on screen, no overlay, the window focused). The app looks once more at the session and
- * the tab, as it does at the switch for a link. A session of any remote is shown, as the sidebar shows one of another remote; the
- * keyboard and the scroll are only of the remote drawn.
+ * the tab, as it does at the switch for a link. A session of any remote is shown, as the sidebar shows one of another remote; a
+ * tab of any remote is marked or muted by its id, but the tab shown, which the core fills in when the request names none, is the
+ * tab on screen only while the phone shows this remote, so it is refused for another; the keyboard and the scroll are only of the
+ * remote drawn.
  */
 internal fun actionStep(request: ActionRequest, sessions: List<String>, tabs: List<String>, shown: Boolean, terminal: Boolean): ActionStep =
     when (request.action) {
@@ -143,6 +148,7 @@ internal fun actionStep(request: ActionRequest, sessions: List<String>, tabs: Li
         ActionRequest.TAB_UNREAD, ActionRequest.TAB_MUTE -> {
             val window = request.window
             if (window == null || window !in tabs) ActionStep.Answer(ActionOutcome.Failed, NO_SUCH_TAB)
+            else if (!request.named && !shown) ActionStep.Answer(ActionOutcome.Failed, NO_TAB_SHOWN)
             else if (request.action == ActionRequest.TAB_UNREAD) ActionStep.Mark(window, request.unread)
             else ActionStep.Mute(window, request.muted)
         }
@@ -168,9 +174,9 @@ internal fun actionStep(request: ActionRequest, sessions: List<String>, tabs: Li
  * says. A session is shown as the sidebar shows one ([goToPlace]), then [sessionShown] runs, as a sidebar that covers the panes
  * closes after a tap on one; the keyboard is the one of the workspace's terminal editor ([keyboard]); a place is stepped
  * ([stepPlace]) and the pane on screen scrolled ([scroll]) as the palette's commands do; a tab is marked ([mark]) or muted
- * ([muteTab]) as the tab menu's items do; a tab is started with a saved shell; a saved host is disconnected as Disconnect at the
- * phone does, the host the request came through answered before its connection closes. Every request is answered once, with what
- * became of it.
+ * ([muteTab]) as the tab menu's items do; a tab is started with a saved shell, a remote that is not drawn shown first, as New
+ * Tab with… is at the sidebar; a saved host is disconnected as Disconnect at the phone does, the host the request came through
+ * answered before its connection closes. Every request is answered once, with what became of it.
  */
 internal class RemoteActions(
     private val app: AppController,
@@ -214,7 +220,14 @@ internal class RemoteActions(
                 val start = starts(conn).firstOrNull { it.value == step.shell } ?: starts(conn).singleOrNull { it.name == step.shell }
                 if (start == null) link.actionPerformed(request.call, ActionOutcome.Failed, NO_SUCH_SHELL)
                 else {
-                    conn.op("newWindow", *newTabWithArgs(null, start))
+                    // A remote that is not drawn is shown first, as New Tab with… is at the sidebar (#804): the activation
+                    // wakes a parked connection or replaces it, so the tab is asked of the connection that leaves, and
+                    // nothing is answered before it is asked for.
+                    val target = if (shown) conn else {
+                        app.activate(conn.url)
+                        savedRemote(conn)?.let { app.connectionOf(it) } ?: conn
+                    }
+                    target.op("newWindow", *newTabWithArgs(null, start))
                     link.actionPerformed(request.call, ActionOutcome.Performed)
                 }
             }

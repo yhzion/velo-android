@@ -73,13 +73,14 @@ const hide_declared =
 
 /// `client.tab.unread`'s entry ("Mark as Unread" in Rex's reference, which takes the same two
 /// arguments): the tab on screen is marked when the request names none, and a boolean left
-/// out toggles what the phone knows. `client.tab.mute`'s ("Mute Tab") is the same shape.
+/// out toggles what the phone knows; while the phone shows another remote, the tab is named
+/// by its id. `client.tab.mute`'s ("Mute Tab") is the same shape.
 const tab_unread_declared =
     \\{"name":"client.tab.unread","kind":"client","title":"Mark as Unread",
     \\"description":"Marks a tab of this remote as unread or as read, as the tab menu's Mark as Unread and Mark as Read do.",
     \\"category":"Tab","keywords":"tab unread read mark seen unseen notification",
     \\"args":{"type":"object","properties":{
-    \\"window_id":{"type":"string","description":"The tab to mark: its id. Without it the tab this remote shows."},
+    \\"window_id":{"type":"string","description":"The tab to mark: its id. Without it the tab this remote shows, which the phone refuses while it shows another remote."},
     \\"unread":{"type":"boolean","description":"true marks the tab as unread and false marks it read; without it the mark toggles."}}}}
 ;
 const tab_mute_declared =
@@ -87,7 +88,7 @@ const tab_mute_declared =
     \\"description":"Mutes or unmutes a tab of this remote, as the tab menu's Mute and Unmute do.",
     \\"category":"Tab","keywords":"tab mute unmute silence sound notification",
     \\"args":{"type":"object","properties":{
-    \\"window_id":{"type":"string","description":"The tab to mute: its id. Without it the tab this remote shows."},
+    \\"window_id":{"type":"string","description":"The tab to mute: its id. Without it the tab this remote shows, which the phone refuses while it shows another remote."},
     \\"muted":{"type":"boolean","description":"true mutes the tab and false unmutes it; without it the mute toggles."}}}}
 ;
 
@@ -124,10 +125,11 @@ const shells_declared =
 ;
 
 /// `client.tab.new.shell`'s entry: the tab runs one of the entries `client.shells.list`
-/// answers, named by its value or by a name that one entry alone has.
+/// answers, named by its value or by a name that one entry alone has. A remote that is not
+/// drawn is shown first, as New Tab with… is.
 const new_shell_declared =
     \\{"name":"client.tab.new.shell","kind":"client","title":"New Tab with Shell",
-    \\"description":"Starts a tab of this remote running one of the shells client.shells.list answers.",
+    \\"description":"Shows this remote if it is not drawn, then starts a tab running one of the shells client.shells.list answers.",
     \\"category":"Tab","keywords":"tab new shell command start run",
     \\"args":{"type":"object","properties":{
     \\"shell":{"type":"string","description":"The shell, or command, for the new tab: a value or a name that client.shells.list answers."}},
@@ -179,7 +181,7 @@ pub const Facts = struct {
     /// a tab action's `window_id` names.
     tabs: []const []const u8 = &.{},
     /// The tab of this remote the phone shows now, which a tab action acts on when its request
-    /// names none.
+    /// names none. The phone refuses it while it shows another remote.
     shown_tab: ?[]const u8 = null,
 };
 
@@ -193,11 +195,12 @@ pub const Deed = union(enum) {
     /// (`hide_keyboard`).
     keyboard: []const u8,
     /// The tab is marked unread (`true`), read (`false`), or the other way of what the phone
-    /// knows (null).
-    unread: struct { window: []const u8, unread: ?bool },
+    /// knows (null). `named` says the request named the tab; without it the tab shown filled
+    /// the deed in, which is the tab on screen only while the phone shows this remote.
+    unread: struct { window: []const u8, unread: ?bool, named: bool },
     /// The tab is muted (`true`), unmuted (`false`), or the other way of what the phone knows
-    /// (null).
-    mute: struct { window: []const u8, muted: ?bool },
+    /// (null). `named` is as the unread deed's.
+    mute: struct { window: []const u8, muted: ?bool, named: bool },
     /// A step of the places history, `navigate_back` or `navigate_forward`.
     navigate: []const u8,
     /// The pane on screen scrolls to its start (`scroll_top`) or back to its output
@@ -371,11 +374,13 @@ fn selectDeed(args: ?json.Value, facts: Facts) Verdict {
 
 /// `client.tab.unread` and `client.tab.mute`: the tab the request names by its id, else the
 /// one this remote shows (`tabNamed`). A value for the mark or the mute that is not a boolean
-/// is refused: what it would leave them at is the phone's to know.
+/// is refused: what it would leave them at is the phone's to know. Whether the tab was named
+/// goes with the deed: the tab shown is the tab on screen only while the phone shows this
+/// remote, and the app refuses it for another.
 fn tabDeed(args: ?json.Value, facts: Facts, asked: Kind) Verdict {
     const object = args orelse .null;
-    const window = switch (tabNamed(facts, object)) {
-        .id => |id| id,
+    const tab = switch (tabNamed(facts, object)) {
+        .id => |named| named,
         .not_text => return refuse(.refused, tab_not_text),
         .none_shown => return refuse(.refused, no_tab_shown),
         .missing => return refuse(.refused, no_tab),
@@ -386,16 +391,17 @@ fn tabDeed(args: ?json.Value, facts: Facts, asked: Kind) Verdict {
         break :blk v.bool;
     } else null;
     return switch (asked) {
-        .tab_unread => gate(facts, .{ .unread = .{ .window = window, .unread = value } }),
-        else => gate(facts, .{ .mute = .{ .window = window, .muted = value } }),
+        .tab_unread => gate(facts, .{ .unread = .{ .window = tab.id, .unread = value, .named = tab.named } }),
+        else => gate(facts, .{ .mute = .{ .window = tab.id, .muted = value, .named = tab.named } }),
     };
 }
 
 /// What a tab action's request names its tab by: the `window_id` in `object`, or none, when
 /// the tab shown is the one.
 const TabNamed = union(enum) {
-    /// The tab's id: the one named and known, or the one shown.
-    id: []const u8,
+    /// The tab's id: the one named and known, or the one shown. `named` says the request
+    /// named it, and is false when the tab shown filled it in.
+    id: struct { id: []const u8, named: bool },
     /// The request's `window_id` is not a string.
     not_text,
     /// No tab is named, and none is shown.
@@ -408,10 +414,10 @@ const TabNamed = union(enum) {
 /// empty text names none, and so does no `window_id`, when `Facts.shown_tab` is the tab.
 fn tabNamed(facts: Facts, object: json.Value) TabNamed {
     const value = model.get(object, "window_id") orelse
-        return if (facts.shown_tab) |tab| .{ .id = tab } else .none_shown;
+        return if (facts.shown_tab) |tab| .{ .id = .{ .id = tab, .named = false } } else .none_shown;
     const text = model.str(value) orelse return .not_text;
-    if (text.len == 0) return if (facts.shown_tab) |tab| .{ .id = tab } else .none_shown;
-    for (facts.tabs) |tab| if (std.mem.eql(u8, tab, text)) return .{ .id = tab };
+    if (text.len == 0) return if (facts.shown_tab) |tab| .{ .id = .{ .id = tab, .named = false } } else .none_shown;
+    for (facts.tabs) |tab| if (std.mem.eql(u8, tab, text)) return .{ .id = .{ .id = tab, .named = true } };
     return .missing;
 }
 
@@ -469,9 +475,9 @@ fn refuse(code: Code, message: []const u8) Verdict {
 
 /// What the app hears of a request it performs, as JSON: `{"call","action"}`; for
 /// `session.select` the `"session"` to show, by its id; for the tab actions the `"window"` to
-/// mark or mute, and the `"unread"` or `"muted"` boolean, left out when it toggles; for
-/// `client.tab.new.shell` the `"shell"`; for `client.host.disconnect` the `"host"`, empty for
-/// the remote the request came through.
+/// mark or mute, the `"unread"` or `"muted"` boolean, left out when it toggles, and
+/// `"named"`, whether the request named the tab; for `client.tab.new.shell` the `"shell"`;
+/// for `client.host.disconnect` the `"host"`, empty for the remote the request came through.
 pub fn handoff(gpa: Allocator, call: []const u8, deed: Deed) Allocator.Error![]u8 {
     const plain = json.Stringify.Options{ .emit_null_optional_fields = false };
     return switch (deed) {
@@ -480,8 +486,8 @@ pub fn handoff(gpa: Allocator, call: []const u8, deed: Deed) Allocator.Error![]u
         .shells => json.Stringify.valueAlloc(gpa, .{ .call = call, .action = shells_list }, .{}),
         .shell => |shell| json.Stringify.valueAlloc(gpa, .{ .call = call, .action = tab_new_shell, .shell = shell }, .{}),
         .disconnect => |host| json.Stringify.valueAlloc(gpa, .{ .call = call, .action = host_disconnect, .host = host }, .{}),
-        .unread => |tab| json.Stringify.valueAlloc(gpa, .{ .call = call, .action = tab_unread, .window = tab.window, .unread = tab.unread }, plain),
-        .mute => |tab| json.Stringify.valueAlloc(gpa, .{ .call = call, .action = tab_mute, .window = tab.window, .muted = tab.muted }, plain),
+        .unread => |tab| json.Stringify.valueAlloc(gpa, .{ .call = call, .action = tab_unread, .window = tab.window, .unread = tab.unread, .named = tab.named }, plain),
+        .mute => |tab| json.Stringify.valueAlloc(gpa, .{ .call = call, .action = tab_mute, .window = tab.window, .muted = tab.muted, .named = tab.named }, plain),
     };
 }
 
@@ -581,19 +587,22 @@ fn expectKeyboard(got: Verdict, name: []const u8) !void {
     try testing.expectEqualStrings(name, got.perform.deed.keyboard);
 }
 
-/// A tab action's deed: the window, and the mark or the mute, null when it toggles.
-fn expectTab(got: Verdict, comptime which: std.meta.Tag(Deed), window: []const u8, value: ?bool) !void {
+/// A tab action's deed: the window, the mark or the mute, null when it toggles, and whether
+/// the request named the tab.
+fn expectTab(got: Verdict, comptime which: std.meta.Tag(Deed), window: []const u8, value: ?bool, named: bool) !void {
     try testing.expect(got == .perform and got.perform == .deed);
     switch (which) {
         .unread => {
             try testing.expect(got.perform.deed == .unread);
             try testing.expectEqualStrings(window, got.perform.deed.unread.window);
             try testing.expectEqual(value, got.perform.deed.unread.unread);
+            try testing.expectEqual(named, got.perform.deed.unread.named);
         },
         .mute => {
             try testing.expect(got.perform.deed == .mute);
             try testing.expectEqualStrings(window, got.perform.deed.mute.window);
             try testing.expectEqual(value, got.perform.deed.mute.muted);
+            try testing.expectEqual(named, got.perform.deed.mute.named);
         },
         else => unreachable,
     }
@@ -670,8 +679,8 @@ test "Actions: each name is answered by its rule, and a name Velo does not perfo
 
     // Each by its rule.
     try expectSelect(decide(select_session, try requestArgs(&arena, "{\"session\":\"work\"}"), on(.known, false)), "session:a");
-    try expectTab(decide(tab_unread, try requestArgs(&arena, "{}"), on(.unnamed, false)), .unread, "window:w", null);
-    try expectTab(decide(tab_mute, try requestArgs(&arena, "{\"window_id\":\"window:b\",\"muted\":true}"), on(.unnamed, false)), .mute, "window:b", true);
+    try expectTab(decide(tab_unread, try requestArgs(&arena, "{}"), on(.unnamed, false)), .unread, "window:w", null, false);
+    try expectTab(decide(tab_mute, try requestArgs(&arena, "{\"window_id\":\"window:b\",\"muted\":true}"), on(.unnamed, false)), .mute, "window:b", true, true);
     for ([_][]const u8{ show_keyboard, hide_keyboard }) |name| try expectKeyboard(decide(name, null, on(.unnamed, true)), name);
     try expectKeyboard(decide(hide_keyboard, try requestArgs(&arena, "{}"), on(.unnamed, true)), hide_keyboard);
 }
@@ -768,14 +777,15 @@ test "Actions: a tab action takes the tab its request names, else the one shown,
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const facts = on(.known, true);
-    // None named: the tab shown. An empty text names none, as a session's does.
-    try expectTab(decide(tab_unread, try requestArgs(&arena, "{}"), facts), .unread, "window:w", null);
-    try expectTab(decide(tab_mute, try requestArgs(&arena, "{\"window_id\":\"\"}"), facts), .mute, "window:w", null);
+    // None named: the tab shown, and the handoff says so. An empty text names none, as a
+    // session's does.
+    try expectTab(decide(tab_unread, try requestArgs(&arena, "{}"), facts), .unread, "window:w", null, false);
+    try expectTab(decide(tab_mute, try requestArgs(&arena, "{\"window_id\":\"\"}"), facts), .mute, "window:w", null, false);
     // Named by its id: true marks unread, false marks read or unmutes, and left out toggles.
-    try expectTab(decide(tab_unread, try requestArgs(&arena, "{\"window_id\":\"window:b\",\"unread\":true}"), facts), .unread, "window:b", true);
-    try expectTab(decide(tab_unread, try requestArgs(&arena, "{\"window_id\":\"window:b\",\"unread\":false}"), facts), .unread, "window:b", false);
-    try expectTab(decide(tab_unread, try requestArgs(&arena, "{\"window_id\":\"window:b\"}"), facts), .unread, "window:b", null);
-    try expectTab(decide(tab_mute, try requestArgs(&arena, "{\"window_id\":\"window:b\",\"muted\":false}"), facts), .mute, "window:b", false);
+    try expectTab(decide(tab_unread, try requestArgs(&arena, "{\"window_id\":\"window:b\",\"unread\":true}"), facts), .unread, "window:b", true, true);
+    try expectTab(decide(tab_unread, try requestArgs(&arena, "{\"window_id\":\"window:b\",\"unread\":false}"), facts), .unread, "window:b", false, true);
+    try expectTab(decide(tab_unread, try requestArgs(&arena, "{\"window_id\":\"window:b\"}"), facts), .unread, "window:b", null, true);
+    try expectTab(decide(tab_mute, try requestArgs(&arena, "{\"window_id\":\"window:b\",\"muted\":false}"), facts), .mute, "window:b", false, true);
     // Not guessed at: a tab this core does not know, a value that is not a string, a switch
     // that is not a boolean.
     try testing.expectEqualStrings(no_tab, decide(tab_unread, try requestArgs(&arena, "{\"window_id\":\"window:nope\"}"), facts).refuse.message);
@@ -841,13 +851,14 @@ test "Actions: the app hears the call, the action, and what the request named" {
         defer gpa.free(plain);
         try testing.expectEqualStrings("{\"call\":\"8\",\"action\":\"" ++ name ++ "\"}", plain);
     }
-    // The tab actions hand the window on, and the boolean when the request named one.
-    const unread = try handoff(gpa, "9", .{ .unread = .{ .window = "window:w", .unread = true } });
+    // The tab actions hand the window on, the boolean when the request named one, and whether
+    // it named the tab.
+    const unread = try handoff(gpa, "9", .{ .unread = .{ .window = "window:w", .unread = true, .named = true } });
     defer gpa.free(unread);
-    try testing.expectEqualStrings("{\"call\":\"9\",\"action\":\"client.tab.unread\",\"window\":\"window:w\",\"unread\":true}", unread);
-    const toggled = try handoff(gpa, "10", .{ .mute = .{ .window = "window:w", .muted = null } });
+    try testing.expectEqualStrings("{\"call\":\"9\",\"action\":\"client.tab.unread\",\"window\":\"window:w\",\"unread\":true,\"named\":true}", unread);
+    const toggled = try handoff(gpa, "10", .{ .mute = .{ .window = "window:w", .muted = null, .named = false } });
     defer gpa.free(toggled);
-    try testing.expectEqualStrings("{\"call\":\"10\",\"action\":\"client.tab.mute\",\"window\":\"window:w\"}", toggled);
+    try testing.expectEqualStrings("{\"call\":\"10\",\"action\":\"client.tab.mute\",\"window\":\"window:w\",\"named\":false}", toggled);
     const shell = try handoff(gpa, "11", .{ .shell = "npm run dev" });
     defer gpa.free(shell);
     try testing.expectEqualStrings("{\"call\":\"11\",\"action\":\"client.tab.new.shell\",\"shell\":\"npm run dev\"}", shell);
@@ -862,7 +873,7 @@ test "Actions: the app hears the call, the action, and what the request named" {
     try testing.expectEqualStrings(url_open.action, (Perform{ .link = .web }).action());
     try testing.expectEqualStrings(select_session, (Perform{ .deed = .{ .select = "session:a" } }).action());
     try testing.expectEqualStrings(hide_keyboard, (Perform{ .deed = .{ .keyboard = hide_keyboard } }).action());
-    try testing.expectEqualStrings(tab_mute, (Perform{ .deed = .{ .mute = .{ .window = "window:w", .muted = null } } }).action());
+    try testing.expectEqualStrings(tab_mute, (Perform{ .deed = .{ .mute = .{ .window = "window:w", .muted = null, .named = false } } }).action());
     try testing.expectEqualStrings(navigate_forward, (Perform{ .deed = .{ .navigate = navigate_forward } }).action());
     try testing.expectEqualStrings(scroll_bottom, (Perform{ .deed = .{ .scroll = scroll_bottom } }).action());
     try testing.expectEqualStrings(shells_list, (Perform{ .deed = .shells }).action());

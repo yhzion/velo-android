@@ -70,6 +70,7 @@ class RemoteActionsTest {
         ConnectionEnds.forget(otherUrl)
         ShadowVeloCore.commands.clear()
         ShadowVeloCore.selected.clear()
+        ShadowVeloCore.jumpMoves = true
     }
 
     /** The answers the app gave cores, as the ops name them. */
@@ -91,6 +92,8 @@ class RemoteActionsTest {
         assertEquals(ActionRequest("9", ActionRequest.HIDE_KEYBOARD), ActionRequest.parse("""{"call":"9","action":"client.keyboard.hide"}"""))
         assertEquals(ActionRequest("10", ActionRequest.TAB_UNREAD, window = "w", unread = true),
             ActionRequest.parse("""{"call":"10","action":"client.tab.unread","window":"w","unread":true}"""))
+        assertEquals(ActionRequest("10", ActionRequest.TAB_UNREAD, window = "w", unread = true, named = true),
+            ActionRequest.parse("""{"call":"10","action":"client.tab.unread","window":"w","unread":true,"named":true}"""))
         assertEquals(ActionRequest("11", ActionRequest.TAB_MUTE, window = "w"),
             ActionRequest.parse("""{"call":"11","action":"client.tab.mute","window":"w"}"""))
         assertEquals(ActionRequest("12", ActionRequest.NAVIGATE_FORWARD), ActionRequest.parse("""{"call":"12","action":"client.navigate.forward"}"""))
@@ -139,11 +142,16 @@ class RemoteActionsTest {
         // One the phone does not list shows nothing.
         assertEquals(ActionStep.Answer(ActionOutcome.Failed, NO_SUCH_SESSION), actionStep(ActionRequest("1", ActionRequest.SELECT_SESSION, "session:c"), sessions, tabs, shown = true, terminal = true))
         assertEquals(ActionStep.Answer(ActionOutcome.Failed, NO_SUCH_SESSION), actionStep(ActionRequest("1", ActionRequest.SELECT_SESSION), sessions, tabs, shown = true, terminal = true))
-        // A tab the remote lists is marked or muted, whatever the remote drawn is; one it does not list is not.
-        assertEquals(ActionStep.Mark("w", true), actionStep(ActionRequest("1", ActionRequest.TAB_UNREAD, window = "w", unread = true), sessions, tabs, shown = false, terminal = false))
-        assertEquals(ActionStep.Mark("w2", null), actionStep(ActionRequest("1", ActionRequest.TAB_UNREAD, window = "w2"), sessions, tabs, shown = false, terminal = false))
-        assertEquals(ActionStep.Mute("w", false), actionStep(ActionRequest("1", ActionRequest.TAB_MUTE, window = "w", muted = false), sessions, tabs, shown = true, terminal = true))
-        assertEquals(ActionStep.Answer(ActionOutcome.Failed, NO_SUCH_TAB), actionStep(ActionRequest("1", ActionRequest.TAB_MUTE, window = "w3"), sessions, tabs, shown = true, terminal = true))
+        // A tab the remote lists is marked or muted, whatever the remote drawn is, by its id; one it does not list is not.
+        assertEquals(ActionStep.Mark("w", true), actionStep(ActionRequest("1", ActionRequest.TAB_UNREAD, window = "w", unread = true, named = true), sessions, tabs, shown = false, terminal = false))
+        assertEquals(ActionStep.Mark("w2", null), actionStep(ActionRequest("1", ActionRequest.TAB_UNREAD, window = "w2", named = true), sessions, tabs, shown = false, terminal = false))
+        assertEquals(ActionStep.Mute("w", false), actionStep(ActionRequest("1", ActionRequest.TAB_MUTE, window = "w", muted = false, named = true), sessions, tabs, shown = true, terminal = true))
+        assertEquals(ActionStep.Answer(ActionOutcome.Failed, NO_SUCH_TAB), actionStep(ActionRequest("1", ActionRequest.TAB_MUTE, window = "w3", named = true), sessions, tabs, shown = true, terminal = true))
+        // The tab the request leaves unnamed is the tab shown, the tab on screen only while the phone shows this remote
+        // (#804): refused for another, taken for the one drawn. A named tab is taken on any remote.
+        assertEquals(ActionStep.Answer(ActionOutcome.Failed, NO_TAB_SHOWN), actionStep(ActionRequest("1", ActionRequest.TAB_MUTE, window = "w"), sessions, tabs, shown = false, terminal = false))
+        assertEquals(ActionStep.Mute("w", null), actionStep(ActionRequest("1", ActionRequest.TAB_MUTE, window = "w", named = true), sessions, tabs, shown = false, terminal = false))
+        assertEquals(ActionStep.Mark("w", null), actionStep(ActionRequest("1", ActionRequest.TAB_UNREAD, window = "w"), sessions, tabs, shown = true, terminal = true))
         // The keyboard is the drawn remote's alone, and only of a terminal that can take it.
         val show = ActionRequest("2", ActionRequest.SHOW_KEYBOARD)
         val hide = ActionRequest("3", ActionRequest.HIDE_KEYBOARD)
@@ -380,9 +388,12 @@ class RemoteActionsTest {
         idle()
         val steps = mutableListOf<Boolean>()
         val scrolls = mutableListOf<Boolean>()
+        // What the scroll answers, in the order asked, as the workspace's does (#804): whether a pane of the remote drawn
+        // is there — true also when the pane is already at the end it asked for and does not move, false when none is.
+        val paneAnswers = ArrayDeque(listOf(true, true, false))
         val actions = RemoteActions(app, null, keyboard = {},
             stepPlace = { forward -> steps.add(forward); true },
-            scroll = { top -> scrolls.add(top); true })
+            scroll = { top -> scrolls.add(top); paneAnswers.removeFirst() })
         fun take(request: ActionRequest) = actions.take(conn, request, shown = true, terminal = { true })
         try {
             // A tab of the remote is marked unread on this phone, once, as the tab menu's item marks it.
@@ -410,16 +421,20 @@ class RemoteActionsTest {
             take(ActionRequest("call:6", ActionRequest.TAB_MUTE, window = "nope", muted = true))
             idle()
             answered("call:6", ActionOutcome.Failed, NO_SUCH_TAB)
-            // A step of the places history and a scroll go to the workspace once.
+            // A step of the places history and a scroll go to the workspace once. A scroll of a pane there is performed
+            // whether the pane moved or not; one of no pane is failed with where to show one.
             take(ActionRequest("call:7", ActionRequest.NAVIGATE_BACK))
             take(ActionRequest("call:7b", ActionRequest.NAVIGATE_FORWARD))
             take(ActionRequest("call:8", ActionRequest.SCROLL_TOP))
             take(ActionRequest("call:8b", ActionRequest.SCROLL_BOTTOM))
+            take(ActionRequest("call:8c", ActionRequest.SCROLL_TOP))
             idle()
             assertEquals(listOf(false, true), steps)
-            assertEquals(listOf(true, false), scrolls)
+            assertEquals(listOf(true, false, true), scrolls)
             answered("call:7", ActionOutcome.Performed)
+            answered("call:8", ActionOutcome.Performed)
             answered("call:8b", ActionOutcome.Performed)
+            answered("call:8c", ActionOutcome.Failed, NO_PANE)
             // The shells are answered with the remote's saved list, in the reply's result.
             take(ActionRequest("call:9", ActionRequest.SHELLS_LIST))
             idle()
@@ -476,6 +491,145 @@ class RemoteActionsTest {
             idle()
             assertTrue(app.saved.first().disconnected)
             answered("call:3", ActionOutcome.Performed)
+        } finally {
+            conn.destroy()
+            otherConn.destroy()
+        }
+    }
+
+    /**
+     * The workspace's scroll answers whether a pane of the remote drawn is there, not whether the pane moved (#804): a pane
+     * already at the end the request asks for stays where it is and the caller still hears performed, as the keyboard's
+     * answer to a key that moves nothing is (#833).
+     */
+    @Test fun aScrollOfThePaneOnScreenIsPerformedWhetherThePaneMovedOrNot() {
+        app = AppController(context, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), FakeGlobalTabRules())
+        app.addRemote("example-label", url)
+        val remote = app.saved.single()
+        app.addRemote("another-label", otherUrl)
+        val other = app.saved.last()
+        app.store.saveOpenLinks(remote.id, true)
+        app.store.saveOpenLinks(other.id, true)
+        idle()
+        val conn = checkNotNull(app.connectionOf(remote))
+        val otherConn = checkNotNull(app.connectionOf(other))
+        conn.publish(state("one", listOf(SessionInfo("session:a", "a"))))
+        otherConn.publish(state("two", listOf(SessionInfo("session:p", "p"))))
+        idle()
+        try {
+            compose.setContent {
+                val view: View = LocalView.current
+                CompositionLocalProvider(
+                    LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                    LocalPaneMoveRules provides FakePaneMoveRules(), LocalReorderRules provides FakeReorderRules(),
+                    LocalKeyFeelRules provides FakeKeyFeelRules(), LocalKeyStrokeRules provides FakeKeyStrokeRules(),
+                    LocalHapticOutput provides RecordingHapticOutput(), LocalTypingFeelRules provides BoardTypingRules,
+                ) { VeloTheme(UiSize.Medium) {
+                    Workspace(app, conn, remember { TerminalInputView(view.context) }, FoldInfo(), null,
+                        remember { PaneNotificationLaunches() }, settingsOpen = false, onSettings = {}, onTailscale = {})
+                } }
+            }
+            compose.waitForIdle()
+            app.resumedActivities++
+            // The pane on screen is at the end the request asks for: the core's jump moves nothing (`jumpMoves` false),
+            // and the answer is performed all the same, the jump asked of the pane.
+            ShadowVeloCore.jumpMoves = false
+            ShadowVeloCore.events.clear()
+            conn.receiveAction(conn, ActionRequest("call:1", ActionRequest.SCROLL_BOTTOM))
+            idle()
+            compose.waitForIdle()
+            answered("call:1", ActionOutcome.Performed)
+            assertTrue(ShadowVeloCore.events.any { it == "jump one 3" })
+            // Of a remote that is not drawn there is no pane to scroll, as before.
+            ShadowVeloCore.commands.clear()
+            otherConn.receiveAction(otherConn, ActionRequest("call:2", ActionRequest.SCROLL_BOTTOM))
+            idle()
+            compose.waitForIdle()
+            assertEquals(1, ShadowVeloCore.commands.size)
+            answered("call:2", ActionOutcome.Failed, ANOTHER_REMOTE)
+        } finally {
+            app.resumedActivities--
+            conn.destroy()
+            otherConn.destroy()
+        }
+    }
+
+    /** New Tab with… starts a tab of a remote that is not drawn by showing it first, as it does at the sidebar (#804): the
+     *  tab is asked of the connection the activation leaves, and nothing is answered before it is asked for. */
+    @Test fun aNewTabOfARemoteThatIsNotDrawnShowsTheRemoteFirstAndThenStartsTheTab() {
+        app = AppController(context, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), FakeGlobalTabRules())
+        app.addRemote("example-label", url)
+        val remote = app.saved.single()
+        app.addRemote("another-label", otherUrl)
+        val other = app.saved.last()
+        app.store.saveOpenLinks(remote.id, true)
+        app.store.saveOpenLinks(other.id, true)
+        app.store.addTabStart(other.id, TabStart("fish", TabStart.Kind.Shell, "fish"))
+        idle()
+        val conn = checkNotNull(app.connectionOf(remote))
+        val otherConn = checkNotNull(app.connectionOf(other))
+        conn.publish(state("one", listOf(SessionInfo("session:a", "a"))))
+        otherConn.publish(state("two", listOf(SessionInfo("session:p", "p"))))
+        idle()
+        assertEquals(remote.id, app.activeRemote?.id)
+        val actions = RemoteActions(app, null, keyboard = {})
+        try {
+            // The other remote is not drawn: it is shown first, then its tab starts with the saved shell.
+            actions.take(otherConn, ActionRequest("call:1", ActionRequest.TAB_NEW_SHELL, shell = "fish"), shown = false, terminal = { true })
+            idle()
+            assertEquals(other.id, app.activeRemote?.id)
+            val newWindowAt = ShadowVeloCore.commands.indexOfFirst { it.contains("\"op\":\"newWindow\"") && it.contains("\"shell\":\"fish\"") }
+            val answerAt = ShadowVeloCore.commands.indexOfFirst { it.contains("\"op\":\"actionPerformed\"") && it.contains("\"call\":\"call:1\"") }
+            assertTrue(newWindowAt in 0 until answerAt)
+            answered("call:1", ActionOutcome.Performed)
+            // A shell the remote saves none of is answered, and no tab starts.
+            ShadowVeloCore.commands.clear()
+            actions.take(otherConn, ActionRequest("call:2", ActionRequest.TAB_NEW_SHELL, shell = "zsh"), shown = true, terminal = { true })
+            idle()
+            assertEquals(0, ShadowVeloCore.commands.count { it.contains("\"op\":\"newWindow\"") })
+            assertEquals(other.id, app.activeRemote?.id)
+            answered("call:2", ActionOutcome.Failed, NO_SUCH_SHELL)
+        } finally {
+            conn.destroy()
+            otherConn.destroy()
+        }
+    }
+
+    /** The tab a request leaves unnamed is the tab shown, the tab on screen only while the phone shows this remote (#804):
+     *  the app refuses it for a remote it does not show, and a named tab is marked on any remote as it is today. */
+    @Test fun anUnnamedTabIsRefusedForARemoteThePhoneDoesNotShowAndANamedOneIsTaken() {
+        app = AppController(context, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), FakeGlobalTabRules())
+        app.addRemote("example-label", url)
+        val remote = app.saved.single()
+        app.addRemote("another-label", otherUrl)
+        val other = app.saved.last()
+        app.store.saveOpenLinks(remote.id, true)
+        app.store.saveOpenLinks(other.id, true)
+        idle()
+        val conn = checkNotNull(app.connectionOf(remote))
+        val otherConn = checkNotNull(app.connectionOf(other))
+        conn.publish(state("one", listOf(SessionInfo("session:a", "a", tabs = listOf(TabInfo("w"))))))
+        otherConn.publish(state("two", listOf(SessionInfo("session:p", "p", tabs = listOf(TabInfo("w2"))))))
+        idle()
+        assertEquals(remote.id, app.activeRemote?.id)
+        val actions = RemoteActions(app, null, keyboard = {})
+        try {
+            // The request came through a remote the phone does not show, and names no tab: the core filled the tab shown
+            // in, which is no tab on screen. Failed, and nothing is muted.
+            actions.take(conn, ActionRequest("call:1", ActionRequest.TAB_MUTE, window = "w"), shown = false, terminal = { true })
+            idle()
+            answered("call:1", ActionOutcome.Failed, NO_TAB_SHOWN)
+            assertFalse(app.store.mutedTabs.isMuted(conn.url, "w"))
+            // The tab named by its id is muted on the same remote, not drawn, as it is today.
+            actions.take(conn, ActionRequest("call:2", ActionRequest.TAB_MUTE, window = "w", named = true), shown = false, terminal = { true })
+            idle()
+            answered("call:2", ActionOutcome.Performed)
+            assertTrue(app.store.mutedTabs.isMuted(conn.url, "w"))
+            // Of the remote drawn the unnamed tab is the tab on screen: it is taken, and the mute toggles back off.
+            actions.take(conn, ActionRequest("call:3", ActionRequest.TAB_MUTE, window = "w"), shown = true, terminal = { true })
+            idle()
+            answered("call:3", ActionOutcome.Performed)
+            assertFalse(app.store.mutedTabs.isMuted(conn.url, "w"))
         } finally {
             conn.destroy()
             otherConn.destroy()

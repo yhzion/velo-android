@@ -20813,22 +20813,23 @@ test "Core: a tab action marks or mutes the tab its request names, else the one 
     defer UrlTaker.reset();
     defer DeedTaker.reset();
 
-    // None named: the tab shown is marked, with the boolean the request named.
+    // None named: the tab shown is marked, with the boolean the request named, and the handoff
+    // says the tab was not named.
     try deedAsked(core, "1", client_actions.tab_unread, "{\"unread\":true}");
-    try testing.expectEqualStrings("{\"call\":\"1\",\"action\":\"client.tab.unread\",\"window\":\"window:w\",\"unread\":true}", DeedTaker.last().?);
+    try testing.expectEqualStrings("{\"call\":\"1\",\"action\":\"client.tab.unread\",\"window\":\"window:w\",\"unread\":true,\"named\":false}", DeedTaker.last().?);
     core.command("{\"op\":\"actionPerformed\",\"call\":\"1\",\"outcome\":\"performed\"}");
     try expectReply(core, "1", null);
     // Marked read, and left out to toggle: the boolean is left out of the handoff.
     try deedAsked(core, "2", client_actions.tab_unread, "{\"window_id\":\"window:w\",\"unread\":false}");
-    try testing.expectEqualStrings("{\"call\":\"2\",\"action\":\"client.tab.unread\",\"window\":\"window:w\",\"unread\":false}", DeedTaker.last().?);
+    try testing.expectEqualStrings("{\"call\":\"2\",\"action\":\"client.tab.unread\",\"window\":\"window:w\",\"unread\":false,\"named\":true}", DeedTaker.last().?);
     core.command("{\"op\":\"actionPerformed\",\"call\":\"2\",\"outcome\":\"performed\"}");
     try deedAsked(core, "3", client_actions.tab_unread, "{\"window_id\":\"window:w\"}");
-    try testing.expectEqualStrings("{\"call\":\"3\",\"action\":\"client.tab.unread\",\"window\":\"window:w\"}", DeedTaker.last().?);
+    try testing.expectEqualStrings("{\"call\":\"3\",\"action\":\"client.tab.unread\",\"window\":\"window:w\",\"named\":true}", DeedTaker.last().?);
     core.command("{\"op\":\"actionPerformed\",\"call\":\"3\",\"outcome\":\"performed\"}");
     try expectReply(core, "3", null);
     // Mute: the same shape, by its own name and switch.
     try deedAsked(core, "4", client_actions.tab_mute, "{\"muted\":true}");
-    try testing.expectEqualStrings("{\"call\":\"4\",\"action\":\"client.tab.mute\",\"window\":\"window:w\",\"muted\":true}", DeedTaker.last().?);
+    try testing.expectEqualStrings("{\"call\":\"4\",\"action\":\"client.tab.mute\",\"window\":\"window:w\",\"muted\":true,\"named\":false}", DeedTaker.last().?);
     core.command("{\"op\":\"actionPerformed\",\"call\":\"4\",\"outcome\":\"performed\"}");
     try expectReply(core, "4", null);
 

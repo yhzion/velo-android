@@ -3789,7 +3789,9 @@ pub const Core = struct {
     }
 
     /// The tab of this remote the phone shows now: the selected session's active tab, else its
-    /// first. Null while no view of it is held, as a parked core holds none (#804).
+    /// first. Null while no view of it is held, as a parked core holds none (#804). It is the
+    /// tab on screen only while the phone shows this remote; the app refuses the tab a request
+    /// left unnamed for another, so a tab on a remote that is not shown is named by its id.
     fn shownTab(self: *const Core) ?[]const u8 {
         const selected = self.selected orelse return null;
         return self.floatingTab(selected, null);

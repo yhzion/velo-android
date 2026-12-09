@@ -3209,15 +3209,21 @@ the `rex` CLI):
   tab shown (`Core.shownTab`, the selected session's active tab). Refused, not guessed at: a
   tab that is not there, a `window_id` that is not a string, an `unread` or a `muted` that is
   not a boolean (what it would leave them at is the phone's to know), and no tab named while
-  none is shown. An empty `window_id` names none: the tab shown is the one.
+  none is shown. An empty `window_id` names none: the tab shown is the one. Whether the tab
+  was named rides in the handoff (`"named"`), and the app answers an unnamed one `failed`
+  while it shows another remote: the tab shown is the tab on screen only for the remote drawn.
 - `client.navigate.back` and `client.navigate.forward` are the two steps of the places history
   the phone keeps, and read the common gates alone. `client.scroll.top` and
-  `client.scroll.bottom` act on the pane on screen, and need one as the keyboard does.
+  `client.scroll.bottom` act on the pane on screen, and need one as the keyboard does; a pane
+  that is already at the end the request asks for is answered `performed` as the keyboard's
+  is, and `failed` says no pane is there.
   `client.shells.list` is the app's to answer: it needs nothing of the core.
 - `client.tab.new.shell` takes the `shell` the request names, which the app looks for among the
   entries its remote saves (a value first, else a name that one entry alone has): refused with
   no shell named, one that is empty or not a string, and answered by the app when it saves no
-  such entry. `client.host.disconnect` takes the `host` the request names by its address, or
+  such entry. A remote that is not drawn is shown first, as New Tab with… is at the sidebar,
+  so a parked remote's tab is started all the same. `client.host.disconnect` takes the `host`
+  the request names by its address, or
   none for the remote the request came through; which hosts are saved is the app's to know, and
   an address that is not a string is refused.
 - A request that its rule lets through is kept and marked like a link (`Core.keepAction`,
@@ -3226,15 +3232,16 @@ the `rex` CLI):
 
 A request that passes goes to the app (`Host.onAction`, JSON from `handoff`: `call`, `action`,
 and for `session.select` the `session`, by its id; for a tab action the `window`, with
-`unread` or `muted` left out when it toggles; for `client.tab.new.shell` the `shell`; for
+`unread` or `muted` left out when it toggles and `named` saying whether the request named the
+tab; for `client.tab.new.shell` the `shell`; for
 `client.host.disconnect` the `host`, empty for the remote the request came through). The app
 looks once more (`ui/RemoteActions.kt`): at the switch and the screen
 (`AppController.receiveAction`, `actionStop`), at whether it lists the session or the tab, and,
 for the keyboard and the scroll, at the remote being the one drawn with a terminal that takes
 them now. A session is shown with `goToPlace`, as the sidebar shows one, of whichever of the
 app's remotes; the keyboard and the scroll are the drawn remote's alone; a tab is marked or
-muted as the tab menu's items do; the places history steps as Previous place and Next place do;
-a tab is started with the saved shell; a saved host is disconnected as Disconnect at the phone
+muted as the tab menu's items do, its id on any remote, the unnamed one refused for another; the places history steps as Previous place and Next place do;
+a tab is started with the saved shell, a remote that is not drawn shown first, as New Tab with… is at the sidebar; a saved host is disconnected as Disconnect at the phone
 does, the host the request came through answered before its connection closes. It answers with
 the intent `actionPerformed{call,outcome,detail?,result?}`, and `outcome` words the
 `client.reply` (`performed`; `away`, `failed` → `refused`, `failed` with the app's own

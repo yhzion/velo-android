@@ -1043,7 +1043,9 @@ internal fun Workspace(
         RemoteActions(app, notification, keyboard = { show -> if (show) input.showTerminalKeyboard() else input.hideTerminalKeyboard() },
             sessionShown = { if (covers) sidebar = false },
             stepPlace = { forward -> stepPlace(forward) },
-            scroll = { top -> focused?.let { c.jump(it, if (top) PaneJump.Top else PaneJump.Bottom) } ?: false },
+            // Whether a pane of this remote is there to scroll, not whether the jump moved it (#804): a pane already at the
+            // end the request asks for stays where it is, and is answered performed as the keyboard's is (#833).
+            scroll = { top -> focused?.also { c.jump(it, if (top) PaneJump.Top else PaneJump.Bottom) } != null },
         ).take(c, request, shown = c === conn, terminal = { canAcceptInput && windowFocused })
     }
     DisposableEffect(app, conn) {
