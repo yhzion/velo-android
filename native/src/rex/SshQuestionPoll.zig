@@ -6,7 +6,8 @@
 //!
 //! The SSH pool asks every question of a login through a queue the app reads: a host key, known
 //! or not (the app answers a known one from its store), a password, a keyboard-interactive
-//! prompt. A question nobody answers ends its login after 120 s. So the queue is read often
+//! prompt. A question nobody answers waits for the user as long as its dialog is up (#786); the
+//! pool ends it only with its login. So the queue is read often
 //! while a login may ask: while an SSH login dials for the first time, for a while after it
 //! lost its link, and while the user has a question on screen. It is read seldom while SSH
 //! logins only fail and retry, and not at all when nothing can ask.
@@ -55,7 +56,7 @@ pub const Remote = struct {
 pub const poll_ms: u32 = 300;
 /// How often the queue is read while SSH logins only fail and retry, in ms. The core keeps
 /// `error` or `reconnecting` through its next dial, so a retry is not seen; a saved password or
-/// host key still answers it within seconds, as a question waits 120 s.
+/// host key still answers it within seconds, as a question waits until the app answers it.
 pub const slow_poll_ms: u32 = 5_000;
 /// How long after a login lost its link the queue is still read every `poll_ms`, in ms: each new
 /// login asks about the host key, and maybe a saved password answers it, so neither waits the

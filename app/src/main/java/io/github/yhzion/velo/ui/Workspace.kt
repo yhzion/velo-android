@@ -287,9 +287,17 @@ internal fun Workspace(
         if (linkQuestion != null || forwardPort != null) return
         conn.steady.session?.let { ForwardTarget(conn.linkGeneration, it, block) }?.takeIf(::current)?.let { forwardPort = it }
     }
+    val fileContext = LocalContext.current
+    val files = remember { RemoteFileOpener.of(fileContext) }
     // The links Rex users ask this phone to open (`rex open`, #546), while this workspace is on screen: a web link
-    // opens at once, and one to the remote's loopback asks with the forward question, as a tap on one does.
-    val urlOpens = remember(conn) { UrlOpens(question = { linkQuestionOnScreen(linkQuestion, forwardPort) }, ask = { linkQuestion = it }) }
+    // opens at once, one to the remote's loopback asks with the forward question, as a tap on one does, and a file
+    // of the remote or a mail link asks first too (#791). The file dialogs are questions as well: a request that comes
+    // while the question before an app package or a download's dialog waits is answered `busy` (#791).
+    val urlOpens = remember(conn) {
+        UrlOpens(question = { linkQuestionOnScreen(linkQuestion, forwardPort) }, ask = { linkQuestion = it },
+            files = RexFileOpener { block, path, why, done -> files.open(conn, block, path, why = why, done = done) },
+            fileDialog = { files.question != null || files.download?.shown == true })
+    }
     val urlContext = LocalContext.current
     // A port chosen in Forward Port… goes to its page as a tapped loopback link does, through the link question above.
     val forwardPortContext by rememberUpdatedState(urlContext)
@@ -310,7 +318,6 @@ internal fun Workspace(
     // The remote went away under a request's question: the server answered for it, and nothing can be forwarded.
     val urlLinked = conn.connected
     LaunchedEffect(urlLinked) { if (!urlLinked) urlOpens.linkLost(conn.urlOpenLink) }
-    val fileContext = LocalContext.current
     // Whether the home screen app pins shortcuts (#545). The default home screen app changes only while Velo is in the
     // background, so it is asked again each time Velo comes back: the menus never offer what the new one refuses.
     var homeScreen by remember(fileContext) { mutableStateOf(HomeShortcuts.supported(fileContext)) }
@@ -318,7 +325,6 @@ internal fun Workspace(
         homeScreen = HomeShortcuts.supported(fileContext)
         onPauseOrDispose { }
     }
-    val files = remember { RemoteFileOpener.of(fileContext) }
     DisposableEffect(fileContext) {
         val activity = fileContext as? android.app.Activity
         files.activity = activity
@@ -446,7 +452,8 @@ internal fun Workspace(
     /**
      * Close [target] on [c] now. The server keeps what was closed for Undo Close, which [closeOffers] offers while
      * it can be asked for (#631); after Close Other Tabs or Panes only when it closed one tab or pane, since an undo
-     * would bring back only the last of several ([closedNoticeText], #663). When that changes what the panes show
+     * would bring back only the last of several ([closedNoticeText], #663). With Undo Close lasts at Off the core asks
+     * for no hold, so no notice shows (#793). When that changes what the panes show
      * ([closeChangesThePanes]: the shown tab, the shown session, a pane) the rule of [showing] applies; closing
      * anything else edits the sidebar's list, which stays open.
      */
@@ -454,7 +461,7 @@ internal fun Workspace(
         val batch = target is CloseTarget.OtherTabs || target is CloseTarget.OtherPanes
         if ((batch || target is CloseTarget.Pane || target is CloseTarget.LastPane) && closeQuestion(c.state, target) == null) return
         // Named while the state still holds what closes; null for a close of several, which offers no undo.
-        val noticeText = closedNoticeText(c.state, target)
+        val noticeText = if (s.undoCloseLasts == UndoCloseLasts.Off) null else closedNoticeText(c.state, target)
         val seen = closeChangesThePanes(c.state, active = c === conn, target)
         val receipt = when (target) {
             is CloseTarget.Pane -> c.op("close", "block" to target.block)
@@ -1558,6 +1565,8 @@ internal fun Workspace(
         val units = PaletteUnits(
             saved = app.saved, removable = activeRemote != null && !removedActive, connected = connected, tunnels = state.canForwardPorts(),
             canUndoClose = undo != null,
+            // With Undo Close lasts at Off no close is held, so the command is not listed at all (#793).
+            undoCloseOffered = s.undoCloseLasts != UndoCloseLasts.Off,
             session = state.session != null, tab = tab != null, pane = pane != null, paneCount = paneCount, floating = floating, zoomed = zoomed,
             hasTiledPane = window?.layout != null, canReconnect = mark.canReconnect, capsuleCorner = shownCorner(s.capsuleCorner),
             tabForward = tab?.let { tabStep(sessionTabOrder(state, it.session), it.tab, true) } != null,
@@ -1746,9 +1755,8 @@ internal fun Workspace(
             destructive = true, text = "$got$of")
     }
     files.question?.let { q ->
-        VeloDialog("Install ${q.file.name}?", { files.question = null }, confirmText = "Open", focusCancel = true,
-            text = "A program in the terminal printed this path. Opening an app package starts installing it.",
-            onConfirm = { files.answer(q) })
+        VeloDialog("Install ${q.file.name}?", { files.dismiss(q) }, confirmText = "Open", focusCancel = true,
+            text = "${q.why} Opening an app package starts installing it.", onConfirm = { files.answer(q) })
     }
     linkQuestion?.let { q ->
         VeloDialog(q.title, { if (linkQuestion === q) { linkQuestion = null; q.dismissed() } }, confirmText = q.confirm, focusCancel = true,
@@ -1835,7 +1843,8 @@ internal fun Workspace(
         else LaunchedEffect(asked) { remoteDetailsFor = null }
     }
     ErrorNoticeTimer(conn, heard)
-    // Beside the notice, wherever that is drawn: a move between the pane column and the sidebar keeps its time (#662).
+    // Beside the notice, wherever that is drawn: a move between the pane column and the sidebar does not start its wait
+    // for the state again (#662).
     UndoCloseNoticeTimer(closeOffers, closeNotice, dismiss = { if (closeNotice === it) closeNotice = null })
 }
 

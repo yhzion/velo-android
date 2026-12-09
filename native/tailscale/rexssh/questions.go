@@ -8,9 +8,6 @@ import (
 	"time"
 )
 
-// questionTimeout is how long a login waits for one answer.
-const questionTimeout = 120 * time.Second
-
 // answerCancel is the answer of the user's Cancel, on a decline (ok false) of any question:
 // the login fails as declined with errCanceled. Any other decline (Velo's own) and a
 // question left unanswered fail with errDeclined.
@@ -37,8 +34,9 @@ const answerCancel = "cancel"
 // login.ask); its refusal is then carried as well.
 //
 // AfterStall (JSON "after_stall", left out when false) marks the password and prompt
-// questions of a login that follows one where the host left an answer without a reply for
-// the step timeout (45 s, a slow PAM): the host may have taken that answer, or may still
+// questions of a login that follows one where the host left an answer without a reply until
+// the login gave up (5 minutes, #786: a Duo push or an approval nobody answered, a slow PAM):
+// the host may have taken that answer, or may still
 // be working on it. Also of a login that follows two which the host closed after a
 // password, without a reply (the second stopped as password_refused): it never said that
 // the password was wrong. Kotlin asks the user instead of answering from a saved password,
@@ -63,14 +61,15 @@ type Question struct {
 	AfterStall  bool   `json:"after_stall,omitempty"`
 }
 
-// Asker answers questions. ok is false when the question was declined or timed out.
+// Asker answers questions. ok is false when the question was declined, or its context
+// ended before an answer came.
 type Asker interface {
 	Ask(ctx context.Context, q Question) (answer string, ok bool)
 }
 
 // Queue is an Asker that parks each question until Answer is called for it (Kotlin polls
-// Pending), the context ends, or questionTimeout passes. A question that stops waiting
-// leaves Pending.
+// Pending) or the context ends. A question has no time of its own (#786): one nobody
+// answers waits as long as its login lives. A question that stops waiting leaves Pending.
 type Queue struct {
 	mu      sync.Mutex
 	last    int64
@@ -123,13 +122,10 @@ func (q *Queue) Ask(ctx context.Context, question Question) (string, bool) {
 	w.q = question
 	q.waiting[question.ID] = w
 	q.mu.Unlock()
-	timer := time.NewTimer(questionTimeout)
-	defer timer.Stop()
 	select {
 	case a := <-w.answer: // Answer took it out of waiting
 		return a.text, a.ok
 	case <-ctx.Done():
-	case <-timer.C:
 	}
 	// The question stops waiting, unless Answer took it first: then its answer is in the
 	// channel already, and Answer told the caller it arrived, so it counts.
@@ -162,7 +158,7 @@ func (q *Queue) Pending() []Question {
 
 // Answer answers question id; ok false declines it. It reports whether the question was
 // still waiting, which is whether the asker gets this answer: false for a question whose
-// time ran out or whose login gave up, however close the two came.
+// login was forgotten, or whose connection ended under a Retry, however close the two came.
 func (q *Queue) Answer(id int64, text string, ok bool) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()

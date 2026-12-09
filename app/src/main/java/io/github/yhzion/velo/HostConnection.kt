@@ -28,6 +28,7 @@ import io.github.yhzion.velo.core.steady
 import io.github.yhzion.velo.core.PlaceVisits
 import io.github.yhzion.velo.core.hostKey
 import io.github.yhzion.velo.ui.CURSOR_SETTING
+import io.github.yhzion.velo.ui.UNDO_CLOSE_SETTING
 import io.github.yhzion.velo.ui.cursorSetting
 import io.github.yhzion.velo.ui.ComposerAttachment
 import io.github.yhzion.velo.ui.ForwardAnswer
@@ -528,6 +529,8 @@ open class HostConnection(
         // Off until the person turns it on: no program's copy reaches the phone's clipboard (#650).
         setting("programCopy", env.settings.programCopy)
         setting("autoBalanceSplits", env.settings.autoBalanceSplits)
+        // How long a close is held for Undo Close (#793): a minute until the person picks another of UndoCloseLasts.
+        setting(UNDO_CLOSE_SETTING, env.settings.undoCloseLasts.secs)
         setting("onScreen", env.onScreen)
     }
 
@@ -1334,7 +1337,7 @@ internal class ErrorNote {
 private val sshSentenceCodes = setOf(
     "malformed", "no_user", "unreachable", "not_ssh", "closed_before_login", "password_refused",
     "key_refused", "host_key_changed", "declined", "not_installed", "ssh_unavailable", "ssh_not_ready",
-    "no_common_algorithm", "login_refused",
+    "no_common_algorithm", "login_refused", "answer_stalled",
 )
 
 /**
@@ -1362,10 +1365,12 @@ internal fun errorText(code: String, message: String): String = when {
  * The failures retrying cannot fix (`permanent_failures` in `native/src/rex/Core.zig`): the core
  * stops on them until the user reconnects (a `key_refused` remote also when the key list changes,
  * once), since trying again would ask the user again, pile up refused logins or probe for nothing.
+ * A host that left an answer without a reply (`answer_stalled`, #786) is one: another login would
+ * send the answer, and a second push or link with it.
  */
 private val stoppingFailures = setOf(
     "declined", "host_key_changed", "password_refused", "key_refused", "not_installed", "malformed", "no_user", "ssh_unavailable",
-    "no_common_algorithm", "login_refused",
+    "no_common_algorithm", "login_refused", "answer_stalled",
 )
 
 /**

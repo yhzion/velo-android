@@ -40,6 +40,7 @@ import io.github.yhzion.velo.ui.hexOf
 import io.github.yhzion.velo.ui.readKeyOrder
 import io.github.yhzion.velo.ui.OverviewLayout
 import io.github.yhzion.velo.ui.LastTabClose
+import io.github.yhzion.velo.ui.UndoCloseLasts
 import io.github.yhzion.velo.ui.NativeRailRules
 import io.github.yhzion.velo.ui.NativeRailTapJudge
 import io.github.yhzion.velo.ui.NativeRailShake
@@ -102,6 +103,13 @@ class Settings internal constructor(
         private set
     /** What closing a session's last tab does (Appearance → Interface → Closing last tab); phone only, not sent with `app.setting`. */
     var lastTabClose by mutableStateOf(LastTabClose.parse(prefs.getString("lastTabClose", null)))
+        private set
+    /**
+     * How long a close is held for Undo Close (Appearance → Interface → Undo Close lasts, #793): a minute until the
+     * person picks another of [UndoCloseLasts], Off asks the core for no hold. Each core hears it
+     * (`setting{undoCloseSecs}`) and keeps each close for the time it was sent with.
+     */
+    var undoCloseLasts by mutableStateOf(UndoCloseLasts.parse(prefs.getString("undoCloseLasts", null)))
         private set
     /**
      * Balance a tab's splits after a split or a close made on this phone (Appearance → Interface, #666). Off until the
@@ -242,6 +250,9 @@ class Settings internal constructor(
     /** Run the app's own Tailscale node and connect through it. */
     var tailnet by mutableStateOf(prefs.getBoolean("tailnet", false))
         private set
+    /** The node sends its logs to Tailscale (#787): off until the person turns it on, as a tailnet with network flow logging requires. */
+    var tailnetSendLogs by mutableStateOf(prefs.getBoolean("tailnetSendLogs", false))
+        private set
     /** The node's name on the tailnet. */
     var tailnetName by mutableStateOf(prefs.getString("tailnetName", DEFAULT_TAILNET_NAME)!!)
         private set
@@ -292,6 +303,7 @@ class Settings internal constructor(
     fun saveUiSize(v: UiSize) { uiSize = v; prefs.edit().putString("uiSize", v.saved).apply() }
     fun saveOverviewLayout(v: OverviewLayout) { overviewLayout = v; prefs.edit().putString("overviewLayout", v.saved).apply() }
     fun saveLastTabClose(v: LastTabClose) { lastTabClose = v; prefs.edit().putString("lastTabClose", v.saved).apply() }
+    fun saveUndoCloseLasts(v: UndoCloseLasts) { undoCloseLasts = v; prefs.edit().putString("undoCloseLasts", v.saved).apply() }
     fun saveAutoBalanceSplits(on: Boolean) { autoBalanceSplits = on; prefs.edit().putBoolean("autoBalanceSplits", on).apply() }
     fun saveRailPosition(v: RailPosition) { railPosition = v; prefs.edit().putString("railPosition", v.saved).apply() }
     fun saveRailSwitchAction(v: RailSwitchAction) { railSwitchAction = v; prefs.edit().putString("railSwitchAction", v.saved).apply() }
@@ -368,6 +380,7 @@ class Settings internal constructor(
     fun saveDoubleTapKey(v: TapKey) { doubleTapKey = v; prefs.edit().putString("doubleTapKey", v.saved).apply() }
     fun saveTripleTapKey(v: TapKey) { tripleTapKey = v; prefs.edit().putString("tripleTapKey", v.saved).apply() }
     fun saveTailnet(v: Boolean) { tailnet = v; prefs.edit().putBoolean("tailnet", v).apply() }
+    fun saveTailnetSendLogs(v: Boolean) { tailnetSendLogs = v; prefs.edit().putBoolean("tailnetSendLogs", v).apply() }
     fun saveTailnetName(v: String) { tailnetName = v; prefs.edit().putString("tailnetName", v).apply() }
     fun saveTailnetRan(v: Boolean) { if (v != tailnetRan) { tailnetRan = v; prefs.edit().putBoolean("tailnetRan", v).apply() } }
 
@@ -868,6 +881,25 @@ class AppController(
         }
     }
 
+    /**
+     * The node sends its logs to Tailscale, or does not (#787); the choice persists. The node reads it when it
+     * starts, so turning the switch on starts the node again, as renaming it does, and its sign-in stays; turning it
+     * off changes nothing until the next start. A node that was off is switched on when the switch is turned on, as
+     * by a log in: the switch is under the node's own, and turning it on means running it. Turning it off while the
+     * node is off leaves it off.
+     */
+    fun setTailnetSendLogs(on: Boolean) {
+        settings.saveTailnetSendLogs(on)
+        when {
+            settings.tailnet -> {
+                startTailnet()
+                reconnectAll()
+            }
+            on -> setTailnet(true)
+            else -> {}
+        }
+    }
+
     /** Rename the node; a running node restarts under the new name. */
     fun setTailnetName(name: String) {
         val clean = name.trim()
@@ -901,14 +933,14 @@ class AppController(
         tailnetLogin.open(uri, page.url)
     }
 
-    /** Log out through the node without changing the switch. */
+    /** Log out through the node without changing the switch, or the logs switch. */
     fun logoutTailnet() {
         if (!settings.tailnetControlLocked) return
-        Tailnet.logout(tailnetDir, settings.tailnetName, settings.tailnetControlUrl, settings.tailnet)
+        Tailnet.logout(tailnetDir, settings.tailnetName, settings.tailnetControlUrl, settings.tailnet, settings.tailnetSendLogs)
         if (settings.tailnet) reconnectAll()
     }
 
-    private fun startTailnet() = Tailnet.start(tailnetDir, settings.tailnetName, settings.tailnetControlUrl)
+    private fun startTailnet() = Tailnet.start(tailnetDir, settings.tailnetName, settings.tailnetControlUrl, settings.tailnetSendLogs)
 
     /** The connection of the row [remote]: a saved remote's, or the removed active one's. */
     fun connectionOf(remote: Remote): HostConnection? = remotes.connectionOf(remote)
@@ -1169,6 +1201,8 @@ class AppController(
 
     /** Wake only a core in retry backoff. A first dial, an SSH question or a stopped login has no wait to shorten. */
     private fun retryAfterNetworkReturn() {
+        // The node that is not connected counts its 15 seconds from the network's return (#788).
+        Tailnet.networkReturned()
         for (conn in remotes.all) {
             if (!conn.retryOnNetworkReturn || conn.url in sshQuestions.needsAnswer.value || conn.url in sshKeys.waiting) continue
             conn.reconnect(byUser = false)
