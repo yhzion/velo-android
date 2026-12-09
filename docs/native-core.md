@@ -732,7 +732,9 @@ Behaviour:
   Publishes a full snapshot or a patch when state changes. On drop: status `reconnecting`, backoff
   1 s → 2 minutes (`backoffMs`: 1, 2, 4, 8, 8, 30 s, then 120 s, #801), reconnect with the
   latest tokens. The gaps start over from 1 s after a connection that reached its bootstrap,
-  after a stop, and at every `connect` (Reconnect).
+  after a stop, at every `connect` (Reconnect), and at `wake`: the app came to the foreground,
+  which ends a wait between two tries and nothing else (a dial in progress, a connected link, a
+  stopped login and a stream's own wait stay as they are; no epoch, status or note changes).
 - A ticket is kept with the address that issued it, as one value (`Issued`): what the
   control connection reached when it answered the request. The ticket is sent to that
   address, and nowhere else, whatever address the control connection reaches later. A
@@ -3033,9 +3035,7 @@ and leaves the question open; `not_supported` from one app leaves it with the ot
 action that a client loads with `client.set_script` is not offered, and `rex.ui.pick` in a
 script run by `rex do` returns `nil, "unsupported"`: only the configuration file's actions ask.
 
-## `jni.zig` (Build + JNI)
-
-Exports `Java_io_github_yhzion_velo_core_VeloCore_{start,connect,disconnect,requestState,destroy,selectSession,
+Exports `Java_io_github_yhzion_velo_core_VeloCore_{start,connect,disconnect,requestState,wake,destroy,selectSession,
 command,demandBlocks,key,paneSurface,panePreview,paneResume,paneSuspend,paneScale,panePan,paneTouch,paneCopy,
 paneBracketedPaste,paneHasSelection,paneClearSelection,paneSwaps,paneReady}` and `JNI_OnLoad`
 (caches `JavaVM`). Signatures per `app/src/main/java/io/github/yhzion/velo/core/VeloCore.kt`.

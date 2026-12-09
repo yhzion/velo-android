@@ -25,13 +25,15 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Opening the app starts a remote's tries over from the first gap (#801), also while the background
- * connection kept the process and its cores alive: [AppController.retryOnForeground] dials the
- * remote that is waiting out a backoff, and leaves alone the ones a returning network leaves alone.
- * The core is [ShadowVeloCore], whose `connect` is the dial counted here.
+ * Opening the app wakes a core that is waiting between two tries (#801), also while the background connection kept the
+ * process and its cores alive. The wake is the core's own ([VeloCore.wake]): it ends that wait only, and leaves a dial
+ * in progress, a connected link, a stopped login and a stream's own wait as they are, replacing nothing and clearing
+ * no notice. The core is [ShadowVeloCore], which records each `wake` and each `connect`; a `connect` is what a dial
+ * and an SSH host's waiting notice would be replaced by, so none of these tests may see a second one.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class, shadows = [ShadowVeloCore::class], instrumentedPackages = [CorePackage])
+@Config(sdk = [34], application = Application::class, shadows = [ShadowVeloCore::class, ShadowSshNative::class],
+    instrumentedPackages = [CorePackage])
 class ForegroundRetryTest {
     private var app: AppController? = null
     private val dialed = CopyOnWriteArrayList<String>()
@@ -42,39 +44,77 @@ class ForegroundRetryTest {
         app?.destroy()
         idle()
         ShadowVeloCore.onConnect = null
+        ShadowVeloCore.wakes.clear()
         dialed.clear()
     }
 
-    @Test fun comingToTheForegroundDialsARemoteWaitingOutABackoffAndLeavesAConnectedOneAlone() {
+    @Test fun aForegroundWakeWakesTheCoreAndDoesNotConnectAgain() {
         ShadowVeloCore.onConnect = { dialed += it }
-        app = controller()
+        app = controller("https://work.example.ts.net")
         val controller = app!!
-        await("both saved remotes' first dials") { dialed.size == 2 }
-        val work = controller.saved.single { it.url == "https://work.example.ts.net" }
-        val lab = controller.saved.single { it.url == "https://lab.example.ts.net" }
-        val waiting = checkNotNull(controller.connectionOf(work))
-        // The process was kept alive while the app was away, and the core waits out a long gap.
-        waiting.publish(UiState(server = "work.example.ts.net", status = "reconnecting"))
+        await("the saved remote's first dial") { dialed.size == 1 }
+        val work = controller.saved.single()
+        // The process was kept alive while the app was away, and the core waits between two tries.
+        checkNotNull(controller.connectionOf(work)).publish(UiState(server = "work.example.ts.net", status = "reconnecting"))
         idle()
-        assertEquals("reconnecting", waiting.state.status)
 
         controller.retryOnForeground()
 
-        // The waiting remote dials again, the connected one does not: the same calls a returning
-        // network makes, so opening the app starts the tries over from 1 second as a new process does.
-        await("the foreground dial") { dialed.size >= 3 }
-        assertEquals(listOf(work.url, lab.url).toSet(), dialed.take(2).toSet())
-        assertEquals(work.url, dialed[2])
-        assertEquals(3, dialed.size)
+        // The core is woken, and nothing dials again: the tries start over from the first gap inside the
+        // core, where a wait between two of them ends, not by a connect that would replace a dial or note.
+        assertEquals(1, ShadowVeloCore.wakes.size)
+        assertEquals(1, dialed.size)
     }
 
-    /** A controller with two saved remotes, which connect as they are made. */
-    private fun controller(): AppController {
+    @Test fun aForegroundWakeLeavesADialInProgressAlone() {
+        // Held inside connect: the app's one dial is still under way while the app comes to the foreground.
+        val dialing = CountDownLatch(1)
+        ShadowVeloCore.onConnect = { url -> dialed += url; dialing.await(10, TimeUnit.SECONDS) }
+        try {
+            app = controller("https://work.example.ts.net")
+            await("the saved remote's dial") { dialed.size == 1 }
+
+            app!!.retryOnForeground()
+
+            // The core decides whether it waits between tries; a dial under way is not one, so no second
+            // dial replaces it.
+            assertEquals(1, ShadowVeloCore.wakes.size)
+            assertEquals(1, dialed.size)
+        } finally {
+            dialing.countDown()
+        }
+    }
+
+    @Test fun aForegroundWakeKeepsAnSshHostsWaitingNotice() {
+        ShadowVeloCore.onConnect = { dialed += it }
+        app = controller("ssh://me@example")
+        val controller = app!!
+        await("the saved remote's first dial") { dialed.size == 1 }
+        val remote = controller.saved.single()
+        // A login that failed and waits between its tries: the state `reconnectingSince`'s stand-in answers.
+        checkNotNull(controller.connectionOf(remote)).publish(UiState(server = "me@example", status = "error"))
+        // The pool's own reads land first, then the host's notice, where one from the pool would go.
+        Thread.sleep(50)
+        idle()
+        controller.sshQuestions.handle(listOf(SshQuestion(
+            id = 9, kind = "notice", target = remote.url, text = "Approve elsewhere: https://example.test/approve",
+        )))
+        assertEquals(9L, controller.sshQuestions.pending.value?.id)
+
+        controller.retryOnForeground()
+
+        // No main-thread turn between the two reads: the host is still waiting for its approval's answer,
+        // and nothing dialled again. A connect would have cleared the notice (`SshQuestions.retry`).
+        assertEquals(9L, controller.sshQuestions.pending.value?.id)
+        assertEquals(1, ShadowVeloCore.wakes.size)
+        assertEquals(1, dialed.size)
+    }
+
+    /** A controller with one saved remote at [url], which connects as it is made. */
+    private fun controller(url: String): AppController {
         val context = context()
         val prefs = context.getSharedPreferences("velo", Context.MODE_PRIVATE)
-        val store = HostStore(prefs)
-        store.saveRemote("Work", "https://work.example.ts.net")
-        store.saveRemote("Lab", "https://lab.example.ts.net")
+        HostStore(prefs).saveRemote("Work", url)
         return AppController(
             context,
             FakeRailRules(onLeft = false),

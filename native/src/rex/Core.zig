@@ -1560,6 +1560,11 @@ pub const Core = struct {
     /// (`permanentFailure`): nothing connects, data streams included, until connect,
     /// disconnect or destroy changes the epoch.
     stopped: ?u64 = null,
+    /// True while the control thread waits between two tries (`Core.sleep`), under `lock`: a
+    /// `wakeBetweenTries` ends that wait, and at any other time it does nothing.
+    in_backoff: bool = false,
+    /// A `wakeBetweenTries` that came while waiting: the wait ends and the tries start over (#801). Under `lock`.
+    woken: bool = false,
 
     // Control connection.
     ws: ?*WebSocket = null,
@@ -4687,23 +4692,40 @@ pub const Core = struct {
 
             const delay = backoffMs(attempt);
             attempt +|= 1;
-            // A connect (Reconnect), a disconnect or destroy ended the wait: the tries start
-            // over from the first gap (#801), as they do when one ends a dial in progress.
+            // A connect (Reconnect), a disconnect, destroy or a wake ended the wait: the tries
+            // start over from the first gap (#801), as they do when one ends a dial in progress.
             if (self.sleep(epoch, delay)) attempt = 0;
         }
     }
 
-    /// Wait `ms`. True when connect, disconnect or destroy ended the wait first.
+    /// Wait `ms`. True when connect, disconnect, destroy or `wakeBetweenTries` ended the wait first.
     fn sleep(self: *Core, epoch: u64, ms: u32) bool {
         const deadline = ds.nowMs(self.io) + ms;
         self.lock.lock();
         defer self.lock.unlock();
-        while (!self.quit and self.epoch == epoch) {
+        self.in_backoff = true;
+        while (!self.quit and self.epoch == epoch and !self.woken) {
             const now = ds.nowMs(self.io);
-            if (now >= deadline) return false;
+            if (now >= deadline) break;
             ds.timedWait(&self.lock, @intCast(@min(deadline - now, 1000)));
         }
-        return true;
+        self.in_backoff = false;
+        const woken = self.woken;
+        self.woken = false;
+        return woken or self.quit or self.epoch != epoch;
+    }
+
+    /// The app came to the foreground (#801): a control thread waiting between two tries dials now,
+    /// and the tries after it start over from the first gap. Nothing else is touched: a dial in
+    /// progress, a connected link, a login stopped on a failure retrying cannot fix and a stream's
+    /// own wait are left as they are, and no epoch, status or note changes, so no login is
+    /// replaced and no SSH notice is cleared.
+    pub fn wakeBetweenTries(self: *Core) void {
+        self.lock.lock();
+        defer self.lock.unlock();
+        if (!self.in_backoff) return;
+        self.woken = true;
+        self.lock.signal();
     }
 
     fn runConnection(self: *Core, epoch: u64, locator: []const u8, tokens: ?[]const u8) Outcome {

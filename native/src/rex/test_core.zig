@@ -927,6 +927,9 @@ const SshFake = struct {
     /// Bytes `serve_data` and `serve_data_always` send after the WELCOME, before the close: a
     /// stream's first data (`markedSnapshot`).
     data: ?[]const u8 = null,
+    /// Send `data` as two frames, its envelope first and the rest after, as a snapshot that comes
+    /// in several messages (#801).
+    split_data: bool = false,
     /// The `serveOneConnection` thread of `serve_first`; joined by `finish`.
     server: ?std.Thread = null,
     /// Calls of `dial` so far, including those held.
@@ -936,6 +939,10 @@ const SshFake = struct {
     locator_len: usize = 0,
     /// When each of the first dials began, ms on the boot clock.
     entered_ms: [16]i64 = @splat(0),
+    /// The data modes' server threads, joined by `finish`: a test may free the snapshot they send
+    /// once it called it.
+    servers: [16]?std.Thread = @splat(null),
+    servers_len: usize = 0,
 
     fn net(self: *SshFake) core_mod.Net {
         return .{ .ssh = .{ .ctx = self, .dial = dial } };
@@ -961,14 +968,16 @@ const SshFake = struct {
         }
         if (self.mode == .serve_data_always or (self.mode == .serve_data and self.entered == self.served)) {
             const fds = try socketPair();
-            const thread = std.Thread.spawn(.{}, serveDataWelcome, .{ fds[1], self.close_code, self.data }) catch |err| {
+            const thread = std.Thread.spawn(.{}, serveDataWelcome, .{ fds[1], self.close_code, self.data, self.split_data }) catch |err| {
                 _ = std.c.close(fds[0]);
                 _ = std.c.close(fds[1]);
                 return err;
             };
-            // No `finish` could join a thread per dial of `serve_data_always`; each ends when
-            // its socket does.
-            if (self.mode == .serve_data_always) thread.detach() else self.server = thread;
+            // Each ends when its socket does; `finish` joins what a test may still have under way.
+            if (self.servers_len < self.servers.len) {
+                self.servers[self.servers_len] = thread;
+                self.servers_len += 1;
+            } else thread.detach();
             return fds[0];
         }
         if (self.problem) |p| problem.set(p.code, p.sentence, p.fix);
@@ -993,13 +1002,18 @@ const SshFake = struct {
         return self.entered_ms[n - 1];
     }
 
-    /// Join the server thread of `serve_first`, if one started.
+    /// Join the server threads a dial started: `serve_first`'s, and each data mode's.
     fn finish(self: *SshFake) void {
         self.lock.lock();
         const server = self.server;
         self.server = null;
+        const running = self.servers;
+        const n = self.servers_len;
+        self.servers = @splat(null);
+        self.servers_len = 0;
         self.lock.unlock();
         if (server) |t| t.join();
+        for (running[0..n]) |thread| if (thread) |t| t.join();
     }
 
     fn release(self: *SshFake) void {
@@ -1133,9 +1147,9 @@ fn serveOneConnection(fd: std.posix.fd_t) void {
 }
 
 /// Plays a Rex server's data endpoint for one stream on `fd`: the upgrade, a WELCOME to the
-/// stream's HELLO, `data` when set (the stream's first data), then a close with `close_code`
-/// (the server wants a new stream).
-fn serveDataWelcome(fd: std.posix.fd_t, close_code: u16, data: ?[]const u8) void {
+/// stream's HELLO, `data` when set (the stream's first data, in two messages when [split]), then a
+/// close with `close_code` (the server wants a new stream).
+fn serveDataWelcome(fd: std.posix.fd_t, close_code: u16, data: ?[]const u8, split: bool) void {
     defer _ = std.c.close(fd);
     var wire: RexWire = .{ .fd = fd, .subprotocol = protocol.terminal_subprotocol };
     wire.upgrade() catch return;
@@ -1148,7 +1162,12 @@ fn serveDataWelcome(fd: std.posix.fd_t, close_code: u16, data: ?[]const u8) void
     std.mem.writeInt(u32, welcome[20..24], 60_000, .little);
     std.mem.writeInt(u64, welcome[24..32], 7, .little);
     wire.sendBinary(&welcome) catch return;
-    if (data) |bytes| wire.sendBinary(bytes) catch return;
+    if (data) |bytes| {
+        // The envelope first, the rest after: a snapshot that comes in several messages (#801).
+        const cut = if (split) @min(10, bytes.len) else bytes.len;
+        wire.sendBinary(bytes[0..cut]) catch return;
+        if (bytes.len > cut) wire.sendBinary(bytes[cut..]) catch return;
+    }
     var close: [4]u8 = .{ 0x88, 0x02, 0, 0 };
     std.mem.writeInt(u16, close[2..4], close_code, .big);
     wire.writeAll(&close) catch return;
@@ -1429,6 +1448,51 @@ test "Core: after a connection that reached the host, the next failure waits the
     _ = try fake.waitEntered(5, 2500);
 }
 
+// #801: the app coming to the foreground ends a wait between tries: the dial comes at once, and
+// the tries after it start over from the first gap.
+test "Core: a wake dials at once in a long gap, and the next failure waits the first gap again" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var fake: SshFake = .{ .problem = .{ .code = "unreachable", .sentence = "Velo couldn't reach h on port 22.", .fix = "" } };
+    const core = try Core.create(testing.allocator, recorder.host(), fake.net(), 1);
+    defer core.destroy();
+
+    // Three failures, with gaps of 1 s, 2 s and 4 s between them: without the wake the fourth
+    // dial comes 4 s after the third.
+    core.connect("ssh://me@h", null);
+    try recorder.waitErrors(3, 10_000);
+    try waitInBackoff(core, 2000);
+    core.wakeBetweenTries();
+    _ = try fake.waitEntered(4, 2500);
+    // That dial failed too: the next one comes after the first gap (1 s), not after the 8 s the
+    // three failures before it had earned.
+    _ = try fake.waitEntered(5, 2500);
+}
+
+// #801: a wake at any other time does nothing: the app coming to the foreground must not hurry a
+// dial in progress, nor the gap the dial after it earns.
+test "Core: a wake while the control connection dials does nothing" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var fake: SshFake = .{ .hold = true };
+    const core = try Core.create(testing.allocator, recorder.host(), fake.net(), 1);
+    defer core.destroy();
+    defer fake.release();
+
+    core.connect("ssh://me@h", null);
+    _ = try fake.waitEntered(1, 5000);
+    core.wakeBetweenTries();
+    core.lock.lock();
+    const kept = core.woken;
+    core.lock.unlock();
+    try testing.expect(!kept);
+    // Released, the dial fails; the wait after it is the first gap, not one a kept wake skipped.
+    fake.release();
+    const released = ds.nowMs(testing.io);
+    _ = try fake.waitEntered(2, 5000);
+    try testing.expect(fake.enteredAt(2) - released >= 700);
+}
+
 test "Core: a dial that works and an upgrade that fails is connect_failed, without the dialer's problem" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
@@ -1602,6 +1666,31 @@ test "DataStream: a WELCOME with no data leaves the gaps growing" {
     try testing.expect(gap >= 2500);
 }
 
+// #801: a snapshot the pane refuses is not served, however many messages it came in: the pane
+// refuses it only at FINISH, so its first message must not start the gaps over.
+test "DataStream: a snapshot the pane refuses at FINISH leaves the gaps growing" {
+    const snapshot = try markedSnapshot(1, "welcome");
+    defer testing.allocator.free(snapshot);
+    // Damage FINISH's CRC, not its framing: the pane shows the READY prefix and refuses the end.
+    snapshot[snapshot.len - 1] ^= 0xff;
+    var fake: SshFake = .{ .mode = .serve_data_always, .data = snapshot, .split_data = true };
+    defer fake.finish();
+    var owner: TicketOwner = .{};
+    const p = try pane.Pane.create(testing.allocator, no_glyphs);
+    defer p.destroy();
+    const stream = try ds.DataStream.start(testing.allocator, testing.io, "ssh://me@h", fake.net(), p, own_ticket, owner.owner());
+
+    // The first gaps are 1 s and 2 s; the third is 4 s. A first message that started the count
+    // over would make every gap 1 s.
+    _ = try fake.waitEntered(3, 8000);
+    _ = try fake.waitEntered(4, 10_000);
+    const gap = fake.enteredAt(4) - fake.enteredAt(3);
+    stream.stop();
+    try owner.waitExited(5000);
+    stream.destroy();
+    try testing.expect(gap >= 2500);
+}
+
 // #801: a REJECT `busy` is the host answering. It must not lengthen the gap a real failure
 // waits, and a failed try must not lengthen the busy gap.
 test "DataStream: busy rejections and failed tries count apart" {
@@ -1617,7 +1706,7 @@ test "DataStream: busy rejections and failed tries count apart" {
     }
     try testing.expectEqual(@as(u32, 5), busy);
     // A failed try after them waits the first gap, as it would on a fresh stream, and starts the
-    // busy rejections over: without that, the failure would wait 2 minutes after them.
+    // busy rejections over: without that, the failure would wait 30 seconds after them.
     const failed = ds.DataStream.after(.retry_backoff, attempt, busy);
     try testing.expectEqual(@as(u32, 1000), failed.delay);
     try testing.expectEqual(@as(u32, 0), failed.busy_attempt);
@@ -1676,6 +1765,19 @@ fn waitStopped(core: *Core, ms: u32) !void {
         const stopped = core.stopped == core.epoch;
         core.lock.unlock();
         if (stopped) return;
+        if (waited >= ms) return error.Timeout;
+        try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
+    }
+}
+
+/// Wait up to `ms` until the control thread waits between two tries (`Core.in_backoff`).
+fn waitInBackoff(core: *Core, ms: u32) !void {
+    var waited: u32 = 0;
+    while (true) : (waited += 5) {
+        core.lock.lock();
+        const waiting = core.in_backoff;
+        core.lock.unlock();
+        if (waiting) return;
         if (waited >= ms) return error.Timeout;
         try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
     }

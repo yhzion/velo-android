@@ -1164,14 +1164,16 @@ class AppController(
     }
 
     /**
-     * The app came to the foreground (#801): a core that is waiting out a backoff gap is dialled
-     * now, so opening the app starts its tries over from the first gap as a new process's do, also
-     * while [BackgroundConnection] kept the process, and its cores, alive. What it changes nothing
-     * for is the same as a returning network's: a connected remote, an SSH question still waiting
-     * for its answer, a login waiting for its keys, or one stopped on a failure retrying cannot fix.
-     * Main thread.
+     * The app came to the foreground (#801): a core that is waiting between two tries dials now, so
+     * opening the app starts its tries over from the first gap as a new process's do, also while
+     * [BackgroundConnection] kept the process, and its cores, alive. The core wakes only that wait:
+     * a dial in progress, a connected remote, a login stopped on a failure retrying cannot fix, a
+     * waiting SSH question and a stream's own wait are left as they are, and nothing is replaced or
+     * cleared ([HostConnection.wakeBetweenTries]). Main thread.
      */
-    fun retryOnForeground() = retryAfterNetworkReturn()
+    fun retryOnForeground() {
+        for (conn in remotes.all) conn.wakeBetweenTries()
+    }
 
     /** Wake only a core in retry backoff. A first dial, an SSH question or a stopped login has no wait to shorten. */
     private fun retryAfterNetworkReturn() {

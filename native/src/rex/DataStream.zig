@@ -354,7 +354,7 @@ pub const DataStream = struct {
         title: [256]u8 = undefined,
         title_len: usize = 0,
         /// Tries in a row that failed to reach the host; each failure waits `backoffMs` of the
-        /// count before it. The first data of a stream starts it over (#801), as does a `restart`.
+        /// count before it. A stream the pane took starts it over (#801), as does a `restart`.
         attempt: u32 = 0,
         /// REJECT `busy`s in a row, counted apart from `attempt`: the host answers a busy one, so
         /// neither kind of try lengthens the other's gap (#801).
@@ -383,13 +383,13 @@ pub const DataStream = struct {
         }
     }
 
+    pub const Wait = struct { delay: u32, attempt: u32, busy_attempt: u32 };
+
     /// What the loop does after [`connectOnce`] returns `outcome`: the wait, and the counts of
     /// tries in a row that failed and of busy rejections in a row. A busy rejection means the
     /// host answered, so it starts the failures over; a failed try means it may not have, so it
     /// starts the busy rejections over. Without that, the rejections a killed app's held
     /// connections earn for a minute or two would make one real failure wait 2 minutes (#801).
-    pub const Wait = struct { delay: u32, attempt: u32, busy_attempt: u32 };
-
     pub fn after(outcome: Outcome, attempt: u32, busy_attempt: u32) Wait {
         return switch (outcome) {
             .finished => .{ .delay = 0, .attempt = attempt, .busy_attempt = busy_attempt },
@@ -513,8 +513,11 @@ pub const DataStream = struct {
             .invalid => return .retry_backoff,
         }
 
-        // The host sent something on this stream: from here on its tries start over (#801).
-        var delivered = false;
+        // The host served the stream: from here on its tries start over (#801). A RESUME continues
+        // a stream the pane already holds, so its first data says so; a HELLO stream's snapshot may
+        // arrive in several messages and the pane can refuse it only at FINISH, so that one counts
+        // when the pane has taken the stream; a snapshot refused at its end is not served.
+        var served = false;
         while (true) {
             const message = (ws.recv() catch return .retry_soon) orelse return closed(st, ws);
             if (message.opcode != .binary) continue;
@@ -524,8 +527,8 @@ pub const DataStream = struct {
                 st.have_token = false;
                 return .retry_backoff;
             };
-            if (!delivered) {
-                delivered = true;
+            if (!served and (resuming or st.consumer.restored)) {
+                served = true;
                 st.attempt = 0;
                 st.busy_attempt = 0;
             }
