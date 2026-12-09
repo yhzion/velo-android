@@ -1028,6 +1028,18 @@ internal fun Workspace(
     fun toggleKeyboard() {
         if (keyboard) input.hideTerminalKeyboard() else if (canType) input.showTerminalKeyboard()
     }
+    // What Rex users ask of this phone other than a link (#803), while this workspace is on screen: a session of any remote is
+    // shown as a tap on it in the sidebar does, and the keyboard of this remote's terminal opens and closes. What the workspace
+    // shows now is read when a request comes, not when this was drawn.
+    val takeAction by rememberUpdatedState<(HostConnection, ActionRequest) -> Unit> { c, request ->
+        RemoteActions(app, notification, keyboard = { show -> if (show) input.showTerminalKeyboard() else input.hideTerminalKeyboard() },
+            sessionShown = { if (covers) sidebar = false }).take(c, request, shown = c === conn, terminal = { canAcceptInput && windowFocused })
+    }
+    DisposableEffect(app, conn) {
+        val taker: (HostConnection, ActionRequest) -> Unit = { c, request -> takeAction(c, request) }
+        app.actionTaker = taker
+        onDispose { if (app.actionTaker === taker) app.actionTaker = null }
+    }
 
     // Edge to edge: keep panes, key bar and rail clear of the soft keyboard and system bars.
     WorkspaceRow(railOnLeft, gap,

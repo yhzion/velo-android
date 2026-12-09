@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Remote Control: `rex do session.select` shows one of a remote's sessions, and Show Keyboard and Hide Keyboard open and close the keyboard, once “Links and questions from Rex” is on for it.
+
 ## 2.32.0 - 2026-12-07
 
 ### Added

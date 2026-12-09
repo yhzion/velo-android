@@ -20194,6 +20194,325 @@ test "Core: a split uses an unfocused or floating anchor's directory and skips p
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
 
+// ------------------------------------------------- the other actions of Rex (#803)
+
+const client_actions = @import("Actions.zig");
+
+/// What the core handed its host for the actions that are not a link (`Host.onAction`), in
+/// order. One test at a time uses it.
+const DeedTaker = struct {
+    var handed: std.ArrayList([]u8) = .empty;
+    /// False: the host takes no action, as an app that cannot read the handoff.
+    var takes: bool = true;
+
+    fn take(_: *anyopaque, text: []const u8) bool {
+        const gpa = testing.allocator;
+        if (!takes) return false;
+        handed.append(gpa, gpa.dupe(u8, text) catch @panic("out of memory")) catch @panic("out of memory");
+        return true;
+    }
+
+    fn reset() void {
+        for (handed.items) |text| testing.allocator.free(text);
+        handed.deinit(testing.allocator);
+        handed = .empty;
+        takes = true;
+    }
+
+    fn last() ?[]const u8 {
+        return if (handed.items.len == 0) null else handed.items[handed.items.len - 1];
+    }
+};
+
+/// A core that shows `session:a` (label `a`) with the terminal `block:t` and lists `session:b`
+/// too, whose host takes links and the other actions. With `on` the person turned Links and
+/// questions from Rex on for this remote.
+fn withDeedTaker(recorder: *Recorder, on: bool) !*Core {
+    UrlTaker.reset();
+    DeedTaker.reset();
+    const core = try withTerminal(recorder, me);
+    core.host.onUrlOpen = UrlTaker.take;
+    core.host.onAction = DeedTaker.take;
+    if (on) core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":true}");
+    // Velo is on the phone's screen, and the server answered the mark of its coming there.
+    try onScreen(core, true);
+    return core;
+}
+
+/// The core reads a request to perform the action `name` with `args`, as `rex do` sends it
+/// from the pane on screen.
+fn deedRead(core: *Core, call: []const u8, name: []const u8, args: []const u8) !void {
+    try performRequested(core, call, name, args, from_pane);
+}
+
+/// The same, read while its caller waits: the server answers the mark sent after it.
+fn deedAsked(core: *Core, call: []const u8, name: []const u8, args: []const u8) !void {
+    try deedRead(core, call, name, args);
+    try answerMark(core);
+}
+
+const deed_names = [_][]const u8{ client_actions.select_session, client_actions.show_keyboard, client_actions.hide_keyboard };
+
+test "Core: turning remote control on declares the four actions, once per connection" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withDeedTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+    defer DeedTaker.reset();
+
+    try testing.expectEqual(@as(usize, 1), queued(core, keymap_method));
+    // A link first, as before, then the others, each declared by this client with what it takes.
+    try expectQueued(core, keymap_method, "{\"name\":\"session.select\",\"kind\":\"client\",\"title\":\"Go to Session\"");
+    // The payload is sent as written, line breaks and all: what is looked for is one line of it.
+    try expectQueued(core, keymap_method, "\"session\":{\"type\":\"string\"");
+    try expectQueued(core, keymap_method, "\"session_id\":{\"type\":\"string\"");
+    try expectQueued(core, keymap_method, "{\"name\":\"client.keyboard.show\",\"kind\":\"client\",\"title\":\"Show Keyboard\"");
+    try expectQueued(core, keymap_method, "{\"name\":\"client.keyboard.hide\",\"kind\":\"client\",\"title\":\"Hide Keyboard\"");
+    // Four alone: the list holds no fifth action.
+    const text = try lastQueued(core, keymap_method);
+    defer testing.allocator.free(text);
+    var count: usize = 0;
+    var rest: []const u8 = text;
+    while (std.mem.indexOf(u8, rest, "\"name\":\"")) |at| : (rest = rest[at + 1 ..]) count += 1;
+    try testing.expectEqual(@as(usize, 4), count);
+
+    // Off declares nothing more, and each request is answered by this client.
+    core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":false}");
+    try testing.expectEqual(@as(usize, 1), queued(core, keymap_method));
+    for (deed_names) |name| {
+        try deedAsked(core, "1", name, "{\"session\":\"a\"}");
+        try expectReply(core, "1", "not_supported");
+    }
+}
+
+test "Core: a request to show a session goes to the app once its caller is known to wait, and actionPerformed answers the server" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withDeedTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+    defer DeedTaker.reset();
+
+    // Read: the core keeps it and sends a mark, as for a link. Nothing is handed on or answered.
+    try deedRead(core, "1", client_actions.select_session, "{\"session\":\"b\"}");
+    try testing.expect(lastMark(core) != null);
+    try testing.expectEqual(@as(usize, 0), DeedTaker.handed.items.len);
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+    // The server answered the mark: the app gets the call, the action and the session by its id.
+    try answerMark(core);
+    try testing.expectEqualStrings("{\"call\":\"1\",\"action\":\"session.select\",\"session\":\"session:b\"}", DeedTaker.last().?);
+    // The core selected nothing itself: the session is the app's to show.
+    {
+        core.lock.lock();
+        defer core.lock.unlock();
+        try testing.expectEqualStrings("session:a", core.selected.?);
+    }
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+    // The app's answer is the server's.
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"1\",\"outcome\":\"performed\"}");
+    try expectReply(core, "1", null);
+
+    // By a label one session alone has, under either name; a refused one says what the app said.
+    try deedAsked(core, "2", client_actions.select_session, "{\"session_id\":\"a\"}");
+    try testing.expectEqualStrings("{\"call\":\"2\",\"action\":\"session.select\",\"session\":\"session:a\"}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"2\",\"outcome\":\"failed\",\"detail\":\"Velo does not have this session on this phone.\"}");
+    try expectReply(core, "2", "refused");
+    try expectQueued(core, reply_method, "Velo does not have this session on this phone.");
+    // With no words of its own, the app's failure is still a failure.
+    try deedAsked(core, "3", client_actions.select_session, "{\"session\":\"b\"}");
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"3\",\"outcome\":\"failed\"}");
+    try expectReply(core, "3", "refused");
+    try expectQueued(core, reply_method, "Velo could not perform the action.");
+    // The app looked and found Velo off the phone's screen, or the switch off.
+    try deedAsked(core, "4", client_actions.select_session, "{\"session\":\"b\"}");
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"4\",\"outcome\":\"away\"}");
+    try expectReply(core, "4", "refused");
+    try expectQueued(core, reply_method, "Velo is not on the phone's screen, so the action was not performed.");
+    try deedAsked(core, "5", client_actions.select_session, "{\"session\":\"b\"}");
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"5\",\"outcome\":\"off\"}");
+    try expectReply(core, "5", "not_supported");
+    try expectQueued(core, reply_method, url_open.turned_off);
+    // An answer to a call the core holds no more goes nowhere.
+    try testing.expectEqual(@as(usize, 5), queued(core, reply_method));
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"5\",\"outcome\":\"failed\"}");
+    try testing.expectEqual(@as(usize, 5), queued(core, reply_method));
+}
+
+test "Core: the keyboard actions go to the app with the call and their name, and start no quiet time" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withDeedTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+    defer DeedTaker.reset();
+
+    // They take nothing: with no args at all, or an empty object.
+    try deedAsked(core, "1", client_actions.show_keyboard, "null");
+    try testing.expectEqualStrings("{\"call\":\"1\",\"action\":\"client.keyboard.show\"}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"1\",\"outcome\":\"performed\"}");
+    try expectReply(core, "1", null);
+    try deedAsked(core, "2", client_actions.hide_keyboard, "{}");
+    try testing.expectEqualStrings("{\"call\":\"2\",\"action\":\"client.keyboard.hide\"}", DeedTaker.last().?);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"2\",\"outcome\":\"performed\"}");
+    try expectReply(core, "2", null);
+    try testing.expectEqual(@as(usize, 2), DeedTaker.handed.items.len);
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+
+    // Neither performed starts the quiet time: a link right after is not held back.
+    try testing.expect(paceMark(core) == null);
+    try openRequested(core, "3", "https://example.com/", from_pane);
+    try testing.expectEqualStrings("{\"call\":\"3\",\"url\":\"https://example.com/\"}", UrlTaker.last().?);
+    // A link opened, and a deed that follows is not held back either: only a link counts.
+    core.command("{\"op\":\"urlOpened\",\"call\":\"3\",\"outcome\":\"opened\"}");
+    try testing.expect(paceMark(core) != null);
+    try deedAsked(core, "4", client_actions.show_keyboard, "null");
+    try testing.expectEqualStrings("{\"call\":\"4\",\"action\":\"client.keyboard.show\"}", DeedTaker.last().?);
+    // A request held back for its pace gets the server's answer as a refusal.
+    try openRead(core, "5", "https://example.com/5", from_pane);
+    try expectReply(core, "5", "refused");
+}
+
+test "Core: session.select for a session this core does not have, for none, or with a window, is refused at once" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withDeedTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+    defer DeedTaker.reset();
+
+    // Refused at once: no mark is sent and nothing kept.
+    try deedRead(core, "1", client_actions.select_session, "{\"session\":\"session:nope\"}");
+    try expectReply(core, "1", "refused");
+    try expectQueued(core, reply_method, "Velo has no session of this remote with this id or label.");
+    try deedRead(core, "2", client_actions.select_session, "{}");
+    try expectReply(core, "2", "refused");
+    try expectQueued(core, reply_method, "The request names no session: give its id or its label as session.");
+    try deedRead(core, "3", client_actions.select_session, "{\"session\":\"a\",\"window_id\":\"window:w\"}");
+    try expectReply(core, "3", "refused");
+    try expectQueued(core, reply_method, "Velo shows a session as it was last shown, and takes no window_id here.");
+    try deedRead(core, "4", client_actions.select_session, "{\"session\":\"a\",\"session_id\":\"b\"}");
+    try expectReply(core, "4", "refused");
+    try expectQueued(core, reply_method, "The request names its session twice: give session or session_id, not both.");
+    try testing.expectEqual(@as(usize, 4), queued(core, reply_method));
+    try testing.expect(lastMark(core) == null);
+    try testing.expectEqual(@as(usize, 0), DeedTaker.handed.items.len);
+}
+
+test "Core: the gates hold for every action, as for a link" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withDeedTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+    defer DeedTaker.reset();
+
+    // Off: not supported, whatever its own rule would say.
+    core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":false}");
+    for (deed_names) |name| {
+        try deedAsked(core, "1", name, "{\"session\":\"nope\"}");
+        try expectReply(core, "1", "not_supported");
+        try expectQueued(core, reply_method, url_open.turned_off);
+    }
+    core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":true}");
+    // Read while Velo was away: refused, and no quiet time starts.
+    try onScreen(core, false);
+    for (deed_names) |name| {
+        try deedAsked(core, "2", name, "{\"session\":\"a\"}");
+        try expectReply(core, "2", "refused");
+        try expectQueued(core, reply_method, "Velo was not on the phone's screen when the request came, so the action was not performed.");
+        // The server says each ended, and makes the next.
+        try refusalEnded(core);
+    }
+    try onScreen(core, true);
+    // The request names a session this core does not have.
+    for (deed_names) |name| {
+        try performRequested(core, "3", name, "{\"session\":\"a\"}", "\"session_id\":\"session:nope\",");
+        try expectReply(core, "3", "refused");
+        try expectQueued(core, reply_method, url_open.unknown_session);
+    }
+    // A parked core shows no terminal: the keyboard has nothing to act on, and a session is
+    // still shown.
+    core.command("{\"op\":\"park\"}");
+    try deedAsked(core, "4", client_actions.show_keyboard, "null");
+    try expectReply(core, "4", "refused");
+    try expectQueued(core, reply_method, "Velo shows no terminal of this remote now. Show one, then ask again.");
+    try deedAsked(core, "5", client_actions.hide_keyboard, "null");
+    try expectReply(core, "5", "refused");
+    try testing.expectEqual(@as(usize, 0), DeedTaker.handed.items.len);
+    // A host that takes no action: not supported, while its links are opened.
+    core.host.onAction = null;
+    for (deed_names) |name| {
+        try deedAsked(core, "6", name, "{\"session\":\"a\"}");
+        try expectReply(core, "6", "not_supported");
+        try expectQueued(core, reply_method, "This client takes no action from Rex.");
+    }
+    // An action that is declared nowhere is not supported, on or off.
+    try deedAsked(core, "7", "session.rename", "{\"label\":\"x\"}");
+    try expectReply(core, "7", "not_supported");
+    try expectQueued(core, reply_method, "Velo does not perform this action.");
+    try testing.expect(paceMark(core) == null);
+    try testing.expectEqual(@as(usize, 0), DeedTaker.handed.items.len);
+}
+
+test "Core: a kept request ends at the end event of its own action alone, and is refused when Velo left before the mark's answer" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withDeedTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+    defer DeedTaker.reset();
+
+    // Kept, waiting for its mark. The end of a link's request, from the same caller, is not
+    // this request's: the app gets the session once the mark is answered.
+    try deedRead(core, "1", client_actions.select_session, "{\"session\":\"a\"}");
+    try performEnded(core, "client:me", "client:cli", "timeout");
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+    try answerMark(core);
+    try testing.expectEqual(@as(usize, 1), DeedTaker.handed.items.len);
+    core.command("{\"op\":\"actionPerformed\",\"call\":\"1\",\"outcome\":\"performed\"}");
+    try expectReply(core, "1", null);
+
+    // The end of a request of its own action and caller, while it is kept: its caller gave up.
+    try deedRead(core, "2", client_actions.hide_keyboard, "null");
+    try performEndedAt(core, 11, "client:me", "client:cli", client_actions.hide_keyboard, "timeout");
+    try expectReply(core, "2", "refused");
+    try expectQueued(core, reply_method, "Velo read the request after its caller stopped waiting, so the action was not performed. Ask again.");
+    try answerMark(core);
+    try testing.expectEqual(@as(usize, 1), DeedTaker.handed.items.len);
+
+    // Velo left the screen before the server answered the mark: nothing is handed on.
+    try deedRead(core, "3", client_actions.show_keyboard, "null");
+    core.command("{\"op\":\"setting\",\"key\":\"onScreen\",\"value\":false}");
+    try answerMark(core);
+    try expectReply(core, "3", "refused");
+    try expectQueued(core, reply_method, "Velo was not on the phone's screen when the request came, so the action was not performed.");
+    try testing.expectEqual(@as(usize, 1), DeedTaker.handed.items.len);
+}
+
+test "Core: an action the app does not take is answered internal at once" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withDeedTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+    defer DeedTaker.reset();
+
+    // The handoff did not reach the app, or the app could not read it.
+    DeedTaker.takes = false;
+    try deedAsked(core, "1", client_actions.select_session, "{\"session\":\"a\"}");
+    try expectReply(core, "1", "internal");
+    try expectQueued(core, reply_method, "Velo could not perform the action.");
+    try testing.expectEqual(@as(usize, 1), queued(core, reply_method));
+    // No action was performed: nothing is held back.
+    try testing.expect(paceMark(core) == null);
+    // A link still has its own words.
+    UrlTaker.takes = false;
+    try openRequested(core, "2", "https://example.com/", from_pane);
+    try expectReply(core, "2", "internal");
+    try expectQueued(core, reply_method, "Velo could not open the link.");
+}
+
 // ------------------------------------------------------- questions from Rex actions (#657)
 
 /// What the core handed its host about questions, in order. One test at a time uses it.

@@ -41,6 +41,9 @@ import io.github.yhzion.velo.ui.PromptAnswer
 import io.github.yhzion.velo.ui.PromptLink
 import io.github.yhzion.velo.ui.ScriptPrompt
 import io.github.yhzion.velo.ui.TerminalLink
+import io.github.yhzion.velo.ui.ActionLink
+import io.github.yhzion.velo.ui.ActionOutcome
+import io.github.yhzion.velo.ui.ActionRequest
 import io.github.yhzion.velo.ui.UrlOpenLink
 import io.github.yhzion.velo.ui.UrlOpenOutcome
 import io.github.yhzion.velo.ui.UrlOpenRequest
@@ -890,6 +893,29 @@ open class HostConnection(
     override fun onUrlOpen(json: String): Boolean {
         val request = UrlOpenRequest.parse(json) ?: return false
         main.post { if (!destroyed) receiveUrlOpen(this, request) }
+        return true
+    }
+
+    /**
+     * Receives each action a Rex user asked this phone to perform, other than a link (#803), decoded, on the main thread
+     * ([onAction]). Its owner sets it; until then the action is answered as not performed.
+     */
+    internal var receiveAction: (HostConnection, ActionRequest) -> Unit = { conn, request ->
+        conn.actionLink.actionPerformed(request.call, ActionOutcome.Away)
+    }
+
+    /** This remote as the workspace's [RemoteActions] answers it. */
+    internal val actionLink: ActionLink = object : ActionLink {
+        override fun actionPerformed(call: String, outcome: ActionOutcome, detail: String) {
+            Log.i(FORWARD_LOG, "action $call: ${outcome.wire}")
+            op("actionPerformed", "call" to call, "outcome" to outcome.wire, "detail" to detail)
+        }
+    }
+
+    // The same: a handoff of another action this build cannot read is answered by the core.
+    override fun onAction(json: String): Boolean {
+        val request = ActionRequest.parse(json) ?: return false
+        main.post { if (!destroyed) receiveAction(this, request) }
         return true
     }
 

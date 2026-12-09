@@ -344,7 +344,7 @@ private fun dateAndTime(context: Context, seconds: Long): String =
 /**
  * The remote's "Links and questions from Rex" (#557, where #546 had one switch for every saved remote): off
  * until the person turns it on, kept on this phone by the remote's id. This remote's core hears each change
- * alone: on, it declares the action; off, it answers each request itself (`setting{remoteControl}`).
+ * alone: on, it declares its actions; off, it answers each request itself (`setting{remoteControl}`).
  */
 @Composable
 private fun OpenLinksRow(app: AppController, remote: Remote) {
@@ -401,11 +401,12 @@ internal fun RemoteDetailsPanel(app: AppController, remote: Remote, onDismiss: (
 /** The name of the Details line that shows the latest Stable (#620). */
 internal const val LATEST_STABLE = "Latest Stable"
 
-/** The saved remote's switch that lets its Rex users open links on this phone and lets Rex actions ask questions (#557, where #546 had one for every remote; named as #657 named it). */
+/** The saved remote's switch that lets its Rex users open links on this phone and lets Rex actions ask questions, show a session and move the keyboard (#557, where #546 had one for every remote; named as #657 named it; #803 added the session and the keyboard). */
 internal const val REMOTE_OPEN_LINKS = "Links and questions from Rex"
-/** What the switch lets this remote do (#546, #657), and what still asks: the forward question of a localhost link, and the question before a file of the remote or a mail link opens (#791). */
+/** What the switch lets this remote do (#546, #657, #803), and what still asks: the forward question of a localhost link, and the question before a file of the remote or a mail link opens (#791). */
 internal const val REMOTE_OPEN_LINKS_LINE =
-    "The rex open command on this remote opens web links on this phone, and Rex actions may ask questions on it. " +
+    "The rex open command on this remote opens web links on this phone, and Rex actions may ask questions on it, " +
+        "show one of this remote's sessions on the phone, or open and close the keyboard. " +
         "Velo asks before it forwards a port for a localhost link, and before it opens a file of this remote or a mail link."
 
 /** When [epochMs] was, as the phone says a past time ("2 days ago"); "just now" within the last minute. */

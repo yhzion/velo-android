@@ -2852,9 +2852,10 @@ that declared no action too. So `Core.performRequested` answers every request:
 - Off (the default, one switch for each remote since #557), and for any other action:
   `not_supported`, at once. Nothing is declared.
 - On for this remote (setting `remoteControl`, the remote's Details in Velo): the core declares
-  the action with `client.keymap` once per connection (`keymap_payload`). The server keeps a
-  declared list until the client ends, and an empty list does not clear it; a request that
-  comes after the switch went off is answered `not_supported` by the core.
+  its actions with `client.keymap` once per connection (`Actions.keymap_payload`, four since
+  #803: this one and three others, `rex/Actions.zig` below). The server keeps a declared list
+  until the client ends, and an empty list does not clear it; a request that comes after the
+  switch went off is answered `not_supported` by the core.
 - `read(url)`: a web link is `http` or `https`. Refused, not guessed at: every other scheme
   (`intent:`, `content:`, `javascript:`, `tel:` …), a user name before the host, a backslash,
   a space or control character, a host with characters beyond ASCII letters, digits, `-`, `.`
@@ -2941,7 +2942,8 @@ that declared no action too. So `Core.performRequested` answers every request:
     is (`Core.applyBootstrap`), so its caller does not wait out its limit (#563). The mark
     owed after such a request cannot be sent either: `Core.sendScreenMark` tells the gate
     (`Gate.unsent`), which asks for it again with the link.
-  - A request that would open a link stays with the core (`Core.keepUrlOpen`), which sends a
+  - A request that would open a link stays with the core (`Core.keepAction`, which keeps the
+  other actions' requests the same way), which sends a
     mark after it. The server says when a request ends with a `client_performed` event (the
     event scope `all` brings it; it names the client, the action and the requester, and no
     call). One for this client, this action and the kept request's requester means the
@@ -3065,6 +3067,72 @@ could not be passed on, or the app could not read it): the core answers `interna
 (`untaken`). The core holds one call: a newer request takes its place, and a dropped link
 ends it, since the server answers for a client that went away.
 
+## `rex/Actions.zig` (the other actions Rex asks of this phone)
+
+What this client declares to the server, and the rules of the actions that are not a link
+(#803). Pure decisions, no I/O; its tests are in the file and in `rex/test_core.zig`
+(`zig build test -Dtest-filter=Actions`, `-Dtest-filter="Core: "`). `decide` answers a request
+by its action's rule: a link goes to `UrlOpen.decide`, and every request reads the same gates
+first, in the link's order (the switch off is `not_supported`, a host that takes no action is
+`not_supported`, and a session or a pane the request names and this core does not have is
+`refused`).
+
+The `client.keymap` payload (`keymap_payload`) declares four actions, each with its name, a
+title, a description and the schema of its arguments:
+
+| Action | Title | Arguments |
+| --- | --- | --- |
+| `client.url.open` | Open URL | `url`, a required string |
+| `session.select` | Go to Session | `session` or `session_id`, strings: either, not both |
+| `client.keyboard.show` | Show Keyboard | none |
+| `client.keyboard.hide` | Hide Keyboard | none |
+
+What Rex publishes of these names is followed. Its reference of iOS actions
+(`https://www.superlogical.com/rex/docs/reference/ios-actions`, read on 2026-12-08) lists
+`client.keyboard.show` and `client.keyboard.hide` without arguments, and `session.select` as
+"Go to Session", with `session_id` (required there: the identifier the server assigned) and an
+optional `window_id`. Velo's `session.select` takes `session`, an id or a label (#803), and
+reads `session_id` as the same, so that a request written either way reaches this phone.
+Measured against a server (1.0.1, 2026-12-08; an isolated instance, two WebSocket clients and
+the `rex` CLI):
+
+- The server checks a request's `args` against the schema the target client declared, and
+  answers `bad_request` itself for one that does not fit (`"session" must be string, not
+  integer`; `client.url.open` without `url`), with a `client_performed` event of that outcome.
+  An argument the schema does not name is passed on.
+- The `rex` CLI refuses an argument the target did not declare before it sends anything
+  (`rex -C <velo> do session.select session=<id> window_id=<w>`: `no argument named
+  "window_id"; the action takes session?, session_id?`), and sends no `args` at all for an
+  action that declares none.
+- Once a client declared its actions, the server answers `not_supported` itself for an action
+  that is not listed (`"probe-A" does not offer "session.rename"`): the client is not asked.
+
+- `session.select` shows a session of this remote on the phone, as a tap on it in the sidebar
+  does. The session is looked for among the sessions this core lists (`Core.sessions`): by its
+  id first, else by a label that one session alone has (`sessionNamed`). Refused, not guessed
+  at: a `window_id` (Velo shows a session as it was last shown), both names at once, a name
+  that is not a string, no name at all, an id or a label that no session has, and a label that
+  two sessions share.
+- `client.keyboard.show` and `client.keyboard.hide` need a pane of this remote on screen
+  (`Core.forwardPane`, as a loopback link does): a parked core has none.
+- A request that its rule lets through is kept and marked like a link (`Core.keepAction`,
+  #559): the app gets it once the server answered the mark, unless the request ended before.
+  Only a link counts for the quiet time.
+
+A request that passes goes to the app (`Host.onAction`, JSON from `handoff`: `call`, `action`,
+and for `session.select` the `session`, by its id). The app looks once more
+(`ui/RemoteActions.kt`): at the switch and the screen (`AppController.receiveAction`,
+`actionStop`), at whether it lists the session, and, for the keyboard, at the remote being the
+one drawn with a terminal that takes the keyboard now. A session is shown with `goToPlace`, as
+the sidebar shows one, of whichever of the app's remotes; the keyboard is the drawn remote's
+alone. It answers with the intent `actionPerformed{call,outcome,detail?}`, and `outcome` words
+the `client.reply` (`performed`; `away`, `failed` → `refused`, `failed` with the app's own
+`detail`; `off` → `not_supported`). `Host.onAction` returns false when the app did not take the
+handoff: the core answers `internal` at once (`untaken`). The answers the core gives a kept
+request it ends itself are worded for its action (`Core.words`): `UrlOpen`'s for a link,
+`Actions`' (`was_away`, `too_late`) for the others, and the end event that says a kept request
+is over has to name its own action (`Core.performEnded`).
+
 ## The question for Rex
 
 The paragraph below is drafted for the repository owner to pass to Rex (its issue tracker or
@@ -3169,7 +3237,8 @@ paneBracketedPaste,paneHasSelection,paneClearSelection,paneSwaps,paneReady}` and
 (caches `JavaVM`). Signatures per `app/src/main/java/io/github/yhzion/velo/core/VeloCore.kt`.
 `start` keeps a global ref to the listener and method IDs for `onState(long,boolean,String)`,
 `onReconnectToken(String,String)` (the address that issued the token, the token), `onError(String,String,String)` (code, message, fix),
-`onUrlOpen(String)Z` and `onPrompt(String)Z` (`rex/UrlOpen.zig`, `rex/Prompt.zig`),
+`onUrlOpen(String)Z`, `onAction(String)Z` and `onPrompt(String)Z` (`rex/UrlOpen.zig`,
+`rex/Actions.zig`, `rex/Prompt.zig`),
 `rasterizeGlyph([BZZIII)[B`. Callbacks attach the calling native thread
 (`AttachCurrentThread`, detach via a pthread key destructor). `paneSurface`,
 `panePreview` and `paneResume` convert `Surface` with `ANativeWindow_fromSurface` (Pane owns and releases

@@ -587,6 +587,13 @@ class AppController(
     internal var urlOpenTaker: ((HostConnection, io.github.yhzion.velo.ui.UrlOpenRequest) -> Unit)? = null
 
     /**
+     * Where an action a Rex user asked of this phone goes, other than a link (#803): a session of one of its remotes to show, or
+     * the keyboard of the terminal on screen to open or close. The workspace on screen sets it and takes it back
+     * ([io.github.yhzion.velo.ui.RemoteActions]).
+     */
+    internal var actionTaker: ((HostConnection, io.github.yhzion.velo.ui.ActionRequest) -> Unit)? = null
+
+    /**
      * What a program on [conn]'s shown, focused pane copied (#650): the core decided that, and read the copy to
      * its end. The app looks once more at the switch, at the remote on screen and at Velo being resumed, then writes
      * the phone's clipboard as Velo's own Copy does. Velo writes nothing while the person is not looking at it: a copy
@@ -609,6 +616,18 @@ class AppController(
         val taker = urlOpenTaker
         val stop = io.github.yhzion.velo.ui.urlOpenStop(enabled = conn.openLinks, onScreen = resumedActivities > 0 && taker != null)
         if (stop != null || taker == null) conn.urlOpenLink.urlOpened(request.call, stop ?: io.github.yhzion.velo.ui.UrlOpenOutcome.Away)
+        else taker(conn, request)
+    }
+
+    /**
+     * An action other than a link, from [conn]'s core (#803). As for a link: off screen, with no workspace to perform it in, or with
+     * the remote's own switch off, the app answers it itself ([io.github.yhzion.velo.ui.actionStop]); the core hears whether Velo is
+     * on the phone's screen ([resumedActivities]) and hands on no request that came while it was not.
+     */
+    private fun receiveAction(conn: HostConnection, request: io.github.yhzion.velo.ui.ActionRequest) {
+        val taker = actionTaker
+        val stop = io.github.yhzion.velo.ui.actionStop(enabled = conn.openLinks, onScreen = resumedActivities > 0 && taker != null)
+        if (stop != null || taker == null) conn.actionLink.actionPerformed(request.call, stop ?: io.github.yhzion.velo.ui.ActionOutcome.Away)
         else taker(conn, request)
     }
 
@@ -830,6 +849,7 @@ class AppController(
             }
             conn.watchPanes(paneAlerts.forRemote(remote.id).map { sub -> sub.target }.toSet())
             conn.receiveUrlOpen = ::receiveUrlOpen
+            conn.receiveAction = ::receiveAction
             conn.receiveProgramCopy = ::receiveProgramCopy
             // The name the pane alerts give this remote.
             conn.receivePrompt = { c, prompt -> receivePrompt(c, prompt, saved.firstOrNull { it.id == remote.id }?.label ?: remote.label) }
