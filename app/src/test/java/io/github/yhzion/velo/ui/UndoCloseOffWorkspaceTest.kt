@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.test.hasContentDescription
@@ -17,7 +18,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.FakeKeySoundCore
@@ -128,6 +131,17 @@ class UndoCloseOffWorkspaceTest {
         return listed
     }
 
+    /**
+     * Whether the notice's words are cut off where they are drawn. A line laid out for an ellipsis is as wide as the
+     * room it was given, so what tells is the words' own width against that room.
+     */
+    private fun closedNotesIsCut(): Boolean {
+        val results = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("Closed notes").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        val r = results.single()
+        return r.isLineEllipsized(0) || r.multiParagraph.maxIntrinsicWidth > r.layoutInput.constraints.maxWidth
+    }
+
     @Test fun atOffACloseShowsNoNoticeEvenWhenTheStateSaysACloseIsHeld() {
         val c = workspace(UndoCloseLasts.Off)
         ShadowVeloCore.receipt = { json -> if ("closeWindow" in json) 42 else 0 }
@@ -194,6 +208,8 @@ class UndoCloseOffWorkspaceTest {
         c.publish(state.copy(undoCloseAvailable = true, undoCloseId = 42, settledCloseId = 42, confirmedCloseId = 42))
         settle()
         compose.onNodeWithText("Closed notes").assertExists()
+        // At the phone's width, in the sidebar: the name stays whole beside the two controls.
+        assertEquals(false, closedNotesIsCut())
         compose.onNodeWithContentDescription(DismissNotice).performClick()
         settle()
         // Hidden at once, and nothing was asked of the server: the close stays made.

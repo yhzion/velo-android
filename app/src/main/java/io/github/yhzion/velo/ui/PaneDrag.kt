@@ -1017,9 +1017,11 @@ internal fun NoticeRow(
 ) {
     val sizes = VeloTheme.sizes
     Row(modifier.height(sizes.capsule).glass(), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, Modifier.weight(1f, fill = false).padding(horizontal = sizes.rowPadding).semantics { if (live) liveRegion = LiveRegionMode.Polite },
+        // Beside a close button the words keep only the inset after them, so a name still fits where the capsule is narrow (#845).
+        Text(text, Modifier.weight(1f, fill = false).padding(start = sizes.rowPadding, end = if (onDismiss != null) sizes.cellInset else sizes.rowPadding)
+            .semantics { if (live) liveRegion = LiveRegionMode.Polite },
             color = VeloTheme.surface.onGlass, style = VeloTheme.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (button != null) VeloButton(button, onClick, Modifier.padding(end = if (onDismiss != null) sizes.rowGap / 2 else sizes.cellInset))
-        if (onDismiss != null) CloseButton(onDismiss, Modifier.padding(end = sizes.cellInset), contentDescription = DismissNotice)
+        if (button != null) VeloButton(button, onClick, Modifier.padding(end = sizes.cellInset))
+        if (onDismiss != null) CloseButton(onDismiss, Modifier.padding(end = sizes.cellInset), contentDescription = DismissNotice, small = true)
     }
 }
