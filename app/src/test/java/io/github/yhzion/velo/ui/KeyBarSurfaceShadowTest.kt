@@ -1,7 +1,10 @@
 package io.github.yhzion.velo.ui
 
 import android.app.Application
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -28,6 +31,7 @@ import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloPalettes
 import io.github.yhzion.velo.ui.theme.VeloTheme
+import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -191,7 +195,7 @@ class KeyBarSurfaceShadowTest {
     @Test fun theShadowHearsTheArrowsKeyAsTheStickIsHeard() {
         // A bar without its own arrow keys: the Arrows key takes their place (#669), the four arrows
         // heard as its actions.
-        val grid = KeyGrid(6, "Esc,Ctrl,Alt,Backspace,Arrows,;/,Tab,Enter,,,".split(',').map { it.ifEmpty { null } })
+        val grid = KeyGrid(6, "Esc,Ctrl,Alt,Backspace,Arrows,,Tab,Enter,,,,".split(',').map { it.ifEmpty { null } })
         layouts.grid = true
         show(grid = grid)
         val stick = bar(ArrowsKey)
@@ -199,5 +203,54 @@ class KeyBarSurfaceShadowTest {
         assertEquals(words(stick), words(shadowArrows))
         assertEquals(ArrowKeys.map { spokenKeyName(it) }, actions(shadowArrows))
         assertEquals(ArrowKeys.map { spokenKeyName(it) }, actions(stick))
+    }
+
+    @Test fun theShadowSitsInTheSlotsRoomWhenTheBarIsWiderThanIt() {
+        // A bar wider than its slot — a one-row layout of many keys, a Large UI size, a larger
+        // system font — reports the whole scroll content's width as its size. Laid out at that
+        // width inside the slot's fixed constraints, the shadow was coerced and centred: every node
+        // shifted left by half the difference while the hosted caps move only by the scroll, so
+        // touch exploration read a node for another key's cap than the one under the finger (#809,
+        // round 3's P2-B). The shadow lays out at the slot's room, so every node's bounds are its
+        // own cap's — clipped at the room's edge exactly where the strip clips the cap, and a cell
+        // wholly past the room exposing none of it.
+        val wide = listOf("Esc", "Ctrl", "Alt", "Backspace", "Up", "/", "Tab", "Enter", "Left", "Down", "Right", "Home")
+        cells.placed(wide.associateWith { IntRect(92 * wide.indexOf(it), 0, 92 * wide.indexOf(it) + 90, 72) },
+            92 * wide.size, 72, false) { 0 }
+        compose.setContent {
+            VeloTheme(UiSize.Medium) {
+                // The slot: 300 dp, narrower than the cells' 1104 px total, as a scrolling bar's is.
+                Box(Modifier.width(300.dp).height(80.dp)) {
+                    KeyBarShadow(modifier = Modifier.fillMaxSize(), cells = cells, armed = emptySet(),
+                        locked = emptySet(), enabled = true, spoken = ::spokenKeyName, focus = focus, onSend = {})
+                }
+            }
+        }
+        compose.waitForIdle()
+        val slotWidth = with(compose.density) { 300.dp.roundToPx() }
+        val byTag = wide.associate { tagOf(it) to it }
+        val nodes = compose.onAllNodes(SemanticsMatcher("a shadow node") { node ->
+            node.config.getOrElseNullable(SemanticsProperties.TestTag) { null }?.startsWith("surface-") == true
+        }, useUnmergedTree = true).fetchSemanticsNodes()
+        assertEquals("a node per cell", wide.size, nodes.size)
+        for (node in nodes) {
+            val key = byTag.getValue(node.config[SemanticsProperties.TestTag]!!.removePrefix("surface-"))
+            val rect = cells.cells().getValue(key)
+            val bounds = node.boundsInRoot
+            if (rect.left >= slotWidth) {
+                assertTrue(
+                    "the node of $key, scrolled past the slot's room, exposes none of the room ($bounds)",
+                    bounds.width <= 0 || bounds.left >= slotWidth,
+                )
+            } else {
+                // The room's edge clips a cell that straddles it, to the part of the cap the strip
+                // shows too.
+                assertEquals(
+                    "the node of $key sits at its cap's cell",
+                    IntRect(rect.left, rect.top, minOf(rect.right, slotWidth), rect.bottom),
+                    IntRect(bounds.left.roundToInt(), bounds.top.roundToInt(), bounds.right.roundToInt(), bounds.bottom.roundToInt()),
+                )
+            }
+        }
     }
 }
