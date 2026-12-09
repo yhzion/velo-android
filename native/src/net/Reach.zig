@@ -125,8 +125,9 @@ pub const Failure = struct {
             .none => return false,
             .dial => {
                 // The name is looked up on the way to the address (`Conn.connectTcp`), so a
-                // lookup that failed never tried the address: it is the phone's, not the
-                // server's, and saying that nothing answered there would blame the server.
+                // lookup that failed, or ran out of its time, never tried the address: it is
+                // the phone's, not the server's, and saying that nothing answered there
+                // would blame the server.
                 if (nameFailure(self.err)) {
                     try w.writeAll("the phone could not look up the name of ");
                 } else {
@@ -146,14 +147,10 @@ pub const Failure = struct {
             },
         }
         try w.print(" ({s})", .{@errorName(self.err)});
-        // A name is looked up before the address is tried, so another port of it was not
-        // tried either.
-        if (!nameFailure(self.err)) {
-            for (self.tried) |other| {
-                if (std.mem.eql(u8, other, self.address)) continue;
-                const port = (endpoint_mod.parse(other) catch continue).port;
-                try w.print("; port {d} was tried too", .{port});
-            }
+        for (self.tried) |other| {
+            if (std.mem.eql(u8, other, self.address)) continue;
+            const port = (endpoint_mod.parse(other) catch continue).port;
+            try w.print("; port {d} was tried too", .{port});
         }
         return true;
     }
@@ -183,13 +180,15 @@ fn phoneFailure(err: anyerror) bool {
     };
 }
 
-/// Whether the failure is the phone's lookup of the host's name, before any address was
-/// tried: `Failure.sentence` names the address it could not name, and no port, then.
+/// Whether the failure is the phone's lookup of the host's name: there was no address for
+/// it, or none came in the time the lookup had. `Failure.sentence` says that instead of
+/// blaming the address; another port is named only when one was tried before it.
 fn nameFailure(err: anyerror) bool {
     return switch (err) {
         error.UnknownHostName,
         error.TemporaryNameServerFailure,
         error.NameServerFailure,
+        error.NameLookupTimedOut,
         => true,
         else => false,
     };

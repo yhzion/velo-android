@@ -575,6 +575,27 @@ test "a failure that is the phone's own ends the tries: no other address is aske
     try testing.expectEqualStrings("", rex.finish());
 }
 
+test "a name the phone cannot look up in time is not an address that did not answer" {
+    // The system network, with none of the time left: the lookup runs out before any port is
+    // connected, as on a phone whose DNS gets no answer, and the name is not had in time on
+    // the second port either. No address answered, because none was asked.
+    //
+    // Each lookup runs on a thread of its own (`Lookup.zig`), which the waiter leaves when
+    // its time is up; the thread drops the answer and frees itself once the resolver
+    // answers. The lookups are given the page allocator, so that one still resolving when
+    // this test ends is not the test's leak.
+    const net = reach_mod.Net{ .candidates = twoPorts, .reach_timeout_ms = 0 };
+    var greeting: Greeting = .{};
+    var found: reach_mod.Addresses = .{};
+    const got = reach_mod.dial(std.heap.page_allocator, io, "http://rex.example.ts.net", net, greeting.handshake(), null, &found).failed;
+    try testing.expectEqual(@as(anyerror, error.NameLookupTimedOut), got.err);
+    try testing.expectEqual(conn_mod.Stage.dial, got.stage);
+    try testing.expectEqualStrings("http://rex.example.ts.net:17297", got.address);
+    try expectAddresses(&.{ "http://rex.example.ts.net", "http://rex.example.ts.net:17297" }, got.tried);
+    var text: [reach_mod.Failure.sentence_len]u8 = undefined;
+    try testing.expectEqualStrings("the phone could not look up the name of rex.example.ts.net:17297 (NameLookupTimedOut); port 80 was tried too", got.sentence(&text).?);
+}
+
 test "a stop while an address is greeted is obeyed at once: the owner has the connection back, and no other address is asked" {
     var mute: Peer = undefined;
     try mute.start(.mute);
@@ -708,14 +729,16 @@ test "a failure that says nothing of an address has no sentence, and one at a so
     // A name that does not resolve, the path of a socket, an IPv6 address in brackets, a
     // host without its account, and the first port of an address that names none: the other
     // port is told when the address that said more is not the last one tried. A name the
-    // phone could not look up names no port: none of them was tried (#798).
+    // phone could not look up names the other port only when an earlier address was tried
+    // first (#798).
     const cases = [_]struct { failure: reach_mod.Failure, said: []const u8 }{
         .{ .failure = .{ .err = error.Timeout, .stage = .upgrade, .address = both[0], .tried = &both }, .said = "the server at rex.example.ts.net:443 did not answer the upgrade (Timeout); port 7297 was tried too" },
         .{ .failure = .{ .err = error.Timeout, .stage = .upgrade, .address = both[0], .tried = &both, .in_greet = true }, .said = "the server at rex.example.ts.net:443 did not answer the greeting (Timeout); port 7297 was tried too" },
         .{ .failure = .{ .err = error.UnknownHostName, .stage = .dial, .address = "https://h" }, .said = "the phone could not look up the name of h:443 (UnknownHostName)" },
         .{ .failure = .{ .err = error.TemporaryNameServerFailure, .stage = .dial, .address = "https://h" }, .said = "the phone could not look up the name of h:443 (TemporaryNameServerFailure)" },
         .{ .failure = .{ .err = error.NameServerFailure, .stage = .dial, .address = "https://h" }, .said = "the phone could not look up the name of h:443 (NameServerFailure)" },
-        .{ .failure = .{ .err = error.UnknownHostName, .stage = .dial, .address = both[0], .tried = &both }, .said = "the phone could not look up the name of rex.example.ts.net:443 (UnknownHostName)" },
+        .{ .failure = .{ .err = error.NameLookupTimedOut, .stage = .dial, .address = "https://h" }, .said = "the phone could not look up the name of h:443 (NameLookupTimedOut)" },
+        .{ .failure = .{ .err = error.UnknownHostName, .stage = .dial, .address = both[1], .tried = &both }, .said = "the phone could not look up the name of rex.example.ts.net:7297 (UnknownHostName); port 443 was tried too" },
         .{ .failure = .{ .err = error.FileNotFound, .stage = .dial, .address = "/tmp/rex.sock" }, .said = "nothing answered at /tmp/rex.sock (FileNotFound)" },
         .{ .failure = .{ .err = error.ConnectionRefused, .stage = .dial, .address = "https://[2001:db8::1]" }, .said = "nothing answered at [2001:db8::1]:443 (ConnectionRefused)" },
         .{ .failure = .{ .err = error.CertificateHostMismatch, .stage = .tls, .address = "https://alice@studio.example" }, .said = "the TLS handshake with studio.example:443 did not finish (CertificateHostMismatch)" },

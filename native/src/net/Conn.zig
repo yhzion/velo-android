@@ -504,8 +504,8 @@ fn connectSsh(locator: []const u8, ssh: ?SshDialer, problem: ?*SshProblem) !std.
 }
 
 /// TCP-connect to `host`:`port`, trying each resolved address in order: all within
-/// `limits` when there are any (error.Timeout), the name's resolution included, else as
-/// long as each takes.
+/// `limits` when there are any — the name's resolution gives error.NameLookupTimedOut when
+/// it is out of time and a connection gives error.Timeout — else as long as each takes.
 fn connectTcp(gpa: std.mem.Allocator, io: std.Io, host: []const u8, port: u16, limits: ?Limits) !std.Io.net.Stream {
     const found = if (limits) |bounded| lookup_mod.bounded(gpa, io, host, bounded.until) else lookup_mod.resolve(host);
     defer lookup_mod.release(found);
