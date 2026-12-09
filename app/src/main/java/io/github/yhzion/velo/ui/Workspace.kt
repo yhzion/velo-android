@@ -1463,15 +1463,22 @@ internal fun Workspace(
                         // surface with the cap's own release (#402's way).
                         val barTaps = remember(s.keyBar, barGrid) { (s.keyBar + barGrid.cells.filterNotNull()).distinct().associateWith { ShownTap() } }
                         val barWatcher = LocalKeyOnsetProbe.current as? KeyBarSurfaceWatcher
+                        // The window's own copy of the latch, one frame behind (#837): the shadow's nodes and
+                        // this branch's recomposition read it, so a tap on a modifier recomposes the window in
+                        // the frame after the lift's — the lift's frame carries the cap's look alone, which the
+                        // caps draw from the latch's state. It reaches speech alone; the covered bar below
+                        // draws its face from the state itself, and the sounds are planned from neither.
+                        val windowLatch = remember(modifiers) { WindowLatch({ modifiers.latched }, { modifiers.locked }) }
+                        LaunchedEffect(windowLatch) { windowLatch.follow() }
                         Box(barSlot) {
                             // A hosting failure composes no host: the in-window bar below is the
                             // slot, exactly as with the setting off (#809). Until the hosted bar
                             // reports, the in-window bar sets the slot's height and the host fills
                             // it, so no frame is taller than the bar.
                             if (!hostingFailed) {
-                                KeyBarSurfaceHost(s.keyBar, modifiers.latched,
+                                KeyBarSurfaceHost(s.keyBar, windowLatch.armed,
                                     if (hostedBarSize.height <= 0) Modifier.matchParentSize() else Modifier,
-                                    enabled = barEnabled, locked = modifiers.locked,
+                                    enabled = barEnabled, locked = windowLatch.locked,
                                     radius = radius, upright = LocalConfiguration.current.let { it.screenHeightDp > it.screenWidthDp },
                                     grid = barGrid, uiSize = s.uiSize, hapticsOn = s.haptics, taps = barTaps,
                                     onTouch = barOnTouch, onKey = barOnKey, places = keyPlaces,

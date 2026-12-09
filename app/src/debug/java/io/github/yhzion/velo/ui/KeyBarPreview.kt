@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -144,7 +145,12 @@ class KeyBarPreviewActivity : ComponentActivity() {
                 // The hosted caps read the latch where they draw (#837): the one instance, as the workspace's
                 // [BarModifiers.latchedOf] is, so handing it over the bridge recomposes nothing.
                 val latchedOf = remember { { k: String -> k in armed } }
-                KeyBarBoard(keys, armed, size, enabled = !paused, grid = shown,
+                // The window's own copy of the latch, one frame behind (#837): the board's slot and its shadow
+                // read it, so a tap on a modifier recomposes the window in the frame after the lift's, while the
+                // hosted caps draw from the state. The board's own bars draw from the state too (through the caps).
+                val windowLatch = remember { WindowLatch({ armed }, { emptySet() }) }
+                LaunchedEffect(windowLatch) { windowLatch.follow() }
+                KeyBarBoard(keys, emptySet(), size, enabled = !paused, grid = shown, latched = latchedOf,
                     bar = if (surfaceBar) {
                         {
                             // The real bar on a surface of its own (#809, Stage B1): the same host the
@@ -156,9 +162,9 @@ class KeyBarPreviewActivity : ComponentActivity() {
                             // The board has nothing that covers the bar; before the report the in-window
                             // bar sets the slot's height and the host fills it, as in the workspace (#809).
                             Box {
-                                if (!hostingFailed) KeyBarSurfaceHost(keys, armed,
+                                if (!hostingFailed) KeyBarSurfaceHost(keys, windowLatch.armed,
                                     if (hostedBarSize.height <= 0) Modifier.matchParentSize() else Modifier,
-                                    enabled = !paused, locked = emptySet(),
+                                    enabled = !paused, locked = windowLatch.locked,
                                     radius = VeloTheme.radii.pane, upright = with(LocalConfiguration.current) { screenHeightDp > screenWidthDp },
                                     grid = shown, uiSize = size, hapticsOn = true, taps = barTaps,
                                     onTouch = barTouch, onKey = barKey, places = null,
@@ -308,6 +314,7 @@ internal fun KeyBarBoard(
     keys: List<String>, armed: Set<String>, size: UiSize = UiSize.Medium, enabled: Boolean = true, grid: KeyGrid? = null,
     bar: (@Composable () -> Unit)? = null,
     onTouch: (String, KeyTouch) -> Unit = { _, _ -> }, onKey: (String, Boolean) -> Unit = { _, _ -> },
+    latched: ((String) -> Boolean)? = null,
 ) {
     val window = LocalConfiguration.current
     val w = window.screenWidthDp
@@ -329,7 +336,9 @@ internal fun KeyBarBoard(
                         Text("datamaker vm · work", style = textAt(13f), color = Color(0xFFB4B4BA), maxLines = 1)
                     }
                     if (bar != null) bar() // The caller's bar in the same slot: the surface prototype's (#809).
-                    else KeyBar(keys, armed, Modifier, enabled = enabled, upright = h > w, grid = grid, onTouch = onTouch, onKey = onKey)
+                    // With [latched] here the caps read the latch where they draw (#837) and [armed] is read by no cap.
+                    else KeyBar(keys, if (latched != null) emptySet() else armed, Modifier, enabled = enabled,
+                        upright = h > w, grid = grid, onTouch = onTouch, onKey = onKey, latched = latched)
                 }
                 Column(
                     Modifier.width(56.dp).fillMaxHeight().clip(RoundedCornerShape(28.dp)).background(Color(0xFF0B0C0E)).padding(top = 10.dp),

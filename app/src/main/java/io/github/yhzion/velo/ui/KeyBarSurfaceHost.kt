@@ -1,6 +1,8 @@
 package io.github.yhzion.velo.ui
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.content.ContextWrapper
 import android.database.ContentObserver
 import android.os.Build
@@ -30,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -62,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import kotlinx.coroutines.flow.drop
 import io.github.yhzion.velo.KeyMacro
 import io.github.yhzion.velo.ui.theme.KeyLiftBoost
 import io.github.yhzion.velo.ui.theme.KeyTouch
@@ -302,6 +306,48 @@ internal fun KeyBarShadowOverlay(
 /** The shadow's focus, held outside [KeyBarShadow] so that a cover can drop the ring (#809). */
 internal class ShadowFocus {
     var key by mutableStateOf<String?>(null)
+}
+
+/**
+ * The window's copy of the key bar's latch, one frame behind the state the caps read (#837): what
+ * the shadow's nodes say of a modifier (`selected`, the locked state) and what the caller's own
+ * composition reads for the surface bar's slots. A tap on a modifier recomposes the one cap out of
+ * the latch's state — the face and the sounds are drawn and planned from it, never from this copy —
+ * and the window's recomposition, which re-speaks the modifier and re-lays the shadow's nodes, lands
+ * in the frame after the lift's, where there is room for it. Nothing here can hold a frame of the
+ * wrong tone: the face's path is not deferred (809's deferral was, of the state the cap itself
+ * draws from), and the shadow draws nothing from the latch — its words alone follow it, a frame
+ * late. [follow] keeps the copy behind for as long as it is collected; it starts at the latch as
+ * the bar stands, written once the bar's first frame is done.
+ */
+internal class WindowLatch(private val immediateArmed: () -> Set<String>, private val immediateLocked: () -> Set<String>) {
+    var armed by mutableStateOf(emptySet<String>())
+        private set
+    var locked by mutableStateOf(emptySet<String>())
+        private set
+
+    /**
+     * Keeps the copy one frame behind: a change of the latch's state is copied after the frame it
+     * landed in has drawn its own work — the frame holds the main thread's ordinary messages until
+     * then — so the copy is written between frames and the window's recomposition runs in the next
+     * frame's own pass. The latch's state is read here, outside composition, so no recompose scope
+     * subscribes to it for the copy's sake.
+     */
+    suspend fun follow() {
+        val main = Handler(Looper.getMainLooper())
+        main.post {
+            armed = immediateArmed()
+            locked = immediateLocked()
+        }
+        snapshotFlow { immediateArmed() to immediateLocked() }
+            .drop(1)
+            .collect { (armed, locked) ->
+                main.post {
+                    this.armed = armed
+                    this.locked = locked
+                }
+            }
+    }
 }
 
 private fun Context.findActivity(): android.app.Activity? {
