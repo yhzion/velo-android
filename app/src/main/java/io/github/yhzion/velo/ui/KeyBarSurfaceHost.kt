@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ProvidedValue
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +32,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -53,6 +55,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -155,6 +158,16 @@ internal class KeyBarSurfaceState {
     var covered by mutableStateOf(false)
     /** The lift's boost the hosted caps ask for: the phone's, unless a test provides none. */
     var boost: KeyLiftBoost = NativeKeyLiftBoost
+    /**
+     * The caller composition's density, handed over at each of its recompositions. The activity
+     * handles density changes in place (`configChanges` carries `density`), so the hosted window's
+     * own density stays at the scale it started at while the app's window re-scales around it —
+     * the bar's caps would stay at the old size and every cover would draw the in-window bar at
+     * the new one, the slot's height changing under them (#809, round 3's P2-A). The hosted
+     * content provides this one around the theme; null while a caller hands none (the tests that
+     * build the state bare), which keeps the hosted composition's own.
+     */
+    var density by mutableStateOf<Density?>(null)
 }
 
 /**
@@ -218,6 +231,10 @@ internal fun KeyBarSurfaceHost(
     val focus = remember { ShadowFocus() }
     state.onBarSize = onBarSize
     val density = LocalDensity.current
+    // Handed to the hosted composition (KeyBarSurfaceContent provides it): a density change the
+    // manifest handles in place does not reach the hosted window's own density, so the bar would
+    // keep drawing at the scale it started at (#809, round 3's P2-A).
+    state.density = density
     val hosted = remember { mutableStateOf<KeyBarSurfaceView?>(null) }
     // A cover that arrives in the middle of a gesture ends it on the hosted bar: the rest of that
     // gesture's events are not forwarded, so a held key's repeat stops with the cover (#809). The
@@ -291,17 +308,27 @@ private fun Context.findActivity(): android.app.Activity? {
  */
 @Composable
 internal fun KeyBarSurfaceContent(state: KeyBarSurfaceState) {
-    VeloTheme(size = state.uiSize) {
-        ProvideHaptics(state.hapticsOn) {
-            CompositionLocalProvider(LocalKeyLiftBoost provides state.boost, LocalMacroKeys provides state.macros,
-                LocalKeyCapRing provides false) {
+    // The hosted window's own density stays at the scale it started at: the activity handles a
+    // density change in place (configChanges carries density) and nothing hands configuration to
+    // a SurfaceControlViewHost. What the bar draws with is the caller's density, handed through
+    // [KeyBarSurfaceState.density] and provided here, around the theme — otherwise a density
+    // change while the app is open would leave the caps at the old scale while every cover drew
+    // the in-window bar at the new one, the slot's height changing under them (#809, round 3's
+    // P2-A). A caller that hands none keeps the hosted composition's own. The other configuration
+    // the bar reads crosses the state already — uiSize, upright, the grid — and the palette is
+    // fixed dark, so no uiMode reaches the drawing.
+    CompositionLocalProvider(*hostedCompositionLocals(state)) {
+        VeloTheme(size = state.uiSize) {
+            ProvideHaptics(state.hapticsOn) {
                 // wrapContentHeight: the hosted view's own measure hands the bar its frame as fixed
                 // constraints; the bar wraps its content and the wrap tells the slot what to stand at.
                 // Unbounded: the slot stands at the height the bar last reported, so a bar that grows
-                // from it — the two-row grid after a rotation, a larger UI size, a larger font — must
-                // still measure its own height inside that window; bounded, its report is clipped to
-                // the old height and the slot could shrink but never grow, the bar drawn clipped with
-                // its shadow's nodes off the caps (#809).
+                // from it — the two-row grid after a rotation, a larger UI size, the density above —
+                // must still measure its own height inside that window; bounded, its report is clipped
+                // to the old height and the slot could shrink but never grow, the bar drawn clipped
+                // while it overflowed the slot (#809). A larger font is not this path: fontScale is
+                // not in configChanges, so a font change recreates the activity and the size starts
+                // over.
                 Box(Modifier.fillMaxSize().wrapContentHeight(align = Alignment.Top, unbounded = true)) {
                     KeyBar(state.keys, state.armed, Modifier.fillMaxWidth().onSizeChanged { size ->
                         state.onBarSize(size)
@@ -318,6 +345,16 @@ internal fun KeyBarSurfaceContent(state: KeyBarSurfaceState) {
         }
     }
 }
+
+/** The composition locals the hosted composition provides around its theme: the density the caller
+ * handed over when it did, the boost, the macros, and no cap ring of its own. */
+private fun hostedCompositionLocals(state: KeyBarSurfaceState): Array<ProvidedValue<*>> =
+    listOfNotNull<ProvidedValue<*>>(
+        state.density?.let { LocalDensity provides it },
+        LocalKeyLiftBoost provides state.boost,
+        LocalMacroKeys provides state.macros,
+        LocalKeyCapRing provides false,
+    ).toTypedArray()
 
 /**
  * The slot's surface, all in one view: a [SurfaceView] presenting the child surface package of a
@@ -490,7 +527,9 @@ internal fun KeyBarShadow(
     val macro = LocalMacroKeys.current
     val focusedKey = focus.key
     Layout(
-        modifier = modifier,
+        // The shadow's own room clips what it draws: a cell scrolled past the slot's edge keeps its
+        // node where its cap is, but its ring must not draw over the pane beside the slot (#809).
+        modifier = modifier.clipToBounds(),
         content = {
             // Read inside the measure: the layer re-lays its nodes whenever the bar re-places its
             // keys or scrolls ([KeyBarCells.cells] reads snapshot state the hosted bar writes).
@@ -528,10 +567,17 @@ internal fun KeyBarShadow(
                 }
             }
         },
-    ) { measurables, _ ->
+    ) { measurables, constraints ->
         val placed = cells.cells()
-        val size = cells.barSize
-        layout(size.width, size.height) {
+        // The slot's own room, not the bar's reported size: a bar wider than its slot — a one-row
+        // layout of many keys, a Large UI size, a larger system font — reports the whole scroll
+        // content's width, and a shadow laid out at that width inside the slot's fixed constraints
+        // was coerced and centred, every node shifted left by half the difference while the hosted
+        // caps move only by the scroll; a node then answered for another key's cap than the one
+        // under the finger (#809, round 3's P2-B). The shadow lays out at the room it is given and
+        // places each node at its own cell — a cell scrolled past the room stays where its cap is,
+        // as the cap itself does under the strip's clip, and the room's edge clips the ring.
+        layout(constraints.maxWidth, constraints.maxHeight) {
             for (m in measurables) {
                 val cellKey = m.layoutId as? String ?: continue
                 val rect = placed[cellKey] ?: continue

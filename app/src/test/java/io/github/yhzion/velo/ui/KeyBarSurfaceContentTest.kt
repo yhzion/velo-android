@@ -4,8 +4,12 @@ import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -14,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.github.yhzion.velo.KeyMacro
@@ -87,9 +92,12 @@ class KeyBarSurfaceContentTest {
         // The slot stands at the height the bar last reported, and the host lays the bar out in a
         // window of that height. A bar that grows from it — the two-row grid after a rotation from
         // landscape, a larger UI size — must still report its own taller height, or the slot can
-        // never grow: the bar is measured clipped to the old height and drawn centred and cut, its
-        // shadow's nodes off the caps (#809, P1-A). The window here is one row's height and the
-        // bar is the two-row grid, as after a rotation to the upright phone.
+        // never grow: the bar is measured clipped to the old height and drawn centred and cut, and
+        // it and the shadow's nodes overflow the one-row slot together, 56 px above and 57 px below
+        // it — the shadow's nodes sat on the caps; the hosted node's bounds in the before picture's
+        // dump are clipped to the SurfaceView's visible area, and its real top is the shadow's
+        // (#809, P1-A). The window here is one row's height and the bar is the two-row grid, as
+        // after a rotation to the upright phone.
         val reported = mutableListOf<IntSize>()
         val state = KeyBarSurfaceState()
         state.keys = listOf("Esc", "Ctrl", "Alt", "Backspace", "Up", "/", "Tab", "Enter", "Left", "Down", "Right")
@@ -111,6 +119,42 @@ class KeyBarSurfaceContentTest {
         assertTrue(
             "a two-row bar in a one-row window reports its own taller height ($bar > $oneRow px), so the slot follows it",
             bar!!.height > oneRow,
+        )
+    }
+
+    @Test
+    fun theHostedBarDrawsAtTheDensityTheCallerHandsIt() {
+        // The activity handles a density change in place (configChanges carries density), and
+        // nothing hands configuration to a SurfaceControlViewHost: the hosted window's own density
+        // stays at the scale it started at while the app's window re-scales around it. The caller's
+        // density is handed through the state and provided around the theme (#809, round 3's P2-A).
+        // The ambient density inside the content stands in for the hosted window's stale one here:
+        // with the handed density in the state, the bar's reported height must stay the handed
+        // density's when the ambient goes stale, not follow it.
+        val state = KeyBarSurfaceState()
+        state.keys = listOf("Esc", "Ctrl", "Alt", "Backspace", "Up", "/", "Tab", "Enter", "Left", "Down", "Right")
+        state.boost = KeyLiftBoost.None
+        val handed = compose.density
+        val stale = Density(1.5f)
+        val reported = mutableListOf<IntSize>()
+        state.onBarSize = { reported += it }
+        val rules = FakeKeyLayoutRules(groups = BoardKeyGroups)
+        var ambient by mutableStateOf(handed)
+        state.density = handed
+        compose.setContent {
+            CompositionLocalProvider(LocalKeyLayoutRules provides rules, LocalDensity provides ambient) {
+                KeyBarSurfaceContent(state)
+            }
+        }
+        compose.waitForIdle()
+        val atHanded = reported.lastOrNull()?.height
+        assertTrue("the hosted bar reported its size", atHanded != null)
+        reported.clear()
+        compose.runOnIdle { ambient = stale }
+        compose.waitForIdle()
+        assertTrue(
+            "the bar draws at the handed density, not at the stale ambient's (its reports after the ambient changed: $reported, before: $atHanded px)",
+            reported.all { it.height == atHanded },
         )
     }
 
