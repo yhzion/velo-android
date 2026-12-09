@@ -12,6 +12,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Fixed
 
+- On a phone whose key bar draws on a surface of its own (the LG Velvet), the Arrows key now holds the delay and intervals set in Settings › Keyboard › Joystick.
 - New session, tab, split or floating pane: when the connection drops before the answer comes, the request is sent once more if Velo reconnects within two minutes, so the server makes one, not two.
 
 ## 2.32.0 - 2026-12-07

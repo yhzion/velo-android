@@ -1487,6 +1487,7 @@ internal fun Workspace(
                                     barSize = hostedBarSize,
                                     onBarSize = { if (it != hostedBarSize) hostedBarSize = it },
                                     onShown = barOnShown, onTwoRows = s::saveTwoRowWidth, covered = barCoveredNow,
+                                    timing = chosenTiming,
                                     onHostedView = { view -> barWatcher?.hostedBarView(view) },
                                     onHostingFailed = { hostingFailed = true })
                             }
