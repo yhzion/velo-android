@@ -52,6 +52,13 @@ class ShadowVeloCore {
             onConnect?.invoke(url)
         }
 
+        /** Each `wake`'s core handle, in order: the app's foreground wake of a core waiting between tries (#801). */
+        val wakes = CopyOnWriteArrayList<Long>()
+
+        @JvmStatic @Implementation fun wake(core: Long) {
+            wakes += core
+        }
+
         /**
          * Each `clientLabel` with the node, device and model names it was given, since a test last cleared it (#640).
          * A dial may tell them from another thread, so the list takes that.

@@ -100,6 +100,9 @@ pub const methods = struct {
     pub const terminalBlobRead = "com.superlogical.terminal.blob_read";
     /// Takes `blockCall`. The TCP ports the programs of the terminal listen on (#633); revision 15.
     pub const terminalPorts = "com.superlogical.terminal.ports";
+    /// Takes `blockCall`. The programs of the terminal that a restart runs again, each as it
+    /// reported with OSC 7577 (#800).
+    pub const terminalResumeRecords = "com.superlogical.terminal.program_resume_records";
     /// Takes `blockCall`. Clears the screen and scrollback except for the current line.
     pub const terminalClear = "com.superlogical.terminal.clear";
     /// Takes `blockCall`. Puts the terminal's modes back and clears its screen and scrollback;

@@ -53,14 +53,15 @@ test "a REJECT for a connection the server still holds is tried again within 4 s
     try testing.expectEqual(@as(u32, 4000), ds.busyBackoffMs(std.math.maxInt(u32)));
 }
 
-test "backoff goes from 1 s to 15 s" {
-    const expected = [_]u32{ 1000, 2000, 4000, 8000, 15_000, 15_000, 15_000 };
+test "backoff goes 1 s, 2 s, 4 s, 8 s, 8 s, 30 s, then stays at 2 minutes" {
+    // The first tries stay quick; then come Rex's gaps for a host that is asleep or off (#801).
+    const expected = [_]u32{ 1000, 2000, 4000, 8000, 8000, 30_000, 120_000, 120_000 };
     for (expected, 0..) |ms, attempt| {
         try testing.expectEqual(ms, core_mod.backoffMs(@intCast(attempt)));
     }
-    try testing.expectEqual(@as(u32, 15_000), core_mod.backoffMs(31));
-    try testing.expectEqual(@as(u32, 15_000), core_mod.backoffMs(32));
-    try testing.expectEqual(@as(u32, 15_000), core_mod.backoffMs(std.math.maxInt(u32)));
+    try testing.expectEqual(@as(u32, 120_000), core_mod.backoffMs(31));
+    try testing.expectEqual(@as(u32, 120_000), core_mod.backoffMs(32));
+    try testing.expectEqual(@as(u32, 120_000), core_mod.backoffMs(std.math.maxInt(u32)));
     // Never decreases.
     var previous: u32 = 0;
     for (0..40) |attempt| {
@@ -911,9 +912,24 @@ const SshFake = struct {
     /// - `fail`: fails, explained by `problem` when there is one.
     /// - `hang_up`: fills `problem` all the same, then hands out a socket whose far end
     ///   is closed (the dial worked, the upgrade fails).
-    /// - `serve_first`: the first dial hands out a socket to `serveOneConnection`; the
-    ///   later ones fail as `fail` does.
-    mode: enum { fail, hang_up, serve_first } = .fail,
+    /// - `serve_first`: the dial number `served` hands out a socket to `serveOneConnection`;
+    ///   the later ones fail as `fail` does.
+    /// - `serve_data`: that dial hands out a socket to `serveDataWelcome`: a data stream's
+    ///   WELCOME, `data` when set, then a close with `close_code`.
+    /// - `serve_data_always`: every dial does, which stands for a server that welcomes and
+    ///   closes a stream again and again.
+    mode: enum { fail, hang_up, serve_first, serve_data, serve_data_always } = .fail,
+    /// The dial `serve_first` and `serve_data` hand out a connection: the first, or a later
+    /// one when the dials before it are to fail.
+    served: usize = 1,
+    /// How `serve_data` closes the stream it welcomed.
+    close_code: u16 = 1011,
+    /// Bytes `serve_data` and `serve_data_always` send after the WELCOME, before the close: a
+    /// stream's first data (`markedSnapshot`).
+    data: ?[]const u8 = null,
+    /// Send `data` as two frames, its envelope first and the rest after, as a snapshot that comes
+    /// in several messages (#801).
+    split_data: bool = false,
     /// The `serveOneConnection` thread of `serve_first`; joined by `finish`.
     server: ?std.Thread = null,
     /// Calls of `dial` so far, including those held.
@@ -921,6 +937,12 @@ const SshFake = struct {
     /// The locator of the last dial.
     locator: [64]u8 = undefined,
     locator_len: usize = 0,
+    /// When each of the first dials began, ms on the boot clock.
+    entered_ms: [16]i64 = @splat(0),
+    /// The data modes' server threads, joined by `finish`: a test may free the snapshot they send
+    /// once it called it.
+    servers: [16]?std.Thread = @splat(null),
+    servers_len: usize = 0,
 
     fn net(self: *SshFake) core_mod.Net {
         return .{ .ssh = .{ .ctx = self, .dial = dial } };
@@ -931,16 +953,31 @@ const SshFake = struct {
         self.lock.lock();
         defer self.lock.unlock();
         self.entered += 1;
+        if (self.entered <= self.entered_ms.len) self.entered_ms[self.entered - 1] = ds.nowMs(testing.io);
         @memcpy(self.locator[0..locator.len], locator);
         self.locator_len = locator.len;
         while (self.hold and !self.released) self.lock.wait();
-        if (self.mode == .serve_first and self.entered == 1) {
+        if (self.mode == .serve_first and self.entered == self.served) {
             const fds = try socketPair();
             self.server = std.Thread.spawn(.{}, serveOneConnection, .{fds[1]}) catch |err| {
                 _ = std.c.close(fds[0]);
                 _ = std.c.close(fds[1]);
                 return err;
             };
+            return fds[0];
+        }
+        if (self.mode == .serve_data_always or (self.mode == .serve_data and self.entered == self.served)) {
+            const fds = try socketPair();
+            const thread = std.Thread.spawn(.{}, serveDataWelcome, .{ fds[1], self.close_code, self.data, self.split_data }) catch |err| {
+                _ = std.c.close(fds[0]);
+                _ = std.c.close(fds[1]);
+                return err;
+            };
+            // Each ends when its socket does; `finish` joins what a test may still have under way.
+            if (self.servers_len < self.servers.len) {
+                self.servers[self.servers_len] = thread;
+                self.servers_len += 1;
+            } else thread.detach();
             return fds[0];
         }
         if (self.problem) |p| problem.set(p.code, p.sentence, p.fix);
@@ -958,13 +995,25 @@ const SshFake = struct {
         return self.entered;
     }
 
-    /// Join the server thread of `serve_first`, if one started.
+    /// When the `n`-th dial (1 to 16) began, ms on the boot clock.
+    fn enteredAt(self: *SshFake, n: usize) i64 {
+        self.lock.lock();
+        defer self.lock.unlock();
+        return self.entered_ms[n - 1];
+    }
+
+    /// Join the server threads a dial started: `serve_first`'s, and each data mode's.
     fn finish(self: *SshFake) void {
         self.lock.lock();
         const server = self.server;
         self.server = null;
+        const running = self.servers;
+        const n = self.servers_len;
+        self.servers = @splat(null);
+        self.servers_len = 0;
         self.lock.unlock();
         if (server) |t| t.join();
+        for (running[0..n]) |thread| if (thread) |t| t.join();
     }
 
     fn release(self: *SshFake) void {
@@ -1006,6 +1055,8 @@ fn socketPair() ![2]std.posix.fd_t {
 /// writes frames the way a Rex server does.
 const RexWire = struct {
     fd: std.posix.fd_t,
+    /// The one the upgrade answers with: the control connection's, unless set.
+    subprotocol: []const u8 = protocol.control_protocol,
     buf: [16 * 1024]u8 = undefined,
     len: usize = 0,
 
@@ -1048,7 +1099,7 @@ const RexWire = struct {
             "Upgrade: websocket\r\n" ++
             "Connection: Upgrade\r\n" ++
             "Sec-WebSocket-Accept: {s}\r\n" ++
-            "Sec-WebSocket-Protocol: {s}\r\n\r\n", .{ &accept, protocol.control_protocol }));
+            "Sec-WebSocket-Protocol: {s}\r\n\r\n", .{ &accept, self.subprotocol }));
     }
 
     /// The payload of the next frame the core sends, unmasked, into `out`.
@@ -1080,6 +1131,11 @@ const RexWire = struct {
         }
         try self.writeAll(text);
     }
+
+    /// One unmasked binary frame.
+    fn sendBinary(self: *RexWire, data: []const u8) !void {
+        return sendFrame(self, binary, data);
+    }
 };
 
 /// Plays a Rex server for one control connection on `fd`: the upgrade, the welcome, an
@@ -1088,6 +1144,33 @@ const RexWire = struct {
 fn serveOneConnection(fd: std.posix.fd_t) void {
     defer _ = std.c.close(fd);
     serveBootstrap(fd) catch {};
+}
+
+/// Plays a Rex server's data endpoint for one stream on `fd`: the upgrade, a WELCOME to the
+/// stream's HELLO, `data` when set (the stream's first data, in two messages when [split]), then a
+/// close with `close_code` (the server wants a new stream).
+fn serveDataWelcome(fd: std.posix.fd_t, close_code: u16, data: ?[]const u8, split: bool) void {
+    defer _ = std.c.close(fd);
+    var wire: RexWire = .{ .fd = fd, .subprotocol = protocol.terminal_subprotocol };
+    wire.upgrade() catch return;
+    var message: [64]u8 = undefined;
+    const hello = wire.frame(&message) catch return;
+    // WELCOME: 0x81, the token, 3 zero bytes, the resume window (u32 LE), a nonzero nonce.
+    var welcome: [32]u8 = @splat(0);
+    welcome[0] = protocol.data_welcome;
+    @memcpy(welcome[1..17], hello[1..17]);
+    std.mem.writeInt(u32, welcome[20..24], 60_000, .little);
+    std.mem.writeInt(u64, welcome[24..32], 7, .little);
+    wire.sendBinary(&welcome) catch return;
+    if (data) |bytes| {
+        // The envelope first, the rest after: a snapshot that comes in several messages (#801).
+        const cut = if (split) @min(10, bytes.len) else bytes.len;
+        wire.sendBinary(bytes[0..cut]) catch return;
+        if (bytes.len > cut) wire.sendBinary(bytes[cut..]) catch return;
+    }
+    var close: [4]u8 = .{ 0x88, 0x02, 0, 0 };
+    std.mem.writeInt(u16, close[2..4], close_code, .big);
+    wire.writeAll(&close) catch return;
 }
 
 fn serveBootstrap(fd: std.posix.fd_t) !void {
@@ -1317,6 +1400,127 @@ test "Core: a transient ssh failure backs off and retries" {
     }
 }
 
+// #801: the gaps before the tries of a host that keeps failing grow to 2 minutes. A Reconnect
+// dials at once, and the tries that follow it start over from the first gap.
+test "Core: a Reconnect dials at once in a long gap, and the next failure waits the first gap again" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var fake: SshFake = .{ .problem = .{ .code = "unreachable", .sentence = "Velo couldn't reach h on port 22.", .fix = "" } };
+    const core = try Core.create(testing.allocator, recorder.host(), fake.net(), 1);
+    defer core.destroy();
+
+    // Three failures, with gaps of 1 s, 2 s and 4 s between them: without the Reconnect the
+    // fourth dial would come 4 s after the third.
+    core.connect("ssh://me@h", null);
+    try recorder.waitErrors(3, 10_000);
+    core.connect("ssh://me@h", null);
+    _ = try fake.waitEntered(4, 2500);
+    try recorder.waitErrors(4, 5000);
+    // That dial failed too: the next one comes after the first gap (1 s), not after the 8 s
+    // the three failures before it had earned.
+    _ = try fake.waitEntered(5, 2500);
+}
+
+// #801: a connection that reached the host ends the run of failures: the dial after its drop
+// waits the first gap, not the gap the failures before it had earned.
+test "Core: after a connection that reached the host, the next failure waits the first gap again" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var fake: SshFake = .{
+        .mode = .serve_first,
+        .served = 4,
+        .problem = .{ .code = "unreachable", .sentence = "Velo couldn't reach h on port 22.", .fix = "" },
+    };
+    defer fake.finish();
+    const core = try Core.create(testing.allocator, recorder.host(), fake.net(), 1);
+    defer core.destroy();
+
+    // Three failures, then a dial that reaches the host and is cut once it is connected.
+    core.connect("ssh://me@h", null);
+    try recorder.waitErrors(4, 10_000);
+    try testing.expect(recorder.sawStatus("connected"));
+    const drop = try recorder.errorAt(arena.allocator(), 3);
+    try testing.expectEqualStrings("link_interrupted", drop.code);
+    // The next dial comes 1 s after the drop, not after the 8 s the three failures before it
+    // had earned.
+    _ = try fake.waitEntered(5, 2500);
+}
+
+// #801: the app coming to the foreground ends a wait between tries: the dial comes at once, and
+// the tries after it start over from the first gap.
+test "Core: a wake dials at once in a long gap, and the next failure waits the first gap again" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var fake: SshFake = .{ .problem = .{ .code = "unreachable", .sentence = "Velo couldn't reach h on port 22.", .fix = "" } };
+    const core = try Core.create(testing.allocator, recorder.host(), fake.net(), 1);
+    defer core.destroy();
+
+    // Three failures, with gaps of 1 s, 2 s and 4 s between them: without the wake the fourth
+    // dial comes 4 s after the third.
+    core.connect("ssh://me@h", null);
+    try recorder.waitErrors(3, 10_000);
+    try waitInBackoff(core, 2000);
+    core.wakeBetweenTries();
+    _ = try fake.waitEntered(4, 2500);
+    // That dial failed too: the next one comes after the first gap (1 s), not after the 8 s the
+    // three failures before it had earned.
+    _ = try fake.waitEntered(5, 2500);
+}
+
+// #801: a wake at any other time does nothing: the app coming to the foreground must not hurry a
+// dial in progress, nor the gap the dial after it earns.
+test "Core: a wake while the control connection dials does nothing" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var fake: SshFake = .{ .hold = true };
+    const core = try Core.create(testing.allocator, recorder.host(), fake.net(), 1);
+    defer core.destroy();
+    defer fake.release();
+
+    core.connect("ssh://me@h", null);
+    _ = try fake.waitEntered(1, 5000);
+    core.wakeBetweenTries();
+    core.lock.lock();
+    const kept = core.woken;
+    core.lock.unlock();
+    try testing.expect(!kept);
+    // Released, the dial fails; the wait after it is the first gap, not one a kept wake skipped.
+    fake.release();
+    const released = ds.nowMs(testing.io);
+    _ = try fake.waitEntered(2, 5000);
+    try testing.expect(fake.enteredAt(2) - released >= 700);
+}
+
+// #801: a wake that comes while a dial is in progress, when no wait is under way to end, is
+// remembered: the failure that dial ends in starts the tries over from the first gap. Opening
+// Velo while an automatic retry dials a down host must not leave the grown gap in place.
+test "Core: a wake during a dial starts the failure after it from the first gap again" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var fake: SshFake = .{ .problem = .{ .code = "unreachable", .sentence = "Velo couldn't reach h on port 22.", .fix = "" } };
+    const core = try Core.create(testing.allocator, recorder.host(), fake.net(), 1);
+    defer core.destroy();
+
+    // Three failures, with gaps of 1 s, 2 s and 4 s between them. The fourth dial is held while
+    // it dials, and the wake comes then, too late to end the 4 s wait that led to it.
+    core.connect("ssh://me@h", null);
+    try recorder.waitErrors(3, 10_000);
+    fake.holdDials();
+    _ = try fake.waitEntered(4, 10_000);
+    core.wakeBetweenTries();
+    core.lock.lock();
+    const kept = core.woken;
+    core.lock.unlock();
+    try testing.expect(!kept);
+    // Released, the dial fails too: the fifth comes after the first gap (1 s), not after the
+    // 8 s the failures before the wake had earned.
+    fake.release();
+    try recorder.waitErrors(4, 5000);
+    _ = try fake.waitEntered(5, 2500);
+}
+
 test "Core: a dial that works and an upgrade that fails is connect_failed, without the dialer's problem" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
@@ -1411,6 +1615,165 @@ test "DataStream: no dial while the owner's control connection is stopped" {
     stream.destroy();
 }
 
+/// A data stream owner whose control connection is up and hands out the same ticket for
+/// every ask (#801).
+const TicketOwner = struct {
+    lock: pane.Lock = .{},
+    exited: bool = false,
+
+    fn owner(self: *TicketOwner) ds.Owner {
+        return .{ .ctx = self, .ticket = ticket, .title = title, .exited = onExited };
+    }
+
+    fn ticket(_: *anyopaque, buf: *[ds.max_ticket_len]u8) ds.Ticket {
+        @memcpy(buf[0..own_ticket.len], own_ticket);
+        return .{ .ok = buf[0..own_ticket.len] };
+    }
+
+    fn title(_: *anyopaque, _: []const u8) void {}
+
+    fn onExited(ctx: *anyopaque) void {
+        const self: *TicketOwner = @ptrCast(@alignCast(ctx));
+        self.lock.lock();
+        defer self.lock.unlock();
+        self.exited = true;
+    }
+
+    fn waitExited(self: *TicketOwner, ms: u32) !void {
+        var waited: u32 = 0;
+        while (true) : (waited += 5) {
+            self.lock.lock();
+            const done = self.exited;
+            self.lock.unlock();
+            if (done) return;
+            if (waited >= ms) return error.Timeout;
+            try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
+        }
+    }
+};
+
+// #801: a stream that delivered data ends the run of failures. A close that asks for a new
+// stream then waits the first gap, not the gap the failures before it had earned.
+test "DataStream: after a stream delivered data, a close that asks for a new stream waits the first gap again" {
+    const snapshot = try markedSnapshot(1, "welcome");
+    defer testing.allocator.free(snapshot);
+    var fake: SshFake = .{ .mode = .serve_data, .served = 4, .data = snapshot };
+    defer fake.finish();
+    var owner: TicketOwner = .{};
+    const p = try pane.Pane.create(testing.allocator, no_glyphs);
+    defer p.destroy();
+    const stream = try ds.DataStream.start(testing.allocator, testing.io, "ssh://me@h", fake.net(), p, own_ticket, owner.owner());
+
+    // Three failures, with gaps of 1 s, 2 s and 4 s between them, then a dial that is welcomed,
+    // delivers its snapshot and is closed with 1011: the next dial comes after the first gap
+    // (1 s), not after the 8 s the three failures before it had earned. The fourth dial comes
+    // 7 s after the first, so it has 10 s: a loaded machine must not fail the test before the
+    // dial that decides.
+    _ = try fake.waitEntered(4, 10_000);
+    _ = try fake.waitEntered(5, 2500);
+    stream.stop();
+    try owner.waitExited(5000);
+    stream.destroy();
+}
+
+// #801: a WELCOME is not the host reached. A server that welcomes a new stream and closes it
+// at once must not be tried every second: the gaps keep growing as a down host's do.
+test "DataStream: a WELCOME with no data leaves the gaps growing" {
+    var fake: SshFake = .{ .mode = .serve_data_always };
+    var owner: TicketOwner = .{};
+    const p = try pane.Pane.create(testing.allocator, no_glyphs);
+    defer p.destroy();
+    const stream = try ds.DataStream.start(testing.allocator, testing.io, "ssh://me@h", fake.net(), p, own_ticket, owner.owner());
+
+    // The first gaps are 1 s and 2 s; the third is 4 s. A WELCOME that started the count over
+    // would make every gap 1 s, and the fourth dial would follow the third in about a second.
+    _ = try fake.waitEntered(3, 8000);
+    _ = try fake.waitEntered(4, 10_000);
+    const gap = fake.enteredAt(4) - fake.enteredAt(3);
+    stream.stop();
+    try owner.waitExited(5000);
+    stream.destroy();
+    try testing.expect(gap >= 2500);
+}
+
+// #801: a snapshot the pane refuses is not served, however many messages it came in: the pane
+// refuses it only at FINISH, so its first message must not start the gaps over.
+test "DataStream: a snapshot the pane refuses at FINISH leaves the gaps growing" {
+    const snapshot = try markedSnapshot(1, "welcome");
+    defer testing.allocator.free(snapshot);
+    // Damage FINISH's CRC, not its framing: the pane shows the READY prefix and refuses the end.
+    snapshot[snapshot.len - 1] ^= 0xff;
+    var fake: SshFake = .{ .mode = .serve_data_always, .data = snapshot, .split_data = true };
+    defer fake.finish();
+    var owner: TicketOwner = .{};
+    const p = try pane.Pane.create(testing.allocator, no_glyphs);
+    defer p.destroy();
+    const stream = try ds.DataStream.start(testing.allocator, testing.io, "ssh://me@h", fake.net(), p, own_ticket, owner.owner());
+
+    // The first gaps are 1 s and 2 s; the third is 4 s. A first message that started the count
+    // over would make every gap 1 s.
+    _ = try fake.waitEntered(3, 8000);
+    _ = try fake.waitEntered(4, 10_000);
+    const gap = fake.enteredAt(4) - fake.enteredAt(3);
+    stream.stop();
+    try owner.waitExited(5000);
+    stream.destroy();
+    try testing.expect(gap >= 2500);
+}
+
+// #801: a REJECT `busy` is the host answering. It must not lengthen the gap a real failure
+// waits, and a failed try must not lengthen the busy gap.
+test "DataStream: busy rejections and failed tries count apart" {
+    var attempt: u32 = 0;
+    var busy: u32 = 0;
+    // Five busy rejections: 1 s, 2 s, then 4 s, the busy gap's cap.
+    for ([_]u32{ 1000, 2000, 4000, 4000, 4000 }) |ms| {
+        const wait = ds.DataStream.after(.retry_busy, attempt, busy);
+        try testing.expectEqual(ms, wait.delay);
+        try testing.expectEqual(@as(u32, 0), wait.attempt);
+        attempt = wait.attempt;
+        busy = wait.busy_attempt;
+    }
+    try testing.expectEqual(@as(u32, 5), busy);
+    // A failed try after them waits the first gap, as it would on a fresh stream, and starts the
+    // busy rejections over: without that, the failure would wait 30 seconds after them.
+    const failed = ds.DataStream.after(.retry_backoff, attempt, busy);
+    try testing.expectEqual(@as(u32, 1000), failed.delay);
+    try testing.expectEqual(@as(u32, 0), failed.busy_attempt);
+    // And the other way: the host answered, so a busy rejection after failures starts from its
+    // own first gap, and the failures start over.
+    const busyAgain = ds.DataStream.after(.retry_busy, 9, 0);
+    try testing.expectEqual(@as(u32, 1000), busyAgain.delay);
+    try testing.expectEqual(@as(u32, 0), busyAgain.attempt);
+    // A link that just dropped waits the quick retry and starts both counts over.
+    const soon = ds.DataStream.after(.retry_soon, 3, 2);
+    try testing.expectEqual(@as(u32, 250), soon.delay);
+    try testing.expectEqual(@as(u32, 0), soon.attempt);
+    try testing.expectEqual(@as(u32, 0), soon.busy_attempt);
+}
+
+// #801: a `restart`, which a Reconnect's reattach gives every stream, makes the stream dial
+// at once, and the tries that follow it start over from the first gap.
+test "DataStream: a restart dials at once in a long gap, and the next failure waits the first gap again" {
+    var fake: SshFake = .{};
+    var owner: TicketOwner = .{};
+    const p = try pane.Pane.create(testing.allocator, no_glyphs);
+    defer p.destroy();
+    const stream = try ds.DataStream.start(testing.allocator, testing.io, "ssh://me@h", fake.net(), p, own_ticket, owner.owner());
+
+    // Three failures, with gaps of 1 s, 2 s and 4 s between them: without the restart the
+    // fourth dial would come 4 s after the third.
+    _ = try fake.waitEntered(3, 8000);
+    stream.restart();
+    _ = try fake.waitEntered(4, 2500);
+    // That dial failed too: the next one comes after the first gap (1 s), not after the 8 s
+    // the three failures before it had earned.
+    _ = try fake.waitEntered(5, 2500);
+    stream.stop();
+    try owner.waitExited(5000);
+    stream.destroy();
+}
+
 /// A bootstrap answer that attaches `session:a` with the terminal `term_block` and a data
 /// ticket for it: the core opens the block's data stream, which may dial at once without
 /// asking for a ticket.
@@ -1432,6 +1795,19 @@ fn waitStopped(core: *Core, ms: u32) !void {
         const stopped = core.stopped == core.epoch;
         core.lock.unlock();
         if (stopped) return;
+        if (waited >= ms) return error.Timeout;
+        try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
+    }
+}
+
+/// Wait up to `ms` until the control thread waits between two tries (`Core.in_backoff`).
+fn waitInBackoff(core: *Core, ms: u32) !void {
+    var waited: u32 = 0;
+    while (true) : (waited += 5) {
+        core.lock.lock();
+        const waiting = core.in_backoff;
+        core.lock.unlock();
+        if (waiting) return;
         if (waited >= ms) return error.Timeout;
         try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
     }
@@ -2962,6 +3338,10 @@ fn awaitedBroken(core: *Core) ?[]const u8 {
                 const r = if (p == .lead_process) lead.process else lead.status;
                 if (!r.inflight) return "a time of a lead's read answered or given up";
             },
+            .lead_resume => |serial| {
+                const lead = leadWithSerial(core, serial) orelse return "a time of a read of a lead gone";
+                if (!lead.resume_refresh.inflight) return "a time of a lead's resume records read answered or given up";
+            },
             .lead_title => |q| {
                 const lead = leadWithSerial(core, q.serial) orelse return "a time of a title read of a lead gone";
                 if (!lead.title_refresh.inflight) return "a time of a lead's title read answered or given up";
@@ -3001,6 +3381,7 @@ fn awaitedBroken(core: *Core) ?[]const u8 {
             if (lead.process.inflight and timesOf(core, .lead_process, lead.serial) != 1) return "a lead's process read without its one time";
             if (lead.status.inflight and timesOf(core, .lead_status, lead.serial) != 1) return "a lead's status read without its one time";
             if (lead.title_refresh.inflight and timesOf(core, .lead_title, lead.serial) != 1) return "a lead's title read without its one time";
+            if (lead.resume_refresh.inflight and timesOf(core, .lead_resume, lead.serial) != 1) return "a lead's resume records read without its one time";
         }
     }
     var follows = core.follows.valueIterator();
@@ -22672,3 +23053,254 @@ test "Core: a lost create is sent again within two minutes of its first attempt,
     }
 }
 
+// ------------------------------------------------------- resume records (#800)
+
+const resume_method = protocol.methods.terminalResumeRecords;
+
+/// What a server answers whose terminal lists its blocks' resume records (the shape of Preview
+/// 1.0.2-preview.2's `block_creator.list`, shortened).
+const creators_with_resume =
+    \\{"creators":[{"name":"com.superlogical.terminal","title":"Terminal","api":{"events":{},"methods":{"title":{},"program_resume_records":{"description":"List the commands that programs in the terminal reported with OSC 7577."}}}}]}
+;
+
+/// One record, as Rex Server 1.0.2-preview.2 answered a program that reported with OSC 7577.
+const resume_record =
+    \\{"records":[{"owner":{"pid":3497780,"name":"bash"},"program":"claude","cwd":"/tmp/800-resume","reported_at":"2026-12-08T11:56:43Z","chosen":true,"untrusted_reason":"no_rule","command":["claude","--resume","demo-session"]}]}
+;
+
+/// The newest state the core published, as its JSON text.
+fn lastStateText(recorder: *Recorder) []const u8 {
+    recorder.lock.lock();
+    defer recorder.lock.unlock();
+    return recorder.states.items[recorder.states.items.len - 1];
+}
+
+test "Core: a pane's resume record is read from program_resume_records once the server says its terminals list them (#800)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    // Until the server's answer says its terminals list the records, a pane is not asked.
+    try testing.expectEqual(@as(usize, 0), queued(core, resume_method));
+    try testing.expect(model.get(try blockOf(&recorder, a, term_block), "resume") == null);
+    try answer(core, (try pendingId(core, .creators)).?, creators_with_resume);
+    // The pane was made before that answer: it asks now, for its session and block alone.
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resume_method, term_block));
+    try answer(core, try requestId(core, resume_method, "\"session_id\":\"session:a\",\"block_id\":\"block:t\""), resume_record);
+    // Only the program is kept: a record's command can hold a secret.
+    try testing.expectEqualStrings("claude", field(try blockOf(&recorder, a, term_block), "resume"));
+    try testing.expect(std.mem.indexOf(u8, lastStateText(&recorder), "demo-session") == null);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a server whose terminals do not list resume records is asked for none (#800)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // A terminal without the method, no terminal creator, no answer of that shape.
+    for ([_][]const u8{ creators_without_reset, "{\"creators\":[]}", "{}" }) |creators| {
+        const core = try withTerminal(&recorder, me);
+        defer core.destroy();
+        try answer(core, (try pendingId(core, .creators)).?, creators);
+        try testing.expectEqual(@as(usize, 0), queued(core, resume_method));
+        // The event of a record names a method this server does not have: it asks nothing either.
+        try blockEvent(core, "session:a", term_block, "program_resume_changed", "{\"records\":[],\"reason\":\"report\"}");
+        try testing.expectEqual(@as(usize, 0), queued(core, resume_method));
+        try testing.expect(model.get(try blockOf(&recorder, a, term_block), "resume") == null);
+    }
+    // A server without `block_creator.list` at all.
+    {
+        const core = try withTerminal(&recorder, me);
+        defer core.destroy();
+        try answerError(core, (try pendingId(core, .creators)).?, "method_not_found");
+        try blockEvent(core, "session:a", term_block, "program_resume_changed", "{\"records\":[],\"reason\":\"report\"}");
+        try testing.expectEqual(@as(usize, 0), queued(core, resume_method));
+    }
+}
+
+test "Core: a program_resume_changed event has the pane's resume records read again (#800)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    try answer(core, (try pendingId(core, .creators)).?, creators_with_resume);
+    try answer(core, try requestId(core, resume_method, "\"block:t\""), resume_record);
+    try testing.expectEqualStrings("claude", field(try blockOf(&recorder, a, term_block), "resume"));
+
+    // The event carries the list without each command, as the server sent a program's clear:
+    // the method is read again, and an empty list takes the line away.
+    try blockEvent(core, "session:a", term_block, "program_resume_changed", "{\"records\":[],\"reason\":\"clear\"}");
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, resume_method, term_block));
+    try testing.expectEqualStrings("claude", field(try blockOf(&recorder, a, term_block), "resume"));
+    try answer(core, try requestId(core, resume_method, "\"block:t\""), "{\"records\":[]}");
+    try testing.expect(model.get(try blockOf(&recorder, a, term_block), "resume") == null);
+
+    // A report brings one back.
+    try blockEvent(core, "session:a", term_block, "program_resume_changed",
+        \\{"records":[{"owner":{"pid":3513885,"name":"bash"},"program":"htop","reported_at":"2026-12-08T11:58:43Z"}],"reason":"report"}
+    );
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, resume_method, term_block));
+    try answer(core, try requestId(core, resume_method, "\"block:t\""),
+        \\{"records":[{"owner":{"pid":3513885,"name":"bash"},"program":"htop","reported_at":"2026-12-08T11:58:43Z","chosen":true,"command":["htop"]}]}
+    );
+    try testing.expectEqualStrings("htop", field(try blockOf(&recorder, a, term_block), "resume"));
+
+    // An event of a block the core does not show asks nothing, and no other method is asked.
+    const others = [_][]const u8{ process_method, protocol.methods.terminalProgramStatus, protocol.methods.terminalTitle };
+    for (others) |method| {
+        const before = queued(core, method);
+        try blockEvent(core, "session:a", "block:elsewhere", "program_resume_changed", "{\"records\":[],\"reason\":\"report\"}");
+        try testing.expectEqual(before, queued(core, method));
+    }
+    try testing.expectEqual(@as(usize, 3), queued(core, resume_method));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a minimized pane's resume record is read as a pane's is, and follows its event (#800)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withStashed(&recorder, true);
+    defer core.destroy();
+    try answer(core, (try pendingId(core, .creators)).?, creators_with_resume);
+    // Both the pane and the minimized pane ask, once each; the minimized one has no pane.
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resume_method, term_block));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resume_method, "block:m"));
+    try testing.expect(core.entries.get("block:m") == null);
+    try answer(core, try requestId(core, resume_method, "\"block:m\""), resume_record);
+    try testing.expectEqualStrings("claude", field(try blockOf(&recorder, a, "block:m"), "resume"));
+
+    try blockEvent(core, "session:a", "block:m", "program_resume_changed", "{\"records\":[],\"reason\":\"owner_exited\"}");
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, resume_method, "block:m"));
+    try answer(core, try requestId(core, resume_method, "\"block:m\""), "{\"records\":[]}");
+    try testing.expect(model.get(try blockOf(&recorder, a, "block:m"), "resume") == null);
+    // The pane's read is not asked again for the minimized pane's event.
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resume_method, term_block));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a pane minimized and shown again keeps what resumes, and minimizing it asks nothing (#800)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withStashed(&recorder, false);
+    defer core.destroy();
+    try answer(core, (try pendingId(core, .creators)).?, creators_with_resume);
+    // Both panes were made before the server said its terminals list the records: each asks once.
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resume_method, "block:m"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resume_method, "block:t"));
+    const methods = [_][]const u8{ process_method, protocol.methods.terminalProgramStatus, protocol.methods.terminalTitle };
+    const answers = [_][]const u8{ "{\"foreground\":{\"name\":\"bash\"}}", "{\"records\":[]}", "{\"title\":\"\"}" };
+    for (methods, answers) |method, payload| try answer(core, try requestId(core, method, "\"block:m\""), payload);
+    try answer(core, try requestId(core, resume_method, "\"block:m\""), resume_record);
+    try answer(core, try requestId(core, resume_method, "\"block:t\""), "{\"records\":[]}");
+    try testing.expectEqualStrings("claude", field(try blockOf(&recorder, a, "block:m"), "resume"));
+
+    // Minimized: it has no pane now and goes on saying what resumes; the change asks nothing.
+    try stashedUpdate(core, 2, true);
+    try testing.expect(core.entries.get("block:m") == null);
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resume_method, "block:m"));
+    try testing.expectEqualStrings("claude", field(try blockOf(&recorder, a, "block:m"), "resume"));
+
+    // Shown again: its pane starts from what the capsule said, and asks as a new pane does.
+    try stashedUpdate(core, 3, false);
+    try testing.expect(core.entries.get("block:m") != null);
+    try testing.expectEqualStrings("claude", field(try blockOf(&recorder, a, "block:m"), "resume"));
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, resume_method, "block:m"));
+    // What that read says replaces it, with nothing when the record is gone.
+    try answer(core, try requestId(core, resume_method, "\"block:m\""), "{\"records\":[{\"owner\":{\"pid\":7,\"name\":\"htop\"},\"program\":\"htop\",\"reported_at\":\"2026-12-08T11:58:43Z\",\"chosen\":true,\"command\":[\"htop\"]}]}");
+    try testing.expectEqualStrings("htop", field(try blockOf(&recorder, a, "block:m"), "resume"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a minimized pane the view names after the server's answer is asked what resumes too (#800)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    core.receive("{\"type\":\"welcome\",\"protocol\":\"rex.control.v1\",\"client\":{\"id\":\"" ++ me ++ "\",\"reconnect_token\":\"\"},\"api_revision\":18}");
+    const id = try shownAttachId(core);
+    // The server's list of its terminals' methods comes before the view: no pane is there to ask yet.
+    try answer(core, (try pendingId(core, .creators)).?, creators_with_resume);
+    try testing.expectEqual(@as(usize, 0), queued(core, resume_method));
+    // The view names a pane and a minimized pane: each asks what resumes, once.
+    var buf: [1024]u8 = undefined;
+    try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{{\"client_id\":\"" ++ me ++ "\",\"view\":{s}}}}}", .{ id, try stashedView(&buf, 1, true) });
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resume_method, term_block));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resume_method, "block:m"));
+    try answer(core, try requestId(core, resume_method, "\"block:m\""), resume_record);
+    try testing.expectEqualStrings("claude", field(try blockOf(&recorder, a, "block:m"), "resume"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a minimized pane's resume read lost with the link is asked again when it returns (#800)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withStashed(&recorder, true);
+    defer core.destroy();
+    try answer(core, (try pendingId(core, .creators)).?, creators_with_resume);
+    try answer(core, try requestId(core, resume_method, "\"block:m\""), resume_record);
+    try testing.expectEqualStrings("claude", field(try blockOf(&recorder, a, "block:m"), "resume"));
+    // A change asks again; the link drops before the answer comes.
+    try blockEvent(core, "session:a", "block:m", "program_resume_changed", "{\"records\":[],\"reason\":\"clear\"}");
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, resume_method, "block:m"));
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    // The read's time ends with the link, as a lead's other reads' do.
+    try expectAwaitedHeld(core);
+    // The new connection lists the method again, and the minimized pane asks once more.
+    var buf: [1024]u8 = undefined;
+    try receiveFmt(core,
+        \\{{"type":"response","id":"{d}","payload":{{"attach_all":{{"sessions":[
+        \\{{"session_id":"session:a","label":"a"}},{{"session_id":"session:b","label":"b"}}]}},
+        \\"attached_sessions":[{{"session":{{"session_id":"session:a","label":"a"}},"view":{s}}}],"data_tickets":[]}}}}
+    , .{ registerBootstrap(core), try stashedView(&buf, 2, true) });
+    try answer(core, (try pendingId(core, .creators)).?, creators_with_resume);
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resume_method, "block:m"));
+    try answer(core, try requestId(core, resume_method, "\"block:m\""), "{\"records\":[]}");
+    try testing.expect(model.get(try blockOf(&recorder, a, "block:m"), "resume") == null);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a minimized pane's local view and its row say the same of its records (#800)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withStashed(&recorder, true);
+    defer core.destroy();
+    try answer(core, (try pendingId(core, .creators)).?, creators_with_resume);
+    try answer(core, try requestId(core, resume_method, "\"block:m\""), resume_record);
+    try testing.expectEqualStrings("claude", field(try blockOf(&recorder, a, "block:m"), "resume"));
+    // The user opens the minimized pane on this device: a pane of its own, which the events reach.
+    core.minimizedPreview("block:m", &fake_window, 600, 400);
+    try testing.expect(core.entries.get("block:m").?.minimized_preview);
+    try blockEvent(core, "session:a", "block:m", "program_resume_changed", "{\"records\":[],\"reason\":\"clear\"}");
+    try answer(core, try requestId(core, resume_method, "\"block:m\""), "{\"records\":[]}");
+    try testing.expect(model.get(try blockOf(&recorder, a, "block:m"), "resume") == null);
+    // Closed, the row says what the view last learned, not the record it had before.
+    core.minimizedPreview("block:m", null, 0, 0);
+    try testing.expect(core.entries.get("block:m") == null);
+    try testing.expect(model.get(try blockOf(&recorder, a, "block:m"), "resume") == null);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}

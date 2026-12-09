@@ -127,15 +127,15 @@ class ZoomMinimapUiTest {
     // [low]: the caption at the screen's bottom, under the panes, as in the app; else at its top, as over the keyboard.
     // [under]: the room under the caption, as the key bar's.
     private fun show(layout: LayoutNode = this.layout, rtl: Boolean = false, layered: Boolean = true, low: Boolean = false, under: Dp = 0.dp,
-                     blocks: Map<String, BlockInfo> = this.blocks) = compose.setContent {
-        val window = WindowInfo(tab, layout = layout, zoomed = zoomed, floating = floating)
+                     blocks: Map<String, BlockInfo> = this.blocks, minimized: List<String> = emptyList()) = compose.setContent {
+        val window = WindowInfo(tab, layout = layout, zoomed = zoomed, floating = floating, minimizedLayers = listOf(minimized).filter { it.isNotEmpty() })
         val state = UiState(
             status = "connected", session = "s", window = tab, windows = listOf(window),
             sessions = listOf(SessionInfo("s", tabs = listOf(TabInfo(tab, label = "velo", program = "zsh", panes = 3)))),
             blocks = blocks,
         )
         val row = sessionGroups(state, false, emptySet(), false, "").single().rows.single()
-        val map = zoomMap(window, rtl, rules = paneRules) { block -> TabIndicator.Done.takeIf { block == "c" } }
+        val map = zoomMap(window, rtl, minimized, rules = paneRules) { block -> TabIndicator.Done.takeIf { block == "c" } }
         val layer = remember { OverlayLayer() }
         view = LocalView.current
         CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
@@ -144,7 +144,8 @@ class ZoomMinimapUiTest {
                     Column(Modifier.fillMaxSize()) {
                         if (low) Spacer(Modifier.weight(1f))
                         PaneCaption(row, connected, ActivityReadState(), host = "studio", compact = compact, zoom = map,
-                            paneName = { zoomPaneName(state, window, it) }, onZoom = { zoomedTo += it })
+                            paneName = { zoomPaneName(state, window, it) }, onZoom = { zoomedTo += it },
+                            paneResumes = { zoomPaneResumeLine(state, window, it) })
                         // The key bar's room under the caption.
                         Spacer(Modifier.height(under))
                     }
@@ -228,6 +229,63 @@ class ZoomMinimapUiTest {
         show(line(2))
         compose.onNodeWithTag("caption-minimap").performClick()
         compose.onNodeWithTag("minimap-picker-cell-p0").assertContentDescriptionEquals("Pane 1 of 2, Terminal")
+    }
+
+    @Test fun aPaneWhoseProgramResumesAfterARestartSaysSoInItsCell() {
+        // The core keeps the program of a record (#800): a screen reader hears it after the pane's name, and after a
+        // report not yet seen; a pane without a record is as it was.
+        show(blocks = this.blocks + mapOf("a" to BlockInfo(title = "claude", resume = "claude"), "c" to BlockInfo(title = "logcat", resume = "vim")))
+        compose.onNodeWithTag("caption-minimap").performClick()
+        compose.onNodeWithTag("minimap-picker-cell-a").assertContentDescriptionEquals("Pane 1 of 3, claude, claude resumes after a restart")
+        compose.onNodeWithTag("minimap-picker-cell-b").assertContentDescriptionEquals("Pane 2 of 3, build")
+        compose.onNodeWithTag("minimap-picker-cell-c").assertContentDescriptionEquals("Pane 3 of 3, logcat, Completed, vim resumes after a restart")
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun aCapsuleWithARecordDrawsAsOneWithoutOne() {
+        // A capsule says a record to a screen reader only, in its description: a capsule's record share was 45.3 dp
+        // at Medium and "· claude" alone needs 45.05 dp there, so a drawn line only ever showed "· clau…" (#800).
+        // Two capsules with the same name, one with a record and one without, draw the same two texts as wide as
+        // each other; a pane under a floating one and a minimized one, each capsule alone in its row under the map,
+        // so no row's end clips either. Measured at the Medium size in Robolectric's native graphics: both capsules
+        // 115.81 dp wide, both names 38.48 dp.
+        floating = listOf(FloatingLayer("f", x = 0f, y = 0f, w = 0.5f, h = 1f))
+        show(blocks = blocks + mapOf("a" to BlockInfo(title = "claude", resume = "claude"), "n" to BlockInfo(title = "claude")),
+            minimized = listOf("n"))
+        compose.onNodeWithTag("caption-minimap").performClick()
+        val with = compose.onNodeWithTag("minimap-picker-covered-a", useUnmergedTree = true).getBoundsInRoot()
+        val withName = compose.onNodeWithTag("minimap-picker-covered-a-name", useUnmergedTree = true).getBoundsInRoot()
+        val without = compose.onNodeWithTag("minimap-picker-minimized-n", useUnmergedTree = true).getBoundsInRoot()
+        val withoutName = compose.onNodeWithTag("minimap-picker-minimized-n-name", useUnmergedTree = true).getBoundsInRoot()
+        val withNameWidth = withName.right - withName.left
+        val withoutNameWidth = withoutName.right - withoutName.left
+        val withWidth = with.right - with.left
+        val withoutWidth = without.right - without.left
+        assertTrue("the name is drawn as wide as a capsule without a record draws it: $withNameWidth $withoutNameWidth",
+            abs(withNameWidth.value - withoutNameWidth.value) <= 1f)
+        assertTrue("the capsule with a record is as wide as one without: $withWidth $withoutWidth",
+            abs(withWidth.value - withoutWidth.value) <= 1f)
+        compose.onNodeWithTag("minimap-picker-covered-a-line", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("minimap-picker-covered-a").assertContentDescriptionEquals("Pane 1 of 5, claude, claude resumes after a restart")
+        compose.onNodeWithTag("minimap-picker-minimized-n").assertContentDescriptionEquals("Pane 5 of 5, claude")
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun aLongPaneNameLeavesTheCapsuleItsPaneNumber() {
+        // A name wider than the capsule: with no record, the name alone is weighted, so it is drawn to the whole
+        // width the number leaves and ellipsized when even that is too narrow. Measured at the Medium size in
+        // Robolectric's native graphics: the name drawn 92.6 of its ~223 dp, the number 39.6, the capsule 169.9 of
+        // its 171.4 max, where menuMinWidth holds it.
+        val workdir = "~/yhzion/velo-wt/800-resume-records"
+        show(blocks = blocks + ("m" to BlockInfo(title = "vim", givenName = workdir)), minimized = listOf("m"))
+        compose.onNodeWithTag("caption-minimap").performClick()
+        val capsule = compose.onNodeWithTag("minimap-picker-minimized-m", useUnmergedTree = true).getBoundsInRoot()
+        val name = compose.onNodeWithTag("minimap-picker-minimized-m-name", useUnmergedTree = true).getBoundsInRoot()
+        val number = compose.onNodeWithTag("minimap-picker-minimized-m-number", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue("the name is drawn to the whole width the number leaves, ellipsized: $name", name.right - name.left in 92.dp..93.dp)
+        assertTrue("the pane's number is drawn whole: $number", number.right - number.left in 39.dp..40.dp)
+        assertTrue("the number follows the name at the row's gap: $name $number", number.left - name.right in 3.dp..4.dp)
+        assertTrue("the capsule is at its widest, held by its max width: $capsule", capsule.right - capsule.left in 169.dp..171.dp)
     }
 
     @Test fun aPaneTheServerLabelledFromItsIdIsNamedTerminalOnTheMapAndInTheRow() {

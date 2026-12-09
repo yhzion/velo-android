@@ -55,6 +55,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -184,6 +185,10 @@ internal fun chooseZoomed(map: ZoomMap, block: String, viewLocal: (String?) -> U
 internal fun zoomPaneName(state: UiState, window: WindowInfo, block: String): String =
     window.paneRow(state, state.session.orEmpty(), block).name
 
+/** The line the picker says of [block] of [window] when its program resumes after a restart; null without a record (#800). */
+internal fun zoomPaneResumeLine(state: UiState, window: WindowInfo, block: String): String? =
+    resumeLine(window.paneRow(state, state.session.orEmpty(), block).resume)
+
 /** The caption's short line beside the minimap. */
 internal fun zoomLabel(map: ZoomMap): String = "Full Screen ${map.number}/${map.count}"
 
@@ -194,9 +199,15 @@ internal fun zoomMinimapDescription(map: ZoomMap): String = "Full screen, pane $
 internal fun zoomMinimapState(map: ZoomMap): String? = map.cells.withIndex().filter { it.value.alert != null }
     .takeIf { it.isNotEmpty() }?.joinToString("; ") { (i, cell) -> "Pane ${i + 1}, ${cell.alert!!.description}" }
 
-/** What a screen reader says for [cell], the [index]th of the picker's cells, its pane [name]d so. */
-internal fun zoomCellDescription(map: ZoomMap, index: Int, cell: ZoomCell, name: String): String =
-    "Pane ${index + 1} of ${map.count}, $name" + cell.alert?.let { ", ${it.description}" }.orEmpty()
+/**
+ * What a screen reader says for [cell], the [index]th of the picker's cells, its pane [name]d so: the state of a report
+ * not yet seen, then [resume], the line of a program that resumes after a restart (#800), each when there is one.
+ */
+internal fun zoomCellDescription(map: ZoomMap, index: Int, cell: ZoomCell, name: String, resume: String? = null): String =
+    "Pane ${index + 1} of ${map.count}, $name" + cell.alert?.let { ", ${it.description}" }.orEmpty() + resume?.let { ", $it" }.orEmpty()
+
+/** The second line of a pane's cell in the picker: its number, then [resume] when its program resumes after a restart (#800). */
+internal fun zoomCellLine(index: Int, resume: String?): String = "Pane ${index + 1}" + resume?.let { " · $it" }.orEmpty()
 
 /**
  * The picker's map ([cells] scaled to it) in dp: at least [width] by [height], and grown so that the narrowest and the
@@ -306,7 +317,10 @@ private const val TargetDp = 48f
  * closes it too.
  */
 @Composable
-internal fun ZoomMinimap(map: ZoomMap, unit: Dp, height: Float, enabled: Boolean, name: (String) -> String, onZoom: (String) -> Unit) {
+internal fun ZoomMinimap(
+    map: ZoomMap, unit: Dp, height: Float, enabled: Boolean, name: (String) -> String, onZoom: (String) -> Unit,
+    resumes: (String) -> String? = { null },
+) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val feel = rememberFeel()
     val current by rememberUpdatedState(map)
@@ -429,7 +443,7 @@ internal fun ZoomMinimap(map: ZoomMap, unit: Dp, height: Float, enabled: Boolean
     // It edits no text: the keyboard stays up for the full screen pane, which keeps its size.
     VeloPopover(enabled && openFor == map.tab, onDismissRequest = { openFor = null }, modifier = Modifier.testTag("minimap-picker"),
         anchor = anchor, keepImeTarget = true, keepsAnchorClear = true, leastHeight = leastHeight) {
-        ZoomPicker(map, mapW, mapH, least, name) { block ->
+        ZoomPicker(map, mapW, mapH, least, name, resumes) { block ->
             openFor = null
             if (block != map.zoomed) zoom(block)
         }
@@ -454,7 +468,9 @@ private fun dotTint(dot: TileDot, unread: Color, waiting: Color, failed: Color):
  * row of their own under it, last (#667).
  */
 @Composable
-private fun ColumnScope.ZoomPicker(map: ZoomMap, mapW: Float, mapH: Float, least: Float, name: (String) -> String, onPick: (String) -> Unit) {
+private fun ColumnScope.ZoomPicker(
+    map: ZoomMap, mapW: Float, mapH: Float, least: Float, name: (String) -> String, resumes: (String) -> String? = { null }, onPick: (String) -> Unit,
+) {
     val c = VeloTheme.surface
     val sheet = VeloTheme.colors.sheet
     val unit = VeloTheme.medium(1.dp)
@@ -493,6 +509,7 @@ private fun ColumnScope.ZoomPicker(map: ZoomMap, mapW: Float, mapH: Float, least
                     val box = zoomPickerBox(cell, mapW, mapH, least)
                     val on = cell.block == map.zoomed
                     val named = name(cell.block)
+                    val resume = resumes(cell.block)
                     Box(
                         // From the left edge, not the line's start: the rectangles are mirrored already.
                         Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset(box.left.dp, box.top.dp).size(box.width.dp, box.height.dp)
@@ -505,7 +522,7 @@ private fun ColumnScope.ZoomPicker(map: ZoomMap, mapW: Float, mapH: Float, least
                                 if (cell.block in covered) Modifier.clearAndSetSemantics { }.clickable { onPick(cell.block) }
                                 else Modifier.clickable(role = Role.Button) { onPick(cell.block) }
                                     .semantics {
-                                        contentDescription = zoomCellDescription(map, index, cell, named)
+                                        contentDescription = zoomCellDescription(map, index, cell, named, resume)
                                         selected = on
                                         // In the panes' order, not where they lie: a floating cell lies among the tiled ones.
                                         traversalIndex = index.toFloat()
@@ -517,7 +534,7 @@ private fun ColumnScope.ZoomPicker(map: ZoomMap, mapW: Float, mapH: Float, least
                             verticalArrangement = Arrangement.spacedBy(unit * 2)) {
                             Text(named, color = if (on) c.onAccent else c.text, style = VeloTheme.type.caption.copy(fontWeight = FontWeight.Medium),
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("Pane ${index + 1}", color = if (on) c.onAccent.copy(alpha = 0.7f) else c.secondary, style = VeloTheme.type.caption,
+                            Text(zoomCellLine(index, resume), color = if (on) c.onAccent.copy(alpha = 0.7f) else c.secondary, style = VeloTheme.type.caption,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         cell.alert?.let(::tileDot)?.let { dot ->
@@ -529,9 +546,9 @@ private fun ColumnScope.ZoomPicker(map: ZoomMap, mapW: Float, mapH: Float, least
             }
         }
     }
-    if (covered.isNotEmpty()) PickerCapsules(map, covered, "Under floating panes", "minimap-picker-covered", width, name, onPick)
+    if (covered.isNotEmpty()) PickerCapsules(map, covered, "Under floating panes", "minimap-picker-covered", width, name, onPick, resumes)
     val minimized = map.cells.filter { it.minimized }.mapTo(mutableSetOf()) { it.block }
-    if (minimized.isNotEmpty()) PickerCapsules(map, minimized, "Minimized panes", "minimap-picker-minimized", width, name, onPick)
+    if (minimized.isNotEmpty()) PickerCapsules(map, minimized, "Minimized panes", "minimap-picker-minimized", width, name, onPick, resumes)
 }
 
 /**
@@ -544,6 +561,7 @@ private fun ColumnScope.ZoomPicker(map: ZoomMap, mapW: Float, mapH: Float, least
 @Composable
 private fun PickerCapsules(
     map: ZoomMap, blocks: Set<String>, title: String, tag: String, width: Dp, name: (String) -> String, onPick: (String) -> Unit,
+    resumes: (String) -> String? = { null },
 ) {
     val c = VeloTheme.surface
     val sheet = VeloTheme.colors.sheet
@@ -568,6 +586,7 @@ private fun PickerCapsules(
             if (cell.block !in blocks) continue
             val on = cell.block == map.zoomed
             val named = name(cell.block)
+            val resume = resumes(cell.block)
             Row(
                 Modifier.testTag("$tag-${cell.block}").height(MinimizedCapsuleHeight)
                     .then(if (on) Modifier.onPlaced { zoomedAt = Triple(cell.block, it.positionInParent().x.roundToInt(), it.size.width) } else Modifier)
@@ -576,22 +595,27 @@ private fun PickerCapsules(
                     .then(if (on) Modifier else Modifier.border(sizes.edge, c.glassEdge, rounded(unit * 7)))
                     .clickable(role = Role.Button) { onPick(cell.block) }
                     .semantics {
-                        contentDescription = zoomCellDescription(map, index, cell, named)
+                        contentDescription = zoomCellDescription(map, index, cell, named, resume)
                         selected = on
                     }
                     .padding(horizontal = sizes.rowPadding),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(sizes.gapCompact),
             ) {
-                Row(Modifier.clearAndSetSemantics { }, verticalAlignment = Alignment.CenterVertically,
+                Row(verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(sizes.gapCompact)) {
                     cell.alert?.let(::tileDot)?.let { dot ->
                         Box(Modifier.size(unit * 6).background(dotTint(dot, sheet.accent, sheet.warning, sheet.danger), CircleShape))
                     }
-                    Text(named, Modifier.weight(1f, fill = false), color = if (on) c.onAccent else c.text,
+                    // The number is weighted no more, as before #800: a capsule without a record draws as one did then,
+                    // the name free to the whole width the number leaves. A record's line is not drawn: a capsule's
+                    // record share was 45.3 dp at Medium and "· claude" alone needs 45.05 dp there, so a drawn line
+                    // only ever showed "· clau…". It is said to a screen reader in the capsule's description, and the
+                    // pane menu's row for the minimized pane draws it under its name (PaneMenu) (#800).
+                    Text(named, Modifier.weight(1f, fill = false).clearAndSetSemantics { testTag = "$tag-${cell.block}-name" }, color = if (on) c.onAccent else c.text,
                         style = VeloTheme.type.caption.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("Pane ${index + 1}", color = if (on) c.onAccent.copy(alpha = 0.7f) else c.secondary, style = VeloTheme.type.caption,
-                        maxLines = 1)
+                    Text("Pane ${index + 1}", Modifier.clearAndSetSemantics { testTag = "$tag-${cell.block}-number" },
+                        color = if (on) c.onAccent.copy(alpha = 0.7f) else c.secondary, style = VeloTheme.type.caption, maxLines = 1)
                 }
             }
         }

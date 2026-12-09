@@ -615,13 +615,14 @@ fun PaletteSurface(
 }
 
 /**
- * One match of the palette. One that is not [enabled] stays listed, dimmed, with [note] saying why. [tag] names it for the
- * design boards' measurements ([paletteRowTag]).
+ * One match of the palette: [title], then [description], a line about it that is drawn whether it can be run or not.
+ * One that is not [enabled] stays listed, dimmed, with [note] saying why. [tag] names it for the design boards'
+ * measurements ([paletteRowTag]).
  */
 @Composable
 fun PaletteRow(
     title: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, note: String? = null,
-    tag: String = paletteRowTag(title),
+    description: String? = null, tag: String = paletteRowTag(title),
 ) {
     val c = VeloTheme.surface
     val s = VeloTheme.sizes
@@ -631,6 +632,7 @@ fun PaletteRow(
         verticalArrangement = Arrangement.Center,
     ) {
         Text(title, style = VeloTheme.type.body, color = if (enabled) c.text else c.disabled, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (description != null) Text(description, style = VeloTheme.type.caption, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (!enabled && note != null) Text(note, style = VeloTheme.type.caption, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
