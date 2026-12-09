@@ -92,7 +92,8 @@ private fun ContentResolver.loadDocument(uri: Uri): ComposerAttachment {
  * The pane menu's Compose dialog: the draft, the attach control, and two sends — Send and, in the title's
  * row, Send and submit, which also presses Return. A confirmed send puts the check and "Sent" where Send
  * was for [SENT_SHOWN_MS], then the dialog closes; a failed one stays with its error. Closing a draft that
- * holds text or a file asks first. A window too short for the dialog scrolls it rather than squeezing it.
+ * holds text or a file asks first. A window too short for the dialog scrolls the title and the draft; the
+ * buttons' row is fixed under the scroll, so Cancel and Send stay on the screen in any window.
  */
 @Composable
 internal fun ComposerDialog(target: ComposerTarget, notificationPending: Boolean, isCurrent: () -> Boolean, onClose: () -> Unit) {
@@ -159,36 +160,40 @@ internal fun ComposerDialog(target: ComposerTarget, notificationPending: Boolean
     // A dialog as DialogSurface lays one out; its own, because the confirming button's place also holds the Sent mark.
     OverlayHost(::dismiss) {
         OverlaySurface(Modifier.align(Alignment.Center).padding(s.overlayMargin).width(s.dialogWidth)) {
-            // A short window scrolls the whole dialog: the buttons keep their height and the person scrolls to
-            // them, instead of the last row being squeezed to a sliver (#797's review).
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(s.overlayPadding),
-                verticalArrangement = Arrangement.spacedBy(s.overlayPadding)) {
-                // The title's row holds the action that submits, a full button above Send: a tap where Send has
-                // always been must not run the draft (#797's reviews). The row keeps a button's height in every
-                // state, so the dialog does not jump when the action goes.
-                Row(Modifier.fillMaxWidth().heightIn(min = s.control), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Compose", Modifier.weight(1f).padding(horizontal = s.menuPadding).semantics { heading() },
-                        style = VeloTheme.type.overlayTitle, color = VeloTheme.surface.text)
-                    if (!draft.discarding && !draft.sent && !draft.copyable) VeloButton(
-                        if (draft.sending) "Sending…" else "Send and submit", ::sendAndSubmit,
-                        enabled = current && draft.ready)
-                }
-                // The dialog scrolls as one piece, so this area takes its content's height instead of shrinking.
-                Column(verticalArrangement = Arrangement.spacedBy(s.menuPadding)) {
-                    Text(target.label, style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
-                    if (notificationPending) Text("The notification will open when you send or close this draft.",
-                        style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
-                    OutlinedTextField(draft.text, { if (draft.editable && isCurrent()) draft.text = it }, readOnly = !editable,
-                        // Named by its label: a description of the same word was said with it (#174).
-                        modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus),
-                        minLines = 2, maxLines = 5, label = { Text("Draft") }, textStyle = VeloTheme.type.body)
-                    draft.problem(current)?.let {
-                        Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                            color = VeloTheme.surface.danger, style = VeloTheme.type.caption)
+            Column(Modifier.padding(s.overlayPadding), verticalArrangement = Arrangement.spacedBy(s.overlayPadding)) {
+                // The title and the draft scroll when the window is short: they shrink to the space left above
+                // the buttons' row instead of pushing it off the screen (#797's third review).
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(s.overlayPadding)) {
+                    // The title's row holds the action that submits, a full button above Send: a tap where Send has
+                    // always been must not run the draft (#797's reviews). The row keeps a button's height in every
+                    // state, so the dialog does not jump when the action goes.
+                    Row(Modifier.fillMaxWidth().heightIn(min = s.control), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Compose", Modifier.weight(1f).padding(horizontal = s.menuPadding).semantics { heading() },
+                            style = VeloTheme.type.overlayTitle, color = VeloTheme.surface.text)
+                        if (!draft.discarding && !draft.sent && !draft.copyable) VeloButton(
+                            if (draft.sending) "Sending…" else "Send and submit", ::sendAndSubmit,
+                            enabled = current && draft.ready)
                     }
-                    AttachControl(draft, enabled = editable && !draft.loading, ::attach)
+                    // The scroll gives this area its content's height, or, in a short window, the space left.
+                    Column(verticalArrangement = Arrangement.spacedBy(s.menuPadding)) {
+                        Text(target.label, style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
+                        if (notificationPending) Text("The notification will open when you send or close this draft.",
+                            style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
+                        OutlinedTextField(draft.text, { if (draft.editable && isCurrent()) draft.text = it }, readOnly = !editable,
+                            // Named by its label: a description of the same word was said with it (#174).
+                            modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus),
+                            minLines = 2, maxLines = 5, label = { Text("Draft") }, textStyle = VeloTheme.type.body)
+                        draft.problem(current)?.let {
+                            Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                color = VeloTheme.surface.danger, style = VeloTheme.type.caption)
+                        }
+                        AttachControl(draft, enabled = editable && !draft.loading, ::attach)
+                    }
                 }
-                // The question takes the buttons' place, in this window: a second dialog over the draft would hide it.
+                // The buttons' row is outside the scroll, fixed under it: in the lowest window Cancel and Send
+                // are on screen whole from the first frame, so Send alone stays reachable, not only the
+                // submitting action in the title's row (#797's third review).
                 if (draft.discarding) Column(verticalArrangement = Arrangement.spacedBy(s.menuPadding)) {
                     Text("Discard this draft?", Modifier.padding(horizontal = s.menuPadding).semantics { liveRegion = LiveRegionMode.Polite },
                         style = VeloTheme.type.bodyStrong, color = VeloTheme.surface.text)

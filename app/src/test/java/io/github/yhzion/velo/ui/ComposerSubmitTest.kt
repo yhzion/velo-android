@@ -10,15 +10,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -80,16 +83,16 @@ class ComposerSubmitTest {
         val layer = remember { OverlayLayer() }
         VeloTheme(UiSize.Medium) {
             Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-                OverlayLayerBox(layer, Modifier.height(height).fillMaxWidth()) {
+                OverlayLayerBox(layer, Modifier.height(height).fillMaxWidth().testTag("window")) {
                     ComposerDialog(target, notificationPending = false, isCurrent = { true }, onClose = {})
                 }
             }
         }
     }
 
-    /** A node's measured height in dp, whether or not the scroll has it on screen. */
-    private fun height(node: SemanticsNodeInteraction): Float =
-        node.fetchSemanticsNode().size.height / compose.density.density
+    /** True when [bounds] sit whole inside [area]; a node scrolled out of view is not placed and has zero bounds. */
+    private fun wholeIn(area: Rect, bounds: Rect) = bounds.height > 0f && bounds.left >= area.left && bounds.top >= area.top &&
+        bounds.right <= area.right && bounds.bottom <= area.bottom
 
     @Test fun sendAndSubmitHandsTheCoreTheDraftWithReturnAfterItAndTheDialogClosesAsAfterSend() {
         var closes = 0
@@ -154,17 +157,26 @@ class ComposerSubmitTest {
     }
 
     /**
-     * In a window 130 dp high — a phone on its side with the keyboard up — the buttons keep their height and the
-     * dialog scrolls to them: the round-2 dialog was 188 dp of fixed content and squeezed the last row instead
-     * (#797's second review).
+     * In a window 130 dp high — a phone on its side with the keyboard up — Cancel and Send are on screen whole
+     * from the first frame, with no scroll: the buttons' row is fixed below the scroll, so Send alone is always
+     * reachable and the only sending button on screen is never just "Send and submit", which also presses Return
+     * (#797's third review). Round 3 scrolled the whole dialog, and the row was not even placed in the window.
+     * The draft area still scrolls, so a short window scrolls the draft instead of squeezing it.
      */
-    @Test fun theButtonsStayWholeInAShortWindow() {
+    @Test fun cancelAndSendAreOnScreenWholeInAShortWindowWithoutScrolling() {
         dialogIn(130.dp)
-        compose.onNodeWithText("Cancel").performScrollTo()
-        val cancel = height(compose.onNodeWithText("Cancel"))
-        val send = height(compose.onNodeWithText("Send"))
-        assertEquals("Cancel and Send are one height", cancel, send, 0.5f)
-        assertTrue("Cancel is $cancel dp high in a 130 dp window", cancel >= 40f)
+        // The draft area still scrolls: a short window scrolls it instead of squeezing it.
+        compose.onNode(hasSetTextAction() and hasAnyAncestor(hasScrollAction())).assertExists()
+        val window = compose.onNodeWithTag("window").fetchSemanticsNode().boundsInRoot
+        val cancel = compose.onNodeWithText("Cancel").fetchSemanticsNode().boundsInRoot
+        val send = compose.onNodeWithText("Send").fetchSemanticsNode().boundsInRoot
+        // The buttons' row sits outside the scroll, so it is placed and whole from the first frame,
+        // where round 3's whole-dialog scroll began with the row below the window.
+        assertTrue("Cancel is not whole in the 130 dp window (bounds $cancel, window $window)", wholeIn(window, cancel))
+        assertTrue("Send is not whole in the 130 dp window (bounds $send, window $window)", wholeIn(window, send))
+        assertEquals("Cancel and Send are one height", cancel.height, send.height, 0.5f)
+        assertTrue("Cancel is ${cancel.height / compose.density.density} dp high in a 130 dp window",
+            cancel.height / compose.density.density >= 40f)
     }
 
     /** Waits for the send's thread to post its result to main, then runs it. */
