@@ -89,9 +89,10 @@ private fun ContentResolver.loadDocument(uri: Uri): ComposerAttachment {
 }
 
 /**
- * The pane menu's Compose dialog: the draft, the attach control, Send and Send and submit. A
- * confirmed send puts the check and "Sent" where Send was for [SENT_SHOWN_MS], then the dialog
- * closes; a failed one stays with its error. Closing a draft that holds text or a file asks first.
+ * The pane menu's Compose dialog: the draft, the attach control, and two sends — Send and, in the title's
+ * row, Send and submit, which also presses Return. A confirmed send puts the check and "Sent" where Send
+ * was for [SENT_SHOWN_MS], then the dialog closes; a failed one stays with its error. Closing a draft that
+ * holds text or a file asks first. A window too short for the dialog scrolls it rather than squeezing it.
  */
 @Composable
 internal fun ComposerDialog(target: ComposerTarget, notificationPending: Boolean, isCurrent: () -> Boolean, onClose: () -> Unit) {
@@ -158,11 +159,22 @@ internal fun ComposerDialog(target: ComposerTarget, notificationPending: Boolean
     // A dialog as DialogSurface lays one out; its own, because the confirming button's place also holds the Sent mark.
     OverlayHost(::dismiss) {
         OverlaySurface(Modifier.align(Alignment.Center).padding(s.overlayMargin).width(s.dialogWidth)) {
-            Column(Modifier.padding(s.overlayPadding), verticalArrangement = Arrangement.spacedBy(s.overlayPadding)) {
-                Text("Compose", Modifier.padding(horizontal = s.menuPadding).padding(top = s.menuPadding)
-                    .semantics { heading() },
-                    style = VeloTheme.type.overlayTitle, color = VeloTheme.surface.text)
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(s.menuPadding)) {
+            // A short window scrolls the whole dialog: the buttons keep their height and the person scrolls to
+            // them, instead of the last row being squeezed to a sliver (#797's review).
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(s.overlayPadding),
+                verticalArrangement = Arrangement.spacedBy(s.overlayPadding)) {
+                // The title's row holds the action that submits, a full button above Send: a tap where Send has
+                // always been must not run the draft (#797's reviews). The row keeps a button's height in every
+                // state, so the dialog does not jump when the action goes.
+                Row(Modifier.fillMaxWidth().heightIn(min = s.control), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Compose", Modifier.weight(1f).padding(horizontal = s.menuPadding).semantics { heading() },
+                        style = VeloTheme.type.overlayTitle, color = VeloTheme.surface.text)
+                    if (!draft.discarding && !draft.sent && !draft.copyable) VeloButton(
+                        if (draft.sending) "Sending…" else "Send and submit", ::sendAndSubmit,
+                        enabled = current && draft.ready)
+                }
+                // The dialog scrolls as one piece, so this area takes its content's height instead of shrinking.
+                Column(verticalArrangement = Arrangement.spacedBy(s.menuPadding)) {
                     Text(target.label, style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
                     if (notificationPending) Text("The notification will open when you send or close this draft.",
                         style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
@@ -185,25 +197,18 @@ internal fun ComposerDialog(target: ComposerTarget, notificationPending: Boolean
                         VeloButton("Keep", draft::keep, Modifier.weight(1f).fillMaxHeight())
                         VeloButton("Discard", ::discard, Modifier.weight(1f).fillMaxHeight(), ButtonKind.Destructive)
                     }
-                } else Column(verticalArrangement = Arrangement.spacedBy(s.menuPadding)) {
-                    // The long action takes a row of its own: beside two buttons at a large text size its words
-                    // were cut to an ellipsis (#797's review). It is glass; Send keeps the one primary fill.
-                    if (!draft.sent && !draft.copyable) VeloButton(
-                        if (draft.sending) "Sending…" else "Send and submit", ::sendAndSubmit,
-                        Modifier.fillMaxWidth(), enabled = current && draft.ready)
+                } else Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(s.menuPadding)) {
                     // Close and Send share the row in halves, as they always have: a tap where Send has always
-                    // been must not submit the draft (#797's review).
-                    Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(s.menuPadding)) {
-                        VeloButton(if (draft.sent || draft.mayHaveWritten || draft.stale) "Close" else "Cancel", ::dismiss,
-                            Modifier.weight(1f).fillMaxHeight(), enabled = !draft.sending)
-                        when {
-                            draft.sent -> SentMark(Modifier.weight(1f).fillMaxHeight())
-                            // A stale draft can never be sent: the way to keep it is to copy it.
-                            draft.copyable -> VeloButton("Copy draft", ::copy, Modifier.weight(1f).fillMaxHeight(), ButtonKind.Primary)
-                            // One primary button at most, and Send keeps it: Send and submit is glass above it.
-                            else -> VeloButton(if (draft.sending) "Sending…" else "Send", ::sendOnly,
-                                Modifier.weight(1f).fillMaxHeight(), ButtonKind.Primary, current && draft.ready)
-                        }
+                    // been must not submit the draft (#797's reviews).
+                    VeloButton(if (draft.sent || draft.mayHaveWritten || draft.stale) "Close" else "Cancel", ::dismiss,
+                        Modifier.weight(1f).fillMaxHeight(), enabled = !draft.sending)
+                    when {
+                        draft.sent -> SentMark(Modifier.weight(1f).fillMaxHeight())
+                        // A stale draft can never be sent: the way to keep it is to copy it.
+                        draft.copyable -> VeloButton("Copy draft", ::copy, Modifier.weight(1f).fillMaxHeight(), ButtonKind.Primary)
+                        // One primary button at most, and Send keeps it: Send and submit is glass in the header.
+                        else -> VeloButton(if (draft.sending) "Sending…" else "Send", ::sendOnly,
+                            Modifier.weight(1f).fillMaxHeight(), ButtonKind.Primary, current && draft.ready)
                     }
                 }
             }
