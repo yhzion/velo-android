@@ -14,6 +14,10 @@ pub const undo_close_revision = 20;
 pub const transfer_revision = 22;
 /// `terminal.format` honours `area` from revision 37 and ignores it below (#624).
 pub const format_area_revision = 37;
+/// The server honours a create's `idempotency_key` from revision 26. Below it the member is
+/// ignored (measured at 25 and 22), so a request sent again there makes a second object: the
+/// core sends a lost create again only to a connection of this revision or higher (#796).
+pub const create_key_revision = 26;
 /// The revision the hello announces: the highest one a shipped feature uses, and no higher,
 /// because the server changes what it sends to a connection at a higher revision (#626).
 pub const api_revision = format_area_revision;

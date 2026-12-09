@@ -53,6 +53,13 @@ const ticket_wait_ms = 10_000;
 /// with no message at all by `link_dead_ms` it drops the connection and reconnects.
 const link_probe_ms = 30_000;
 pub const link_dead_ms = 50_000;
+/// A create whose answer the link took with it is sent once more only this long after its
+/// first attempt (#796). The server forgets a key in time (the previews answered with the
+/// first session 540 s after it and made another 600 s after it), and a resend it no longer
+/// knows makes a second one. A usual reconnect ends well inside: a quiet link is dropped at
+/// `link_dead_ms`, and the reconnect waits at most 15 s. The time is the boot clock's, so
+/// the time a phone sleeps counts.
+pub const create_again_ms = 120_000;
 /// A `session.view` of the selected session not answered in time is lost (#600): the
 /// time of a request the core awaits (`Awaited`).
 pub const view_lost_ms = Awaited.lost_ms;
@@ -970,20 +977,24 @@ const Pending = union(enum) {
 };
 
 /// A create request on its way (#796): its method and payload, the `idempotency_key` in it
-/// included. Owned, kept until the answer, so that a connection that ends without one can
-/// send the same request again.
-const SentCreate = struct { method: []const u8, payload: []u8 };
+/// included, the remote it went to ("" when there was none) and when it was queued. Owned,
+/// kept until the answer, so that a connection that ends without one can send the same
+/// request again.
+const SentCreate = struct { method: []const u8, payload: []u8, target: []const u8, sent_ms: i64 };
 
 /// A create whose answer the link took with it (#796): `request` is the id it went under, which
 /// keeps the order of the first attempts. The request goes once more on the next connection to
-/// `target`, with the key of the first attempt, so that the server answers with what it made
-/// instead of making a second one. Owned.
+/// `target`, the remote of the first attempt, until `create_again_ms` after `sent_ms`, with the
+/// key of the first attempt, so that the server answers with what it made instead of making a
+/// second one. Owned.
 const CreateAgain = struct {
     request: u64,
-    /// The remote the first attempt went to: "" when there was none.
+    /// The remote the first attempt was queued for.
     target: []const u8,
     method: []const u8,
     payload: []u8,
+    /// When the first attempt was queued (`ds.nowMs`).
+    sent_ms: i64,
     pending: Pending,
 
     fn before(_: void, a: CreateAgain, b: CreateAgain) bool {
@@ -1604,7 +1615,8 @@ pub const Core = struct {
     /// ends without its answer (`CreateAgain`).
     creates_sent: std.AutoHashMapUnmanaged(u64, SentCreate) = .empty,
     /// The creates whose answer the link took with it (#796): sent once more, with the key
-    /// of the first attempt, on the next connection to their remote, and never after that.
+    /// of the first attempt, on the next connection to their remote that honours the key
+    /// within `create_again_ms`, and never after that.
     creates_again: std.ArrayList(CreateAgain) = .empty,
     /// The `downloadBegin` waiting for its answer, if any.
     download: ?*DownloadOp = null,
@@ -5299,21 +5311,41 @@ pub const Core = struct {
     }
 
     /// Keep the payload of the create queued as request `request` (#796), when a copy of it was
-    /// made: it goes with its answer or with the link.
+    /// made: it goes with its answer or with the link. The remote and the time are taken as it
+    /// is queued. They are not read when the link ends: `connect` names another remote under
+    /// the lock, and the old link's end is told only after, so what is current then may be the
+    /// new remote, which the first attempt never went to.
     fn keptCreate(self: *Core, request: u64, method: []const u8, copy: ?[]u8) void {
-        const kept = copy orelse return;
-        self.creates_sent.put(self.gpa, request, .{ .method = method, .payload = kept }) catch self.gpa.free(kept);
+        const gpa = self.gpa;
+        const payload = copy orelse return;
+        const target: ?[]u8 = if (self.server.len > 0) gpa.dupe(u8, self.server) catch {
+            gpa.free(payload);
+            return;
+        } else null;
+        const kept = SentCreate{
+            .method = method,
+            .payload = payload,
+            .target = target orelse "",
+            .sent_ms = ds.nowMs(self.io),
+        };
+        self.creates_sent.put(gpa, request, kept) catch freeSentCreate(gpa, kept);
+    }
+
+    /// Free a create kept on its way (#796).
+    fn freeSentCreate(gpa: Allocator, kept: SentCreate) void {
+        gpa.free(kept.target);
+        gpa.free(kept.payload);
     }
 
     /// The answer to the create `request` came (#796): it is not sent again.
     fn createAnswered(self: *Core, request: u64) void {
         const kept = self.creates_sent.fetchRemove(request) orelse return;
-        self.gpa.free(kept.value.payload);
+        freeSentCreate(self.gpa, kept.value);
     }
 
     /// The creates on their way when the link ended (#796) go to `creates_again`, with the entry
-    /// that handles their answer. One whose entry is gone already is dropped: so is one of a core
-    /// that connects to no remote, or that has no room to be kept. None of those is sent again.
+    /// that handles their answer. One whose entry is gone already is dropped: so is one queued
+    /// for no remote, or that has no room to be kept. None of those is sent again.
     fn keepCreatesAgain(self: *Core) void {
         const gpa = self.gpa;
         var sent = self.creates_sent;
@@ -5322,21 +5354,20 @@ pub const Core = struct {
         var it = sent.iterator();
         while (it.next()) |entry| {
             const first = entry.value_ptr.*;
-            const target: ?[]u8 = if (self.server.len > 0) gpa.dupe(u8, self.server) catch null else null;
             const pending = self.pending.fetchRemove(entry.key_ptr.*) orelse {
-                if (target) |t| gpa.free(t);
-                gpa.free(first.payload);
+                freeSentCreate(gpa, first);
                 continue;
             };
             const again = CreateAgain{
                 .request = entry.key_ptr.*,
-                .target = target orelse "",
+                .target = first.target,
                 .method = first.method,
                 .payload = first.payload,
+                .sent_ms = first.sent_ms,
                 .pending = pending.value,
             };
             // Of no remote it has nowhere to go: dropped, and the next one looked at.
-            if (target == null) {
+            if (first.target.len == 0) {
                 freeCreateAgain(gpa, again);
                 continue;
             }
@@ -5347,14 +5378,19 @@ pub const Core = struct {
     /// Send once more, as this connection's first requests, the creates whose answer the link
     /// before took with it (#796), in the order of their first attempts and with their keys: the
     /// server answers with what it made then, or makes it now when the first request never
-    /// reached it. A create of another remote than the one this connection is to is dropped, and
-    /// so is one that cannot be queued. A resend that loses its answer too is dropped with the
-    /// link like any request: nothing is sent a third time.
+    /// reached it. Only to a connection that honours the key: below
+    /// `protocol.create_key_revision` the server ignores it, and the resend would be a second
+    /// create. Only within `create_again_ms` of the first attempt, and only when this
+    /// connection is to the remote that attempt went to: anything else is dropped, as is one
+    /// that cannot be queued. A resend that loses its answer too is dropped with the link like
+    /// any request: nothing is sent a third time.
     fn sendCreatesAgain(self: *Core) void {
         const gpa = self.gpa;
         var again = self.creates_again;
         self.creates_again = .empty;
         defer again.deinit(gpa);
+        const honoured = (self.control_api_revision orelse 0) >= protocol.create_key_revision;
+        const now = ds.nowMs(self.io);
         std.mem.sort(CreateAgain, again.items, {}, CreateAgain.before);
         for (again.items) |kept| {
             var handed = false;
@@ -5363,6 +5399,8 @@ pub const Core = struct {
                 gpa.free(kept.payload);
                 if (!handed) freePending(gpa, kept.pending);
             }
+            if (!honoured) continue;
+            if (now - kept.sent_ms >= create_again_ms) continue;
             if (!std.mem.eql(u8, kept.target, self.server)) continue;
             const text = gpa.dupe(u8, kept.payload) catch continue;
             handed = self.sendRequest(kept.method, text, kept.pending);

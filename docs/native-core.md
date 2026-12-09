@@ -1087,13 +1087,18 @@ and the request behaves as before.
 
 - `Core.sendCreate` and `Core.sendCreateFor` queue the creates whose answer the person waits for: a new session (`newSession`), a tab
   (`newWindow`, also where the pane's directory was asked first), a split and a floating pane. They keep a copy of the payload
-  (`creates_sent`) until its answer (`createAnswered`).
-- A connection that ends without the answer (`clearLink`) keeps the create in `creates_again`, with the entry that handles its answer and
-  the remote it was sent to. The next connection sends each once more as its first requests (`sendCreatesAgain`, right after the
-  bootstrap's answer and before `whoami`, the actions and any other request), in the order of the first attempts and with the key of the
-  first attempt. The server answers with what it made then, so one session or pane is there, not two. A create meant for another remote
-  than the one connected to is dropped, and so is one of a core that connects to no remote. A resend is not kept: one that loses its
-  answer too goes as any request does, and nothing is sent a third time.
+  (`creates_sent`) until its answer (`createAnswered`), with the remote the create was queued for and the time (`keptCreate`).
+- A connection that ends without the answer (`clearLink`) keeps the create in `creates_again`, with the entry that handles its
+  answer. Its remote is the one taken when the create was queued, not the one current when the link ends: `connect` names another
+  remote under the lock and the old link's end is told only after it, so a create read there would go to the remote connected to
+  now, which its first attempt never went to. The next connection sends each once more as its first requests (`sendCreatesAgain`,
+  right after the bootstrap's answer and before `whoami`, the actions and any other request), in the order of the first attempts
+  and with the key of the first attempt. The server answers with what it made then, so one session or pane is there, not two.
+- A create is sent again only to a connection of revision `protocol.create_key_revision` (26) or higher, whose server honours
+  the key: below it the member is ignored and the resend would be a second create. Only within `create_again_ms` (two minutes) of
+  its first attempt: the server forgets a key in time (below), and a resend it no longer knows makes a second one. Only when the
+  connection is to the remote the first attempt was queued for. Anything else is dropped, and so is one of a core that connects
+  to no remote. A resend is not kept: one that loses its answer too goes as any request does, and nothing is sent a third time.
 - Not kept, so not sent again: the `session.new_window` of a pane moved out to a new tab (`startDockTab`), whose move ends with the link;
   the `session.new_block` of a forward, whose listener on the phone ends with the attempt that failed; and `newLayerCheck`, which makes
   nothing. They carry a key all the same.

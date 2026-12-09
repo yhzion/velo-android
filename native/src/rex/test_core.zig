@@ -21365,30 +21365,68 @@ fn liveClearTerminal(core: *Core, desk: *Live, made: Live.Created, shell: i64) !
 
 // ------------------------------------------------------ creates and their keys (#796)
 
-/// A core the tests feed by hand connects to no remote. Name one, as `connect` does: a create
-/// sent again goes only to the remote of its first attempt.
-fn namedRemote(core: *Core, locator: []const u8) !void {
+/// The remotes of this section: names that resolve nowhere, so that a connection that escaped
+/// `NoNetwork` would reach no server either.
+const remote_one = "http://one.rex.test:4000";
+const remote_two = "http://two.rex.test:4000";
+
+/// The network of a core fed by hand that names a remote (#796): every connection is refused
+/// at once, and no socket opens anywhere else, since `Net.dialer` is asked before the system
+/// network and its error ends the dial. Without it the core's control thread, woken by any
+/// signal (`Lock.signal` wakes every waiter), dials the remote on the system network.
+/// `asked` counts the dials.
+const NoNetwork = struct {
+    asked: usize = 0,
+
+    fn net(self: *NoNetwork) core_mod.Net {
+        return .{ .dialer = .{ .ctx = self, .dial = dial } };
+    }
+
+    fn dial(ctx: ?*anyopaque, _: []const u8, _: u16, _: u32) anyerror!?std.posix.fd_t {
+        const self: *NoNetwork = @ptrCast(@alignCast(ctx.?));
+        _ = @atomicRmw(usize, &self.asked, .Add, 1, .monotonic);
+        return error.NoNetwork;
+    }
+};
+
+/// A core the tests feed by hand connects to no remote. Name one, as `setTarget` does, on the
+/// refusing network: a create sent again goes only to the remote of its first attempt. The
+/// network goes first: the control thread reads it once it sees the remote.
+fn namedRemote(core: *Core, network: *NoNetwork, locator: []const u8) !void {
     core.lock.lock();
     defer core.lock.unlock();
+    core.net = network.net();
     const copy = try core.gpa.dupe(u8, locator);
     core.gpa.free(core.server);
     core.server = copy;
 }
 
-/// The answer to a connection's bootstrap: `session:a` and `session:b` are listed, and none is
-/// attached or selected.
-fn bootstrapPlain(core: *Core) !void {
+/// A connection's welcome at `revision` (null: the server tells none), then the answer to its
+/// bootstrap: `session:a` and `session:b` are listed, and none is attached or selected.
+fn bootstrapAt(core: *Core, revision: ?i64) !void {
+    if (revision) |told| try receiveFmt(core,
+        \\{{"type":"welcome","protocol":"rex.control.v1","client":{{"id":"client:me"}},"api_revision":{d},"api_server_revision":{d}}}
+    , .{ told, told });
     try answer(core, registerBootstrap(core),
         \\{"attach_all":{"sessions":[{"session_id":"session:a","label":"a"},{"session_id":"session:b","label":"b"}]},"selected_session":null,"data_tickets":[]}
     );
 }
 
-/// The link ends as a lost one does, and the next connection's bootstrap is answered.
-fn reconnectPlain(core: *Core) !void {
+/// The link ends as a lost one does, and the next connection's welcome and bootstrap's answer
+/// come.
+fn reconnectAt(core: *Core, revision: ?i64) !void {
     core.lock.lock();
     core.linkEnded();
     core.lock.unlock();
-    try bootstrapPlain(core);
+    try bootstrapAt(core, revision);
+}
+
+/// The one create kept to go again made its first attempt `ms` ago. The clock is the boot
+/// clock's, which no test turns: its time is moved back, as `ageView` does.
+fn ageKept(core: *Core, ms: i64) void {
+    core.lock.lock();
+    defer core.lock.unlock();
+    core.creates_again.items[0].sent_ms = ds.nowMs(core.io) - ms;
 }
 
 /// The first request queued on this connection.
@@ -21442,12 +21480,33 @@ test "Core: every create carries an idempotency_key of its own (#796)" {
     for (keys, 0..) |one, i| for (keys[i + 1 ..]) |next| try testing.expect(!std.mem.eql(u8, one, next));
 }
 
+test "Core: a core that names a remote connects to it through its own network alone (#796)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var network: NoNetwork = .{};
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    try namedRemote(core, &network, remote_one);
+
+    // The control thread wakes on a signal and connects to the remote: through the network
+    // the core was given, which refuses, so that nothing opens on the system's.
+    core.lock.lock();
+    core.lock.signal();
+    core.lock.unlock();
+    for (0..300) |_| {
+        if (@atomicLoad(usize, &network.asked, .monotonic) >= 1) break;
+        try std.Io.sleep(core.io, .fromMilliseconds(50), .awake);
+    }
+    if (@atomicLoad(usize, &network.asked, .monotonic) == 0) return error.NoDialReachedTheNetwork;
+}
+
 test "Core: a create whose answer the link took with it is sent first on the next connection, once, with its key (#796)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
+    var network: NoNetwork = .{};
     const core = try bootstrapped(&recorder);
     defer core.destroy();
-    try namedRemote(core, "http://127.0.0.1:47496");
+    try namedRemote(core, &network, remote_one);
 
     core.command("{\"op\":\"newSession\",\"tag\":7}");
     const first = try queuedKey(core, "session.create");
@@ -21460,7 +21519,7 @@ test "Core: a create whose answer the link took with it is sent first on the nex
     try testing.expectEqual(@as(usize, 0), sent(core));
     try testing.expectEqual(@as(usize, 1), keptCreates(core));
 
-    try bootstrapPlain(core);
+    try bootstrapAt(core, 37);
     // The connection's first request, and its only create: the first attempt's, key included.
     const lead = try firstQueued(core);
     defer testing.allocator.free(lead);
@@ -21478,7 +21537,7 @@ test "Core: a create whose answer the link took with it is sent first on the nex
     try answer(core, again_id, "{\"session_id\":\"session:new\",\"initial_windows\":[]}");
     try expectRequest(core, "session.attach", "{\"session_id\":\"session:new\"}");
     // Sent once: answered, it is not kept for a third link.
-    try reconnectPlain(core);
+    try reconnectAt(core, 37);
     try testing.expectEqual(@as(usize, 0), queued(core, "session.create"));
     try testing.expectEqual(@as(usize, 0), keptCreates(core));
 }
@@ -21486,9 +21545,10 @@ test "Core: a create whose answer the link took with it is sent first on the nex
 test "Core: a create that was answered is not sent again on the next connection, and its kept request is freed (#796)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
+    var network: NoNetwork = .{};
     const core = try bootstrapped(&recorder);
     defer core.destroy();
-    try namedRemote(core, "http://127.0.0.1:47496");
+    try namedRemote(core, &network, remote_one);
 
     core.command("{\"op\":\"newSession\"}");
     const id = (try pendingId(core, .create_session)) orelse return error.NoCreateRequest;
@@ -21496,26 +21556,27 @@ test "Core: a create that was answered is not sent again on the next connection,
     try answer(core, id, "{\"session_id\":\"session:new\",\"initial_windows\":[]}");
     try testing.expectEqual(@as(usize, 0), keptCreates(core));
 
-    try reconnectPlain(core);
+    try reconnectAt(core, 37);
     try testing.expectEqual(@as(usize, 0), queued(core, "session.create"));
 }
 
 test "Core: a create sent again that loses its answer too is not sent a third time (#796)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
+    var network: NoNetwork = .{};
     const core = try bootstrapped(&recorder);
     defer core.destroy();
-    try namedRemote(core, "http://127.0.0.1:47496");
+    try namedRemote(core, &network, remote_one);
 
     core.command("{\"op\":\"newSession\"}");
     core.lock.lock();
     core.linkEnded();
     core.lock.unlock();
-    try bootstrapPlain(core);
+    try bootstrapAt(core, 37);
     try testing.expectEqual(@as(usize, 1), queued(core, "session.create"));
 
     // This link ends before the answer as well.
-    try reconnectPlain(core);
+    try reconnectAt(core, 37);
     try testing.expectEqual(@as(usize, 0), queued(core, "session.create"));
     try testing.expectEqual(@as(usize, 0), keptCreates(core));
 }
@@ -21523,6 +21584,7 @@ test "Core: a create sent again that loses its answer too is not sent a third ti
 test "Core: a lost create is sent to no remote but the one it was meant for (#796)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
+    var network: NoNetwork = .{};
     const core = try bootstrapped(&recorder);
     defer core.destroy();
 
@@ -21531,20 +21593,89 @@ test "Core: a lost create is sent to no remote but the one it was meant for (#79
     core.lock.lock();
     core.linkEnded();
     core.lock.unlock();
-    try namedRemote(core, "http://127.0.0.1:47496");
-    try bootstrapPlain(core);
+    try namedRemote(core, &network, remote_one);
+    try bootstrapAt(core, 37);
     try testing.expectEqual(@as(usize, 0), queued(core, "session.create"));
     try testing.expectEqual(@as(usize, 0), keptCreates(core));
 
-    // The remote is named when the create is sent, and another one is connected to.
+    // The create goes to one remote, and the person connects to another before the old link's
+    // end is told. That is `connect`'s order: the remote is replaced under the lock, and the
+    // old link ends only after it, so the create must carry the remote of its first attempt.
     core.command("{\"op\":\"newSession\"}");
+    const first = try queuedKey(core, "session.create");
+    defer testing.allocator.free(first);
+    try testing.expectEqual(@as(usize, 1), keptCreates(core));
+    core.connect(remote_two, null);
     core.lock.lock();
     core.linkEnded();
     core.lock.unlock();
     try testing.expectEqual(@as(usize, 1), keptCreates(core));
-    try namedRemote(core, "http://127.0.0.1:47497");
-    try bootstrapPlain(core);
+    try bootstrapAt(core, 37);
     try testing.expectEqual(@as(usize, 0), queued(core, "session.create"));
     try testing.expectEqual(@as(usize, 0), keptCreates(core));
+
+    // Connected again to the remote it went to, as Reconnect does: it goes once more, there.
+    core.command("{\"op\":\"newSession\"}");
+    const second = try queuedKey(core, "session.create");
+    defer testing.allocator.free(second);
+    core.connect(remote_two, null);
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try bootstrapAt(core, 37);
+    try testing.expectEqual(@as(usize, 1), queued(core, "session.create"));
+    const again = try queuedKey(core, "session.create");
+    defer testing.allocator.free(again);
+    try testing.expectEqualStrings(second, again);
+    try testing.expectEqual(@as(usize, 0), keptCreates(core));
+}
+
+test "Core: a lost create is not sent again to a connection below revision 26, which ignores the key (#796)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var network: NoNetwork = .{};
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    try namedRemote(core, &network, remote_one);
+
+    // A resend below 26 would be a second session. A server that tells no revision ignores the
+    // key as well. 26 is the lowest revision the resend goes to.
+    for ([_]struct { revision: ?i64, again: bool }{ .{ .revision = 25, .again = false }, .{ .revision = null, .again = false }, .{ .revision = 26, .again = true }, .{ .revision = 37, .again = true } }) |case| {
+        core.command("{\"op\":\"newSession\"}");
+        try testing.expectEqual(@as(usize, 1), keptCreates(core));
+        core.lock.lock();
+        core.linkEnded();
+        core.lock.unlock();
+        try bootstrapAt(core, case.revision);
+        try testing.expectEqual(@as(usize, if (case.again) 1 else 0), queued(core, "session.create"));
+        try testing.expectEqual(@as(usize, 0), keptCreates(core));
+    }
+}
+
+test "Core: a lost create is sent again within two minutes of its first attempt, and not after (#796)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var network: NoNetwork = .{};
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    try namedRemote(core, &network, remote_one);
+
+    // The server forgets a key in under ten minutes, and a phone may be offline for hours:
+    // a resend later than two minutes would make a second one, so it is dropped.
+    for ([_]struct { age: i64, again: bool }{
+        .{ .age = core_mod.create_again_ms - 10_000, .again = true },
+        .{ .age = core_mod.create_again_ms, .again = false },
+        .{ .age = 1_800_000, .again = false },
+    }) |case| {
+        core.command("{\"op\":\"newSession\"}");
+        core.lock.lock();
+        core.linkEnded();
+        core.lock.unlock();
+        try testing.expectEqual(@as(usize, 1), keptCreates(core));
+        ageKept(core, case.age);
+        try bootstrapAt(core, 37);
+        try testing.expectEqual(@as(usize, if (case.again) 1 else 0), queued(core, "session.create"));
+        try testing.expectEqual(@as(usize, 0), keptCreates(core));
+    }
 }
 
