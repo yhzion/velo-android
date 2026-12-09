@@ -4,10 +4,6 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
-### Fixed
-
-- Key bar: on the LG Velvet a Ctrl, Alt or Shift key lifts on time with the others.
-
 ## 2.32.0 - 2026-12-07
 
 ### Added
@@ -36,6 +32,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Fixed
 
 - New session, tab, split or floating pane: when the connection drops before the answer comes, the request is sent once more if Velo reconnects within two minutes, so the server makes one, not two.
+- Key bar: on the LG Velvet a Ctrl, Alt or Shift key lifts on time with the others.
 - In the sidebar, a tab now shows a program working, waiting or failed in any of its panes, minimized panes included, not only in the pane the tab is named after.
 - Notifications settings: when a Tab press scrolls to a setting, TalkBack now says its name.
 - SSH: a login waits up to 5 minutes for the computer after a question or a pending Duo push, so a slow approval works; a question stays until you answer it, and one whose approval never comes stops.
