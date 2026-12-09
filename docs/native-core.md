@@ -431,7 +431,7 @@ pub const Attach = union(enum) { pick, none, sessions: []const Id }; // the serv
 pub fn bootstrap(gpa, attach: Attach) ![]u8;            // event_scope "all" (every session's events, block events too); data_tickets terminal
 pub fn sessionView(gpa, session: Id) ![]u8;
 pub fn dataConnect(gpa, session: Id, block: Id) ![]u8;  // data_ref_id "terminal", subprotocol rex.data.terminal.v1
-pub fn newSplit(gpa, session: Id, anchor_block: Id, direction: SplitDirection, cwd: ?[]const u8) ![]u8; // direction vertical|horizontal, side before|after, layout one shell block (options.cwd = `cwd` when given), focus true
+pub fn newSplit(gpa, session: Id, anchor_block: Id, direction: SplitDirection, cwd: ?[]const u8, key: []const u8) ![]u8; // direction vertical|horizontal, side before|after, idempotency_key = `key` (#796), layout one shell block (options.cwd = `cwd` when given), focus true
 pub fn floatBlock(gpa, session: Id, block: Id) ![]u8;   // bounds [0.15,0.15,0.7,0.7]
 pub fn resizeLayer(gpa, session: Id, layer: Id, bounds: [4]f64) ![]u8; // session.resize_layer {session_id, layer_id, bounds:[x,y,w,h]}; each number its shortest decimal; a move (#567) and a resize (#571) both send it
 pub fn moveBlock(gpa, session: Id, block: Id, anchor: Id) ![]u8; // dock: moveTo(…, .right, null)
@@ -442,11 +442,11 @@ pub fn moveSession(gpa, session: Id, before: ?Id) ![]u8; // session.move; before
 pub fn zoomBlock(gpa, session: Id, block: Id, zoom: bool) ![]u8;
 pub fn closeBlock(gpa, session: Id, block: Id) ![]u8;   // keep_last true
 pub fn focusBlock(gpa, session: Id, block: Id) ![]u8;
-pub fn newWindow(gpa, session: Id, cwd: ?[]const u8) ![]u8; // layout one shell block, focus true; options.cwd = `cwd` when given
-pub fn newLayer(gpa, session: Id, window: ?Id, bounds: [4]f64, cwd: ?[]const u8) ![]u8; // session.new_layer in tab `window` (null: the active tab): bounds, layout one shell block (options.cwd as newWindow's), focus true
-pub fn newLayerCheck(gpa, bounds: [4]f64) ![]u8;       // newLayer in session `new_layer_check_session` ("session:none", no UUID): asks whether the server has the method
+pub fn newWindow(gpa, session: Id, cwd: ?[]const u8, key: []const u8) ![]u8; // idempotency_key = `key` (#796), layout one shell block, focus true; options.cwd = `cwd` when given
+pub fn newLayer(gpa, session: Id, window: ?Id, bounds: [4]f64, cwd: ?[]const u8, key: []const u8) ![]u8; // session.new_layer in tab `window` (null: the active tab): bounds, idempotency_key = `key` (#796), layout one shell block (options.cwd as newWindow's), focus true
+pub fn newLayerCheck(gpa, bounds: [4]f64, key: []const u8) ![]u8; // newLayer in session `new_layer_check_session` ("session:none", no UUID): asks whether the server has the method
 pub fn methodOffered(err: ?ResponseError) bool;          // false only for `method_not_found`: the server lacks the method
-pub fn newWindowWith(gpa, session: Id, cwd: ?[]const u8, start: ?TabStart) ![]u8; // newWindow running start: options.shell, or options.command ["sh","-c",line] (#672)
+pub fn newWindowWith(gpa, session: Id, cwd: ?[]const u8, start: ?TabStart, key: []const u8) ![]u8; // newWindow running start: options.shell, or options.command ["sh","-c",line] (#672)
 pub fn focusWindow(gpa, session: Id, window: Id) ![]u8;
 pub fn closeWindow(gpa, session: Id, window: Id) ![]u8;  // session.close_window: the window and every block in it
 pub fn destroySession(gpa, session: Id) ![]u8;           // session.destroy
@@ -540,7 +540,8 @@ throwaway client that sent each revision in its hello (evidence in #626).
 
 | Revision the connection runs at | What changes (API 37 server, same test session) |
 |---|---|
-| 22 to 29 | Nothing Velo reads differs from 31 in the answers and events measured. |
+| 22 to 29 | Nothing Velo reads differs from 31 in the answers and events measured, except the create keys below: from 26 the server honours `idempotency_key`, and below it ignores the member. |
+| 26 | `session.create` with an `idempotency_key` makes one session for a key sent twice. At 25 and 22 the member is ignored and the same key makes a second session (measured on stable 1.0.1, preview 1.0.2-preview.1 and preview 1.0.2-preview.2, `Creates and their keys`, #796). |
 | 30 | `server.status` (so `session.bootstrap`'s `server_status`) gains `pairing`. Seen on the API 31 server: 22 to 29 leave it out, 30 and 31 have it. |
 | 31 to 34 | `com.superlogical.terminal.input` fails: `revision_too_low`, status 400, "needs API revision 35" (a 31 server has no such method: `method_not_found`, 404). `terminal.format` ignores `area`. |
 | 35 | `terminal.input` works: `parts` `text` plus `key` `enter`, and `paste` plus `key` `enter`, each answer `{"bytes_written": N}`. A part of an unknown kind fails with `bad_request` and sends nothing. `area` is still ignored. |
@@ -1082,6 +1083,54 @@ Behaviour:
   is lost (#602, below) is told as a lost view request is: `no_answer` for the shown
   session while no view is held, and it stays selected; nothing for one that is not shown.
   One notice at most a turn: an attach and a view request lost at once say it once.
+
+### Creates and their keys (#796)
+
+A create is a request that makes something: `session.create`, `session.new_window`, `session.new_split`, `session.new_layer` and, for a
+forward's dial tunnel, `session.new_block`. Each carries an `idempotency_key` of its own: 16 random bytes in lowercase hex, 32 characters
+(`protocol.createKey`, from `Io.random`). No gate tells a server that knows no key: Velo announces 37, a server below 26 ignores the member,
+and the request behaves as before.
+
+- `Core.sendCreate` and `Core.sendCreateFor` queue the creates whose answer the person waits for: a new session (`newSession`), a tab
+  (`newWindow`, also where the pane's directory was asked first), a split and a floating pane. They keep a copy of the payload
+  (`creates_sent`) until its answer (`createAnswered`), with the remote the create was queued for and the time (`keptCreate`).
+- A connection that ends without the answer (`clearLink`) keeps the create in `creates_again`, with the entry that handles its
+  answer. Its remote is the one taken when the create was queued, not the one current when the link ends: `connect` names another
+  remote under the lock and the old link's end is told only after it, so a create read there would go to the remote connected to
+  now, which its first attempt never went to. The next connection sends each once more as its first requests (`sendCreatesAgain`,
+  right after the bootstrap's answer and before `whoami`, the actions and any other request), in the order of the first attempts
+  and with the key of the first attempt. The server answers with what it made then, so one session or pane is there, not two.
+- A create is sent again only to a connection of revision `protocol.create_key_revision` (26) or higher, whose server honours
+  the key: below it the member is ignored and the resend would be a second create. Only within `create_again_ms` (two minutes) of
+  its first attempt: the server forgets a key in time (below), and a resend it no longer knows makes a second one. Only when the
+  connection is to the remote the first attempt was queued for. Anything else is dropped, and so is one of a core that connects
+  to no remote. A resend is not kept: one that loses its answer too goes as any request does, and nothing is sent a third time.
+- Not kept, so not sent again: the `session.new_window` of a pane moved out to a new tab (`startDockTab`), whose move ends with the link;
+  the `session.new_block` of a forward, whose listener on the phone ends with the attempt that failed; and `newLayerCheck`, which makes
+  nothing. They carry a key all the same.
+- A split sent again is not noted for `autoBalanceSplits`: the note of the first attempt is dropped with the link, as every note of a
+  request on its way is, and nothing notes the resend.
+
+Measured on 2026-12-08 on isolated servers on the loopback, stable 1.0.1 (API 31), preview 1.0.2-preview.1 (API 37) and preview
+1.0.2-preview.2 (API 37), at hello 37 (each line the same on the three):
+
+| Call | What the server did |
+|---|---|
+| `session.create` with key k1, then k1 again on another connection | One session: both answers name the same `session_id`. |
+| `session.create` with key k2 | Another session. |
+| `session.create` with k1 and another `label` | The session of k1: the key, not the payload, is remembered. |
+| `session.new_window`, `session.new_split`, `session.new_layer`, `session.new_block`: one key twice, then another key | The same id twice, then another object: 2 windows, 3 blocks, 2 floating blocks and 2 blocks for three calls under two keys. |
+| One key on `session.new_window`, then on `session.new_split` | The split is made: a key is the method's own. |
+| A key of 128 bytes; of 129 and 256 bytes | Made; refused with `bad_request` 400: "idempotency_key is 129 bytes, and the limit is 128". |
+| An empty key, twice | Two sessions: an empty key is no key. |
+| `session.create` with a member the server was never told of | Made: an unknown member is ignored. |
+| The connection ends after the create ran and before its answer was read; the next connection sends the same key | The answer names the first attempt's session. One session in all: the resend made none. |
+| The first request never reached the server; the next connection sends the same key | One session in all, made by the resend. |
+| The first attempt's answer and the resend's both lost, under one key | One session in all. |
+| The same key 480 s and 540 s after the first create; 600 s after | Still the first session; at 600 s another session (both previews; not measured on stable). |
+
+So a resend after about ten minutes makes a second object, as no resend would have: nothing bounds the wait, and the key is remembered
+for between 9 and 10 minutes on both previews.
 
 ### Sessions and tabs
 
