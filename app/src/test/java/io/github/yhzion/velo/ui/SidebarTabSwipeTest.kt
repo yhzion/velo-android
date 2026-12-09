@@ -165,10 +165,10 @@ class SidebarTabSwipeTest {
         settle()
     }
 
-    private val closedLogs get() = compose.onNodeWithText("Closed “logs”.")
+    private val closedLogs get() = compose.onNodeWithText("Closed logs")
 
-    /** The notice "Closed “logs”." in the sidebar that covers the panes. */
-    private val closedLogsInTheSidebar get() = compose.onNode(hasText("Closed “logs”.") and hasAnyAncestor(hasTestTag("sidebar")))
+    /** The notice "Closed logs" in the sidebar that covers the panes. */
+    private val closedLogsInTheSidebar get() = compose.onNode(hasText("Closed logs") and hasAnyAncestor(hasTestTag("sidebar")))
 
     /** Whether that notice is a live region, which a screen reader reads out as it appears. */
     private fun closedLogsIsLive() = closedLogs.fetchSemanticsNode().config.getOrNull(SemanticsProperties.LiveRegion) != null
@@ -204,7 +204,7 @@ class SidebarTabSwipeTest {
         // The server holds what was closed: the notice offers it back.
         c.publish(state.copy(undoCloseAvailable = true, undoCloseId = 42, settledCloseId = 42, confirmedCloseId = 42))
         settle()
-        compose.onNodeWithText("Closed “logs”.").assertIsDisplayed()
+        compose.onNodeWithText("Closed logs").assertIsDisplayed()
         compose.onNodeWithText(UndoCloseCommand).assertIsDisplayed()
 
         // The row gave the rule the reveal point of 40 dp and its own width.

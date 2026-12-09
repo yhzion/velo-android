@@ -19,19 +19,19 @@ class UndoCloseTest {
         windows = listOf(WindowInfo("w1", label = "logs", layout = LayoutNode(block = "b1")), WindowInfo("w2", layout = LayoutNode(block = "b2"))),
         window = "w1", focused = "b1", blocks = mapOf("b1" to BlockInfo(title = "logs"), "b2" to BlockInfo(title = "notes")))
 
-    @Test fun theNoticeNamesThePaneTheTabOrTheSession() {
-        assertEquals("Closed “logs”.", closedNoticeText(state, CloseTarget.Pane("b1")))
-        assertEquals("Closed “notes”.", closedNoticeText(state, CloseTarget.Pane("b2")))
+    @Test fun theNoticeNamesThePaneTheTabOrTheSessionAsAMoveNamesAPane() {
+        assertEquals("Closed logs", closedNoticeText(state, CloseTarget.Pane("b1")))
+        assertEquals("Closed notes", closedNoticeText(state, CloseTarget.Pane("b2")))
         // The last pane of a tab closes the tab: the tab is named.
-        assertEquals("Closed “logs”.", closedNoticeText(state, CloseTarget.LastPane("s", "w1", "b1")))
-        assertEquals("Closed “logs”.", closedNoticeText(state, CloseTarget.Tab("s", "w1")))
-        assertEquals("Closed session “build”.", closedNoticeText(state, CloseTarget.Session("s")))
+        assertEquals("Closed logs", closedNoticeText(state, CloseTarget.LastPane("s", "w1", "b1")))
+        assertEquals("Closed logs", closedNoticeText(state, CloseTarget.Tab("s", "w1")))
+        assertEquals("Closed build", closedNoticeText(state, CloseTarget.Session("s")))
     }
 
     @Test fun whatHasNoNameIsNamedByWhatItIs() {
-        assertEquals("Closed “Terminal”.", closedNoticeText(state, CloseTarget.Pane("gone")))
-        assertEquals("Closed “tab”.", closedNoticeText(state, CloseTarget.Tab("t", "gone")))
-        assertEquals("Closed session “Session”.", closedNoticeText(state, CloseTarget.Session("t")))
+        assertEquals("Closed Terminal", closedNoticeText(state, CloseTarget.Pane("gone")))
+        assertEquals("Closed tab", closedNoticeText(state, CloseTarget.Tab("t", "gone")))
+        assertEquals("Closed session", closedNoticeText(state, CloseTarget.Session("t")))
     }
 
     @Test fun theWordsAreTheSameInTheNoticeAndThePalette() {

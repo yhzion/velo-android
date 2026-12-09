@@ -15,6 +15,9 @@ import kotlinx.coroutines.delay
 /** The words of the undo of a close, as the notice's button and the palette's command show them (#631). */
 internal const val UndoCloseCommand = "Undo Close"
 
+/** What a screen reader calls the notice's close button (#845): it hides the notice, and nothing else. */
+internal const val DismissNotice = "Dismiss"
+
 /**
  * A close a person made, for the notice that offers [UndoCloseCommand] (#631): on the remote of [conn], whose state
  * says whether the undo can still be asked for, in the words [text] names what was closed.
@@ -60,38 +63,44 @@ internal class CloseOffers<C : Any> {
 
 /**
  * What the notice says about [target], from [state] as it was when the close was sent and still named it: the pane's
- * name, its tab's (the last pane of a tab closes the tab), or the session's label. Close Other Tabs or Panes (#663)
- * that closes one tab or pane is named as that close; one that closes more is null, and no undo is offered for it:
- * Undo Close would bring back only the last of them.
+ * name, its tab's (the last pane of a tab closes the tab), or the session's label, each bare as a move's notice
+ * names a pane (#846); what has no name is named by what it is. Close Other Tabs or Panes (#663) that closes one
+ * tab or pane is named as that close; one that closes more is null, and no undo is offered for it: Undo Close would
+ * bring back only the last of them.
  */
 internal fun closedNoticeText(state: UiState, target: CloseTarget): String? = when (target) {
     is CloseTarget.Pane -> closedPane(state, target.block)
     is CloseTarget.LastPane -> closedTab(state, target.session, target.tab)
     is CloseTarget.Tab -> closedTab(state, target.session, target.tab)
-    is CloseTarget.Session -> "Closed session “${named(state.sessions.firstOrNull { it.id == target.session }?.label, "Session")}”."
+    is CloseTarget.Session -> "Closed ${named(state.sessions.firstOrNull { it.id == target.session }?.label, "session")}"
     is CloseTarget.OtherTabs -> otherTabs(state, target.session, target.tab)?.singleOrNull()?.let { closedTab(state, it.session, it.tab) }
     is CloseTarget.OtherPanes -> state.windows.firstOrNull { it.id == target.tab }
         ?.let { otherPanes(it, target.block) }?.singleOrNull()?.let { closedPane(state, it) }
 }
 
-private fun closedPane(state: UiState, block: String) = "Closed “${named(paneName(state.blocks[block]), "pane")}”."
+private fun closedPane(state: UiState, block: String) = "Closed ${named(paneName(state.blocks[block]), "pane")}"
 
-private fun closedTab(state: UiState, session: String, tab: String) = "Closed “${named(tabOf(state, session, tab)?.name)}”."
+private fun closedTab(state: UiState, session: String, tab: String) = "Closed ${named(tabOf(state, session, tab)?.name)}"
 
 /** [name] as a person knows the thing, or [unnamed] where it has none. */
 private fun named(name: String?, unnamed: String = "tab"): String = name?.takeIf { it.isNotEmpty() } ?: unnamed
 
 /**
- * The notice after a person closed something (#631), "Closed “name”." with Undo Close, in the shape of a move's
- * notice ([NoticeRow]). It shows once the remote's state says the server holds what was closed
- * ([UiState.undoCloseId]) and [UndoCloseNoticeTimer] keeps it. Undo Close asks for it back once, on the remote it was
- * closed on, and hides the notice. It moves between the pane column and the sidebar that covers the panes (#662): a
- * node made where [heard] knows the notice shows already is no live region, so a screen reader reads it once (#195).
+ * The notice after a person closed something (#631), "Closed name" with Undo Close, in the shape of a move's notice
+ * ([NoticeRow]). It shows once the remote's state says the server holds what was closed ([UiState.undoCloseId]) and
+ * [UndoCloseNoticeTimer] keeps it. Undo Close asks for it back once, on the remote it was closed on, and hides the
+ * notice. Its close button ([DismissNotice]) hides the notice alone (#845): the server still holds the close, so the
+ * palette's Undo Close and the chord bring it back. It moves between the pane column and the sidebar that covers the
+ * panes (#662): a node made where [heard] knows the notice shows already is no live region, so a screen reader reads
+ * it once (#195).
  */
 @Composable
-internal fun UndoCloseNotice(offers: CloseOffers<HostConnection>, notice: ClosedNotice<HostConnection>?, heard: HeardNotices?, modifier: Modifier = Modifier) {
+internal fun UndoCloseNotice(
+    offers: CloseOffers<HostConnection>, notice: ClosedNotice<HostConnection>?, heard: HeardNotices?, modifier: Modifier = Modifier,
+    onDismiss: (ClosedNotice<HostConnection>) -> Unit,
+) {
     if (notice == null || !undoCloseShows(offers, notice)) return
-    NoticeRow(modifier, notice.text, UndoCloseCommand, live = liveNotice(heard, notice)) {
+    NoticeRow(modifier, notice.text, UndoCloseCommand, live = liveNotice(heard, notice), onDismiss = { onDismiss(notice) }) {
         if (notice.conn.connected) offers.undo(notice, notice.conn.state.undoCloseId) { c, id -> c.op("undoClose", "request" to id) }
     }
 }
