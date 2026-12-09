@@ -567,7 +567,11 @@ test "a failure that is the phone's own ends the tries: no other address is aske
     var found: reach_mod.Addresses = .{};
     const result = reach_mod.dial(gpa, io, locator, net.net(), greeting.handshake(), null, &found);
     try testing.expectEqual(@as(anyerror, error.UnknownHostName), result.failed.err);
+    try testing.expectEqual(conn_mod.Stage.dial, result.failed.stage);
     try testing.expectEqualSlices(u16, &.{port_a}, net.askedPorts());
+    // The address was never tried: the phone could not name it, and no port was.
+    var text: [reach_mod.Failure.sentence_len]u8 = undefined;
+    try testing.expectEqualStrings("the phone could not look up the name of 127.0.0.1:80 (UnknownHostName)", result.failed.sentence(&text).?);
     try testing.expectEqualStrings("", rex.finish());
 }
 
@@ -703,11 +707,15 @@ test "a failure that says nothing of an address has no sentence, and one at a so
     const both = [_][]const u8{ "https://rex.example.ts.net", "https://rex.example.ts.net:7297" };
     // A name that does not resolve, the path of a socket, an IPv6 address in brackets, a
     // host without its account, and the first port of an address that names none: the other
-    // port is told when the address that said more is not the last one tried.
+    // port is told when the address that said more is not the last one tried. A name the
+    // phone could not look up names no port: none of them was tried (#798).
     const cases = [_]struct { failure: reach_mod.Failure, said: []const u8 }{
         .{ .failure = .{ .err = error.Timeout, .stage = .upgrade, .address = both[0], .tried = &both }, .said = "the server at rex.example.ts.net:443 did not answer the upgrade (Timeout); port 7297 was tried too" },
         .{ .failure = .{ .err = error.Timeout, .stage = .upgrade, .address = both[0], .tried = &both, .in_greet = true }, .said = "the server at rex.example.ts.net:443 did not answer the greeting (Timeout); port 7297 was tried too" },
-        .{ .failure = .{ .err = error.UnknownHostName, .stage = .dial, .address = "https://h" }, .said = "nothing answered at h:443 (UnknownHostName)" },
+        .{ .failure = .{ .err = error.UnknownHostName, .stage = .dial, .address = "https://h" }, .said = "the phone could not look up the name of h:443 (UnknownHostName)" },
+        .{ .failure = .{ .err = error.TemporaryNameServerFailure, .stage = .dial, .address = "https://h" }, .said = "the phone could not look up the name of h:443 (TemporaryNameServerFailure)" },
+        .{ .failure = .{ .err = error.NameServerFailure, .stage = .dial, .address = "https://h" }, .said = "the phone could not look up the name of h:443 (NameServerFailure)" },
+        .{ .failure = .{ .err = error.UnknownHostName, .stage = .dial, .address = both[0], .tried = &both }, .said = "the phone could not look up the name of rex.example.ts.net:443 (UnknownHostName)" },
         .{ .failure = .{ .err = error.FileNotFound, .stage = .dial, .address = "/tmp/rex.sock" }, .said = "nothing answered at /tmp/rex.sock (FileNotFound)" },
         .{ .failure = .{ .err = error.ConnectionRefused, .stage = .dial, .address = "https://[2001:db8::1]" }, .said = "nothing answered at [2001:db8::1]:443 (ConnectionRefused)" },
         .{ .failure = .{ .err = error.CertificateHostMismatch, .stage = .tls, .address = "https://alice@studio.example" }, .said = "the TLS handshake with studio.example:443 did not finish (CertificateHostMismatch)" },

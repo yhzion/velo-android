@@ -141,10 +141,11 @@ and the last address ends when the whole time is up (`Net.limits`, `Dialer.dial`
 path) is connected without a bound, as before. A failure that is the phone's own (no memory,
 no trust store, no name for the host) ends the tries. When nothing answered, the failure
 reported is the last one's, unless it only says that nothing listens there and an earlier
-address said more. Either says how far its address got (`Failure.sentence`: the stage, the
-address as `host:port`, the error's name, and the other ports tried), so that a server that
-takes the connection and stalls no longer looks like an address where nothing answered. The
-kept connection is no longer bound (`Conn.unlimit`). For the core
+address said more. Either says how far its address got (`Failure.sentence`: the stage, or
+the name the phone could not look up, the address as `host:port`, the error's name, and the
+other ports tried), so that a server that takes the connection and stalls no longer looks
+like an address where nothing answered. The kept connection is no longer bound
+(`Conn.unlimit`). For the core
 `greet` is `ControlGreet`: the hello carries the token that address issued (`rex/Tokens.zig`),
 and the welcome must answer it. A greeting the owner stopped (`stopped`: `Core.destroy`,
 another `Core.connect`) is ended at once by its `connected` connection being shut down, and
@@ -761,7 +762,9 @@ Behaviour:
   with studio.example:443 did not finish (CertificateHostMismatch); port 7297 was tried
   too`, `the server at rex.example.ts.net:443 did not answer the upgrade (Timeout); port
   7297 was tried too`, `the server at rex.example.ts.net:443 did not answer the greeting
-  (Timeout); port 7297 was tried too`. The stage is the core's:
+  (Timeout); port 7297 was tried too`, and `the phone could not look up the name of
+  rex.example.ts.net:443 (UnknownHostName)` for a name the phone could not resolve: no
+  address of it was tried, so no port is named. The stage is the core's:
   the dial, the TLS handshake, the upgrade, the greeting. A failure without one keeps
   `could not reach the server (<error>)`: a locator that does not parse, no CA certificates,
   an `ssh` dial the pool did not explain, and the phone's own (out of memory, no file

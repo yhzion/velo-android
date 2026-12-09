@@ -100,10 +100,11 @@ pub const Failure = struct {
     pub const sentence_len = endpoint_mod.Endpoint.max_address + 160;
 
     /// The failure in words for the person, on one line: the stage that did not finish,
-    /// at the address it did not finish at; the error's name; and the other ports that were
-    /// tried. Written into `buf`. Null when the failure says nothing of an address:
-    /// nothing was dialed, the phone itself failed (`phoneFailure`), or the greeting
-    /// failed for another reason than its time, which the core tells in its own words.
+    /// at the address it did not finish at (the name that could not be looked up, where the
+    /// address was never tried); the error's name; and the other ports that were tried.
+    /// Written into `buf`. Null when the failure says nothing of an address: nothing was
+    /// dialed, the phone itself failed (`phoneFailure`), or the greeting failed for another
+    /// reason than its time, which the core tells in its own words.
     pub fn sentence(self: *const Failure, buf: []u8) ?[]const u8 {
         var w: std.Io.Writer = .fixed(buf);
         const told = self.write(&w) catch return null;
@@ -123,7 +124,14 @@ pub const Failure = struct {
         } else switch (self.stage) {
             .none => return false,
             .dial => {
-                try w.writeAll("nothing answered at ");
+                // The name is looked up on the way to the address (`Conn.connectTcp`), so a
+                // lookup that failed never tried the address: it is the phone's, not the
+                // server's, and saying that nothing answered there would blame the server.
+                if (nameFailure(self.err)) {
+                    try w.writeAll("the phone could not look up the name of ");
+                } else {
+                    try w.writeAll("nothing answered at ");
+                }
                 try self.writeAddress(w);
             },
             .tls => {
@@ -138,10 +146,14 @@ pub const Failure = struct {
             },
         }
         try w.print(" ({s})", .{@errorName(self.err)});
-        for (self.tried) |other| {
-            if (std.mem.eql(u8, other, self.address)) continue;
-            const port = (endpoint_mod.parse(other) catch continue).port;
-            try w.print("; port {d} was tried too", .{port});
+        // A name is looked up before the address is tried, so another port of it was not
+        // tried either.
+        if (!nameFailure(self.err)) {
+            for (self.tried) |other| {
+                if (std.mem.eql(u8, other, self.address)) continue;
+                const port = (endpoint_mod.parse(other) catch continue).port;
+                try w.print("; port {d} was tried too", .{port});
+            }
         }
         return true;
     }
@@ -166,6 +178,18 @@ fn phoneFailure(err: anyerror) bool {
         error.ProcessFdQuotaExceeded,
         error.SystemFdQuotaExceeded,
         error.SystemResources,
+        => true,
+        else => false,
+    };
+}
+
+/// Whether the failure is the phone's lookup of the host's name, before any address was
+/// tried: `Failure.sentence` names the address it could not name, and no port, then.
+fn nameFailure(err: anyerror) bool {
+    return switch (err) {
+        error.UnknownHostName,
+        error.TemporaryNameServerFailure,
+        error.NameServerFailure,
         => true,
         else => false,
     };
