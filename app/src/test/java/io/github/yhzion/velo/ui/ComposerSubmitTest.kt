@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -92,6 +93,36 @@ class ComposerSubmitTest {
         val send = ShadowVeloCore.composerSends.single()
         assertEquals("echo hello", send.text)
         assertFalse(send.submit)
+    }
+
+    /**
+     * Send keeps the right half of the row it has always had, so a tap at the old place cannot submit the
+     * draft (#797's review).
+     */
+    @Test fun sendKeepsTheRightHalfOfItsRow() {
+        dialog {}
+        val cancel = compose.onNodeWithText("Cancel").getBoundsInRoot()
+        val send = compose.onNodeWithText("Send").getBoundsInRoot()
+        val row = send.right.value - cancel.left.value
+        // Half the row each, and Send on the right, exactly as before the action was added.
+        assertEquals("Send starts at the row's middle", 0.5f * row, send.left.value - cancel.left.value, 6f)
+        assertEquals("Send is half the row", 0.5f * row, send.right.value - send.left.value, 6f)
+    }
+
+    /**
+     * The action that submits has a row of its own, from the dialog's inner left edge to its right one: beside
+     * two buttons at a large text size it got only what their words left, and could not draw its own whole
+     * (#797's review). Robolectric measures text with a stub font, so the fence is the room the row gives the
+     * label, not the glyphs.
+     */
+    @Test fun theLongActionTakesTheWholeRowAboveTheButtons() {
+        dialog {}
+        val cancel = compose.onNodeWithText("Cancel").getBoundsInRoot()
+        val send = compose.onNodeWithText("Send").getBoundsInRoot()
+        val submit = compose.onNodeWithText("Send and submit").getBoundsInRoot()
+        assertEquals("the action starts where Cancel does", cancel.left.value, submit.left.value, 1f)
+        assertEquals("the action ends where Send does", send.right.value, submit.right.value, 1f)
+        assertTrue("the action is above the buttons' row, not in it", submit.bottom.value <= cancel.top.value)
     }
 
     /** Waits for the send's thread to post its result to main, then runs it. */
