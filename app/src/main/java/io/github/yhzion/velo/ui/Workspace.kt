@@ -1374,6 +1374,12 @@ internal fun Workspace(
                         viewLocal = { localView = it })
                 }
                 if (keyBarShown) {
+                    // The Arrows key's hold is the settings' (#792); the choice that keeps the phone's own long-press
+                    // timeout takes the one the view is configured with, as Android's accessibility can lengthen it.
+                    val holdMillis = LocalViewConfiguration.current.longPressTimeoutMillis
+                    val chosenTiming = remember(s.joystickDelay, s.joystickVerticalInterval, s.joystickHorizontalInterval, holdMillis) {
+                        s.joystickTiming(holdMillis)
+                    }
                     // The key sounds' stream is open only while a key bar is on screen (#385).
                     DisposableEffect(keySounds, keyPlaces) {
                         keySounds.barShown(keyPlaces, true)
@@ -1428,6 +1434,9 @@ internal fun Workspace(
                             if (code != null) input.sendKey(code, keyMeta(k), barKeyChar(code)) else input.sendText(k)
                         }
                     }
+                    // The Arrows key's hold is the settings' (#792): a change reaches the next hold, and one
+                    // already on the key keeps its timing.
+                    CompositionLocalProvider(LocalJoystickTiming provides chosenTiming) {
                     if (!surfaceBarOn) {
                         // The in-window bar draws here: its lifts are the window's, planned at its measured late
                         // frame (#419). Told at each composition, before a touch on the bar is planned.
@@ -1488,6 +1497,7 @@ internal fun Workspace(
                                     // recomposes that cap alone, not this bar into the lift's frame. The one
                                     // instance, so handing it over the bridge recomposes nothing.
                                     latched = modifiers.latchedOf,
+                                    timing = chosenTiming,
                                     onHostedView = { view -> barWatcher?.hostedBarView(view) },
                                     onHostingFailed = { hostingFailed = true })
                             }
@@ -1498,6 +1508,7 @@ internal fun Workspace(
                                     onTouch = barOnTouch, places = keyPlaces, onKey = barOnKey)
                             }
                         }
+                    }
                     }
                 }
             }

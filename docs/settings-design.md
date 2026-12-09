@@ -50,7 +50,7 @@ Search matches font names by case-insensitive substring; **Monospaced** and **Al
 
 ## Keyboard
 
-Three groups: **Key bar**, **Typing** and **Tap gestures**. The key bar is arranged on its own preview, by drag (#382, #383); there is no **Edit order** and no arrow list.
+Four groups: **Key bar**, **Typing**, **Joystick** and **Tap gestures**. The key bar is arranged on its own preview, by drag (#382, #383); there is no **Edit order** and no arrow list.
 
 ### Key bar
 
@@ -104,6 +104,15 @@ In order: **Keep keyboard open**, **Open keyboard from its button only**, **Hapt
 - **The line under the bar** says what a press does now: "Press a key to hear and feel it. Nothing is sent to the terminal."; on vibrate "No sound while your phone is on vibrate. Nothing is sent to the terminal."; muted "No sound while your phone is muted. Nothing is sent to the terminal."; on a slow output "No sound while this audio output is too slow. Nothing is sent to the terminal."; with both senses off "Haptic feedback and Key sounds are off, so the keys only move." It is read politely as it changes.
 
 Where the canvas and the app differ on purpose (found in #402's review; the app's shared parts stand, and the canvas is not redrawn for them): a group heading is 43 dp high in the app and 46 on the canvas; Volume's control ends 12 dp from the group's border in the app and 16 on the canvas; the choices not chosen in a segmented control are written in `#8C8F94` in the app and `#A3A6AD` on the canvas; a switch that is off has a `#C2C3C9` knob in the app and `#F3F4F9` on the canvas.
+
+### Joystick
+
+The Arrows key's hold (#669, #792), in that key's order: **Repeat delay**, **Up and Down**, **Left and Right**. Each is a menu of a few choices with the chosen one's time on the button, and a line under it says what it does:
+
+- **Repeat delay** is how long the key waits after the finger slid out of the key's dead zone before its first arrow: **500 ms** (default: the phone's own long-press timeout, as **Touch and hold delay** in Android's accessibility can lengthen it), **250 ms**, **600 ms** and **900 ms**.
+- **Up and Down** and **Left and Right** are how far apart its arrows go while the finger holds toward each side: **60 ms** (default: the interval of every held key of the bar), **120 ms** and **200 ms**. Nothing faster is offered: a held key's sound and haptic are planned on the 60 ms beat, so a send between two places of it would be heard and felt late, on the next.
+
+A sent arrow is heard and felt as a held arrow key's repeat, as before: the hold's first send too, and none of them has a tick of its own. A change reaches the next hold on the key; one in progress keeps the timing it began with. The three are saved as `joystickDelay` (`system`, `short`, `long`, `longest`), `joystickVerticalInterval` and `joystickHorizontalInterval` (`standard`, `slow`, `slowest`), and stay on this phone.
 
 ### Tap gestures
 

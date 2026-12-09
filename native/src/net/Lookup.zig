@@ -66,10 +66,11 @@ pub const Spawn = *const fn (*Lookup) std.Thread.SpawnError!void;
 /// Drops an answer nobody takes (`release`).
 pub const Drop = *const fn (Resolved) void;
 
-/// `resolve(host)` waited for no longer than until `deadline`: error.Timeout then, and the
-/// thread drops what the resolver finds. A host that cannot be a name gives `resolve`'s
-/// answer at once. Without memory for the lookup, or when its thread cannot be made, that
-/// failure is returned instead: the name is not resolved without a bound.
+/// `resolve(host)` waited for no longer than until `deadline`: error.NameLookupTimedOut
+/// then, which no connection's own timeout shares, and the thread drops what the resolver
+/// finds. A host that cannot be a name gives `resolve`'s answer at once. Without memory for
+/// the lookup, or when its thread cannot be made, that failure is returned instead: the name
+/// is not resolved without a bound.
 pub fn bounded(gpa: std.mem.Allocator, io: std.Io, host: []const u8, deadline: Deadline) Resolved {
     return waitFor(gpa, io, host, deadline, spawnThread, release);
 }
@@ -90,7 +91,7 @@ pub fn waitFor(gpa: std.mem.Allocator, io: std.Io, host: []const u8, deadline: D
         if (msUntil(io, deadline) == 0) {
             // Done in the meantime, the answer is taken as any other.
             if (lookup.state.cmpxchgStrong(0, 2, .acq_rel, .acquire) != null) return lookup.take();
-            return .{ .failure = error.Timeout };
+            return .{ .failure = error.NameLookupTimedOut };
         }
         std.Io.sleep(io, .fromMilliseconds(5), .awake) catch {};
     }
@@ -189,7 +190,7 @@ test "bounded: a name resolves within its bound, and the answer is the caller's"
 test "bounded: a deadline that passed is kept, and the answer that comes late is dropped" {
     dropped = 0;
     const found = waitFor(tested, testing.io, "127.0.0.1", afterMs(testing.io, 0) - 1, spawnThread, countingDrop);
-    try testing.expectEqual(@as(anyerror, error.Timeout), found.failure.?);
+    try testing.expectEqual(@as(anyerror, error.NameLookupTimedOut), found.failure.?);
     try testing.expectEqual(@as(?*std.c.addrinfo, null), found.first);
     // The thread's answer is nobody's: it is dropped once it comes.
     var waited: u32 = 0;

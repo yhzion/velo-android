@@ -1333,7 +1333,9 @@ test "Core: a dial that works and an upgrade that fails is connect_failed, witho
     try recorder.waitErrors(1, 5000);
     const got = try recorder.errorAt(arena.allocator(), 0);
     try testing.expectEqualStrings("connect_failed", got.code);
-    try testing.expectStringStartsWith(got.message, "could not reach the server (");
+    // The pool's dial worked: the upgrade is as far as the connection got, and the note
+    // says so without a word of the pool's.
+    try testing.expectStringStartsWith(got.message, "the server at ssh://me@h did not answer the upgrade (");
     try testing.expectEqualStrings("", got.fix);
 }
 
@@ -1723,7 +1725,7 @@ test "Core: a socket path too long for this phone is named in the error note" {
     comptime std.debug.assert(longest.len == 108);
     const missing = try firstConnectError(arena.allocator(), longest);
     try testing.expectEqualStrings("connect_failed", missing.code);
-    try testing.expectEqualStrings("could not reach the server (FileNotFound)", missing.message);
+    try testing.expectEqualStrings(try std.fmt.allocPrint(arena.allocator(), "nothing answered at {s} (FileNotFound)", .{longest}), missing.message);
 }
 
 // ---- A locator that names no port (#632): its control connection tries more than one address ----
@@ -1845,6 +1847,9 @@ const PortFake = struct {
         mute,
         /// The connection is taken and nothing is said.
         silent,
+        /// As a tailnet node's dial to a peer that is off: it gives up with an error once
+        /// the time it was given has passed.
+        off,
     };
 
     /// [0]: the address as given (`own_port`); [1]: the same with `later_port`.
@@ -2084,7 +2089,7 @@ const PortFake = struct {
         try wire.sendText(try std.fmt.bufPrint(&reply, "{{\"type\":\"response\",\"id\":\"{s}\",\"payload\":{{\"ticket\":\"{s}\",\"expires_in_ms\":60000,\"path\":\"/tmp/x\",\"name\":\"x\",\"size\":1,\"version\":\"v\"}}}}", .{ id, issued }));
     }
 
-    fn dial(ctx: ?*anyopaque, _: []const u8, port: u16, _: u32) anyerror!?std.posix.fd_t {
+    fn dial(ctx: ?*anyopaque, _: []const u8, port: u16, given_ms: u32) anyerror!?std.posix.fd_t {
         const self: *PortFake = @ptrCast(@alignCast(ctx.?));
         const at: usize = if (port == later_port) 1 else 0;
         self.lock.lock();
@@ -2095,6 +2100,13 @@ const PortFake = struct {
         }
         switch (self.what[at]) {
             .closed => return error.ConnectionRefused,
+            // The tests that give it open no data stream, so only the control thread comes
+            // here: the wait holds nobody up, and a test reads the fake once the core noted
+            // the failure.
+            .off => {
+                std.Io.sleep(testing.io, .fromMilliseconds(given_ms), .awake) catch {};
+                return error.TailnetDialFailed;
+            },
             .rex, .mute => {
                 const fds = try socketPair();
                 errdefer _ = std.c.close(fds[0]);
@@ -2286,7 +2298,7 @@ test "Core: when no address answers, the failure noted is the last address's, an
     try recorder.waitErrors(1, 5000);
     const first = try recorder.errorAt(a, 0);
     try testing.expectEqualStrings("connect_failed", first.code);
-    try testing.expectEqualStrings("could not reach the server (ConnectionRefused)", first.message);
+    try testing.expectEqualStrings("nothing answered at 127.0.0.1:17297 (ConnectionRefused); port 80 was tried too", first.message);
     try testing.expectEqualSlices(u16, &.{ own_port, later_port }, fake.askedPorts()[0..2]);
     const kept = try reachedAndTokens(core, a);
     try testing.expect(kept.reached == null);
@@ -2352,6 +2364,65 @@ fn destroyWithin(core: *Core, ms: u32) !u32 {
     }
     killer.join();
     return waited;
+}
+
+test "Core: the failure noted says how far the connection got, and the other port that was tried" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var expected: [160]u8 = undefined;
+
+    // As a tailnet node's dial to a peer that is off, then nothing listening on the second
+    // port: the dial is as far as the first address got, and that address said more.
+    {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var fake: PortFake = .{ .what = .{ .off, .closed } };
+        defer fake.finish();
+        const core = try Core.create(testing.allocator, recorder.host(), fake.net(), 1);
+        defer core.destroy();
+
+        core.connect(own_address, null);
+        try recorder.waitErrors(1, 5000);
+        const first = try recorder.errorAt(a, 0);
+        try testing.expectEqualStrings("connect_failed", first.code);
+        try testing.expectEqualStrings(try std.fmt.bufPrint(&expected, "nothing answered at 127.0.0.1:{d} (TailnetDialFailed); port {d} was tried too", .{ own_port, later_port }), first.message);
+        try testing.expectEqualSlices(u16, &.{ own_port, later_port }, fake.askedPorts()[0..2]);
+    }
+    // Both take the connection and answer no upgrade: the last address's silence, which
+    // names the first port.
+    {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var fake: PortFake = .{ .what = .{ .silent, .silent } };
+        defer fake.finish();
+        const core = try Core.create(testing.allocator, recorder.host(), fake.net(), 1);
+        defer core.destroy();
+
+        core.connect(own_address, null);
+        try recorder.waitErrors(1, 5000);
+        const first = try recorder.errorAt(a, 0);
+        try testing.expectEqualStrings("connect_failed", first.code);
+        try testing.expectEqualStrings(try std.fmt.bufPrint(&expected, "the server at 127.0.0.1:{d} did not answer the upgrade (Timeout); port {d} was tried too", .{ later_port, own_port }), first.message);
+        try testing.expectEqualSlices(u16, &.{ own_port, later_port }, fake.askedPorts()[0..2]);
+    }
+    // The first completes the upgrade and says nothing after its hello; nothing listens on
+    // the second: the server was reached, and its greeting is what did not finish.
+    {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var fake: PortFake = .{ .what = .{ .mute, .closed } };
+        defer fake.finish();
+        const core = try Core.create(testing.allocator, recorder.host(), fake.net(), 1);
+        defer core.destroy();
+
+        core.connect(own_address, null);
+        try recorder.waitErrors(1, 5000);
+        const first = try recorder.errorAt(a, 0);
+        try testing.expectEqualStrings("connect_failed", first.code);
+        try testing.expectEqualStrings(try std.fmt.bufPrint(&expected, "the server at 127.0.0.1:{d} did not answer the greeting (Timeout); port {d} was tried too", .{ own_port, later_port }), first.message);
+        try testing.expectEqualSlices(u16, &.{ own_port, later_port }, fake.askedPorts()[0..2]);
+    }
 }
 
 test "Core: a stream's ticket reaches the address that issued it alone, and follows the address the control connection reaches" {

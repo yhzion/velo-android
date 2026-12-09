@@ -121,7 +121,14 @@ pub const Handshake = struct {
 };
 pub const Reached = struct { ws: *WebSocket, address: []const u8 }; // the address points into `found`
 /// `refusal`: the body of an upgrade the server rejected (`WebSocket.Refusal`), empty when it said none.
-pub const Failure = struct { err: anyerror, http_status: u16 = 0, refusal: WebSocket.Refusal = .{}, in_greet: bool = false };
+/// `stage`: how far the address got when it failed (`Conn.Stage`); `address`: that address; `tried`: every address tried, into `found`.
+pub const Failure = struct {
+    err: anyerror, stage: Conn.Stage = .none, address: []const u8 = "", tried: []const []const u8 = &.{},
+    http_status: u16 = 0, refusal: WebSocket.Refusal = .{}, in_greet: bool = false,
+    /// The failure in words for the person, on one line: `nothing answered at rex.example.ts.net:7297 (TailnetDialFailed); port 443 was tried too`.
+    /// Null when it says nothing of an address: nothing was dialed, the phone itself failed, or the greeting failed for another reason.
+    pub fn sentence(self: *const Failure, buf: []u8) ?[]const u8;
+};
 pub const Result = union(enum) { reached: Reached, failed: Failure };
 pub fn dial(gpa: std.mem.Allocator, io: std.Io, locator: []const u8, net: Net, handshake: Handshake, problem: ?*SshProblem, found: *Addresses) Result;
 ```
@@ -134,7 +141,11 @@ and the last address ends when the whole time is up (`Net.limits`, `Dialer.dial`
 path) is connected without a bound, as before. A failure that is the phone's own (no memory,
 no trust store, no name for the host) ends the tries. When nothing answered, the failure
 reported is the last one's, unless it only says that nothing listens there and an earlier
-address said more. The kept connection is no longer bound (`Conn.unlimit`). For the core
+address said more. Either says how far its address got (`Failure.sentence`: the stage, or
+the name the phone could not look up or did not get in time, the address as `host:port`, the
+error's name, and every other port tried), so that a server that takes the connection and
+stalls no longer looks like an address where nothing answered. The kept connection is no
+longer bound (`Conn.unlimit`). For the core
 `greet` is `ControlGreet`: the hello carries the token that address issued (`rex/Tokens.zig`),
 and the welcome must answer it. A greeting the owner stopped (`stopped`: `Core.destroy`,
 another `Core.connect`) is ended at once by its `connected` connection being shut down, and
@@ -158,8 +169,9 @@ pub const Resolved = struct { first: ?*std.c.addrinfo = null, failure: ?anyerror
 pub fn release(found: Resolved) void;
 /// Blocking, for as long as the resolver takes.
 pub fn resolve(host: []const u8) Resolved;
-/// error.Timeout once the deadline passed; a host that is no name fails at once; without
-/// memory, or without a thread, that failure is returned instead.
+/// error.NameLookupTimedOut once the deadline passed, which no connection's own timeout
+/// shares; a host that is no name fails at once; without memory, or without a thread, that
+/// failure is returned instead.
 pub fn bounded(gpa: std.mem.Allocator, io: std.Io, host: []const u8, deadline: Deadline) Resolved;
 /// `bounded` with the maker of the lookup's thread and the dropper of a late answer given.
 pub fn waitFor(gpa: std.mem.Allocator, io: std.Io, host: []const u8, deadline: Deadline, spawn: Spawn, drop: Drop) Resolved;
@@ -760,6 +772,21 @@ Behaviour:
 - An upgrade the server refused is noted `connect_failed` with `the server refused the
   connection (HTTP N)`, followed by the `error` of a JSON body (`Core.upgradeRefusal`); a
   login server's `account_required` names the accounts it offers instead.
+- Any other failure that says how far its address got is noted `connect_failed` with those
+  words (`Core.connectRefused` asks `Failure.sentence`), on one line: `nothing answered at
+  rex.example.ts.net:7297 (TailnetDialFailed); port 443 was tried too`, `the TLS handshake
+  with studio.example:443 did not finish (CertificateHostMismatch); port 7297 was tried
+  too`, `the server at rex.example.ts.net:443 did not answer the upgrade (Timeout); port
+  7297 was tried too`, `the server at rex.example.ts.net:443 did not answer the greeting
+  (Timeout); port 7297 was tried too`, `the phone could not look up the name of
+  rex.example.ts.net:443 (UnknownHostName)`, and `the phone could not look up the name of
+  rex.example.ts.net:7297 (NameLookupTimedOut); port 443 was tried too` for a name the phone
+  did not get, in the time the address had or at all: no port is named unless an earlier
+  address was tried. The stage is the core's:
+  the dial, the TLS handshake, the upgrade, the greeting. A failure without one keeps
+  `could not reach the server (<error>)`: a locator that does not parse, no CA certificates,
+  an `ssh` dial the pool did not explain, and the phone's own (out of memory, no file
+  descriptor).
 - An ssh connection that fails gets the note of the SSH pool: its code and sentence, and
   `fix` for `onError` (otherwise `connect_failed`, fix ""). Codes retrying cannot fix
   (`declined`, `host_key_changed`, `password_refused`, `key_refused`, `not_installed`,
@@ -2076,26 +2103,36 @@ take a `KeyStroke(key, group, moment, latched)`; a JVM test passes `FakeKeyStrok
 The key bar's Arrows key (#669): one key for the four arrows, held like a joystick. Where the
 finger lands is the stick's centre, and within the dead zone around it (the caller passes
 Android's touch slop) nothing is sent. Slid out of it, the finger points to the arrow of the larger
-axis of its offset, sideways on a diagonal itself. Held there, the key sends that arrow one
-long-press timeout after the finger left the dead zone, then once each repeat interval
-(`KeyOnset.repeat_interval_ms`, 60 ms), as a held arrow key does. Slid to another arrow, it sends
+axis of its offset, sideways on a diagonal itself. Held there, the key sends that arrow the
+hold's delay after the finger left the dead zone, then once each interval, as a held arrow key does;
+Up and Down and Left and Right have their own intervals (#792). Slid to another arrow, it sends
 that one from the next place on the beat; back in the dead zone it stops, and the next slide out is
 a new hold. A finger that lifts outside the dead zone sends the arrow it lifts toward, once, unless
 that arrow is the last one the hold sent since the finger left the dead zone: before the hold sent
 anything that is a flick, and right after a turn to an arrow the beat had no place for yet it is
-that turn's one send; a lift on the arrow the hold sent sends nothing more. A send one interval late
-or more starts the beat anew, so the places missed are skipped. Pure, std only, with no state of its
+that turn's one send; a lift on the arrow the hold sent sends nothing more. A send at least
+`min(interval, repeat_interval_ms)` ms late (60 ms for every interval the settings offer) starts the
+beat anew, so the places missed are skipped and a slow interval never bunches two sends together.
+Pure, std only, with no state of its
 own. Its tests are in the file (`zig build test -Dtest-filter=ArrowStick`).
 
 - `Arrow` (`enum(u3)`): `up` 1, `down` 2, `left` 3, `right` 4, with 0 for none. `Event`
   (`enum(u3)`): `down` 0, `move` 1, `up` 2, `cancel` 3, `due` 4 (the time a step named came).
-- `step(state, event, dx, dy, slop, now_ms, hold_ms) Step`: the next state, the arrow to `send` and
+- `Timing`: `delay_ms` from the finger's leaving the dead zone to the first send, then
+  `vertical_ms` between sends toward Up or Down and `horizontal_ms` between sends toward Left or
+  Right (`interval(arrow)` gives the one of the arrow's axis). The settings' Joystick part gives
+  them (#792); until the person chooses, the delay is Android's long-press timeout and both
+  intervals are the 60 ms of every held key.
+- `step(state, event, dx, dy, slop, now_ms, timing) Step`: the next state, the arrow to `send` and
   whether it is sent as a tap (`flick`), the arrow whose run of sends ends (`stop`), and `wake()`,
-  when to tell `due` if nothing else comes first.
+  when to tell `due` if nothing else comes first. A send within `min(interval, repeat_interval_ms)`
+  of its place keeps the beat; a later one starts it anew, so the places missed are not sent all at
+  once and a slow interval does not widen that grace.
 - `toward(dx, dy, slop) ?Arrow`: the arrow an offset from the landing point points to.
 
 JNI (on `object VeloCore`, in `jni.zig`; it needs no core): `arrowStick(state: Long, event: Int,
-dx: Float, dy: Float, slop: Float, nowMillis: Long, holdMillis: Long): Long`. A step crosses as
+dx: Float, dy: Float, slop: Float, nowMillis: Long, delayMillis: Long, verticalMillis: Long,
+horizontalMillis: Long): Long`. A step crosses as
 `pack` gives it: the arrow pointed to in bits 0-2, a finger on the key in bit 3, the hold's run in
 bit 4, the last arrow it sent in bits 5-7, the arrow to send in bits 8-10, sent as a tap in bit 11,
 the arrow whose sends end in bits 12-14, whether there is a wake in bit 15, and the hold's next
@@ -2103,7 +2140,8 @@ send in ms from bit 16 (signed, 48 bits). `ui.KeyBar` gives the Arrows cap its o
 (`ArrowStickRules`, `NativeArrowStickRules`, `LocalArrowStickRules`, `ArrowStep`, `ArrowStickEvent`):
 it takes the finger in the first pass, so the cap sees no tap and the bar no scroll, times each event on
 `LocalUptimeMillis`, waits for the wake, and sends the arrows through `onKey`, a hold's as repeats
-and a lift's as a tap. A screen reader hears the cap by its name with Up, Down, Left and Right as
+and a lift's as a tap. The hold's timing is `LocalJoystickTiming`'s (`ui.JoystickRepeat`): the
+settings' `joystickTiming`, or the phone's long-press timeout and 60 ms in a preview (#792). A screen reader hears the cap by its name with Up, Down, Left and Right as
 its actions, and no click. A JVM test passes `FakeArrowStickRules` with the answers it chooses.
 
 ## `input/ModifierLock.zig` (Input)

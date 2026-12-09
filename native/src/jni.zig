@@ -1436,10 +1436,11 @@ const arrow_stick = @import("input/ArrowStick.zig");
 
 /// arrowStick(state: Long, event: Int, dx: Float, dy: Float, slop: Float, nowMillis: Long, holdMillis: Long): Long
 /// The Arrows key after `event` (down 0, move 1, up 2, cancel 3, due 4) at `nowMillis`, the finger
-/// `dx`, `dy` px from where it landed, with a dead zone of `slop` px and a long-press timeout of
-/// `holdMillis`.
-export fn Java_io_github_yhzion_velo_core_VeloCore_arrowStick(_: Env, _: c.jclass, state: c.jlong, event: c.jint, dx: c.jfloat, dy: c.jfloat, slop: c.jfloat, now_millis: c.jlong, hold_millis: c.jlong) callconv(.c) c.jlong {
-    return arrow_stick.stepCode(state, event, dx, dy, slop, now_millis, hold_millis);
+/// `dx`, `dy` px from where it landed, with a dead zone of `slop` px and the hold's timing: the
+/// delay from the finger's leaving the dead zone to the first send, and the interval of each axis
+/// (the settings' Joystick part, #792).
+export fn Java_io_github_yhzion_velo_core_VeloCore_arrowStick(_: Env, _: c.jclass, state: c.jlong, event: c.jint, dx: c.jfloat, dy: c.jfloat, slop: c.jfloat, now_millis: c.jlong, delay_millis: c.jlong, vertical_millis: c.jlong, horizontal_millis: c.jlong) callconv(.c) c.jlong {
+    return arrow_stick.stepCode(state, event, dx, dy, slop, now_millis, delay_millis, vertical_millis, horizontal_millis);
 }
 
 // ---- io.github.yhzion.velo.core.VeloCore: the key bar's modifiers (input/ModifierLock.zig, #654) ----

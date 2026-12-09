@@ -180,6 +180,15 @@ internal class KeyBarSurfaceState {
      * build the state bare), which keeps the hosted composition's own.
      */
     var density by mutableStateOf<Density?>(null)
+    /**
+     * The Arrows key's hold the caller's settings chose (#792), handed over at each of the caller's
+     * recompositions: a composition local of the caller's composition does not cross into the hosted
+     * one, and without it the hosted bar's Arrows key would hold the phone's own long-press timeout
+     * and the standard 60 ms whatever the Joystick settings say. Null while a caller hands none (the
+     * Keyboard settings' preview, the tests that build the state bare), which keeps the hosted bar on
+     * the phone's own timing, as the same caller's in-window bar.
+     */
+    var timing by mutableStateOf<JoystickTiming?>(null)
 }
 
 /**
@@ -218,6 +227,7 @@ internal fun KeyBarSurfaceHost(
     onTouch: (String, KeyTouch) -> Unit, onKey: (String, Boolean) -> Unit,
     places: KeyPlaces?, barSize: IntSize, onBarSize: (IntSize) -> Unit,
     onShown: (List<String>) -> Unit = {}, onTwoRows: (Float) -> Unit = {},
+    timing: JoystickTiming? = null,
     covered: Boolean = false,
     latched: (String) -> Boolean = { false },
     spoken: (String) -> String = ::spokenKeyName,
@@ -244,6 +254,9 @@ internal fun KeyBarSurfaceHost(
     state.onTwoRows = onTwoRows
     state.macros = LocalMacroKeys.current
     state.covered = covered
+    // The Arrows key's hold is the settings' (#792): the caller's LocalJoystickTiming does not cross
+    // into the hosted composition, so the value crosses the state, as the density does.
+    state.timing = timing
 
     val focus = remember { ShadowFocus() }
     state.onBarSize = onBarSize
@@ -362,7 +375,8 @@ private fun Context.findActivity(): android.app.Activity? {
 /**
  * The hosted composition: the app's own theme, haptics, boost and macros ([LocalMacroKeys], as
  * the app's root provides them — a macro cap draws and measures its legend from its name, never
- * its id), and the bar [state] describes, the caller's own words and sends. Its bar's size is
+ * its id), the Arrows key's hold the caller's settings chose when it did ([LocalJoystickTiming],
+ * #792), and the bar [state] describes, the caller's own words and sends. Its bar's size is
  * told back to [state] ([KeyBarSurfaceState.onBarSize]), for the slot to stand at.
  */
 @Composable
@@ -410,10 +424,13 @@ internal fun KeyBarSurfaceContent(state: KeyBarSurfaceState) {
 }
 
 /** The composition locals the hosted composition provides around its theme: the density the caller
- * handed over when it did, the boost, the macros, and no cap ring of its own. */
-private fun hostedCompositionLocals(state: KeyBarSurfaceState): Array<ProvidedValue<*>> =
+ * handed over when it did, the Arrows key's hold the caller's settings chose when it did (#792),
+ * the boost, the macros, and no cap ring of its own. Internal for the test that reads what a hosted
+ * composition would be provided. */
+internal fun hostedCompositionLocals(state: KeyBarSurfaceState): Array<ProvidedValue<*>> =
     listOfNotNull<ProvidedValue<*>>(
         state.density?.let { LocalDensity provides it },
+        state.timing?.let { LocalJoystickTiming provides it },
         LocalKeyLiftBoost provides state.boost,
         LocalMacroKeys provides state.macros,
         LocalKeyCapRing provides false,
