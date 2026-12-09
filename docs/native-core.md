@@ -817,7 +817,13 @@ Behaviour:
   A greeting in progress is ended at once by `destroy` and by another `connect`
   (`endGreeting`).
   Publishes a full snapshot or a patch when state changes. On drop: status `reconnecting`, backoff
-  1 s → 15 s, reconnect with the latest tokens.
+  1 s → 2 minutes (`backoffMs`: 1, 2, 4, 8, 8, 30 s, then 120 s, #801), reconnect with the
+  latest tokens. The gaps start over from 1 s after a connection that reached its bootstrap,
+  after a stop, at every `connect` (Reconnect), and at `wake`: the app came to the foreground,
+  which ends a wait between two tries and nothing else (a dial in progress, a connected link, a
+  stopped login and a stream's own wait stay as they are; no epoch, status or note changes). A
+  wake that came while no wait was under way is remembered: the failure the dial in progress
+  ends in starts the tries over from 1 s (#801).
 - A ticket is kept with the address that issued it, as one value (`Issued`): what the
   control connection reached when it answered the request. The ticket is sent to that
   address, and nowhere else, whatever address the control connection reaches later. A
@@ -871,13 +877,16 @@ Behaviour:
   keeps it. Then `StreamFilter` → `pane.write` / `pane.resize` /
   `pane.setTheme`. Count consumed stream bytes; on drop RESUME within the resume window,
   else new ticket + HELLO (pane gets a fresh snapshot). Close code 4000 = block closed.
-  A failed attempt waits 1 s doubling to 15 s (`backoffMs`), except REJECT `0x02`
+  A failed attempt waits `backoffMs` (the control connection's gaps, #801; the count starts
+  over when the pane has taken the stream — a RESUME's first data, a HELLO's snapshot once
+  the pane takes it whole, however many messages it came in — and at a `restart`), except
+  REJECT `0x02`
   (`protocol.reject_busy`): the server holds this client's connection to the block. The app
   comes back as the same client after its process was killed (its reconnect token), with no
   RESUME token for the old process's streams, and the server lets go of one only when it
   stops answering pings: about two minutes for a tab not shown, which shows an empty
-  terminal meanwhile. Those attempts wait 1 s doubling to 4 s (`busyBackoffMs`), so the
-  stream starts within about 4 s of the server letting go.
+  terminal meanwhile. Those attempts wait 1 s doubling to 4 s (`busyBackoffMs`), counted
+  apart from the failures, so the stream starts within about 4 s of the server letting go.
 - Panes live in a `block id → *pane.Pane` map, created on first sight with
   `host.glyphs`, `setFontSizePx(font_sp * px_per_sp)`; destroyed when the block leaves
   every window of the selected session, unless the app demands it and the view of its
@@ -3289,9 +3298,7 @@ and leaves the question open; `not_supported` from one app leaves it with the ot
 action that a client loads with `client.set_script` is not offered, and `rex.ui.pick` in a
 script run by `rex do` returns `nil, "unsupported"`: only the configuration file's actions ask.
 
-## `jni.zig` (Build + JNI)
-
-Exports `Java_io_github_yhzion_velo_core_VeloCore_{start,connect,disconnect,requestState,destroy,selectSession,
+Exports `Java_io_github_yhzion_velo_core_VeloCore_{start,connect,disconnect,requestState,wake,destroy,selectSession,
 command,demandBlocks,key,paneSurface,panePreview,paneResume,paneSuspend,paneScale,panePan,paneTouch,paneCopy,
 paneBracketedPaste,paneHasSelection,paneClearSelection,paneSwaps,paneReady}` and `JNI_OnLoad`
 (caches `JavaVM`). Signatures per `app/src/main/java/io/github/yhzion/velo/core/VeloCore.kt`.

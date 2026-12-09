@@ -23,7 +23,7 @@ class ErrorNoteTest {
 
     @Test
     fun theCoresOwnRetriesDoNotRenewIt() {
-        // Retries every 15 s keep their notice as before: 4 s each, not one that never ends.
+        // The core's own retries, which never stop, keep their notice as before: 4 s each, not one that never ends.
         val note = ErrorNote()
         note.text = refused
         val shown = note.reports

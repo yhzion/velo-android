@@ -489,6 +489,8 @@ const stand_in = struct {
         .{ .remotes = &.{10}, .since = &.{-1}, .asking = false, .ms = 300 },
         // One SSH login that connected (3).
         .{ .remotes = &.{11}, .since = &.{-1}, .asking = false, .ms = 0 },
+        // One SSH login that failed and retries (`error`: no status the rules name): the slow read.
+        .{ .remotes = &.{8}, .since = &.{-1}, .asking = false, .ms = 5000 },
     };
     /// firstDialWaits(sshLogin, nodeStarting, sshReady) = waits, for every input.
     const first_dial_waits = [_][4]bool{

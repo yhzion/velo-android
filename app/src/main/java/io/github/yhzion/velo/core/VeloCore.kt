@@ -86,6 +86,12 @@ object VeloCore {
     /** The modifiers [state] with only those of [keys] kept: the bit of each one's code. */
     @JvmStatic external fun modifierOnly(state: Long, keys: Int): Long
     @JvmStatic external fun requestState(core: Long)
+    /**
+     * The app came to the foreground (#801): a core waiting between two tries dials now, and its tries start over from
+     * the first gap. A dial in progress, a connected link, a login stopped on a failure retrying cannot fix and a
+     * stream's own wait are left alone: no epoch, status or note changes, so nothing is replaced or cleared.
+     */
+    @JvmStatic external fun wake(core: Long)
     @JvmStatic external fun retireCloses(core: Long): Long
     @JvmStatic external fun destroy(core: Long)
     @JvmStatic external fun selectSession(core: Long, sessionId: String)
