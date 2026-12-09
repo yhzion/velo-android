@@ -726,8 +726,9 @@ private fun arrowStick(shown: ShownTap, spoken: (String) -> String, onTouch: (St
 /**
  * Where each key of a key bar stands across it, so that a key's sound comes from the key's side (#385). The bar
  * writes it each time it places its keys ([laid]); whoever plays a key's sound asks [of] as the key is touched.
+ * Open so a test can count the placements by overriding [laid], which runs only in the bar's placement (#837).
  */
-internal class KeyPlaces {
+internal open class KeyPlaces {
     private var centres: Map<String, Float> = emptyMap()
     private var width = 0
     private var rtl = false
@@ -737,7 +738,7 @@ internal class KeyPlaces {
      * The bar placed its keys: each key's centre in px from the start of the row ([centres], before any scroll and
      * before a right-to-left layout mirrors it), the [width] of the bar that shows, and how far it is [scrolled] now.
      */
-    fun laid(centres: Map<String, Float>, width: Int, rtl: Boolean, scrolled: () -> Int) {
+    open fun laid(centres: Map<String, Float>, width: Int, rtl: Boolean, scrolled: () -> Int) {
         this.centres = centres
         this.width = width
         this.rtl = rtl
@@ -764,9 +765,10 @@ internal fun keyPlace(centre: Float?, scrolled: Int, width: Int, rtl: Boolean): 
  * its own reports its keys' cells here each time it places them, and the shadow — the nodes the
  * screen reader and the hardware keyboard use, drawn in the window while the faces are drawn on
  * the surface — lays its nodes at the very rects, so that a node is exactly where its cap is.
- * Null on every bar that draws in its own window; nothing then reads it.
+ * Null on every bar that draws in its own window; nothing then reads it. Open so a test can count the placements
+ * by overriding [placed], which runs only in the bar's placement (#837).
  */
-internal class KeyBarCells {
+internal open class KeyBarCells {
     /** Each shown key's cell, in px from the bar's top-start, before any scroll and before mirroring. Snapshot state: whoever reads it in a layout re-lays when the bar re-places its keys. */
     private var rects by mutableStateOf<Map<String, IntRect>>(emptyMap())
     private var size by mutableStateOf(IntSize(0, 0))
@@ -774,7 +776,7 @@ internal class KeyBarCells {
     private var scrolled: () -> Int = { 0 }
 
     /** The bar placed its keys ([rects] in its own coordinates, in the bar's own order), [width] by [height] px, mirrored in [rtl], [scrolled] now. */
-    fun placed(rects: Map<String, IntRect>, width: Int, height: Int, rtl: Boolean, scrolled: () -> Int) {
+    open fun placed(rects: Map<String, IntRect>, width: Int, height: Int, rtl: Boolean, scrolled: () -> Int) {
         this.rects = LinkedHashMap(rects)
         this.size = IntSize(width, height)
         this.rtl = rtl

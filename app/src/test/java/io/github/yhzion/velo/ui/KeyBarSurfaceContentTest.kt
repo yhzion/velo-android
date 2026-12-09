@@ -207,6 +207,36 @@ class KeyBarSurfaceContentTest {
         assertFaceTop("Ctrl", KeyCapColors.modifier.faceTop, 4f)
     }
 
+    @Test
+    fun aLatchFlipReachesTheHostedCapAloneAndNeverPlacesTheBarsKeysAgain() {
+        // #837, round 2: the caller hands the per-key read over the bridge, so a latch change
+        // recomposes that one cap and must not re-run the bar's SubcomposeLayout. A set handed in
+        // the per-key read's place was run as a mutation and still passes the looks here — the
+        // measure does not read the latch, so the measure stands and the caller's recomposition is
+        // what it brings back; what holds the measure still is a read of the latch inside the bar's
+        // measure (also run as a mutation, caught below). laid and placed run only in the bar's
+        // placement: their counts hold the flip to move no placement.
+        val state = show("Esc", "Ctrl", "Alt")
+        val places = CountingPlaces()
+        val cells = CountingCells()
+        state.places = places
+        state.cells = cells
+        var latched by mutableStateOf(emptySet<String>())
+        state.latched = { k -> k in latched }
+        compose.waitForIdle()
+        assertTrue("the hosted bar placed its keys", places.laidCount > 0 && cells.placedCount > 0)
+        val laid = places.laidCount
+        val placed = cells.placedCount
+        compose.runOnIdle { latched = setOf("Ctrl") }
+        compose.waitForIdle()
+        assertFaceTop("Ctrl", KeyCapColors.latched.faceTop, 9f)
+        compose.runOnIdle { latched = emptySet() }
+        compose.waitForIdle()
+        assertFaceTop("Ctrl", KeyCapColors.modifier.faceTop, 4f)
+        assertEquals("laid again on the latch's flip", laid, places.laidCount)
+        assertEquals("placed again on the latch's flip", placed, cells.placedCount)
+    }
+
     /** The colour the face of [key]'s cap shows [dpFromTop] inside it, five pixels across a little inside its left. */
     private fun faceColour(key: String, dpFromTop: Float): Color {
         val map = compose.onNodeWithTag(keyTestTag(key), useUnmergedTree = true).captureToImage().toPixelMap()

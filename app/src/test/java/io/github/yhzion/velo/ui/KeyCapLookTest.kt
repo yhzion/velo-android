@@ -431,28 +431,39 @@ class KeyCapLookTest {
     @Test fun aLatchTheCapsReadOnTheirOwnArmsTheCapAloneAndNotThroughTheBarsArmedSet() {
         // The surface bar's shape (#837): the bar is handed no armed set — each cap takes the latch from the per-key
         // state where it composes and draws — so a tap on a modifier recomposes that cap alone, and the drawn look is
-        // still the #386 one: armed down in the latched blue, back up when it is taken away. A read that does not
-        // reach the cap's own draw (the set read once, for the bar) would draw nothing here.
+        // still the #386 one: armed down in the latched blue, back up when it is taken away. A set read once for the
+        // bar would draw these same looks — the set's own recomposition carries them — but it re-runs the bar's
+        // measure and layout, which the placement counts below hold to not happen.
         val latched = mutableStateOf(emptySet<String>())
+        val places = CountingPlaces()
+        val cells = CountingCells()
         compose.setContent {
             WithBoardKeyRules {
                 VeloTheme(UiSize.Medium) {
                     KeyBar(listOf("Esc", "Ctrl", "Alt"), emptySet(), Modifier.width(400.dp), upright = false,
-                        latched = { k -> k in latched.value }) { _, _ -> }
+                        places = places, cellRects = cells, latched = { k -> k in latched.value }) { _, _ -> }
                 }
             }
         }
         compose.waitForIdle()
+        assertTrue("the bar placed its keys", places.laidCount > 0 && cells.placedCount > 0)
+        val laid = places.laidCount
+        val placed = cells.placedCount
         assertDrawnIn("Ctrl", toneOf("Ctrl"))
         assertDrawnIn("Alt", toneOf("Alt"))
         latched.value = setOf("Ctrl")
         compose.waitForIdle()
         assertDrawnIn("Ctrl", KeyCapColors.latched, down = true)
-        // The cap beside it is where it was: the flip recomposes the one cap, not the bar.
+        // The cap beside it is where it was, and the bar placed nothing again: laid and placed run only in the
+        // bar's SubcomposeLayout placement, so the counts say the flip recomposed the one cap, not the bar.
         assertDrawnIn("Alt", toneOf("Alt"))
+        assertEquals(laid, places.laidCount)
+        assertEquals(placed, cells.placedCount)
         latched.value = emptySet()
         compose.waitForIdle()
         assertDrawnIn("Ctrl", toneOf("Ctrl"))
+        assertEquals(laid, places.laidCount)
+        assertEquals(placed, cells.placedCount)
     }
 
     /** A bar of Esc, Tab and Home whose Tab shows [tap] (#402). */
