@@ -41,6 +41,7 @@ import io.github.yhzion.velo.ui.hexOf
 import io.github.yhzion.velo.ui.readKeyOrder
 import io.github.yhzion.velo.ui.OverviewLayout
 import io.github.yhzion.velo.ui.LastTabClose
+import io.github.yhzion.velo.ui.UndoCloseLasts
 import io.github.yhzion.velo.ui.NativeRailRules
 import io.github.yhzion.velo.ui.NativeRailTapJudge
 import io.github.yhzion.velo.ui.NativeRailShake
@@ -105,6 +106,13 @@ class Settings internal constructor(
     var lastTabClose by mutableStateOf(LastTabClose.parse(prefs.getString("lastTabClose", null)))
         private set
     /**
+     * How long a close is held for Undo Close (Appearance → Interface → Undo Close lasts, #793): a minute until the
+     * person picks another of [UndoCloseLasts], Off asks the core for no hold. Each core hears it
+     * (`setting{undoCloseSecs}`) and keeps each close for the time it was sent with.
+     */
+    var undoCloseLasts by mutableStateOf(UndoCloseLasts.parse(prefs.getString("undoCloseLasts", null)))
+        private set
+    /**
      * Balance a tab's splits after a split or a close made on this phone (Appearance → Interface, #666). Off until the
      * person turns it on; each core hears it (`setting{autoBalanceSplits}`) and does the balancing.
      */
@@ -124,6 +132,12 @@ class Settings internal constructor(
         private set
     /** The corner the user chose for minimized-pane capsules; null until they choose, so a changed default reaches them. */
     var capsuleCorner by mutableStateOf(CapsuleCorner.parse(prefs.getString("capsuleCorner", null)))
+        private set
+    /**
+     * The Keyboard settings' switch for the key bar on a surface of its own (#809); null until the person
+     * chooses, so the phone's own default stands under it — on for the LG Velvet, off on every other device.
+     */
+    var keyBarSurface by mutableStateOf(prefs.getString("keyBarSurface", null)?.let { it == "on" })
         private set
     init { forgetDialKeys(prefs) }
     internal var macros by mutableStateOf(readMacros(prefs))
@@ -243,11 +257,18 @@ class Settings internal constructor(
     /** Run the app's own Tailscale node and connect through it. */
     var tailnet by mutableStateOf(prefs.getBoolean("tailnet", false))
         private set
+    /** The node sends its logs to Tailscale (#787): off until the person turns it on, as a tailnet with network flow logging requires. */
+    var tailnetSendLogs by mutableStateOf(prefs.getBoolean("tailnetSendLogs", false))
+        private set
     /** The node's name on the tailnet. */
     var tailnetName by mutableStateOf(prefs.getString("tailnetName", DEFAULT_TAILNET_NAME)!!)
         private set
     val tailnetControlUrl get() = tailnetControl.origin
     val tailnetControlLocked get() = tailnetControl.login != null
+    /** The MagicDNS suffix the node last reported for its tailnet ("" when it named none), kept while it is off. */
+    val tailnetMagicDnsSuffix get() = tailnetControl.magicDnsSuffix
+    /** Whether this phone has been on a tailnet at all, which a stopped or logged-out node does not undo (#794). */
+    val tailnetEverJoined get() = tailnetControl.joined
     /** The node has run with its login: at a start the connections wait for it ([HostConnection]). */
     var tailnetRan = prefs.getBoolean("tailnetRan", false)
         private set
@@ -289,6 +310,7 @@ class Settings internal constructor(
     fun saveUiSize(v: UiSize) { uiSize = v; prefs.edit().putString("uiSize", v.saved).apply() }
     fun saveOverviewLayout(v: OverviewLayout) { overviewLayout = v; prefs.edit().putString("overviewLayout", v.saved).apply() }
     fun saveLastTabClose(v: LastTabClose) { lastTabClose = v; prefs.edit().putString("lastTabClose", v.saved).apply() }
+    fun saveUndoCloseLasts(v: UndoCloseLasts) { undoCloseLasts = v; prefs.edit().putString("undoCloseLasts", v.saved).apply() }
     fun saveAutoBalanceSplits(on: Boolean) { autoBalanceSplits = on; prefs.edit().putBoolean("autoBalanceSplits", on).apply() }
     fun saveRailPosition(v: RailPosition) { railPosition = v; prefs.edit().putString("railPosition", v.saved).apply() }
     fun saveRailSwitchAction(v: RailSwitchAction) { railSwitchAction = v; prefs.edit().putString("railSwitchAction", v.saved).apply() }
@@ -301,6 +323,7 @@ class Settings internal constructor(
     }
     fun saveSidebarDocked(v: Boolean) { sidebarDocked = v; prefs.edit().putBoolean("sidebarDocked", v).apply() }
     fun saveCapsuleCorner(v: CapsuleCorner) { capsuleCorner = v; prefs.edit().putString("capsuleCorner", v.saved).apply() }
+    fun saveKeyBarSurface(v: Boolean) { keyBarSurface = v; prefs.edit().putString("keyBarSurface", if (v) "on" else "off").apply() }
     fun saveKeyBar(v: List<String>) { keyBar = v; prefs.edit().putString("keyBar", v.joinToString(",")).putBoolean("keyBarOrdered", true).apply() }
     /** Saves the two-row grid as an edit gave it; null clears it ("Split one row again"), so it is derived again. */
     fun saveKeyBarGrid(v: String?) {
@@ -365,6 +388,7 @@ class Settings internal constructor(
     fun saveDoubleTapKey(v: TapKey) { doubleTapKey = v; prefs.edit().putString("doubleTapKey", v.saved).apply() }
     fun saveTripleTapKey(v: TapKey) { tripleTapKey = v; prefs.edit().putString("tripleTapKey", v.saved).apply() }
     fun saveTailnet(v: Boolean) { tailnet = v; prefs.edit().putBoolean("tailnet", v).apply() }
+    fun saveTailnetSendLogs(v: Boolean) { tailnetSendLogs = v; prefs.edit().putBoolean("tailnetSendLogs", v).apply() }
     fun saveTailnetName(v: String) { tailnetName = v; prefs.edit().putString("tailnetName", v).apply() }
     fun saveTailnetRan(v: Boolean) { if (v != tailnetRan) { tailnetRan = v; prefs.edit().putBoolean("tailnetRan", v).apply() } }
 
@@ -465,6 +489,8 @@ class AppController(
      * known, and no binder call of the start waits on the main thread (#336, #640).
      */
     private val cas = TrustedCas.Ready { it.run() }
+    /** Whether the app's window holds the input focus: off while a dialog, a menu window or a system dialog is up (#809's surface key bar swaps to the in-window bar then). */
+    var windowFocused by mutableStateOf(true)
     // The terminal's glyph rasterizer, made as early, with its font files read ahead on a thread of their own: the
     // first connection, made below, asks for the line height at once, and reading the fonts here took a third of the
     // main thread's time before the first frame (#336). Its font is set once the settings are read.
@@ -865,6 +891,25 @@ class AppController(
         }
     }
 
+    /**
+     * The node sends its logs to Tailscale, or does not (#787); the choice persists. The node reads it when it
+     * starts, so turning the switch on starts the node again, as renaming it does, and its sign-in stays; turning it
+     * off changes nothing until the next start. A node that was off is switched on when the switch is turned on, as
+     * by a log in: the switch is under the node's own, and turning it on means running it. Turning it off while the
+     * node is off leaves it off.
+     */
+    fun setTailnetSendLogs(on: Boolean) {
+        settings.saveTailnetSendLogs(on)
+        when {
+            settings.tailnet -> {
+                startTailnet()
+                reconnectAll()
+            }
+            on -> setTailnet(true)
+            else -> {}
+        }
+    }
+
     /** Rename the node; a running node restarts under the new name. */
     fun setTailnetName(name: String) {
         val clean = name.trim()
@@ -898,14 +943,14 @@ class AppController(
         tailnetLogin.open(uri, page.url)
     }
 
-    /** Log out through the node without changing the switch. */
+    /** Log out through the node without changing the switch, or the logs switch. */
     fun logoutTailnet() {
         if (!settings.tailnetControlLocked) return
-        Tailnet.logout(tailnetDir, settings.tailnetName, settings.tailnetControlUrl, settings.tailnet)
+        Tailnet.logout(tailnetDir, settings.tailnetName, settings.tailnetControlUrl, settings.tailnet, settings.tailnetSendLogs)
         if (settings.tailnet) reconnectAll()
     }
 
-    private fun startTailnet() = Tailnet.start(tailnetDir, settings.tailnetName, settings.tailnetControlUrl)
+    private fun startTailnet() = Tailnet.start(tailnetDir, settings.tailnetName, settings.tailnetControlUrl, settings.tailnetSendLogs)
 
     /** The connection of the row [remote]: a saved remote's, or the removed active one's. */
     fun connectionOf(remote: Remote): HostConnection? = remotes.connectionOf(remote)
@@ -1170,6 +1215,8 @@ class AppController(
 
     /** Wake only a core in retry backoff. A first dial, an SSH question or a stopped login has no wait to shorten. */
     private fun retryAfterNetworkReturn() {
+        // The node that is not connected counts its 15 seconds from the network's return (#788).
+        Tailnet.networkReturned()
         for (conn in remotes.all) {
             if (!conn.retryOnNetworkReturn || conn.url in sshQuestions.needsAnswer.value || conn.url in sshKeys.waiting) continue
             conn.reconnect(byUser = false)

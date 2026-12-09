@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import android.os.Build
 import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -60,6 +61,7 @@ import kotlinx.coroutines.launch
 
 /** What Typing's switches say under their names. */
 internal const val KeyboardButtonOnlyCaption = "A tap on a pane only selects it."
+internal const val KeyBarSurfaceCaption = "Each key draws on a surface of its own, so a key lifts the moment your finger leaves."
 internal const val HapticsCaption = "Each key clicks as it goes down and comes back up."
 internal const val KeySoundsCaption = "Only while your phone's sound is on."
 
@@ -171,6 +173,13 @@ internal fun TypingSettings(s: Settings, sounds: TypingSounds) {
         GroupDivider()
         SwitchRow("Open keyboard from its button only", s.keyboardButtonOnly, s::saveKeyboardButtonOnly,
             subtitle = KeyboardButtonOnlyCaption, tag = "keyboard-button-only", subtitleLine = CaptionLine)
+        GroupDivider()
+        // The key bar on a surface of its own (#809): the switch over the phone's own default — the LG
+        // Velvet on, every other device off until it is tried there. The debugging flag
+        // (`velo_key_bar_surface`) is not shown here: it is adb's to flip, and wins while it is set.
+        SwitchRow("Draw keys on their own surface", surfaceKeyBarOn(null, s.keyBarSurface, Build.DEVICE),
+            { on -> s.saveKeyBarSurface(on) },
+            subtitle = KeyBarSurfaceCaption, tag = "keyboard-bar-surface", subtitleLine = CaptionLine)
         GroupDivider()
         SwitchRow("Haptic feedback", s.haptics, { on ->
             s.saveHaptics(on)

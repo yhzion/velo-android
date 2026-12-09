@@ -9,15 +9,20 @@
 //! - The person turns the action on for a remote first (its Details in Velo, #557). Until then
 //!   every request is answered `not_supported` at once: the server asks a client that declared
 //!   nothing, and a request without an answer keeps `rex open` waiting for ten seconds.
-//! - Only `http` and `https` links open. A link the browser could read in another way than
+//! - A web link is `http` or `https`. A link the browser could read in another way than
 //!   these rules do is refused, not guessed at: a user name before the host, a backslash, a
 //!   host with characters beyond ASCII letters, digits, `-`, `.` and `_`, an address that is
 //!   not four decimal numbers, an IPv6 address other than `[::1]`, a link-local address, a
 //!   character that turns the direction of text.
+//! - A `file:` link is a file of the remote itself, as `rex open notes.pdf` sends it
+//!   (`file:///home/u/notes.pdf`: no machine named, or `localhost`), and a `mailto:` link is a
+//!   mail link (#791). Both bring another app to the front, so the app asks the person before
+//!   either opens. Every other scheme is refused as before.
 //! - A request that names a session or a pane this core does not have is refused. One that
 //!   names neither passes: the check is one of consistency, and the switch is the gate.
 //! - A link to the remote's own loopback is forwarded first, as a tap on one is, so it needs
 //!   a pane of the remote on screen. The app asks the person before it makes a new forward.
+//!   A file is downloaded through such a pane too.
 //! - One link opens in `quiet_ms`: a request that comes sooner is held back (`Pace`).
 //! - Nothing opens for a request that came while Velo was off the phone's screen, or whose
 //!   caller stopped waiting before the phone read it (`Gate`, #559).
@@ -37,10 +42,10 @@ pub const action = "client.url.open";
 /// `client.inspect`, and checks a request's `args` against the schema before it passes it on.
 pub const keymap_payload =
     \\{"actions":[{"name":"client.url.open","kind":"client","title":"Open URL",
-    \\"description":"Opens a web link on this phone. A localhost link is forwarded first.",
-    \\"category":"App","keywords":"open url link web browser page address http https",
+    \\"description":"Opens a link on this phone: a web link in its browser, a file of this computer in its app, a mailto link in the mail app. The person is asked first for a file or a mail link. A localhost link is forwarded first.",
+    \\"category":"App","keywords":"open url link web browser page address http https file mailto",
     \\"args":{"type":"object","properties":{"url":{"type":"string",
-    \\"description":"The link to open, an http or https URL, such as https://example.com."}},
+    \\"description":"The link to open: an http or https URL, a file URL of this computer, or a mailto link, such as https://example.com."}},
     \\"required":["url"]}}]}
 ;
 
@@ -67,12 +72,28 @@ pub const Loopback = struct {
     }
 };
 
+/// A file of the remote that a `file:` link names (#791).
+pub const File = struct {
+    /// The path on the remote, as the link writes it. It points into the link, so its percent
+    /// escapes stand as written: [read] made sure each is two hex digits and stands for no
+    /// character a raw path may not hold but a space, and [handoff] decodes them for the app.
+    path: []const u8,
+};
+
 pub const Target = union(enum) {
     /// A web link: the phone opens it as written, in its browser or the app it uses for the link.
     web,
     /// The app forwards the port to the phone and opens the link there.
     loopback: Loopback,
+    /// The app downloads the file through a pane of the remote on screen and opens the copy, as
+    /// a tap on such a link does.
+    file: File,
+    /// A mail link: the app asks the person, then the phone opens it as written, in its mail app.
+    mail,
 };
+
+/// The kind of link a request would open.
+pub const Kind = std.meta.Tag(Target);
 
 pub const Read = union(enum) {
     target: Target,
@@ -80,10 +101,15 @@ pub const Read = union(enum) {
     refused: []const u8,
 };
 
-const only_web = "Velo opens http and https links only.";
+const other_scheme = "Velo opens http, https, file and mailto links only.";
 const bad_host = "The link's host has a character Velo does not accept. Write an international name in its xn-- form.";
 const bad_port = "The link's port is not a number from 1 to 65535.";
 const link_local = "Velo opens no link-local address (169.254.x.x, fe80::).";
+const other_file = "Velo opens a file link only for a file of the remote itself, written file:///path or file://localhost/path.";
+const no_path = "The file link names no path on the remote.";
+const bad_escape = "The file link has a percent escape that is not two hex digits, or that stands for a control character, a backslash or a character that turns the direction of text.";
+const no_mail = "The mail link has nothing after mailto:.";
+const odd_mail = "Velo opens a mail link as written after mailto:, without //.";
 
 /// What `url` is to the phone. Refuses every link the rules do not open.
 pub fn read(url: []const u8) Read {
@@ -97,13 +123,16 @@ pub fn read(url: []const u8) Read {
     // A web link too: a link that means such a character writes it percent-encoded, and a raw
     // one only changes how the link reads to a person, in the forward question or a browser.
     if (hasDirectionMark(url)) return .{ .refused = "The link has a character that turns the direction of text." };
-    const colon = std.mem.indexOfScalar(u8, url, ':') orelse return .{ .refused = only_web };
-    const secure = if (std.ascii.eqlIgnoreCase(url[0..colon], "https"))
+    const colon = std.mem.indexOfScalar(u8, url, ':') orelse return .{ .refused = other_scheme };
+    const scheme = url[0..colon];
+    if (std.ascii.eqlIgnoreCase(scheme, "file")) return readFile(url[colon + 1 ..]);
+    if (std.ascii.eqlIgnoreCase(scheme, "mailto")) return readMail(url[colon + 1 ..]);
+    const secure = if (std.ascii.eqlIgnoreCase(scheme, "https"))
         true
-    else if (std.ascii.eqlIgnoreCase(url[0..colon], "http"))
+    else if (std.ascii.eqlIgnoreCase(scheme, "http"))
         false
     else
-        return .{ .refused = only_web };
+        return .{ .refused = other_scheme };
     const after = url[colon + 1 ..];
     if (!std.mem.startsWith(u8, after, "//")) return .{ .refused = "The link has no host." };
     const from = after[2..];
@@ -208,6 +237,95 @@ fn hasDirectionMark(text: []const u8) bool {
         else => {},
     };
     return false;
+}
+
+/// The bytes of a file link's path one by one, a percent escape as the byte it stands for. A
+/// `%` that two hex digits do not follow ends it ([bad]).
+const Decoded = struct {
+    text: []const u8,
+    at: usize = 0,
+    bad: bool = false,
+
+    fn next(self: *Decoded) ?u8 {
+        if (self.at >= self.text.len) return null;
+        const at = self.at;
+        if (self.text[at] != '%') {
+            self.at += 1;
+            return self.text[at];
+        }
+        if (at + 2 >= self.text.len or !std.ascii.isHex(self.text[at + 1]) or !std.ascii.isHex(self.text[at + 2])) {
+            self.bad = true;
+            return null;
+        }
+        const high = std.fmt.charToDigit(self.text[at + 1], 16) catch unreachable;
+        const low = std.fmt.charToDigit(self.text[at + 2], 16) catch unreachable;
+        self.at += 3;
+        return high * 16 + low;
+    }
+};
+
+/// How much of a character that may be a direction mark a passing of the bytes has read.
+const MarkState = enum { none, d8, e2, e2_80, e2_81 };
+
+/// The state [b] begins on its own, as the first byte of a character: every byte is read again as a
+/// start, so that a byte that continues nothing cannot hide the character that begins at it.
+fn markStart(b: u8) MarkState {
+    return if (b == 0xd8) .d8 else if (b == 0xe2) .e2 else .none;
+}
+
+/// Whether the path of a file link reads the same decoded as raw: no escape stands for a
+/// control character, a backslash or a character that turns the direction of text, and a raw
+/// one of those is refused. A space it may stand for, as a file's name has one: `rex open` writes
+/// it so. The app shows the decoded path in its question and asks the remote for it, so an
+/// escape could not else hide one.
+fn plainEscapes(path: []const u8) bool {
+    var decoded = Decoded{ .text = path };
+    var state: MarkState = .none;
+    while (decoded.next()) |b| {
+        if (b < ' ' or b == 0x7f or b == '\\') return false;
+        switch (state) {
+            .d8 => if (b == 0x9c) return false,
+            // `0xe2 0x80`: U+200E, U+200F, U+202A to U+202E.
+            .e2_80 => if (b == 0x8e or b == 0x8f or (b >= 0xaa and b <= 0xae)) return false,
+            // `0xe2 0x81`: U+2066 to U+2069.
+            .e2_81 => if (b >= 0xa6 and b <= 0xa9) return false,
+            else => {},
+        }
+        state = switch (state) {
+            // A byte that continues neither kind of a mark's third byte is read as a start: `%E2%E2%80%AE`
+            // and `%E2%D8%9C` put one after a byte that begins nothing, and it is still a mark.
+            .e2 => if (b == 0x80) .e2_80 else if (b == 0x81) .e2_81 else markStart(b),
+            else => markStart(b),
+        };
+    }
+    return !decoded.bad;
+}
+
+/// `file:///home/u/notes.pdf`, as `rex open notes.pdf` sends it: a file of the remote itself.
+/// The machine named may be none or `localhost`: another name is another machine's file, as a
+/// link an ssh session inside the terminal prints. The path is absolute; a query or a fragment
+/// is not part of it.
+fn readFile(after: []const u8) Read {
+    var rest = after;
+    if (std.mem.startsWith(u8, rest, "//")) {
+        rest = rest[2..];
+        const end = std.mem.indexOfAny(u8, rest, "/?#") orelse rest.len;
+        const machine = rest[0..end];
+        rest = rest[end..];
+        if (machine.len > 0 and !std.ascii.eqlIgnoreCase(machine, "localhost")) return .{ .refused = other_file };
+    }
+    const path = rest[0 .. std.mem.indexOfAny(u8, rest, "?#") orelse rest.len];
+    if (!std.mem.startsWith(u8, path, "/")) return .{ .refused = no_path };
+    if (!plainEscapes(path)) return .{ .refused = bad_escape };
+    return .{ .target = .{ .file = .{ .path = path } } };
+}
+
+/// `mailto:a@b.c?subject=hi`: the mail app reads the address and the headers as written.
+fn readMail(after: []const u8) Read {
+    if (after.len == 0) return .{ .refused = no_mail };
+    // Read two ways, as an empty address with a path or as the address itself.
+    if (std.mem.startsWith(u8, after, "//")) return .{ .refused = odd_mail };
+    return .{ .target = .mail };
 }
 
 /// The quiet time after a link, in milliseconds: one link opens in it.
@@ -499,7 +617,7 @@ pub const Facts = struct {
     /// The app takes requests: a host without one, such as the probe, opens nothing.
     listening: bool = true,
     context: Context,
-    /// A pane of this remote is on screen: a forward goes through its session.
+    /// A pane of this remote is on screen: a forward or a download goes through it.
     pane: bool,
     /// The request comes within the quiet time (`Pace.soon`).
     soon: bool = false,
@@ -537,8 +655,12 @@ pub fn decide(name: []const u8, url: ?[]const u8, facts: Facts) Verdict {
     switch (read(text)) {
         .refused => |why| return refuse(.refused, why),
         .target => |target| {
-            if (target == .loopback and !facts.pane)
-                return refuse(.refused, "Velo forwards a localhost link through the remote on its screen. Open this remote in Velo first.");
+            // A forward and a download both go through a pane of the remote on screen.
+            if (!facts.pane) switch (target) {
+                .loopback => return refuse(.refused, "Velo forwards a localhost link through the remote on its screen. Open this remote in Velo first."),
+                .file => return refuse(.refused, "Velo downloads a file through the remote on its screen. Open this remote in Velo first."),
+                else => {},
+            };
             // Nothing opens for a request that came while Velo was away, and it starts no quiet time.
             if (!facts.there) return .{ .refuse = was_away };
             // Last: only a request that would open a link counts for the pace.
@@ -554,11 +676,19 @@ fn refuse(code: Code, message: []const u8) Verdict {
 
 /// What the app hears of a request it opens, as JSON: `{"call","url"}`, and for a loopback
 /// link `"loopback":{"scheme","host","port","rest"}` with the host in lower case and
-/// `"block"`, the pane of the remote the forward is made for.
+/// `"block"`, the pane of the remote the forward is made for; for a file link `"file":{"path"}`
+/// with the path decoded, the path the remote is asked for, and `"block"`, the pane the
+/// download goes through; for a mail link `"mail":true`.
 pub fn handoff(gpa: Allocator, call: []const u8, url: []const u8, target: Target, pane: ?[]const u8) Allocator.Error![]u8 {
     var host_buf: [max_host_bytes]u8 = undefined;
     return switch (target) {
         .web => json.Stringify.valueAlloc(gpa, .{ .call = call, .url = url }, .{}),
+        .mail => json.Stringify.valueAlloc(gpa, .{ .call = call, .url = url, .mail = true }, .{}),
+        .file => |f| {
+            const path = try unescape(gpa, f.path);
+            defer gpa.free(path);
+            return json.Stringify.valueAlloc(gpa, .{ .call = call, .url = url, .file = .{ .path = path }, .block = pane orelse "" }, .{});
+        },
         .loopback => |l| json.Stringify.valueAlloc(gpa, .{
             .call = call,
             .url = url,
@@ -568,11 +698,28 @@ pub fn handoff(gpa: Allocator, call: []const u8, url: []const u8, target: Target
     };
 }
 
+/// [path] with its percent escapes decoded, in memory of `gpa`. Caller frees.
+fn unescape(gpa: Allocator, path: []const u8) Allocator.Error![]u8 {
+    const out = try gpa.alloc(u8, path.len);
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i < path.len) : (n += 1) {
+        if (path[i] == '%' and i + 2 < path.len and std.ascii.isHex(path[i + 1]) and std.ascii.isHex(path[i + 2])) {
+            out[n] = (std.fmt.charToDigit(path[i + 1], 16) catch unreachable) * 16 + (std.fmt.charToDigit(path[i + 2], 16) catch unreachable);
+            i += 3;
+        } else {
+            out[n] = path[i];
+            i += 1;
+        }
+    }
+    return gpa.realloc(out, n);
+}
+
 /// How the app's try to open a link ended.
 pub const Outcome = enum {
     /// The browser has the link.
     opened,
-    /// The person answered the forward question with Cancel.
+    /// The person answered the question with Cancel.
     declined,
     /// Velo is not on the phone's screen: Android lets no app behind another open a browser.
     /// Or the remote left it under the forward question, which nobody can answer then.
@@ -581,27 +728,43 @@ pub const Outcome = enum {
     busy,
     /// The app's own look at the switch found it off.
     off,
-    /// No app on the phone opens web links.
+    /// No app on the phone opens the link.
     no_app,
     /// Android refused the launch.
     blocked,
     /// The forward was not made; the app says why.
     forward_failed,
+    /// The file was not downloaded, or its copy did not open; the app says why.
+    download_failed,
+    /// The remote has no file at the link's path, or its server cannot send it.
+    no_file,
 };
 
-/// The answer for the server: null when the link opened, else why not. `detail` is the app's
-/// own words for `forward_failed`. An outcome the rules do not know counts as a failure.
-pub fn outcome(name: []const u8, detail: []const u8) ?Refusal {
+/// The answer for the server: null when the link opened, else why not. A request for a link of
+/// [kind] is answered, so `declined` and `no_app` say what was declined or found no app.
+/// `detail` is the app's own words for `forward_failed` and `download_failed`. An outcome the
+/// rules do not know counts as a failure.
+pub fn outcome(kind: Kind, name: []const u8, detail: []const u8) ?Refusal {
     const how = std.meta.stringToEnum(Outcome, name) orelse return untaken;
     return switch (how) {
         .opened => null,
-        .declined => .{ .code = .refused, .message = "The person at the phone declined to forward the port." },
+        .declined => .{ .code = .refused, .message = switch (kind) {
+            .loopback => "The person at the phone declined to forward the port.",
+            else => "The person at the phone declined to open the link.",
+        } },
         .away => .{ .code = .refused, .message = "Velo, or the remote the link is forwarded from, is not on the phone's screen, so the link did not open." },
         .busy => .{ .code = .refused, .message = "The phone is showing another question about a link. Answer it, then ask again." },
         .off => .{ .code = .not_supported, .message = turned_off },
-        .no_app => .{ .code = .internal, .message = "No app on the phone opens web links." },
+        // A loopback link opens as a web link, once its port is forwarded.
+        .no_app => .{ .code = .internal, .message = switch (kind) {
+            .mail => "No app on the phone opens mail links.",
+            .file => "No app on the phone opens the file.",
+            else => "No app on the phone opens web links.",
+        } },
         .blocked => .{ .code = .internal, .message = "The phone did not let Velo open the link." },
         .forward_failed => .{ .code = .internal, .message = if (detail.len > 0) detail else "Velo could not forward the port to the phone." },
+        .download_failed => .{ .code = .internal, .message = if (detail.len > 0) detail else "Velo could not download the file from the remote." },
+        .no_file => .{ .code = .refused, .message = "The remote has no file at the link's path, or its Rex server cannot send it." },
     };
 }
 
@@ -715,13 +878,10 @@ test "UrlOpen: every other scheme is refused" {
     for ([_][]const u8{
         "intent://example.com/#Intent;scheme=https;package=com.android.chrome;end",
         "intent:#Intent;action=android.intent.action.CALL;end",
-        "file:///sdcard/Download/a.apk",
-        "file://localhost/etc/passwd",
         "content://com.android.contacts/contacts/1",
         "javascript:alert(1)",
         "JavaScript://example.com/%0aalert(1)",
         "data:text/html,<script>alert(1)</script>",
-        "mailto:a@b.com",
         "tel:+821012345678",
         "sms:+821012345678",
         "ssh://me@host",
@@ -735,12 +895,125 @@ test "UrlOpen: every other scheme is refused" {
         "httpx://example.com/",
         "htt://example.com/",
         "example.com",
+        // A path is no link: `rex open notes.pdf` sends a file URL of it.
         "/home/me/a.html",
+        "notes.pdf",
         "//example.com/",
         "",
     }) |url| try expectRefused(url);
-    try testing.expectEqualStrings(only_web, read("intent://example.com/#Intent;end").refused);
-    try testing.expectEqualStrings(only_web, read("javascript:alert(1)").refused);
+    try testing.expectEqualStrings(other_scheme, read("intent://example.com/#Intent;end").refused);
+    try testing.expectEqualStrings(other_scheme, read("javascript:alert(1)").refused);
+    try testing.expectEqualStrings(other_scheme, read("notes.pdf").refused);
+}
+
+fn expectFile(url: []const u8, path: []const u8) !void {
+    const got = read(url);
+    if (got != .target or got.target != .file) {
+        std.debug.print("not a file link: {s}\n", .{url});
+        return error.TestUnexpectedResult;
+    }
+    try testing.expectEqualStrings(path, got.target.file.path);
+}
+
+fn expectMail(url: []const u8) !void {
+    if (read(url) != .target or read(url).target != .mail) {
+        std.debug.print("not a mail link: {s}\n", .{url});
+        return error.TestUnexpectedResult;
+    }
+}
+
+test "UrlOpen: a file link of the remote and a mail link are targets (#791)" {
+    // As `rex open notes.pdf` sends it: the absolute path, a space as %20.
+    try expectFile("file:///home/u/notes.pdf", "/home/u/notes.pdf");
+    try expectFile("file:///home/u/my%20notes.pdf", "/home/u/my%20notes.pdf");
+    try expectFile("FILE:///home/u/notes.pdf", "/home/u/notes.pdf");
+    try expectFile("file:/home/u/notes.pdf", "/home/u/notes.pdf");
+    try expectFile("file://localhost/home/u/notes.pdf", "/home/u/notes.pdf");
+    try expectFile("file://LocalHost/home/u/notes.pdf", "/home/u/notes.pdf");
+    try expectFile("file:///C:/Users/me/notes.pdf", "/C:/Users/me/notes.pdf");
+    try expectFile("file:///home/u/notes.pdf#page=2", "/home/u/notes.pdf");
+    try expectFile("file:///home/u/a%3Fb.pdf?open=1", "/home/u/a%3Fb.pdf");
+    try expectFile("file:///", "/");
+    // The root alone, with a query: what the server makes of it is its answer.
+    try expectFile("file:///?a=1", "/");
+    // Escapes for characters a raw path may hold.
+    try expectFile("file:///tmp/%ED%95%9C%EA%B8%80.txt", "/tmp/%ED%95%9C%EA%B8%80.txt");
+    try expectFile("file:///home/u/\u{d55c}\u{ae00}.txt", "/home/u/\u{d55c}\u{ae00}.txt");
+    try expectFile("file:///home/u/a%2Eb%25c%22d.txt", "/home/u/a%2Eb%25c%22d.txt");
+    try expectFile("file:///home/u/%E1%80%AE.txt", "/home/u/%E1%80%AE.txt");
+    try expectFile("file:///home/u/%E2%80%9Cquotes%E2%80%9D.txt", "/home/u/%E2%80%9Cquotes%E2%80%9D.txt");
+    try expectFile("file:///home/u/%D8%9D.txt", "/home/u/%D8%9D.txt");
+
+    try expectMail("mailto:a@b.c");
+    try expectMail("MAILTO:a@b.c?subject=hi%20there&body=Hello");
+    try expectMail("mailto:?subject=hi");
+    try expectMail("mailto:a@b.c,b@d.e?cc=x@y.z");
+}
+
+test "UrlOpen: a file link of another machine, without a path, or with an escape that hides a character is refused (#791)" {
+    // Another machine's file, as an ssh session inside the terminal prints one.
+    for ([_][]const u8{ "file://build-box/x.pdf", "file://workstation/x.pdf", "file://localhost:8080/x.pdf", "file://u@localhost/x.pdf" }) |url|
+        try testing.expectEqualStrings(other_file, read(url).refused);
+    for ([_][]const u8{ "file:", "file://", "file://localhost", "file:notes.pdf", "file:#f", "file:?a=1" }) |url|
+        try testing.expectEqualStrings(no_path, read(url).refused);
+    // An escape that is not two hex digits.
+    for ([_][]const u8{ "file:///a%", "file:///a%2", "file:///a%zz", "file:///a%2g", "file:///a%" }) |url|
+        try testing.expectEqualStrings(bad_escape, read(url).refused);
+    // The characters a raw path may not hold, escaped. A space may be escaped: it is how
+    // `rex open` writes a file's name that has one.
+    for ([_][]const u8{
+        "file:///a%09b",
+        "file:///a%0Ab",
+        "file:///a%00b",
+        "file:///a%7Fb",
+        "file:///a%1Bb",
+        "file:///a%5Cb",
+        "file:///a%5cb.pdf",
+        // An escape between the bytes of a character.
+        "file:///a%5C%E2%80%AE",
+        "file:///a%e2%80%ae",
+        "file:///%E2%80%AE",
+    }) |url| try testing.expectEqualStrings(bad_escape, read(url).refused);
+    // Each one of Bidi_Control, escaped.
+    for ([_][]const u8{
+        "file:///a%D8%9Cb",
+        "file:///a%E2%80%8Eb",
+        "file:///a%E2%80%8Fb",
+        "file:///a%E2%80%AAb",
+        "file:///a%E2%80%ABb",
+        "file:///a%E2%80%ACb",
+        "file:///a%E2%80%ADb",
+        "file:///a%E2%80%AEb.pdf",
+        "file:///a%E2%81%A6b",
+        "file:///a%E2%81%A7b",
+        "file:///a%E2%81%A8b",
+        "file:///a%E2%81%A9b",
+        "file:///a%e2%80%aeb",
+        "file:///a%e2%81%a9b",
+        // A mark after a byte that begins no character of its own: the byte before it is read as a
+        // start again, so the mark still ends the path.
+        "file:///a%E2%E2%80%AE",
+        "file:///a%E2%D8%9C",
+        "file:///a%E2%E2%80%AEb.pdf",
+        "file:///a%E2%D8%9Cb",
+        "file:///a%E2%E2%81%A6b",
+    }) |url| try testing.expectEqualStrings(bad_escape, read(url).refused);
+    // Raw, as every link: a space, a control character, a backslash, a direction mark.
+    try testing.expectEqualStrings("The link has a space or a control character.", read("file:///a b").refused);
+    try testing.expectEqualStrings("The link has a space or a control character.", read("file:///a\nb").refused);
+    try testing.expectEqualStrings("The link has a backslash.", read("file:///a\\b").refused);
+    try testing.expectEqualStrings("The link has a character that turns the direction of text.", read("file:///a\u{202e}b.pdf").refused);
+    try testing.expectEqualStrings("The link has a backslash.", read("file:///a\\%20b").refused);
+}
+
+test "UrlOpen: a mail link with nothing after its scheme, or written with //, is refused (#791)" {
+    try testing.expectEqualStrings(no_mail, read("mailto:").refused);
+    try testing.expectEqualStrings(odd_mail, read("mailto://a@b.c").refused);
+    try testing.expectEqualStrings(odd_mail, read("MAILTO://a@b.c").refused);
+    // As every link.
+    try testing.expectEqualStrings("The link has a space or a control character.", read("mailto:a@b.c?body=Hello there").refused);
+    try testing.expectEqualStrings("The link has a backslash.", read("mailto:a@b.c?body=a\\b").refused);
+    try testing.expectEqualStrings("The link has a character that turns the direction of text.", read("mailto:a\u{202e}@b.c").refused);
 }
 
 test "UrlOpen: a link the browser could read another way is refused" {
@@ -871,10 +1144,10 @@ test "UrlOpen: a request names a session and a pane this phone has, or neither" 
 test "UrlOpen: a refused link and a request without one are refused" {
     try expectRefusal(.refused, decide(action, null, on(.known, true)));
     try expectRefusal(.refused, decide(action, "intent://x/#Intent;end", on(.known, true)));
-    try expectRefusal(.refused, decide(action, "file:///etc/passwd", on(.known, true)));
+    try expectRefusal(.refused, decide(action, "file://build-box/etc/passwd", on(.known, true)));
     try expectRefusal(.refused, decide(action, "content://media/1", on(.known, true)));
     try expectRefusal(.refused, decide(action, "javascript:alert(1)", on(.known, true)));
-    try testing.expectEqualStrings(only_web, decide(action, "javascript:alert(1)", on(.known, true)).refuse.message);
+    try testing.expectEqualStrings(other_scheme, decide(action, "javascript:alert(1)", on(.known, true)).refuse.message);
 }
 
 test "UrlOpen: a loopback link needs a pane of the remote on screen" {
@@ -886,6 +1159,72 @@ test "UrlOpen: a loopback link needs a pane of the remote on screen" {
     try expectRefusal(.refused, decide(action, "http://[::1]:8000/", on(.unnamed, false)));
     // From outside a Rex terminal it goes through the pane on screen.
     try testing.expect(decide(action, "http://localhost:5173/", on(.unnamed, true)) == .open);
+}
+
+const notes = "file:///home/u/notes.pdf";
+
+test "UrlOpen: a file link and a mail link open under every gate a request has (#791)" {
+    const file = decide(action, notes, on(.known, true));
+    try testing.expect(file == .open and file.open == .file);
+    try testing.expectEqualStrings("/home/u/notes.pdf", file.open.file.path);
+    const mail = decide(action, "mailto:a@b.c", on(.known, true));
+    try testing.expect(mail == .open and mail.open == .mail);
+
+    // The switch is off: not even the reason a link would be refused for.
+    const off: Facts = .{ .enabled = false, .context = .known, .pane = true, .there = true };
+    try expectRefusal(.not_supported, decide(action, notes, off));
+    try expectRefusal(.not_supported, decide(action, "mailto:a@b.c", off));
+    try testing.expectEqualStrings(turned_off, decide(action, notes, off).refuse.message);
+    try expectRefusal(.not_supported, decide(action, "file://build-box/x", off));
+    // A host that takes no requests, and another action.
+    try expectRefusal(.not_supported, decide(action, notes, .{ .enabled = true, .listening = false, .context = .known, .pane = true, .there = true }));
+    try expectRefusal(.not_supported, decide(action, "mailto:a@b.c", .{ .enabled = true, .listening = false, .context = .known, .pane = true, .there = true }));
+    // A session or a pane this phone does not have.
+    try expectRefusal(.refused, decide(action, notes, on(.unknown_session, true)));
+    try expectRefusal(.refused, decide(action, "mailto:a@b.c", on(.unknown_session, true)));
+    try expectRefusal(.refused, decide(action, notes, on(.unknown_pane, true)));
+    try expectRefusal(.refused, decide(action, "mailto:a@b.c", on(.unknown_pane, true)));
+    // From outside a Rex terminal: through the pane on screen.
+    try testing.expect(decide(action, notes, on(.unnamed, true)) == .open);
+    try testing.expect(decide(action, "mailto:a@b.c", on(.unnamed, false)) == .open);
+    // Within the quiet time, held back as any link that would open.
+    try testing.expect(decide(action, notes, soon(.known, true)) == .hold);
+    try testing.expect(decide(action, "mailto:a@b.c", soon(.known, true)) == .hold);
+    try testing.expect(decide(action, "mailto:a@b.c", soon(.unnamed, false)) == .hold);
+    // Read while Velo was away: refused as any link that would open, and not held back.
+    const file_away = decide(action, notes, away(.known, true));
+    try expectRefusal(.refused, file_away);
+    try testing.expectEqualStrings(was_away.message, file_away.refuse.message);
+    const mail_away = decide(action, "mailto:a@b.c", away(.unnamed, false));
+    try expectRefusal(.refused, mail_away);
+    try testing.expectEqualStrings(was_away.message, mail_away.refuse.message);
+    var late = away(.known, true);
+    late.soon = true;
+    try testing.expect(decide(action, notes, late) == .refuse);
+    // A link of either kind that does not open keeps its own reason.
+    try testing.expectEqualStrings(other_file, decide(action, "file://build-box/x.pdf", on(.known, true)).refuse.message);
+    try testing.expectEqualStrings(no_path, decide(action, "file:notes.pdf", on(.known, true)).refuse.message);
+    try testing.expectEqualStrings(bad_escape, decide(action, "file:///a%0Ab.pdf", on(.known, true)).refuse.message);
+    try testing.expectEqualStrings(no_mail, decide(action, "mailto:", on(.known, true)).refuse.message);
+}
+
+test "UrlOpen: a file link needs a pane of the remote on screen to be downloaded through, and a mail link none (#791)" {
+    const file = decide(action, notes, on(.known, false));
+    try expectRefusal(.refused, file);
+    try testing.expectEqualStrings("Velo downloads a file through the remote on its screen. Open this remote in Velo first.", file.refuse.message);
+    try expectRefusal(.refused, decide(action, notes, on(.unnamed, false)));
+    // Refused for that before the pace and the screen are looked at.
+    var no_pane = away(.known, false);
+    no_pane.soon = true;
+    const quiet = decide(action, notes, no_pane);
+    try expectRefusal(.refused, quiet);
+    try testing.expectEqualStrings("Velo downloads a file through the remote on its screen. Open this remote in Velo first.", quiet.refuse.message);
+    // The mail app needs no pane of the remote.
+    try testing.expect(decide(action, "mailto:a@b.c", on(.known, false)) == .open);
+    try testing.expect(decide(action, "mailto:a@b.c", on(.unnamed, false)) == .open);
+    // Still refused while Velo is away, and held back within the quiet time.
+    try testing.expectEqualStrings(was_away.message, decide(action, "mailto:a@b.c", away(.known, false)).refuse.message);
+    try testing.expect(decide(action, "mailto:a@b.c", soon(.known, false)) == .hold);
 }
 
 test "UrlOpen: one link opens in the quiet time, and a request held back starts it anew" {
@@ -949,7 +1288,7 @@ test "UrlOpen: a request that came while Velo was away opens nothing and starts 
     late.soon = true;
     try testing.expect(decide(action, "https://example.com/", late) == .refuse);
     // Every other answer is the same as with Velo on screen.
-    try testing.expectEqualStrings(only_web, decide(action, "javascript:alert(1)", away(.known, true)).refuse.message);
+    try testing.expectEqualStrings(other_scheme, decide(action, "javascript:alert(1)", away(.known, true)).refuse.message);
     try expectRefusal(.not_supported, decide("pane.split", null, away(.known, true)));
     try expectRefusal(.not_supported, decide(action, "https://example.com/", .{ .enabled = false, .context = .known, .pane = true, .there = false }));
 }
@@ -1476,22 +1815,78 @@ test "UrlOpen: the app hears the call, the link, and a loopback link's parts" {
     );
 }
 
+test "UrlOpen: the app hears a file link's decoded path with its pane, and that a link is mail (#791)" {
+    const gpa = testing.allocator;
+    const file_url = "file://localhost/home/u/my%20notes.pdf#page=2";
+    const file = try handoff(gpa, "9", file_url, read(file_url).target, "block:t");
+    defer gpa.free(file);
+    try testing.expectEqualStrings(
+        "{\"call\":\"9\",\"url\":\"file://localhost/home/u/my%20notes.pdf#page=2\",\"file\":{\"path\":\"/home/u/my notes.pdf\"},\"block\":\"block:t\"}",
+        file,
+    );
+    // Characters a JSON string writes escaped, and none of the link's own escapes are left.
+    const odd_url = "file:///tmp/%ED%95%9C%EA%B8%80%22no%3F/a%25b.txt";
+    const odd = try handoff(gpa, "10", odd_url, read(odd_url).target, null);
+    defer gpa.free(odd);
+    try testing.expectEqualStrings(
+        "{\"call\":\"10\",\"url\":\"file:///tmp/%ED%95%9C%EA%B8%80%22no%3F/a%25b.txt\",\"file\":{\"path\":\"/tmp/한글\\\"no?/a%b.txt\"},\"block\":\"\"}",
+        odd,
+    );
+
+    const mail = try handoff(gpa, "11", "mailto:a@b.c?subject=hi", .mail, "block:t");
+    defer gpa.free(mail);
+    try testing.expectEqualStrings("{\"call\":\"11\",\"url\":\"mailto:a@b.c?subject=hi\",\"mail\":true}", mail);
+}
+
 test "UrlOpen: each outcome has its answer for the server" {
-    try testing.expect(outcome("opened", "") == null);
-    try testing.expectEqual(Code.refused, outcome("declined", "").?.code);
-    try testing.expectEqual(Code.refused, outcome("away", "").?.code);
-    try testing.expectEqual(Code.refused, outcome("busy", "").?.code);
+    // A loopback link: the forward's answers.
+    try testing.expect(outcome(.loopback, "opened", "") == null);
+    try testing.expectEqualStrings("The person at the phone declined to forward the port.", outcome(.loopback, "declined", "").?.message);
+    try testing.expectEqual(Code.refused, outcome(.loopback, "declined", "").?.code);
+    try testing.expectEqual(Code.refused, outcome(.loopback, "away", "").?.code);
+    try testing.expectEqual(Code.refused, outcome(.loopback, "busy", "").?.code);
     // The app found the switch off: the answer of a request that came with it off.
-    try testing.expectEqual(Code.not_supported, outcome("off", "").?.code);
-    try testing.expectEqualStrings(turned_off, outcome("off", "").?.message);
-    try testing.expectEqual(Code.internal, outcome("no_app", "").?.code);
-    try testing.expectEqual(Code.internal, outcome("blocked", "").?.code);
-    const failed = outcome("forward_failed", "The remote is not connected.").?;
+    try testing.expectEqual(Code.not_supported, outcome(.loopback, "off", "").?.code);
+    try testing.expectEqualStrings(turned_off, outcome(.loopback, "off", "").?.message);
+    try testing.expectEqual(Code.internal, outcome(.loopback, "no_app", "").?.code);
+    try testing.expectEqualStrings("No app on the phone opens web links.", outcome(.loopback, "no_app", "").?.message);
+    try testing.expectEqual(Code.internal, outcome(.loopback, "blocked", "").?.code);
+    const failed = outcome(.loopback, "forward_failed", "The remote is not connected.").?;
     try testing.expectEqual(Code.internal, failed.code);
     try testing.expectEqualStrings("The remote is not connected.", failed.message);
-    try testing.expect(outcome("forward_failed", "").?.message.len > 0);
+    try testing.expect(outcome(.loopback, "forward_failed", "").?.message.len > 0);
     // An outcome a newer app might send is never a success.
-    try testing.expectEqual(Code.internal, outcome("opened_twice", "").?.code);
-    try testing.expectEqual(Code.internal, outcome("", "").?.code);
-    try testing.expectEqual(untaken, outcome("", "").?);
+    try testing.expectEqual(Code.internal, outcome(.loopback, "opened_twice", "").?.code);
+    try testing.expectEqual(Code.internal, outcome(.loopback, "", "").?.code);
+    try testing.expectEqual(untaken, outcome(.loopback, "", "").?);
+}
+
+test "UrlOpen: a file's and a mail link's outcomes say what was declined, and what did not open (#791)" {
+    for ([_]Kind{ .web, .file, .mail }) |kind| {
+        try testing.expect(outcome(kind, "opened", "") == null);
+        try testing.expectEqual(Code.refused, outcome(kind, "declined", "").?.code);
+        try testing.expectEqualStrings("The person at the phone declined to open the link.", outcome(kind, "declined", "").?.message);
+        try testing.expectEqual(Code.refused, outcome(kind, "away", "").?.code);
+        try testing.expectEqual(Code.refused, outcome(kind, "busy", "").?.code);
+        try testing.expectEqual(Code.not_supported, outcome(kind, "off", "").?.code);
+        try testing.expectEqualStrings(turned_off, outcome(kind, "off", "").?.message);
+        try testing.expectEqual(Code.internal, outcome(kind, "blocked", "").?.code);
+        // An outcome a newer app might send is never a success.
+        try testing.expectEqual(untaken, outcome(kind, "sent", "").?);
+    }
+    try testing.expectEqualStrings("No app on the phone opens web links.", outcome(.web, "no_app", "").?.message);
+    try testing.expectEqualStrings("No app on the phone opens mail links.", outcome(.mail, "no_app", "").?.message);
+    try testing.expectEqual(Code.internal, outcome(.mail, "no_app", "").?.code);
+    try testing.expectEqualStrings("No app on the phone opens the file.", outcome(.file, "no_app", "").?.message);
+    try testing.expectEqual(Code.internal, outcome(.file, "no_app", "").?.code);
+
+    const failed = outcome(.file, "download_failed", "the remote is not connected").?;
+    try testing.expectEqual(Code.internal, failed.code);
+    try testing.expectEqualStrings("the remote is not connected", failed.message);
+    const bare = outcome(.file, "download_failed", "").?;
+    try testing.expectEqual(Code.internal, bare.code);
+    try testing.expect(bare.message.len > 0);
+    const missing = outcome(.file, "no_file", "").?;
+    try testing.expectEqual(Code.refused, missing.code);
+    try testing.expectEqualStrings("The remote has no file at the link's path, or its Rex server cannot send it.", missing.message);
 }

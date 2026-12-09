@@ -967,7 +967,10 @@ internal fun moveNoticeAfter(last: MoveNotice?, block: String, place: MovePlace,
 /** How long the app waits for a sent move to show in its state before it gives up on telling the user. */
 internal const val LandWaitMillis = 3000L
 
-/** How long a notice with an Undo stays, which is long enough to reach it with a thumb. */
+/**
+ * How long a move's notice with an Undo stays, which is long enough to reach it with a thumb. A close's notice has
+ * no time of its own: it stays as long as the server keeps the close ([UndoCloseNoticeTimer], #793).
+ */
 internal const val UndoNoticeMillis = 6000L
 
 /**
