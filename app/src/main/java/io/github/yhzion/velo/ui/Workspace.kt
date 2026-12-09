@@ -776,10 +776,9 @@ internal fun Workspace(
     val keySound = remember(keySounds, keyPlaces) { { stroke: KeyStroke -> keySounds.stroke(stroke, keyPlaces.of(stroke.key)) } }
     // The key bar on a surface of its own (#809): the debugging flag wins while it is set, else the Keyboard
     // settings' switch, else the phone's own default — the LG Velvet on, every other device off. A lift is planned
-    // by the bar that drew it and by the key: on the surface every key's lift frame is on time at the press's
-    // display time but a sticky modifier's, whose frame carries the latch's recomposition and keeps the measured
-    // 51 ms (#419); in the window (covered, hosting failed, or the setting off) the measured late frame stands for
-    // every key. The slot says which bar draws, right below, at each composition.
+    // by the bar that drew it: on the surface every key's lift frame is on time at the press's display time (#837
+    // made a modifier's as light as the others'); in the window (covered, hosting failed, or the setting off) the
+    // measured late frame stands for every key. The slot says which bar draws, right below, at each composition.
     val surfaceBarFlag = rememberSurfaceKeyBarFlag()
     val surfaceBarNow = { surfaceKeyBarOn(surfaceBarFlag.value, s.keyBarSurface, Build.DEVICE) }
     val surfaceDrewBar = remember { mutableStateOf(false) }
@@ -1387,6 +1386,12 @@ internal fun Workspace(
                         viewLocal = { localView = it })
                 }
                 if (keyBarShown) {
+                    // The Arrows key's hold is the settings' (#792); the choice that keeps the phone's own long-press
+                    // timeout takes the one the view is configured with, as Android's accessibility can lengthen it.
+                    val holdMillis = LocalViewConfiguration.current.longPressTimeoutMillis
+                    val chosenTiming = remember(s.joystickDelay, s.joystickVerticalInterval, s.joystickHorizontalInterval, holdMillis) {
+                        s.joystickTiming(holdMillis)
+                    }
                     // The key sounds' stream is open only while a key bar is on screen (#385).
                     DisposableEffect(keySounds, keyPlaces) {
                         keySounds.barShown(keyPlaces, true)
@@ -1441,6 +1446,9 @@ internal fun Workspace(
                             if (code != null) input.sendKey(code, keyMeta(k), barKeyChar(code)) else input.sendText(k)
                         }
                     }
+                    // The Arrows key's hold is the settings' (#792): a change reaches the next hold, and one
+                    // already on the key keeps its timing.
+                    CompositionLocalProvider(LocalJoystickTiming provides chosenTiming) {
                     if (!surfaceBarOn) {
                         // The in-window bar draws here: its lifts are the window's, planned at its measured late
                         // frame (#419). Told at each composition, before a touch on the bar is planned.
@@ -1466,30 +1474,42 @@ internal fun Workspace(
                         // Which bar a lift's frame is drawn by (#809): the surface's while it shows, the
                         // in-window bar's while the in-window bar is over it (covered, not yet reporting,
                         // hosting failed). The strokes plan a lift by it — every key's at the press's
-                        // display time on the surface, a sticky modifier's at its measured 51 ms, and all
-                        // of them at the window's measured late frame here — so a covered lift keeps the
-                        // window's number and its sound never comes before its face (#419).
+                        // display time on the surface (#837), and all of them at the window's measured
+                        // late frame here — so a covered lift keeps the window's number and its sound
+                        // never comes before its face (#419).
                         SideEffect { surfaceDrewBar.value = !barCoveredNow }
                         // The surface bar's shadow nodes carry a shown press for a click that was no
                         // finger: the screen reader's and the hardware keyboard's, drawn by the
                         // surface with the cap's own release (#402's way).
                         val barTaps = remember(s.keyBar, barGrid) { (s.keyBar + barGrid.cells.filterNotNull()).distinct().associateWith { ShownTap() } }
                         val barWatcher = LocalKeyOnsetProbe.current as? KeyBarSurfaceWatcher
+                        // The window's own copy of the latch, one frame behind (#837): the shadow's nodes and
+                        // this branch's recomposition read it, so a tap on a modifier recomposes the window in
+                        // the frame after the lift's — the lift's frame carries the cap's look alone, which the
+                        // caps draw from the latch's state. It reaches speech alone; the covered bar below
+                        // draws its face from the state itself, and the sounds are planned from neither.
+                        val windowLatch = remember(modifiers) { WindowLatch({ modifiers.latched }, { modifiers.locked }) }
+                        LaunchedEffect(windowLatch) { windowLatch.follow() }
                         Box(barSlot) {
                             // A hosting failure composes no host: the in-window bar below is the
                             // slot, exactly as with the setting off (#809). Until the hosted bar
                             // reports, the in-window bar sets the slot's height and the host fills
                             // it, so no frame is taller than the bar.
                             if (!hostingFailed) {
-                                KeyBarSurfaceHost(s.keyBar, modifiers.latched,
+                                KeyBarSurfaceHost(s.keyBar, windowLatch.armed,
                                     if (hostedBarSize.height <= 0) Modifier.matchParentSize() else Modifier,
-                                    enabled = barEnabled, locked = modifiers.locked,
+                                    enabled = barEnabled, locked = windowLatch.locked,
                                     radius = radius, upright = LocalConfiguration.current.let { it.screenHeightDp > it.screenWidthDp },
                                     grid = barGrid, uiSize = s.uiSize, hapticsOn = s.haptics, taps = barTaps,
                                     onTouch = barOnTouch, onKey = barOnKey, places = keyPlaces,
                                     barSize = hostedBarSize,
                                     onBarSize = { if (it != hostedBarSize) hostedBarSize = it },
                                     onShown = barOnShown, onTwoRows = s::saveTwoRowWidth, covered = barCoveredNow,
+                                    // The hosted caps read the latch where they draw (#837): a tap on a modifier
+                                    // recomposes that cap alone, not this bar into the lift's frame. The one
+                                    // instance, so handing it over the bridge recomposes nothing.
+                                    latched = modifiers.latchedOf,
+                                    timing = chosenTiming,
                                     onHostedView = { view -> barWatcher?.hostedBarView(view) },
                                     onHostingFailed = { hostingFailed = true })
                             }
@@ -1500,6 +1520,7 @@ internal fun Workspace(
                                     onTouch = barOnTouch, places = keyPlaces, onKey = barOnKey)
                             }
                         }
+                    }
                     }
                 }
             }
@@ -1868,7 +1889,9 @@ internal fun Workspace(
         // The endpoint chosen there goes the way of a tapped loopback link: the forward question, which shows the target,
         // then the forward on that pane, then the page. A forward of that endpoint that exists already opens the page at once.
         ForwardPortDialog(target, ports = conn::panePorts, current = { forwardPort === target && current(target) },
-            onDismiss = { if (forwardPort === target) forwardPort = null }, onForward = { port, typed ->
+            onDismiss = { if (forwardPort === target) forwardPort = null },
+            // The picker goes: the core reads the pane's ports no more on its changes (#799).
+            unfollow = conn::unfollowPorts, onForward = { port, typed ->
                 if (forwardPort === target && linkQuestion == null) {
                     forwardPortFlow.choose(target, port, typed) { current(target) }
                     forwardPort = null

@@ -229,7 +229,7 @@ data class KeyStroke(val key: String, val group: KeyCapGroup, val moment: KeyMom
  * each on the hold's beat: the n-th one is due n repeat intervals after the first, however late it is told. A click
  * with no finger is due as it is told. On any other phone every moment is told at once, with no time of its own.
  * [barSurface] says, for the key it is asked about, that this key's lift is drawn on a surface of its own (#809) and
- * may be planned at the press's display time ([surfaceLiftOnTime]); the bar passes the key. [nanoTime] is
+ * is planned at the press's display time ([surfaceLiftOnTime]); the bar passes the key. [nanoTime] is
  * [System.nanoTime] unless a test gives its own; [probe] sees each moment as it is told.
  */
 class KeyStrokes(
@@ -267,8 +267,8 @@ class KeyStrokes(
         val shown = KeyShown.of(moment)
         when {
             shown != KeyShown.None -> clock.next { frame ->
-                // A lift's surface rule is asked per key: a modifier's lift frame on the bar's surface is still the
-                // latch redraw's, one frame late for most of its taps, so the bar leaves it out (#419, [surfaceLiftOnTime]).
+                // A lift's surface rule is asked per key: the bar answers for the key, so a measured exception can
+                // be named again (#837's rule, [surfaceLiftOnTime], is every key of the surface bar).
                 val surface = shown == KeyShown.Lift && barSurface(key)
                 tell(stroke.at(r.onset(shown, frame.nowNanos, frame.timeNanos, 0, clock.periodNanos, surface)), frame)
             }
@@ -304,8 +304,8 @@ class KeyStrokes(
 /**
  * The strokes of the key bar's keys, told to each of [outputs] ([KeyStrokes]), with [LocalKeyStrokeRules], planned in
  * the frames of [LocalKeyFrames] (the display's unless a test gives its own) and seen by [LocalKeyOnsetProbe].
- * [barSurface]: whether the bar draws on a surface of its own (#809), asked per key as each lift is planned; the bar
- * leaves its sticky modifiers out ([surfaceLiftOnTime], [KeyBar.kt]).
+ * [barSurface]: whether the bar draws on a surface of its own (#809), asked per key as each lift is planned
+ * ([surfaceLiftOnTime], [KeyBar.kt] — every key of the surface bar since #837).
  */
 @Composable
 fun rememberKeyStrokes(vararg outputs: (KeyStroke) -> Unit, barSurface: (String) -> Boolean = { false }): KeyStrokes {

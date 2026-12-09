@@ -567,8 +567,33 @@ test "a failure that is the phone's own ends the tries: no other address is aske
     var found: reach_mod.Addresses = .{};
     const result = reach_mod.dial(gpa, io, locator, net.net(), greeting.handshake(), null, &found);
     try testing.expectEqual(@as(anyerror, error.UnknownHostName), result.failed.err);
+    try testing.expectEqual(conn_mod.Stage.dial, result.failed.stage);
     try testing.expectEqualSlices(u16, &.{port_a}, net.askedPorts());
+    // The address was never tried: the phone could not name it, and no port was.
+    var text: [reach_mod.Failure.sentence_len]u8 = undefined;
+    try testing.expectEqualStrings("the phone could not look up the name of 127.0.0.1:80 (UnknownHostName)", result.failed.sentence(&text).?);
     try testing.expectEqualStrings("", rex.finish());
+}
+
+test "a name the phone cannot look up in time is not an address that did not answer" {
+    // The system network, with none of the time left: the lookup runs out before any port is
+    // connected, as on a phone whose DNS gets no answer, and the name is not had in time on
+    // the second port either. No address answered, because none was asked.
+    //
+    // Each lookup runs on a thread of its own (`Lookup.zig`), which the waiter leaves when
+    // its time is up; the thread drops the answer and frees itself once the resolver
+    // answers. The lookups are given the page allocator, so that one still resolving when
+    // this test ends is not the test's leak.
+    const net = reach_mod.Net{ .candidates = twoPorts, .reach_timeout_ms = 0 };
+    var greeting: Greeting = .{};
+    var found: reach_mod.Addresses = .{};
+    const got = reach_mod.dial(std.heap.page_allocator, io, "http://rex.example.ts.net", net, greeting.handshake(), null, &found).failed;
+    try testing.expectEqual(@as(anyerror, error.NameLookupTimedOut), got.err);
+    try testing.expectEqual(conn_mod.Stage.dial, got.stage);
+    try testing.expectEqualStrings("http://rex.example.ts.net:17297", got.address);
+    try expectAddresses(&.{ "http://rex.example.ts.net", "http://rex.example.ts.net:17297" }, got.tried);
+    var text: [reach_mod.Failure.sentence_len]u8 = undefined;
+    try testing.expectEqualStrings("the phone could not look up the name of rex.example.ts.net:17297 (NameLookupTimedOut); port 80 was tried too", got.sentence(&text).?);
 }
 
 test "a stop while an address is greeted is obeyed at once: the owner has the connection back, and no other address is asked" {
@@ -603,6 +628,123 @@ test "a stop while an address is greeted is obeyed at once: the owner has the co
     try testing.expectEqualSlices(u16, &.{port_a}, net.askedPorts());
     try expectWaited(now() - started, 0, silent_ms - 150);
     try testing.expectEqualStrings("", rex.finish());
+}
+
+// ---- What the failure says: how far the connection got (#798) ----
+
+/// `Failure.sentence` of the failure `dial` returned for `locator` over `net`, and the
+/// failure itself.
+const Said = struct { failure: reach_mod.Failure, sentence: []const u8 };
+
+fn dialAndSay(net: reach_mod.Net, at: []const u8, text: *[reach_mod.Failure.sentence_len]u8, found: *reach_mod.Addresses) Said {
+    var greeting: Greeting = .{};
+    const failure = (reach_mod.dial(gpa, io, at, net, greeting.handshake(), null, found)).failed;
+    return .{ .failure = failure, .sentence = failure.sentence(text) orelse "" };
+}
+
+test "a failure says how far the connection got, at which port, and which other port was tried" {
+    // An `https` address that names none of its ports (`Ports.candidates`).
+    const at = "https://rex.example.ts.net";
+    const second = "https://rex.example.ts.net:7297";
+    var text: [reach_mod.Failure.sentence_len]u8 = undefined;
+
+    // Nothing listens on either port: the last address's refusal, which names the first.
+    {
+        var net = Network{ .ports = .{ 443, 7297 } };
+        var found: reach_mod.Addresses = .{};
+        const got = dialAndSay(net.net(), at, &text, &found);
+        try testing.expectEqual(@as(anyerror, error.ConnectionRefused), got.failure.err);
+        try testing.expectEqual(conn_mod.Stage.dial, got.failure.stage);
+        try testing.expectEqualStrings(second, got.failure.address);
+        try expectAddresses(&.{ at, second }, got.failure.tried);
+        try testing.expectEqualStrings("nothing answered at rex.example.ts.net:7297 (ConnectionRefused); port 443 was tried too", got.sentence);
+    }
+    // An address that names its port is tried once: there is no other port to tell of.
+    {
+        var net = Network{};
+        var found: reach_mod.Addresses = .{};
+        const got = dialAndSay(net.net(), "https://rex.example.com:8443", &text, &found);
+        try testing.expectEqual(conn_mod.Stage.dial, got.failure.stage);
+        try testing.expectEqualStrings("nothing answered at rex.example.com:8443 (ConnectionRefused)", got.sentence);
+        try expectAddresses(&.{"https://rex.example.com:8443"}, got.failure.tried);
+    }
+    // As through the tailnet node, a peer that is off: each dial gives up at its share of
+    // the time.
+    {
+        var net = Network{ .ports = .{ 443, 7297 }, .what = .{ .off, .off } };
+        var found: reach_mod.Addresses = .{};
+        const got = dialAndSay(net.net(), at, &text, &found);
+        try testing.expectEqual(@as(anyerror, error.TailnetDialFailed), got.failure.err);
+        try testing.expectEqual(conn_mod.Stage.dial, got.failure.stage);
+        try testing.expectEqualStrings("nothing answered at rex.example.ts.net:7297 (TailnetDialFailed); port 443 was tried too", got.sentence);
+    }
+
+    // A server of these tests speaks no TLS. The first address takes the connection and
+    // does not answer the upgrade; nothing listens on the second: connected, and no further.
+    var expected: [128]u8 = undefined;
+    {
+        var silent: Peer = undefined;
+        try silent.start(.silent);
+        defer _ = silent.finish();
+        var net = Network{ .what = .{ .{ .server = silent.server.socket.address.getPort() }, .closed } };
+        var found: reach_mod.Addresses = .{};
+        const got = dialAndSay(net.net(), locator, &text, &found);
+        try testing.expectEqual(@as(anyerror, error.Timeout), got.failure.err);
+        try testing.expectEqual(conn_mod.Stage.upgrade, got.failure.stage);
+        try testing.expect(!got.failure.in_greet);
+        try testing.expectEqualStrings(locator, got.failure.address);
+        try testing.expectEqualStrings(try std.fmt.bufPrint(&expected, "the server at 127.0.0.1:{d} did not answer the upgrade (Timeout); port {d} was tried too", .{ port_a, port_b }), got.sentence);
+    }
+    // The first address completes the upgrade and says nothing after the hello: the server
+    // was reached, and its greeting is what did not finish.
+    {
+        var mute: Peer = undefined;
+        try mute.start(.mute);
+        defer _ = mute.finish();
+        var net = Network{ .what = .{ .{ .server = mute.server.socket.address.getPort() }, .closed } };
+        var found: reach_mod.Addresses = .{};
+        const got = dialAndSay(net.net(), locator, &text, &found);
+        try testing.expectEqual(@as(anyerror, error.Timeout), got.failure.err);
+        try testing.expect(got.failure.in_greet);
+        try testing.expectEqualStrings(try std.fmt.bufPrint(&expected, "the server at 127.0.0.1:{d} did not answer the greeting (Timeout); port {d} was tried too", .{ port_a, port_b }), got.sentence);
+    }
+}
+
+test "a failure that says nothing of an address has no sentence, and one at a socket path or an IPv6 address names it as it is" {
+    var text: [reach_mod.Failure.sentence_len]u8 = undefined;
+    // Nothing was dialed, the phone itself failed (which no address is to blame for), the
+    // owner stopped, or the greeting failed for a reason the core tells in its own words.
+    for ([_]reach_mod.Failure{
+        .{ .err = error.BadLocator },
+        .{ .err = error.NoCaCertificates },
+        .{ .err = error.Canceled },
+        .{ .err = error.OutOfMemory, .stage = .dial, .address = "https://h", .tried = &.{"https://h"} },
+        .{ .err = error.ProcessFdQuotaExceeded, .stage = .dial, .address = "https://h" },
+        .{ .err = error.SystemResources, .stage = .tls, .address = "https://h" },
+        .{ .err = error.SystemFdQuotaExceeded, .stage = .upgrade, .address = "https://h" },
+        .{ .err = error.NotWelcome, .stage = .upgrade, .address = "https://h", .in_greet = true },
+        .{ .err = error.ConnectionClosed, .stage = .upgrade, .address = "https://h", .in_greet = true },
+    }) |failure| try testing.expect(failure.sentence(&text) == null);
+    const both = [_][]const u8{ "https://rex.example.ts.net", "https://rex.example.ts.net:7297" };
+    // A name that does not resolve, the path of a socket, an IPv6 address in brackets, a
+    // host without its account, and the first port of an address that names none: the other
+    // port is told when the address that said more is not the last one tried. A name the
+    // phone could not look up names the other port only when an earlier address was tried
+    // first (#798).
+    const cases = [_]struct { failure: reach_mod.Failure, said: []const u8 }{
+        .{ .failure = .{ .err = error.Timeout, .stage = .upgrade, .address = both[0], .tried = &both }, .said = "the server at rex.example.ts.net:443 did not answer the upgrade (Timeout); port 7297 was tried too" },
+        .{ .failure = .{ .err = error.Timeout, .stage = .upgrade, .address = both[0], .tried = &both, .in_greet = true }, .said = "the server at rex.example.ts.net:443 did not answer the greeting (Timeout); port 7297 was tried too" },
+        .{ .failure = .{ .err = error.UnknownHostName, .stage = .dial, .address = "https://h" }, .said = "the phone could not look up the name of h:443 (UnknownHostName)" },
+        .{ .failure = .{ .err = error.TemporaryNameServerFailure, .stage = .dial, .address = "https://h" }, .said = "the phone could not look up the name of h:443 (TemporaryNameServerFailure)" },
+        .{ .failure = .{ .err = error.NameServerFailure, .stage = .dial, .address = "https://h" }, .said = "the phone could not look up the name of h:443 (NameServerFailure)" },
+        .{ .failure = .{ .err = error.NameLookupTimedOut, .stage = .dial, .address = "https://h" }, .said = "the phone could not look up the name of h:443 (NameLookupTimedOut)" },
+        .{ .failure = .{ .err = error.UnknownHostName, .stage = .dial, .address = both[1], .tried = &both }, .said = "the phone could not look up the name of rex.example.ts.net:7297 (UnknownHostName); port 443 was tried too" },
+        .{ .failure = .{ .err = error.FileNotFound, .stage = .dial, .address = "/tmp/rex.sock" }, .said = "nothing answered at /tmp/rex.sock (FileNotFound)" },
+        .{ .failure = .{ .err = error.ConnectionRefused, .stage = .dial, .address = "https://[2001:db8::1]" }, .said = "nothing answered at [2001:db8::1]:443 (ConnectionRefused)" },
+        .{ .failure = .{ .err = error.CertificateHostMismatch, .stage = .tls, .address = "https://alice@studio.example" }, .said = "the TLS handshake with studio.example:443 did not finish (CertificateHostMismatch)" },
+        .{ .failure = .{ .err = error.BadHandshake, .stage = .upgrade, .address = "http://192.0.2.29:7890" }, .said = "the server at 192.0.2.29:7890 did not answer the upgrade (BadHandshake)" },
+    };
+    for (cases) |case| try testing.expectEqualStrings(case.said, case.failure.sentence(&text).?);
 }
 
 // ---- A bound connection on the system network ----
@@ -658,14 +800,17 @@ test "on the system network a bound connection is made as any other, and one tha
         sock.deinit();
         try testing.expectEqualStrings("hello", slow.finish());
     }
-    // A connection that is never answered ends at the bound, not at the kernel's own time.
+    // A connection that is never answered ends at the bound, not at the kernel's own time,
+    // and says that its dial is as far as it got.
     {
         var silent = try Silent.start();
         defer silent.stop();
         var text: [64]u8 = undefined;
         const at = try std.fmt.bufPrint(&text, "http://127.0.0.1:{d}", .{silent.port()});
         const started = now();
-        try testing.expectError(error.Timeout, WebSocket.connectWithOptions(gpa, io, at, path, subprotocol, .{ .limits = boundNow() }, .{}));
+        var stage: conn_mod.Stage = .upgrade;
+        try testing.expectError(error.Timeout, WebSocket.connectWithOptions(gpa, io, at, path, subprotocol, .{ .limits = boundNow() }, .{ .stage_out = &stage }));
+        try testing.expectEqual(conn_mod.Stage.dial, stage);
         try expectWaited(now() - started, timeout_ms - 150, 2 * timeout_ms);
     }
 }
@@ -748,7 +893,7 @@ test "a bound connection's write waits for room no longer than its bound, throug
     defer pair.close();
     var net = pair.net();
     net.limits = .{ .until = conn_mod.afterMs(io, timeout_ms) };
-    const conn = try conn_mod.Conn.openExplained(gpa, io, "http://127.0.0.1:7890", net, null);
+    const conn = try conn_mod.Conn.openExplained(gpa, io, "http://127.0.0.1:7890", net, null, null);
     // More than the socket takes while nothing reads its other end: the bound ends the
     // write, where a write that waited for the socket would wait for ever.
     const bytes = try gpa.alloc(u8, 256 * 1024);
@@ -775,7 +920,7 @@ test "a bound connection's write sends every byte in order while its other end t
     defer pair.close();
     var net = pair.net();
     net.limits = .{ .until = conn_mod.afterMs(io, 5 * timeout_ms) };
-    const conn = try conn_mod.Conn.openExplained(gpa, io, "http://127.0.0.1:7890", net, null);
+    const conn = try conn_mod.Conn.openExplained(gpa, io, "http://127.0.0.1:7890", net, null, null);
     const w = conn.writer();
     // What the socket's buffer holds, then more than it has room for in one `drain`:
     // the buffered bytes, then two slices, the last one three times.
@@ -1043,5 +1188,51 @@ test "https: an address without a port reaches Rex on 7297 over TLS, and a 443 t
         try testing.expectEqual(@as(anyerror, error.Timeout), result.failed.err);
         try testing.expectEqualSlices(u16, &.{ first, second }, net.askedPorts());
         try expectWaited(now() - started, silent_ms - 150, 2 * timeout_ms);
+    }
+}
+
+test "https: a failure over TLS says whether the TLS handshake finished" {
+    var scratch: ScratchDir = .{};
+    try scratch.init();
+    defer scratch.deinit();
+    try makeChains(scratch.path());
+    var ca_buffer: [96]u8 = undefined;
+    const ca = try std.fmt.bufPrint(&ca_buffer, "{s}/ca", .{scratch.path()});
+    var text: [reach_mod.Failure.sentence_len]u8 = undefined;
+    const first = 443;
+    const second = 7297;
+
+    // 443 takes the connection and answers no TLS: the handshake ran out of its time, and
+    // the failure is that address's although 7297, where nothing listens, was asked last.
+    {
+        var silent: TlsServer = undefined;
+        try silent.start(scratch.path(), "silent");
+        defer silent.stop();
+        var net = Network{ .ports = .{ first, second }, .what = .{ .{ .server = silent.port }, .closed } };
+        var found: reach_mod.Addresses = .{};
+        var tls_net = net.net();
+        tls_net.ca_dirs = &.{ca};
+        const got = dialAndSay(tls_net, "https://localhost", &text, &found);
+        try testing.expectEqual(@as(anyerror, error.Timeout), got.failure.err);
+        try testing.expectEqual(conn_mod.Stage.tls, got.failure.stage);
+        try testing.expectEqualStrings("the TLS handshake with localhost:443 did not finish (Timeout); port 7297 was tried too", got.sentence);
+        try testing.expectEqualSlices(u16, &.{ first, second }, net.askedPorts());
+    }
+    // The server's certificate is for another host: the handshake fails on it, before any upgrade.
+    {
+        var rex: TlsServer = undefined;
+        try rex.start(scratch.path(), "rex");
+        defer rex.stop();
+        var net = Network{ .ports = .{ first, second }, .what = .{ .{ .server = rex.port }, .closed } };
+        var found: reach_mod.Addresses = .{};
+        var tls_net = net.net();
+        tls_net.ca_dirs = &.{ca};
+        const got = dialAndSay(tls_net, "https://studio.example", &text, &found);
+        try testing.expectEqual(@as(anyerror, error.CertificateHostMismatch), got.failure.err);
+        try testing.expectEqual(conn_mod.Stage.tls, got.failure.stage);
+        try testing.expectEqualStrings("the TLS handshake with studio.example:443 did not finish (CertificateHostMismatch); port 7297 was tried too", got.sentence);
+        // It got no upgrade to answer.
+        var log: [256]u8 = undefined;
+        try testing.expectEqualStrings("", try rex.readBack(&log));
     }
 }

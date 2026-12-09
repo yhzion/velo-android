@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -177,16 +178,18 @@ enum class ArrowStickEvent(val code: Int) {
 interface ArrowStickRules {
     /**
      * The Arrows key after [event] at [nowMillis] (uptime ms), [state] the step before it: the finger [dx], [dy] px from
-     * where it landed, a dead zone of [slop] px around that point, and a hold that sends [holdMillis] after the finger
-     * left it, then every repeat interval.
+     * where it landed, a dead zone of [slop] px around that point, and the hold's [timing] (the settings' Joystick part,
+     * #792, or [JoystickTiming.Default]): its delay from the finger's leaving the dead zone to the first send, then its
+     * interval for the arrow held.
      */
-    fun step(state: ArrowStep, event: ArrowStickEvent, dx: Float, dy: Float, slop: Float, nowMillis: Long, holdMillis: Long): ArrowStep
+    fun step(state: ArrowStep, event: ArrowStickEvent, dx: Float, dy: Float, slop: Float, nowMillis: Long, timing: JoystickTiming): ArrowStep
 }
 
 /** The core's rule of the Arrows key ([VeloCore.arrowStick]). */
 object NativeArrowStickRules : ArrowStickRules {
-    override fun step(state: ArrowStep, event: ArrowStickEvent, dx: Float, dy: Float, slop: Float, nowMillis: Long, holdMillis: Long) =
-        ArrowStep(VeloCore.arrowStick(state.code, event.code, dx, dy, slop, nowMillis, holdMillis))
+    override fun step(state: ArrowStep, event: ArrowStickEvent, dx: Float, dy: Float, slop: Float, nowMillis: Long, timing: JoystickTiming) =
+        ArrowStep(VeloCore.arrowStick(state.code, event.code, dx, dy, slop, nowMillis,
+            delayMillis = timing.delayMillis, verticalMillis = timing.verticalMillis, horizontalMillis = timing.horizontalMillis))
 }
 
 val LocalArrowStickRules = staticCompositionLocalOf<ArrowStickRules> { NativeArrowStickRules }
@@ -195,14 +198,19 @@ val LocalArrowStickRules = staticCompositionLocalOf<ArrowStickRules> { NativeArr
 private val ModifierCodes = mapOf("Ctrl" to 0, "Alt" to 1, "Shift" to 2)
 
 /**
- * Whether [key]'s lift is drawn on a surface of its own with its first frame on time (#809, `KeyOnset.onSurface`): the
- * bar draws on the surface for every key but its sticky modifiers. A modifier's lift frame carries the latch's
- * recomposition as well — the cap's armed look, the bar's keys and the shadow's nodes re-measured — and on the Velvet
- * that frame misses its deadline for about a third of the taps (32 of 90 in three runs on 2026-12-09, at 32.2 ms p50
- * and 46.1 ms p90), so its measured 51 ms stands and its sound never comes before its face (#419). Every other key's
- * lift frame carries only the face's rise and is on time at the press's 33 ms.
+ * Whether a key's lift is drawn on a surface of its own with its first frame on time (#809, `KeyOnset.onSurface`):
+ * every key of a bar on its surface. It was every key but its sticky modifiers: a modifier's lift frame carried the
+ * latch's recomposition — the bar's keys and the shadow's nodes re-measured — and missed its deadline for about a
+ * third of the taps on the Velvet, so its measured 51 ms stood (#419). #837 made that frame as light as another
+ * key's — the latch is read where the cap composes and draws, and the window's own readers follow a frame behind —
+ * and on the same hours' interleaved runs a modifier's lift is late no more than the others', so it takes the
+ * press's 33 ms too. The rule stays per key so that a measured exception can be named again; the in-window bar
+ * keeps its measured late frame for every key.
  */
-internal fun surfaceLiftOnTime(key: String, barSurface: Boolean): Boolean = barSurface && key !in StickyKeys
+internal fun surfaceLiftOnTime(key: String, barSurface: Boolean): Boolean = barSurface
+
+/** The latch of a cap no tap arms: one instance, so that a cap whose armed answer never changes is skipped as before (#837). */
+private val NeverLatched: () -> Boolean = { false }
 
 /** What a screen reader hears of a locked modifier, in place of the "Selected" of an armed one (#654). */
 internal const val LockedKeyState = "Locked"
@@ -222,6 +230,9 @@ value class ModifierState(val code: Long) {
 
     /** The modifiers that stay for every key until a tap lets them go. */
     val locked: Set<String> get() = StickyKeys.filterTo(LinkedHashSet()) { hold(it) == 2L }
+
+    /** Whether [key] is latched now, armed or locked. */
+    fun holds(key: String): Boolean = hold(key) != 0L
 
     companion object {
         /** Nothing armed or locked, and no tap to make a double tap of. */
@@ -287,6 +298,17 @@ internal class BarModifiers(private val rules: ModifierLockRules, private val no
 
     /** The modifiers that stay until they are tapped. */
     val locked: Set<String> get() = state.locked
+
+    /**
+     * Whether [key] is latched now (armed or locked), read when it runs (#837): the read the surface bar's caps take
+     * where they compose and draw, so a tap on a modifier recomposes that cap alone and the bar, its keys' measure and
+     * the shadow's layout do not move with it. [latchedOf] is the one instance of it — handing the same object across
+     * the surface bar's bridge at every write recomposes nothing.
+     */
+    fun latchedNow(key: String): Boolean = state.holds(key)
+
+    /** The one instance of [latchedNow], for the surface bar's caps to read ([KeyBarSurfaceState.latched]). */
+    val latchedOf: (String) -> Boolean = { key -> latchedNow(key) }
 
     /**
      * What [touch] on [key] is told as latched ([KeyStrokes.touch]): as a finger lands, whether the key is latched now;
@@ -465,6 +487,13 @@ internal fun keyTestTag(key: String, prefix: String = "key"): String = "$prefix-
  * A bar that is not the workspace's (the Keyboard settings' Try it bar, #402) names its parts with its own [tag]
  * (`<tag>-bar`, `<tag>-esc`), says each key as [spoken] gives it, and shows on a key of [taps] the tap given for it
  * ([ShownTap]): the key held with no finger on it.
+ *
+ * [latched] hands the latch to the caps to read where each composes and draws, instead of this bar reading the armed
+ * set here: the surface bar's caller gives its per-key read (one instance, so handing it across the bridge recomposes
+ * nothing), and a tap on a modifier then recomposes that cap alone — never the bar, its keys' measure or the shadow's
+ * layout, whose re-run was what made a modifier's lift frame miss its deadline for about a third of the taps on the
+ * Velvet (#837). With [latched] here, [armed] is read by no cap and the caller passes an empty set; without it, the
+ * in-window bar reads the set as it always did, through a state it keeps fresh.
  */
 @Composable
 internal fun KeyBar(
@@ -475,6 +504,7 @@ internal fun KeyBar(
     places: KeyPlaces? = null,
     tag: String = "key", spoken: (String) -> String = ::spokenKeyName, taps: Map<String, ShownTap> = emptyMap(),
     cellRects: KeyBarCells? = null,
+    latched: ((String) -> Boolean)? = null,
     onKey: (String, Boolean) -> Unit,
 ) {
     val sizes = VeloTheme.sizes
@@ -498,6 +528,18 @@ internal fun KeyBar(
     var shownKeys by remember { mutableStateOf<List<String>?>(null) }
     val onTwoRowsNow by rememberUpdatedState(onTwoRows)
     val onShownNow by rememberUpdatedState(onShown)
+    val armedNow = rememberUpdatedState(armed)
+    // The latch each cap reads, where the cap composes and draws (#837): a sticky cap takes the per-key read —
+    // [latched] on the surface bar, or the set through [armedNow] in the window — and another cap is never latched.
+    // The lambdas are made once here and read the latch's state when they run, so a tap on a modifier recomposes
+    // that cap alone and nothing re-measures the bar for it.
+    val capArmed = remember(latched, armedNow) {
+        if (latched != null) {
+            { k: String -> if (k in StickyKeys) ({ latched(k) }) else NeverLatched }
+        } else {
+            { k: String -> if (k in StickyKeys) ({ k in armedNow.value }) else NeverLatched }
+        }
+    }
     LaunchedEffect(twoRowWidth) { twoRowWidth?.let { onTwoRowsNow(it) } }
     LaunchedEffect(shownKeys) { shownKeys?.let { onShownNow(it) } }
     KeyStrip(modifier.testTag("$tag-bar").onPlaced {
@@ -543,7 +585,7 @@ internal fun KeyBar(
                             }
                             // The Arrows key takes its finger itself, drawn held while it is on it, and sends the arrows (#669).
                             val stick = if (key == ArrowsKey) remember { ShownTap() } else null
-                            KeyCap(key, { if (stick == null) onKey(key, false) }, armed = key in armed,
+                            KeyCap(key, { if (stick == null) onKey(key, false) }, armed = capArmed(key),
                                 // The Arrows key takes its own pointer input (#669); a locked modifier tells a screen reader its state (#654).
                                 // A key is one or the other: Arrows is no modifier, and a modifier is never Arrows.
                                 modifier = (if (stick != null && enabled) arrowStick(stick, spoken, onTouch, onKey) else Modifier)
@@ -604,9 +646,10 @@ private enum class KeyBarSlot { Labels, Keys }
  * The Arrows key's touch (#669): the finger's way on the key, told to the core's rule ([ArrowStickRules]), which names the
  * arrows to send. It goes before the cap's own pointer input, in the first pass, and takes every change of the finger that
  * landed on the key: the cap sees no tap, and the bar no slide to scroll by. The finger's offset is counted from where it
- * landed, in px; the dead zone is the touch slop and the hold waits the long-press timeout, both Android's
- * ([androidx.compose.ui.platform.ViewConfiguration]). Each event is timed as it comes on [LocalUptimeMillis], the clock the
- * wait for the hold's next send is counted on while the finger holds still. [shown] draws the cap held while the finger is on.
+ * landed, in px; the dead zone is the touch slop ([androidx.compose.ui.platform.ViewConfiguration]), and the hold's delay
+ * and intervals are the settings' ([LocalJoystickTiming], #792), with the phone's long-press timeout where none are chosen. Each
+ * event is timed as it comes on [LocalUptimeMillis], the clock the wait for the hold's next send is counted on while the
+ * finger holds still. [shown] draws the cap held while the finger is on.
  *
  * The finger's landing and leaving are the Arrows key's own ([onTouch]). A hold's sends are told to [onKey] as repeats, its
  * first one too, so that each is heard and felt as a held arrow key's repeat; the arrow whose run of sends ends is told
@@ -618,21 +661,25 @@ private enum class KeyBarSlot { Labels, Keys }
 @Composable
 private fun arrowStick(shown: ShownTap, spoken: (String) -> String, onTouch: (String, KeyTouch) -> Unit, onKey: (String, Boolean) -> Unit): Modifier {
     val rules = LocalArrowStickRules.current
+    // A change of the settings mid-hold is the next hold's: the one on the key keeps the timing it began with. A bar with
+    // no settings behind it (a preview) holds the key as it always has.
+    val chosen = LocalJoystickTiming.current
+    val longPressMillis = LocalViewConfiguration.current.longPressTimeoutMillis
+    val timing = chosen ?: JoystickTiming(longPressMillis, JoystickInterval.Standard.millis, JoystickInterval.Standard.millis)
     val now by rememberUpdatedState(LocalUptimeMillis.current)
     val touch by rememberUpdatedState(onTouch)
     val send by rememberUpdatedState(onKey)
     val actions = remember(spoken) { ArrowKeys.map { arrow -> CustomAccessibilityAction(spoken(arrow)) { send(arrow, false); true } } }
-    return Modifier.clearAndSetSemantics { contentDescription = spoken(ArrowsKey); customActions = actions }.pointerInput(rules, shown) {
+    return Modifier.clearAndSetSemantics { contentDescription = spoken(ArrowsKey); customActions = actions }.pointerInput(rules, shown, timing) {
         awaitEachGesture {
             val down = awaitFirstDown(pass = PointerEventPass.Initial)
             if (down.type == PointerType.Mouse && !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
             down.consume()
             val slop = viewConfiguration.touchSlop
-            val holdMillis = viewConfiguration.longPressTimeoutMillis
             var step = ArrowStep.Idle
             var at = down.position
             fun ask(event: ArrowStickEvent, position: Offset = at): ArrowStep =
-                rules.step(step, event, position.x - down.position.x, position.y - down.position.y, slop, now(), holdMillis).also { step = it }
+                rules.step(step, event, position.x - down.position.x, position.y - down.position.y, slop, now(), timing).also { step = it }
             fun tell(told: ArrowStep) {
                 told.stop?.let { touch(it, KeyTouch.Cancel) }
                 val arrow = told.send ?: return
@@ -687,8 +734,9 @@ private fun arrowStick(shown: ShownTap, spoken: (String) -> String, onTouch: (St
 /**
  * Where each key of a key bar stands across it, so that a key's sound comes from the key's side (#385). The bar
  * writes it each time it places its keys ([laid]); whoever plays a key's sound asks [of] as the key is touched.
+ * Open so a test can count the placements by overriding [laid], which runs only in the bar's placement (#837).
  */
-internal class KeyPlaces {
+internal open class KeyPlaces {
     private var centres: Map<String, Float> = emptyMap()
     private var width = 0
     private var rtl = false
@@ -698,7 +746,7 @@ internal class KeyPlaces {
      * The bar placed its keys: each key's centre in px from the start of the row ([centres], before any scroll and
      * before a right-to-left layout mirrors it), the [width] of the bar that shows, and how far it is [scrolled] now.
      */
-    fun laid(centres: Map<String, Float>, width: Int, rtl: Boolean, scrolled: () -> Int) {
+    open fun laid(centres: Map<String, Float>, width: Int, rtl: Boolean, scrolled: () -> Int) {
         this.centres = centres
         this.width = width
         this.rtl = rtl
@@ -725,9 +773,10 @@ internal fun keyPlace(centre: Float?, scrolled: Int, width: Int, rtl: Boolean): 
  * its own reports its keys' cells here each time it places them, and the shadow — the nodes the
  * screen reader and the hardware keyboard use, drawn in the window while the faces are drawn on
  * the surface — lays its nodes at the very rects, so that a node is exactly where its cap is.
- * Null on every bar that draws in its own window; nothing then reads it.
+ * Null on every bar that draws in its own window; nothing then reads it. Open so a test can count the placements
+ * by overriding [placed], which runs only in the bar's placement (#837).
  */
-internal class KeyBarCells {
+internal open class KeyBarCells {
     /** Each shown key's cell, in px from the bar's top-start, before any scroll and before mirroring. Snapshot state: whoever reads it in a layout re-lays when the bar re-places its keys. */
     private var rects by mutableStateOf<Map<String, IntRect>>(emptyMap())
     private var size by mutableStateOf(IntSize(0, 0))
@@ -735,7 +784,7 @@ internal class KeyBarCells {
     private var scrolled: () -> Int = { 0 }
 
     /** The bar placed its keys ([rects] in its own coordinates, in the bar's own order), [width] by [height] px, mirrored in [rtl], [scrolled] now. */
-    fun placed(rects: Map<String, IntRect>, width: Int, height: Int, rtl: Boolean, scrolled: () -> Int) {
+    open fun placed(rects: Map<String, IntRect>, width: Int, height: Int, rtl: Boolean, scrolled: () -> Int) {
         this.rects = LinkedHashMap(rects)
         this.size = IntSize(width, height)
         this.rtl = rtl

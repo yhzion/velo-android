@@ -1333,7 +1333,9 @@ test "Core: a dial that works and an upgrade that fails is connect_failed, witho
     try recorder.waitErrors(1, 5000);
     const got = try recorder.errorAt(arena.allocator(), 0);
     try testing.expectEqualStrings("connect_failed", got.code);
-    try testing.expectStringStartsWith(got.message, "could not reach the server (");
+    // The pool's dial worked: the upgrade is as far as the connection got, and the note
+    // says so without a word of the pool's.
+    try testing.expectStringStartsWith(got.message, "the server at ssh://me@h did not answer the upgrade (");
     try testing.expectEqualStrings("", got.fix);
 }
 
@@ -1723,7 +1725,7 @@ test "Core: a socket path too long for this phone is named in the error note" {
     comptime std.debug.assert(longest.len == 108);
     const missing = try firstConnectError(arena.allocator(), longest);
     try testing.expectEqualStrings("connect_failed", missing.code);
-    try testing.expectEqualStrings("could not reach the server (FileNotFound)", missing.message);
+    try testing.expectEqualStrings(try std.fmt.allocPrint(arena.allocator(), "nothing answered at {s} (FileNotFound)", .{longest}), missing.message);
 }
 
 // ---- A locator that names no port (#632): its control connection tries more than one address ----
@@ -1845,6 +1847,9 @@ const PortFake = struct {
         mute,
         /// The connection is taken and nothing is said.
         silent,
+        /// As a tailnet node's dial to a peer that is off: it gives up with an error once
+        /// the time it was given has passed.
+        off,
     };
 
     /// [0]: the address as given (`own_port`); [1]: the same with `later_port`.
@@ -2084,7 +2089,7 @@ const PortFake = struct {
         try wire.sendText(try std.fmt.bufPrint(&reply, "{{\"type\":\"response\",\"id\":\"{s}\",\"payload\":{{\"ticket\":\"{s}\",\"expires_in_ms\":60000,\"path\":\"/tmp/x\",\"name\":\"x\",\"size\":1,\"version\":\"v\"}}}}", .{ id, issued }));
     }
 
-    fn dial(ctx: ?*anyopaque, _: []const u8, port: u16, _: u32) anyerror!?std.posix.fd_t {
+    fn dial(ctx: ?*anyopaque, _: []const u8, port: u16, given_ms: u32) anyerror!?std.posix.fd_t {
         const self: *PortFake = @ptrCast(@alignCast(ctx.?));
         const at: usize = if (port == later_port) 1 else 0;
         self.lock.lock();
@@ -2095,6 +2100,13 @@ const PortFake = struct {
         }
         switch (self.what[at]) {
             .closed => return error.ConnectionRefused,
+            // The tests that give it open no data stream, so only the control thread comes
+            // here: the wait holds nobody up, and a test reads the fake once the core noted
+            // the failure.
+            .off => {
+                std.Io.sleep(testing.io, .fromMilliseconds(given_ms), .awake) catch {};
+                return error.TailnetDialFailed;
+            },
             .rex, .mute => {
                 const fds = try socketPair();
                 errdefer _ = std.c.close(fds[0]);
@@ -2286,7 +2298,7 @@ test "Core: when no address answers, the failure noted is the last address's, an
     try recorder.waitErrors(1, 5000);
     const first = try recorder.errorAt(a, 0);
     try testing.expectEqualStrings("connect_failed", first.code);
-    try testing.expectEqualStrings("could not reach the server (ConnectionRefused)", first.message);
+    try testing.expectEqualStrings("nothing answered at 127.0.0.1:17297 (ConnectionRefused); port 80 was tried too", first.message);
     try testing.expectEqualSlices(u16, &.{ own_port, later_port }, fake.askedPorts()[0..2]);
     const kept = try reachedAndTokens(core, a);
     try testing.expect(kept.reached == null);
@@ -2352,6 +2364,65 @@ fn destroyWithin(core: *Core, ms: u32) !u32 {
     }
     killer.join();
     return waited;
+}
+
+test "Core: the failure noted says how far the connection got, and the other port that was tried" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var expected: [160]u8 = undefined;
+
+    // As a tailnet node's dial to a peer that is off, then nothing listening on the second
+    // port: the dial is as far as the first address got, and that address said more.
+    {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var fake: PortFake = .{ .what = .{ .off, .closed } };
+        defer fake.finish();
+        const core = try Core.create(testing.allocator, recorder.host(), fake.net(), 1);
+        defer core.destroy();
+
+        core.connect(own_address, null);
+        try recorder.waitErrors(1, 5000);
+        const first = try recorder.errorAt(a, 0);
+        try testing.expectEqualStrings("connect_failed", first.code);
+        try testing.expectEqualStrings(try std.fmt.bufPrint(&expected, "nothing answered at 127.0.0.1:{d} (TailnetDialFailed); port {d} was tried too", .{ own_port, later_port }), first.message);
+        try testing.expectEqualSlices(u16, &.{ own_port, later_port }, fake.askedPorts()[0..2]);
+    }
+    // Both take the connection and answer no upgrade: the last address's silence, which
+    // names the first port.
+    {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var fake: PortFake = .{ .what = .{ .silent, .silent } };
+        defer fake.finish();
+        const core = try Core.create(testing.allocator, recorder.host(), fake.net(), 1);
+        defer core.destroy();
+
+        core.connect(own_address, null);
+        try recorder.waitErrors(1, 5000);
+        const first = try recorder.errorAt(a, 0);
+        try testing.expectEqualStrings("connect_failed", first.code);
+        try testing.expectEqualStrings(try std.fmt.bufPrint(&expected, "the server at 127.0.0.1:{d} did not answer the upgrade (Timeout); port {d} was tried too", .{ later_port, own_port }), first.message);
+        try testing.expectEqualSlices(u16, &.{ own_port, later_port }, fake.askedPorts()[0..2]);
+    }
+    // The first completes the upgrade and says nothing after its hello; nothing listens on
+    // the second: the server was reached, and its greeting is what did not finish.
+    {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var fake: PortFake = .{ .what = .{ .mute, .closed } };
+        defer fake.finish();
+        const core = try Core.create(testing.allocator, recorder.host(), fake.net(), 1);
+        defer core.destroy();
+
+        core.connect(own_address, null);
+        try recorder.waitErrors(1, 5000);
+        const first = try recorder.errorAt(a, 0);
+        try testing.expectEqualStrings("connect_failed", first.code);
+        try testing.expectEqualStrings(try std.fmt.bufPrint(&expected, "the server at 127.0.0.1:{d} did not answer the greeting (Timeout); port {d} was tried too", .{ own_port, later_port }), first.message);
+        try testing.expectEqualSlices(u16, &.{ own_port, later_port }, fake.askedPorts()[0..2]);
+    }
 }
 
 test "Core: a stream's ticket reaches the address that issued it alone, and follows the address the control connection reaches" {
@@ -2898,6 +2969,11 @@ fn awaitedBroken(core: *Core) ?[]const u8 {
             .follow_view => |session| {
                 const follow = core.follows.get(session) orelse return "a time of a view request of a session followed no more";
                 if (!follow.inflight) return "a time of a followed session's view request answered or given up";
+            },
+            .ports_follow => |serial| {
+                // A read of a follow that ended waits for its answer or its time, and tells nothing.
+                if (core.ports_watch.serial == serial and core.ports_watch.reading == 0)
+                    return "a time of a ports read answered or given up";
             },
             else => return "a time of a request the core does not time",
         }
@@ -5085,15 +5161,55 @@ fn blockEvent(core: *Core, session: []const u8, block: []const u8, name: []const
     try sessionEvent(core, session, "block_event", text);
 }
 
-/// The newest queued request for `method` is exactly this one.
+/// The newest queued request for `method` is exactly this one. A create's `idempotency_key`
+/// (#796) is a key of its own at every run: any stands here, and the rest of the payload is
+/// compared as it is (`withoutKey`, `queuedKey`).
 fn expectRequest(core: *Core, comptime method: []const u8, comptime payload: []const u8) !void {
     const text = try lastQueued(core, method);
     defer testing.allocator.free(text);
+    const cut = try withoutKey(testing.allocator, text, comptime isCreate(method));
+    defer testing.allocator.free(cut);
     const want = "\"method\":\"" ++ method ++ "\",\"payload\":" ++ payload ++ "}";
-    if (!std.mem.endsWith(u8, text, want)) {
-        std.debug.print("request\n  {s}\ndoes not end with\n  {s}\n", .{ text, want });
+    if (!std.mem.endsWith(u8, cut, want)) {
+        std.debug.print("request\n  {s}\ndoes not end with\n  {s}\n", .{ cut, want });
         return error.TestExpectedEqual;
     }
+}
+
+/// Whether `method` makes a session, a tab, a split, a floating layer or a block: a request
+/// that carries an `idempotency_key` (#796).
+fn isCreate(method: []const u8) bool {
+    for ([_][]const u8{
+        protocol.methods.createSession, protocol.methods.newWindow, protocol.methods.newSplit,
+        protocol.methods.newLayer,                     protocol.methods.newBlock,
+    }) |m| if (std.mem.eql(u8, method, m)) return true;
+    return false;
+}
+
+/// `text` with the `idempotency_key` member of its payload left out (#796), so that a request
+/// made with a key of its own compares with the payload a test names. The member is never the
+/// last of a payload, so the comma after it goes too. With `want_key`, a text that carries no
+/// key is no create.
+fn withoutKey(gpa: std.mem.Allocator, text: []const u8, want_key: bool) ![]u8 {
+    const member = "\"idempotency_key\":\"";
+    const at = std.mem.find(u8, text, member) orelse {
+        if (want_key) return error.NoIdempotencyKey;
+        return gpa.dupe(u8, text);
+    };
+    const start = at + member.len;
+    const end = std.mem.findScalarPos(u8, text, start, '"') orelse return error.NoIdempotencyKey;
+    return std.mem.concat(gpa, u8, &.{ text[0..at], text[end + 2 ..] });
+}
+
+/// The `idempotency_key` of the newest queued request for `method` (#796), "" when it carries
+/// none.
+fn queuedKey(core: *Core, method: []const u8) ![]u8 {
+    const text = try lastQueued(core, method);
+    defer testing.allocator.free(text);
+    const member = "\"idempotency_key\":\"";
+    const start = (std.mem.find(u8, text, member) orelse return testing.allocator.dupe(u8, "")) + member.len;
+    const end = std.mem.findScalarPos(u8, text, start, '"') orelse return error.NoIdempotencyKey;
+    return testing.allocator.dupe(u8, text[start..end]);
 }
 
 /// `newWindow` asked the pane whose request text holds `needle` where its shell is, and made
@@ -10049,7 +10165,14 @@ test "fence: no prefix changes nothing" {
     defer one.lock.unlock();
     defer two.lock.unlock();
     try testing.expectEqual(one.outbox.items.len, two.outbox.items.len);
-    for (one.outbox.items, two.outbox.items) |x, y| try testing.expectEqualStrings(x, y);
+    for (one.outbox.items, two.outbox.items) |x, y| {
+        // Each core makes keys of its own for its creates (#796): the rest is the same.
+        const cut = try withoutKey(testing.allocator, x, false);
+        defer testing.allocator.free(cut);
+        const rest = try withoutKey(testing.allocator, y, false);
+        defer testing.allocator.free(rest);
+        try testing.expectEqualStrings(cut, rest);
+    }
     try testing.expectEqualStrings(plain.states.items[plain.states.items.len - 1], fenced.states.items[fenced.states.items.len - 1]);
     try testing.expectEqual(@as(usize, 0), fenced.errors.items.len);
 }
@@ -10180,7 +10303,9 @@ const Live = struct {
 
     fn createLabelled(self: *Live, label: []const u8) !Created {
         if (!self.owns(label)) return error.NotMySession;
-        const made = try self.call(protocol.methods.createSession, protocol.createSession(testing.allocator, label));
+        var random: [protocol.create_key_bytes]u8 = undefined;
+        testing.io.random(&random);
+        const made = try self.call(protocol.methods.createSession, protocol.createSession(testing.allocator, label, &protocol.createKey(random)));
         const session = model.str(model.get(made, "session_id")) orelse return error.NoSession;
         errdefer self.destroy(session);
         const windows = model.items(model.get(made, "initial_windows"));
@@ -14421,9 +14546,13 @@ test "Core: a forward makes a dial tunnel for the link's host and port, and list
         const t = try std.Thread.spawn(.{}, ForwardWorker.open, .{ &worker, core });
         defer t.join();
         const id = try waitAsk(core, "session.new_block");
-        try expectQueued(core, "session.new_block", try std.fmt.allocPrint(arena.allocator(),
+        const tunnel = try lastQueued(core, "session.new_block");
+        defer testing.allocator.free(tunnel);
+        const cut = try withoutKey(testing.allocator, tunnel, true);
+        defer testing.allocator.free(cut);
+        try testing.expect(std.mem.indexOf(u8, cut, try std.fmt.allocPrint(arena.allocator(),
             \\"payload":{{"session_id":"session:a","flavor":"com.superlogical.tunnel.dial","options":{{"host":"localhost","port":{d},"client_address":"127.0.0.1:{d}"}}}}
-        , .{ port, port }));
+        , .{ port, port })) != null);
         try answer(core, id, "{\"block_id\":\"block:fwd\",\"revision\":1}");
     }
     try testing.expectEqual(@as(?anyerror, null), worker.err);
@@ -18329,7 +18458,7 @@ test "Core: the ports a pane's programs listen on are asked for its session and 
     try testing.expectEqual(@as(?anyerror, null), worker.err);
     // The program is named as the server says to label a port: with no `script`, `argv0` before `name`.
     try testing.expectEqualStrings(
-        "{\"status\":\"ok\",\"ports\":[{\"port\":18765,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"python3\"},{\"port\":18766,\"address\":\"0.0.0.0\",\"target\":\"127.0.0.1\",\"process\":\"python3\"}],\"total\":2}",
+        "{\"status\":\"ok\",\"ports\":[{\"port\":18765,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"python3\"},{\"port\":18766,\"address\":\"0.0.0.0\",\"target\":\"127.0.0.1\",\"process\":\"python3\"}],\"total\":2,\"read\":1}",
         worker.answer.?,
     );
     try testing.expect((try pendingId(core, .ask)) == null);
@@ -18367,7 +18496,7 @@ test "Core: a ports answer is read defensively: a port without its program still
     // `script` names the program before `argv0` and `name` do, by the last part of its path. A wildcard bind reaches
     // its family's loopback, one endpoint is listed once, and a bind no supported target reaches is left out.
     try testing.expectEqualStrings(
-        "{\"status\":\"ok\",\"ports\":[{\"port\":8000,\"address\":\"0.0.0.0\",\"target\":\"127.0.0.1\",\"process\":\"vite\"},{\"port\":9000,\"address\":\"::1\",\"target\":\"::1\",\"process\":\"\"},{\"port\":9100,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"\"}],\"total\":3}",
+        "{\"status\":\"ok\",\"ports\":[{\"port\":8000,\"address\":\"0.0.0.0\",\"target\":\"127.0.0.1\",\"process\":\"vite\"},{\"port\":9000,\"address\":\"::1\",\"target\":\"::1\",\"process\":\"\"},{\"port\":9100,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"\"}],\"total\":3,\"read\":1}",
         complete.answer.?,
     );
 
@@ -18390,7 +18519,7 @@ test "Core: a ports answer is read defensively: a port without its program still
             \\{"status":"ok","truncated":true,"id":5,"ports":[{"port":8080,"address":"127.0.0.1","protocol":"tcp","pid":1}]}
         );
     }
-    try testing.expectEqualStrings("{\"status\":\"partial\",\"ports\":[],\"total\":0}", cut.answer.?);
+    try testing.expectEqualStrings("{\"status\":\"partial\",\"ports\":[],\"total\":0,\"read\":2}", cut.answer.?);
 
     // A server that cannot list ports for the terminal says so.
     var unsupported: PortsWorker = .{};
@@ -18400,7 +18529,7 @@ test "Core: a ports answer is read defensively: a port without its program still
         defer t.join();
         try answer(core, try waitAsk(core, ports_method), "{\"status\":\"unsupported\",\"ports\":[{\"port\":8000,\"protocol\":\"tcp\",\"address\":\"::1\"}],\"processes\":[]}");
     }
-    try testing.expectEqualStrings("{\"status\":\"unsupported\",\"ports\":[],\"total\":0}", unsupported.answer.?);
+    try testing.expectEqualStrings("{\"status\":\"unsupported\",\"ports\":[],\"total\":0,\"read\":3}", unsupported.answer.?);
 
     // A word Velo does not know is read as a partial look, as the server's notes say to.
     var tomorrow: PortsWorker = .{};
@@ -18410,7 +18539,7 @@ test "Core: a ports answer is read defensively: a port without its program still
         defer t.join();
         try answer(core, try waitAsk(core, ports_method), "{\"status\":\"tomorrow\",\"ports\":[{\"port\":22,\"address\":\"::1\",\"protocol\":\"tcp\"}]}");
     }
-    try testing.expectEqualStrings("{\"status\":\"partial\",\"ports\":[],\"total\":0}", tomorrow.answer.?);
+    try testing.expectEqualStrings("{\"status\":\"partial\",\"ports\":[],\"total\":0,\"read\":4}", tomorrow.answer.?);
     try testing.expect((try pendingId(core, .ask)) == null);
 }
 
@@ -18429,7 +18558,10 @@ test "Core: a ports answer that refuses says whether the pane is gone or the ser
         try refusePorts(core, try waitAsk(core, ports_method), "not_found", "block not found: block:t", 404);
     }
     try testing.expectEqual(@as(?anyerror, null), gone.err);
-    try testing.expectEqualStrings("{\"status\":\"error\",\"code\":\"not_found\",\"message\":\"block not found: block:t\"}", gone.answer.?);
+    try testing.expectEqualStrings(
+        "{\"status\":\"error\",\"code\":\"not_found\",\"message\":\"block not found: block:t\",\"read\":1}",
+        gone.answer.?,
+    );
 
     // A connection below the method's revision (15): the server names what it needs.
     var old: PortsWorker = .{};
@@ -18439,7 +18571,10 @@ test "Core: a ports answer that refuses says whether the pane is gone or the ser
         defer t.join();
         try refusePorts(core, try waitAsk(core, ports_method), "revision_too_low", "needs API revision 15", 400);
     }
-    try testing.expectEqualStrings("{\"status\":\"error\",\"code\":\"revision_too_low\",\"message\":\"needs API revision 15\"}", old.answer.?);
+    try testing.expectEqualStrings(
+        "{\"status\":\"error\",\"code\":\"revision_too_low\",\"message\":\"needs API revision 15\",\"read\":2}",
+        old.answer.?,
+    );
 
     // A pane this remote does not show is not asked for: nothing is sent.
     try testing.expectError(error.UnknownBlock, core.panePorts(testing.allocator, "block:elsewhere"));
@@ -18494,7 +18629,7 @@ test "Core: a ports answer keeps one port number on two addresses as two endpoin
             "{\"port\":8080,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"node\"}," ++
             "{\"port\":8080,\"address\":\"::1\",\"target\":\"::1\",\"process\":\"redis-server\"}," ++
             "{\"port\":8081,\"address\":\"::\",\"target\":\"::1\",\"process\":\"postgres\"}," ++
-            "{\"port\":8082,\"address\":\"127.0.0.2\",\"target\":\"127.0.0.2\",\"process\":\"caddy\"}],\"total\":4}",
+            "{\"port\":8082,\"address\":\"127.0.0.2\",\"target\":\"127.0.0.2\",\"process\":\"caddy\"}],\"total\":4,\"read\":1}",
         worker.answer.?,
     );
 }
@@ -18528,9 +18663,215 @@ test "Core: a ports answer hands the app at most eight endpoints and counts the 
     const got = worker.answer.?;
     // The first eight, in the server's order, and the count of all of them.
     try testing.expect(std.mem.startsWith(u8, got, "{\"status\":\"ok\",\"ports\":[{\"port\":31000,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"many\"}"));
-    try testing.expect(std.mem.endsWith(u8, got, "{\"port\":31007,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"many\"}],\"total\":30}"));
+    try testing.expect(std.mem.endsWith(u8, got, "{\"port\":31007,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"many\"}],\"total\":30,\"read\":1}"));
     try testing.expect(std.mem.indexOf(u8, got, "31008") == null);
     try testing.expectEqual(@as(usize, 8), std.mem.count(u8, got, "\"port\":"));
+}
+
+/// Asks the ports of the pane the tests show, as the app does (`VeloCore.panePorts`), and answers the question with
+/// `reply`. The answer, owned by the caller.
+fn askPorts(core: *Core, reply: []const u8) ![]u8 {
+    var worker: PortsWorker = .{};
+    defer worker.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, PortsWorker.ask, .{ &worker, core });
+        defer t.join();
+        try answer(core, try waitAsk(core, ports_method), reply);
+    }
+    if (worker.err) |err| return err;
+    const kept = worker.answer orelse return error.NoAnswer;
+    worker.answer = null;
+    return kept;
+}
+
+/// The time of the followed pane's ports read on its way (`Core.awaited`), under the core's lock; null with none.
+fn awaitedPorts(core: *Core) ?*core_mod.Awaited {
+    for (core.awaited.keys(), core.awaited.values()) |id, *wait| {
+        const p = core.pending.get(id) orelse continue;
+        if (p == .ports_follow) return wait;
+    }
+    return null;
+}
+
+test "Core: a ports_changed of the pane the app asked about has its list read again and told to the host, and one of another pane asks nothing" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const none = "{\"status\":\"ok\",\"ports\":[],\"processes\":[]}";
+    const python = "{\"status\":\"ok\",\"ports\":[{\"port\":8765,\"address\":\"127.0.0.1\",\"protocol\":\"tcp\",\"pid\":1}],\"processes\":[{\"pid\":1,\"name\":\"python3\"}]}";
+
+    // Until the app asks for a pane's ports, a change in any pane asks nothing.
+    try blockEvent(core, "session:a", term_block, "ports_changed", python);
+    try testing.expectEqual(@as(usize, 0), queued(core, ports_method));
+
+    const first = try askPorts(core, none);
+    defer testing.allocator.free(first);
+    try testing.expectEqualStrings("{\"status\":\"ok\",\"ports\":[],\"total\":0,\"read\":1}", first);
+
+    // An event of another pane of the shown session is not the pane the app asked about.
+    try blockEvent(core, "session:a", other_block, "ports_changed", python);
+    try testing.expectEqual(@as(usize, 1), queued(core, ports_method));
+    try testing.expectEqual(@as(usize, 0), recorder.reports.items.len);
+
+    // The pane's own event: the control thread reads the list again, for the pane alone.
+    try blockEvent(core, "session:a", term_block, "ports_changed", python);
+    try testing.expectEqual(@as(usize, 2), queued(core, ports_method));
+    try expectRequest(core, ports_method, "{\"session_id\":\"session:a\",\"block_id\":\"block:t\"}");
+    const read = (try pendingId(core, .ports_follow)).?;
+    // A second change while that read is on its way sends no second read: the list is read again after its answer.
+    try blockEvent(core, "session:a", term_block, "ports_changed", python);
+    try testing.expectEqual(@as(usize, 2), queued(core, ports_method));
+    try testing.expectEqual(read, (try pendingId(core, .ports_follow)).?);
+    try testing.expectEqual(@as(usize, 0), recorder.reports.items.len);
+
+    // The answer is the app's own, named for the pane and for the read after the app's.
+    try answer(core, read, python);
+    try testing.expectEqual(@as(usize, 1), recorder.reports.items.len);
+    try testing.expectEqualStrings(
+        "{\"portsChanged\":{\"block\":\"block:t\",\"answer\":{\"status\":\"ok\",\"ports\":[{\"port\":8765,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"python3\"}],\"total\":1,\"read\":2}}}",
+        recorder.reports.items[0],
+    );
+    // The change that came meanwhile is read now, and its answer is told the same way.
+    try testing.expectEqual(@as(usize, 3), queued(core, ports_method));
+    try answer(core, (try pendingId(core, .ports_follow)).?, none);
+    try testing.expectEqual(@as(usize, 2), recorder.reports.items.len);
+    try testing.expectEqualStrings(
+        "{\"portsChanged\":{\"block\":\"block:t\",\"answer\":{\"status\":\"ok\",\"ports\":[],\"total\":0,\"read\":3}}}",
+        recorder.reports.items[1],
+    );
+    try testing.expect((try pendingId(core, .ports_follow)) == null);
+}
+
+test "Core: a pane the app asked about is followed no more after portsUnfollow, a later ask or a link that goes, and the answer of a read from before tells nothing" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const none = "{\"status\":\"ok\",\"ports\":[],\"processes\":[]}";
+    const python = "{\"status\":\"ok\",\"ports\":[{\"port\":8765,\"address\":\"127.0.0.1\",\"protocol\":\"tcp\",\"pid\":1}],\"processes\":[{\"pid\":1,\"name\":\"python3\"}]}";
+
+    const first = try askPorts(core, none);
+    defer testing.allocator.free(first);
+    try blockEvent(core, "session:a", term_block, "ports_changed", python);
+    const stale = (try pendingId(core, .ports_follow)).?;
+
+    // The app follows the pane no more: an event asks nothing, and the read on its way tells nothing when it answers.
+    core.command("{\"op\":\"portsUnfollow\"}");
+    try blockEvent(core, "session:a", term_block, "ports_changed", python);
+    try testing.expectEqual(@as(usize, 2), queued(core, ports_method));
+    try answer(core, stale, python);
+    try testing.expectEqual(@as(usize, 0), recorder.reports.items.len);
+    try testing.expect((try pendingId(core, .ports_follow)) == null);
+
+    // Asked for again: followed again, from that read.
+    const second = try askPorts(core, none);
+    defer testing.allocator.free(second);
+    try testing.expectEqualStrings("{\"status\":\"ok\",\"ports\":[],\"total\":0,\"read\":3}", second);
+    try blockEvent(core, "session:a", term_block, "ports_changed", python);
+    const told = (try pendingId(core, .ports_follow)).?;
+    try answer(core, told, python);
+    try testing.expectEqual(@as(usize, 1), recorder.reports.items.len);
+    try testing.expect(std.mem.endsWith(u8, recorder.reports.items[0], "\"total\":1,\"read\":4}}}"));
+
+    // A read sent before the app asks again is older than that question's answer: it tells nothing.
+    try blockEvent(core, "session:a", term_block, "ports_changed", python);
+    const before = (try pendingId(core, .ports_follow)).?;
+    const third = try askPorts(core, none);
+    defer testing.allocator.free(third);
+    try testing.expectEqualStrings("{\"status\":\"ok\",\"ports\":[],\"total\":0,\"read\":6}", third);
+    try answer(core, before, python);
+    try testing.expectEqual(@as(usize, 1), recorder.reports.items.len);
+    try testing.expect((try pendingId(core, .ports_follow)) == null);
+
+    // The link goes: so does the follow of the pane asked for on it.
+    try blockEvent(core, "session:a", term_block, "ports_changed", python);
+    try testing.expect((try pendingId(core, .ports_follow)) != null);
+    core.lock.lock();
+    core.linkEnded();
+    const followed = core.ports_watch.block;
+    core.lock.unlock();
+    try testing.expect(followed == null);
+}
+
+test "Core: a read of a followed pane's ports that is lost says nothing and is made again for a change that came meanwhile, and a refusal is told as the app's own question is answered" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const none = "{\"status\":\"ok\",\"ports\":[],\"processes\":[]}";
+    const python = "{\"status\":\"ok\",\"ports\":[{\"port\":8765,\"address\":\"127.0.0.1\",\"protocol\":\"tcp\",\"pid\":1}],\"processes\":[{\"pid\":1,\"name\":\"python3\"}]}";
+
+    const first = try askPorts(core, none);
+    defer testing.allocator.free(first);
+    try blockEvent(core, "session:a", term_block, "ports_changed", python);
+    const lost = (try pendingId(core, .ports_follow)).?;
+    try blockEvent(core, "session:a", term_block, "ports_changed", python);
+
+    // Past its time the read is given up: nothing is told, and the change that came meanwhile is read.
+    core.lock.lock();
+    const now = ds.nowMs(core.io);
+    const wait = awaitedPorts(core).?;
+    wait.sent_ms = now - core_mod.Awaited.lost_ms - 1;
+    wait.passed_ms = now - core_mod.Awaited.after_ms - 1;
+    core.last_rx_ms = now;
+    core.lock.unlock();
+    _ = watchAt(core, now);
+    try testing.expectEqual(@as(usize, 0), recorder.reports.items.len);
+    try testing.expectEqual(@as(usize, 3), queued(core, ports_method));
+    const again = (try pendingId(core, .ports_follow)).?;
+    try testing.expect(again != lost);
+
+    // The answer of the read given up, should it come after all, tells nothing.
+    try answer(core, lost, python);
+    try testing.expectEqual(@as(usize, 0), recorder.reports.items.len);
+
+    // A read the server refuses is told with why, as the app's own question is answered.
+    try refusePorts(core, again, "not_found", "block not found: block:t", 404);
+    try testing.expectEqual(@as(usize, 1), recorder.reports.items.len);
+    try testing.expectEqualStrings(
+        "{\"portsChanged\":{\"block\":\"block:t\",\"answer\":{\"status\":\"error\",\"code\":\"not_found\",\"message\":\"block not found: block:t\",\"read\":3}}}",
+        recorder.reports.items[0],
+    );
+    try testing.expect((try pendingId(core, .ports_follow)) == null);
+}
+
+/// An `event_dropped` of a `block_event` named `name` of `block`, a pane of the shown session.
+fn droppedBlockEvent(core: *Core, block: []const u8, name: []const u8) !void {
+    try receiveFmt(core,
+        \\{{"type":"event","seq":60,"payload":{{"type":"event_dropped","payload":{{"event_type":"block_event",
+        \\"session_id":"session:a","block_id":"{s}","block_event_name":"{s}","size":70000}}}}}}
+    , .{ block, name });
+}
+
+test "Core: a ports_changed of the followed pane that the server dropped has its list read again, and one of another pane asks nothing" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const none = "{\"status\":\"ok\",\"ports\":[],\"processes\":[]}";
+    const python = "{\"status\":\"ok\",\"ports\":[{\"port\":8765,\"address\":\"127.0.0.1\",\"protocol\":\"tcp\",\"pid\":1}],\"processes\":[{\"pid\":1,\"name\":\"python3\"}]}";
+
+    // Until the app asks for a pane's ports, a dropped change in any pane asks for no list.
+    try droppedBlockEvent(core, term_block, "ports_changed");
+    try testing.expectEqual(@as(usize, 0), queued(core, ports_method));
+
+    const first = try askPorts(core, none);
+    defer testing.allocator.free(first);
+
+    // A dropped event of another pane of the shown session is not the pane the app asked about.
+    try droppedBlockEvent(core, other_block, "ports_changed");
+    try testing.expectEqual(@as(usize, 1), queued(core, ports_method));
+    try testing.expectEqual(@as(usize, 0), recorder.reports.items.len);
+
+    // The pane's own change, dropped: the list is read again as the event itself has it, and told the same way.
+    try droppedBlockEvent(core, term_block, "ports_changed");
+    try testing.expectEqual(@as(usize, 2), queued(core, ports_method));
+    try expectRequest(core, ports_method, "{\"session_id\":\"session:a\",\"block_id\":\"block:t\"}");
+    try answer(core, (try pendingId(core, .ports_follow)).?, python);
+    try testing.expectEqual(@as(usize, 1), recorder.reports.items.len);
+    try testing.expect(std.mem.endsWith(u8, recorder.reports.items[0], "\"total\":1,\"read\":2}}}"));
+    try testing.expect((try pendingId(core, .ports_follow)) == null);
 }
 
 test "ports inventory over the scan limit does not offer an unchecked prefix" {
@@ -21852,3 +22193,320 @@ fn liveClearTerminal(core: *Core, desk: *Live, made: Live.Created, shell: i64) !
     defer gpa.free(reply);
     try testing.expect(std.mem.indexOf(u8, reply, expected) != null);
 }
+
+// ------------------------------------------------------ creates and their keys (#796)
+
+/// The remotes of this section: names that resolve nowhere, so that a connection that escaped
+/// `NoNetwork` would reach no server either.
+const remote_one = "http://one.rex.test:4000";
+const remote_two = "http://two.rex.test:4000";
+
+/// The network of a core fed by hand that names a remote (#796): every connection is refused
+/// at once, and no socket opens anywhere else, since `Net.dialer` is asked before the system
+/// network and its error ends the dial. Without it the core's control thread, woken by any
+/// signal (`Lock.signal` wakes every waiter), dials the remote on the system network.
+/// `asked` counts the dials.
+const NoNetwork = struct {
+    asked: usize = 0,
+
+    fn net(self: *NoNetwork) core_mod.Net {
+        return .{ .dialer = .{ .ctx = self, .dial = dial } };
+    }
+
+    fn dial(ctx: ?*anyopaque, _: []const u8, _: u16, _: u32) anyerror!?std.posix.fd_t {
+        const self: *NoNetwork = @ptrCast(@alignCast(ctx.?));
+        _ = @atomicRmw(usize, &self.asked, .Add, 1, .monotonic);
+        return error.NoNetwork;
+    }
+};
+
+/// A core the tests feed by hand connects to no remote. Name one, as `setTarget` does, on the
+/// refusing network: a create sent again goes only to the remote of its first attempt. The
+/// network goes first: the control thread reads it once it sees the remote.
+fn namedRemote(core: *Core, network: *NoNetwork, locator: []const u8) !void {
+    core.lock.lock();
+    defer core.lock.unlock();
+    core.net = network.net();
+    const copy = try core.gpa.dupe(u8, locator);
+    core.gpa.free(core.server);
+    core.server = copy;
+}
+
+/// A connection's welcome at `revision` (null: the server tells none), then the answer to its
+/// bootstrap: `session:a` and `session:b` are listed, and none is attached or selected.
+fn bootstrapAt(core: *Core, revision: ?i64) !void {
+    if (revision) |told| try receiveFmt(core,
+        \\{{"type":"welcome","protocol":"rex.control.v1","client":{{"id":"client:me"}},"api_revision":{d},"api_server_revision":{d}}}
+    , .{ told, told });
+    try answer(core, registerBootstrap(core),
+        \\{"attach_all":{"sessions":[{"session_id":"session:a","label":"a"},{"session_id":"session:b","label":"b"}]},"selected_session":null,"data_tickets":[]}
+    );
+}
+
+/// The link ends as a lost one does, and the next connection's welcome and bootstrap's answer
+/// come.
+fn reconnectAt(core: *Core, revision: ?i64) !void {
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try bootstrapAt(core, revision);
+}
+
+/// The one create kept to go again made its first attempt `ms` ago. The clock is the boot
+/// clock's, which no test turns: its time is moved back, as `ageView` does.
+fn ageKept(core: *Core, ms: i64) void {
+    core.lock.lock();
+    defer core.lock.unlock();
+    core.creates_again.items[0].sent_ms = ds.nowMs(core.io) - ms;
+}
+
+/// The first request queued on this connection.
+fn firstQueued(core: *Core) ![]u8 {
+    core.lock.lock();
+    defer core.lock.unlock();
+    return testing.allocator.dupe(u8, core.outbox.items[0]);
+}
+
+/// Whether `key` is a key as the core makes one (#796): 32 lowercase hex digits.
+fn isKey(key: []const u8) bool {
+    if (key.len != protocol.create_key_len) return false;
+    for (key) |c| if (!((c >= '0' and c <= '9') or (c >= 'a' and c <= 'f'))) return false;
+    return true;
+}
+
+/// How many creates the core keeps: on their way, and waiting to go again.
+fn keptCreates(core: *Core) usize {
+    core.lock.lock();
+    defer core.lock.unlock();
+    return core.creates_sent.count() + core.creates_again.items.len;
+}
+
+test "Core: every create carries an idempotency_key of its own (#796)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    const a = testing.allocator;
+
+    // Four creates as their intents send them at once, no pane being known: a session, a tab,
+    // a split and a floating pane.
+    core.command("{\"op\":\"newSession\"}");
+    const session = try queuedKey(core, "session.create");
+    defer a.free(session);
+    core.command("{\"op\":\"newWindow\"}");
+    const window = try queuedKey(core, "session.new_window");
+    defer a.free(window);
+    core.command("{\"op\":\"split\",\"block\":\"block:never-seen\",\"dir\":\"below\"}");
+    const split = try queuedKey(core, "session.new_split");
+    defer a.free(split);
+    core.lock.lock();
+    core.new_layer_offered = true;
+    core.lock.unlock();
+    core.command("{\"op\":\"newFloating\"}");
+    const layer = try queuedKey(core, "session.new_layer");
+    defer a.free(layer);
+
+    const keys = [_][]const u8{ session, window, split, layer };
+    for (keys) |key| try testing.expect(isKey(key));
+    for (keys, 0..) |one, i| for (keys[i + 1 ..]) |next| try testing.expect(!std.mem.eql(u8, one, next));
+}
+
+test "Core: a core that names a remote connects to it through its own network alone (#796)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var network: NoNetwork = .{};
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    try namedRemote(core, &network, remote_one);
+
+    // The control thread wakes on a signal and connects to the remote: through the network
+    // the core was given, which refuses, so that nothing opens on the system's.
+    core.lock.lock();
+    core.lock.signal();
+    core.lock.unlock();
+    for (0..300) |_| {
+        if (@atomicLoad(usize, &network.asked, .monotonic) >= 1) break;
+        try std.Io.sleep(core.io, .fromMilliseconds(50), .awake);
+    }
+    if (@atomicLoad(usize, &network.asked, .monotonic) == 0) return error.NoDialReachedTheNetwork;
+}
+
+test "Core: a create whose answer the link took with it is sent first on the next connection, once, with its key (#796)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var network: NoNetwork = .{};
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    try namedRemote(core, &network, remote_one);
+
+    core.command("{\"op\":\"newSession\",\"tag\":7}");
+    const first = try queuedKey(core, "session.create");
+    defer testing.allocator.free(first);
+    const first_id = (try pendingId(core, .create_session)) orelse return error.NoCreateRequest;
+    // The link ends before the answer: nothing goes out until a connection is made.
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try testing.expectEqual(@as(usize, 0), sent(core));
+    try testing.expectEqual(@as(usize, 1), keptCreates(core));
+
+    try bootstrapAt(core, 37);
+    // The connection's first request, and its only create: the first attempt's, key included.
+    const lead = try firstQueued(core);
+    defer testing.allocator.free(lead);
+    try testing.expect(std.mem.indexOf(u8, lead, "\"method\":\"session.create\"") != null);
+    try testing.expectEqual(@as(usize, 1), queued(core, "session.create"));
+    const again = try queuedKey(core, "session.create");
+    defer testing.allocator.free(again);
+    try testing.expectEqualStrings(first, again);
+    try testing.expectEqual(@as(usize, 0), keptCreates(core));
+    // A new request id: the first one's went with the link.
+    const again_id = (try pendingId(core, .create_session)) orelse return error.NoCreateRequest;
+    try testing.expect(again_id != first_id);
+
+    // Its answer is the create's answer, as though the first attempt's had come.
+    try answer(core, again_id, "{\"session_id\":\"session:new\",\"initial_windows\":[]}");
+    try expectRequest(core, "session.attach", "{\"session_id\":\"session:new\"}");
+    // Sent once: answered, it is not kept for a third link.
+    try reconnectAt(core, 37);
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.create"));
+    try testing.expectEqual(@as(usize, 0), keptCreates(core));
+}
+
+test "Core: a create that was answered is not sent again on the next connection, and its kept request is freed (#796)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var network: NoNetwork = .{};
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    try namedRemote(core, &network, remote_one);
+
+    core.command("{\"op\":\"newSession\"}");
+    const id = (try pendingId(core, .create_session)) orelse return error.NoCreateRequest;
+    try testing.expectEqual(@as(usize, 1), keptCreates(core));
+    try answer(core, id, "{\"session_id\":\"session:new\",\"initial_windows\":[]}");
+    try testing.expectEqual(@as(usize, 0), keptCreates(core));
+
+    try reconnectAt(core, 37);
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.create"));
+}
+
+test "Core: a create sent again that loses its answer too is not sent a third time (#796)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var network: NoNetwork = .{};
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    try namedRemote(core, &network, remote_one);
+
+    core.command("{\"op\":\"newSession\"}");
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try bootstrapAt(core, 37);
+    try testing.expectEqual(@as(usize, 1), queued(core, "session.create"));
+
+    // This link ends before the answer as well.
+    try reconnectAt(core, 37);
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.create"));
+    try testing.expectEqual(@as(usize, 0), keptCreates(core));
+}
+
+test "Core: a lost create is sent to no remote but the one it was meant for (#796)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var network: NoNetwork = .{};
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+
+    // A core that connects to no remote: the create has nowhere to go.
+    core.command("{\"op\":\"newSession\"}");
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try namedRemote(core, &network, remote_one);
+    try bootstrapAt(core, 37);
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.create"));
+    try testing.expectEqual(@as(usize, 0), keptCreates(core));
+
+    // The create goes to one remote, and the person connects to another before the old link's
+    // end is told. That is `connect`'s order: the remote is replaced under the lock, and the
+    // old link ends only after it, so the create must carry the remote of its first attempt.
+    core.command("{\"op\":\"newSession\"}");
+    const first = try queuedKey(core, "session.create");
+    defer testing.allocator.free(first);
+    try testing.expectEqual(@as(usize, 1), keptCreates(core));
+    core.connect(remote_two, null);
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try testing.expectEqual(@as(usize, 1), keptCreates(core));
+    try bootstrapAt(core, 37);
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.create"));
+    try testing.expectEqual(@as(usize, 0), keptCreates(core));
+
+    // Connected again to the remote it went to, as Reconnect does: it goes once more, there.
+    core.command("{\"op\":\"newSession\"}");
+    const second = try queuedKey(core, "session.create");
+    defer testing.allocator.free(second);
+    core.connect(remote_two, null);
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try bootstrapAt(core, 37);
+    try testing.expectEqual(@as(usize, 1), queued(core, "session.create"));
+    const again = try queuedKey(core, "session.create");
+    defer testing.allocator.free(again);
+    try testing.expectEqualStrings(second, again);
+    try testing.expectEqual(@as(usize, 0), keptCreates(core));
+}
+
+test "Core: a lost create is not sent again to a connection below revision 26, which ignores the key (#796)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var network: NoNetwork = .{};
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    try namedRemote(core, &network, remote_one);
+
+    // A resend below 26 would be a second session. A server that tells no revision ignores the
+    // key as well. 26 is the lowest revision the resend goes to.
+    for ([_]struct { revision: ?i64, again: bool }{ .{ .revision = 25, .again = false }, .{ .revision = null, .again = false }, .{ .revision = 26, .again = true }, .{ .revision = 37, .again = true } }) |case| {
+        core.command("{\"op\":\"newSession\"}");
+        try testing.expectEqual(@as(usize, 1), keptCreates(core));
+        core.lock.lock();
+        core.linkEnded();
+        core.lock.unlock();
+        try bootstrapAt(core, case.revision);
+        try testing.expectEqual(@as(usize, if (case.again) 1 else 0), queued(core, "session.create"));
+        try testing.expectEqual(@as(usize, 0), keptCreates(core));
+    }
+}
+
+test "Core: a lost create is sent again within two minutes of its first attempt, and not after (#796)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var network: NoNetwork = .{};
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    try namedRemote(core, &network, remote_one);
+
+    // The server forgets a key in under ten minutes, and a phone may be offline for hours:
+    // a resend later than two minutes would make a second one, so it is dropped.
+    for ([_]struct { age: i64, again: bool }{
+        .{ .age = core_mod.create_again_ms - 10_000, .again = true },
+        .{ .age = core_mod.create_again_ms, .again = false },
+        .{ .age = 1_800_000, .again = false },
+    }) |case| {
+        core.command("{\"op\":\"newSession\"}");
+        core.lock.lock();
+        core.linkEnded();
+        core.lock.unlock();
+        try testing.expectEqual(@as(usize, 1), keptCreates(core));
+        ageKept(core, case.age);
+        try bootstrapAt(core, 37);
+        try testing.expectEqual(@as(usize, if (case.again) 1 else 0), queued(core, "session.create"));
+        try testing.expectEqual(@as(usize, 0), keptCreates(core));
+    }
+}
+

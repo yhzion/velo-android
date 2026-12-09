@@ -33,6 +33,7 @@ import io.github.yhzion.velo.ui.cursorSetting
 import io.github.yhzion.velo.ui.ComposerAttachment
 import io.github.yhzion.velo.ui.ForwardAnswer
 import io.github.yhzion.velo.ui.PortsAnswer
+import io.github.yhzion.velo.ui.portsChanged
 import io.github.yhzion.velo.ui.LoopbackLink
 import io.github.yhzion.velo.ui.PaneCover
 import io.github.yhzion.velo.ui.RemoteFileAnswer
@@ -841,10 +842,31 @@ open class HostConnection(
         }
     }
 
-    /** Read and decode the one-shot reply on the worker; deliver only the picker model on main. */
+    /** The dialog that asked for the ports of [block] (#799), and where each list the core reads for it again goes. On main only. */
+    private class PortsFollowed(val block: String, val done: (PortsAnswer) -> Unit)
+
+    /** The pane whose ports a dialog follows, as its last [panePorts] left it; null while no dialog asks. On main only. */
+    private var portsFollowed: PortsFollowed? = null
+
+    /**
+     * Read and decode the one-shot reply on the worker; deliver only the picker model on main. From this question on
+     * the core follows the pane (#799): each list it reads again on a `ports_changed` of the pane is told as a pane
+     * report and goes to [done] as this answer does, until [unfollowPorts].
+     */
     internal fun panePorts(block: String, done: (PortsAnswer) -> Unit) {
         if (destroyed) return done(PortsAnswer(code = "NotConnected"))
+        portsFollowed = PortsFollowed(block, done)
         forwardWork("pane-ports", PortsAnswer(code = "unreadable"), { PortsAnswer.parse(VeloCore.panePorts(core, block)) }, done)
+    }
+
+    /**
+     * The dialog that asked for a pane's ports went (#799): the core follows the pane no more, so nothing is asked of
+     * the remote for it until a dialog asks again. Nothing is sent when no dialog asked.
+     */
+    internal fun unfollowPorts() {
+        if (portsFollowed == null) return
+        portsFollowed = null
+        op("portsUnfollow")
     }
 
     /**
@@ -1129,6 +1151,11 @@ open class HostConnection(
     override fun onPaneReport(json: String) {
         programCopy(json)?.let { text ->
             main.post { if (!destroyed) receiveProgramCopy(this, text) }
+            return
+        }
+        // A list the core read again for the pane whose ports a dialog follows (#799), decoded here as the state is.
+        portsChanged(json)?.let { (block, answer) ->
+            main.post { if (!destroyed) portsFollowed?.takeIf { it.block == block }?.done?.invoke(answer) }
             return
         }
         // Decoded here, on the core's thread, as the state is (StateDelivery): on the main thread it delayed what the user touched.

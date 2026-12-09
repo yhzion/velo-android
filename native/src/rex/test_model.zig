@@ -18,6 +18,9 @@ const stream_bin = @embedFile("testdata/stream.bin");
 const session_id = "session:00000000-0000-7000-9000-000000000004";
 const window_id = "window:00000000-0000-7000-a000-000000000006";
 const block_a = "block:00000000-0000-7000-a000-000000000005";
+/// The `idempotency_key` the builders are given here: 16 bytes in hex, as long as a key
+/// the core makes (`protocol.create_key_len`).
+const create_key = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
 const block_b = "block:00000000-0000-7000-a000-000000000010";
 const block_c = "block:00000000-0000-7000-9000-00000000000a";
 const block_d = "block:00000000-0000-7000-a000-000000000008";
@@ -1195,12 +1198,13 @@ test "payload builders: documented field names" {
         .{ .left, "horizontal", "before" }, .{ .right, "horizontal", "after" },
         .{ .above, "vertical", "before" },  .{ .below, "vertical", "after" },
     }) |case| {
-        const p = try parseValue(a, try protocol.newSplit(a, session_id, block_a, case[0], null));
-        try expectFields(p, &.{ "session_id", "anchor_id", "direction", "side", "layout", "focus" });
+        const p = try parseValue(a, try protocol.newSplit(a, session_id, block_a, case[0], null, create_key));
+        try expectFields(p, &.{ "session_id", "anchor_id", "direction", "side", "idempotency_key", "layout", "focus" });
         try expectStr(p, "session_id", session_id);
         try expectStr(p, "anchor_id", block_a);
         try expectStr(p, "direction", case[1]);
         try expectStr(p, "side", case[2]);
+        try expectStr(p, "idempotency_key", create_key);
         try testing.expectEqual(true, model.boolean(model.get(p, "focus")).?);
         const block = model.get(model.get(p, "layout").?, "block").?;
         try expectFields(block, &.{"flavor"});
@@ -1208,15 +1212,16 @@ test "payload builders: documented field names" {
     }
     {
         // With a directory the shell starts there, keeping session, anchor, direction and side.
-        const with_cwd = try protocol.newSplit(a, session_id, block_a, .below, "/tmp");
+        const with_cwd = try protocol.newSplit(a, session_id, block_a, .below, "/tmp", create_key);
         try testing.expectEqualStrings(
             "{\"session_id\":\"" ++ session_id ++ "\",\"anchor_id\":\"" ++ block_a ++
                 "\",\"direction\":\"vertical\",\"side\":\"after\"," ++
+                "\"idempotency_key\":\"" ++ create_key ++ "\"," ++
                 "\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\",\"options\":{\"cwd\":\"/tmp\"}}},\"focus\":true}",
             with_cwd,
         );
         const p = try parseValue(a, with_cwd);
-        try expectFields(p, &.{ "session_id", "anchor_id", "direction", "side", "layout", "focus" });
+        try expectFields(p, &.{ "session_id", "anchor_id", "direction", "side", "idempotency_key", "layout", "focus" });
         const block = model.get(model.get(p, "layout").?, "block").?;
         try expectFields(block, &.{ "flavor", "options" });
         try expectStr(block, "flavor", "com.superlogical.terminal.shell");
@@ -1225,8 +1230,9 @@ test "payload builders: documented field names" {
         try testing.expectEqualStrings(
             "{\"session_id\":\"" ++ session_id ++ "\",\"anchor_id\":\"" ++ block_a ++
                 "\",\"direction\":\"vertical\",\"side\":\"after\"," ++
+                "\"idempotency_key\":\"" ++ create_key ++ "\"," ++
                 "\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\"}},\"focus\":true}",
-            try protocol.newSplit(a, session_id, block_a, .below, null),
+            try protocol.newSplit(a, session_id, block_a, .below, null, create_key),
         );
     }
     {
@@ -1280,8 +1286,8 @@ test "payload builders: documented field names" {
         try expectStr(p, "block_id", block_a);
     }
     {
-        const p = try parseValue(a, try protocol.newWindow(a, session_id, null));
-        try expectFields(p, &.{ "session_id", "layout", "focus" });
+        const p = try parseValue(a, try protocol.newWindow(a, session_id, null, create_key));
+        try expectFields(p, &.{ "session_id", "idempotency_key", "layout", "focus" });
         const block = model.get(model.get(p, "layout").?, "block").?;
         try expectFields(block, &.{"flavor"});
         try expectStr(block, "flavor", "com.superlogical.terminal.shell");
@@ -1289,15 +1295,15 @@ test "payload builders: documented field names" {
     }
     {
         // With a directory the shell starts there; the server takes an absolute path only.
-        const p = try parseValue(a, try protocol.newWindow(a, session_id, "/srv/app"));
+        const p = try parseValue(a, try protocol.newWindow(a, session_id, "/srv/app", create_key));
         const block = model.get(model.get(p, "layout").?, "block").?;
         try expectFields(block, &.{ "flavor", "options" });
         try expectStr(model.get(block, "options").?, "cwd", "/srv/app");
         try testing.expectEqual(true, model.boolean(model.get(p, "focus")).?);
     }
     {
-        const p = try parseValue(a, try protocol.createSession(a, "work"));
-        try expectFields(p, &.{ "label", "initial_windows" });
+        const p = try parseValue(a, try protocol.createSession(a, "work", create_key));
+        try expectFields(p, &.{ "label", "idempotency_key", "initial_windows" });
         try expectStr(p, "label", "work");
         const windows = model.items(model.get(p, "initial_windows"));
         try testing.expectEqual(@as(usize, 1), windows.len);
@@ -1306,8 +1312,8 @@ test "payload builders: documented field names" {
     }
     {
         // No label: the server picks the name; the shell window is still requested.
-        const p = try parseValue(a, try protocol.createSession(a, null));
-        try expectFields(p, &.{"initial_windows"});
+        const p = try parseValue(a, try protocol.createSession(a, null, create_key));
+        try expectFields(p, &.{ "idempotency_key", "initial_windows" });
         try testing.expectEqual(@as(usize, 1), model.items(model.get(p, "initial_windows")).len);
     }
     {
@@ -1399,7 +1405,7 @@ test "builders survive allocation failure without leaking" {
 }
 
 fn buildAll(gpa: std.mem.Allocator) !void {
-    const payload = try protocol.newSplit(gpa, session_id, block_a, .below, "/tmp");
+    const payload = try protocol.newSplit(gpa, session_id, block_a, .below, "/tmp", create_key);
     defer gpa.free(payload);
     const req = try protocol.request(gpa, 3, protocol.methods.newSplit, payload);
     defer gpa.free(req);
@@ -1410,7 +1416,7 @@ fn buildAll(gpa: std.mem.Allocator) !void {
     defer gpa.free(write);
     const boot = try protocol.bootstrap(gpa, .{ .sessions = &.{session_id} });
     defer gpa.free(boot);
-    const create = try protocol.createSession(gpa, "work");
+    const create = try protocol.createSession(gpa, "work", create_key);
     defer gpa.free(create);
     const close = try protocol.closeWindow(gpa, session_id, window_id);
     defer gpa.free(close);
@@ -2147,4 +2153,44 @@ test "tildePath and absolutePath keep a backslash a POSIX home's name character 
     try testing.expect(model.absolutePath(&back, "~\\x", "/home/me") == null);
     // The root stays the root.
     try testing.expectEqualStrings("/etc", model.tildePath(&buf, "/etc", "/"));
+}
+
+test "a create's key is its 16 random bytes in lowercase hex, and two makes differ (#796)" {
+    const low = protocol.createKey(.{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 });
+    const high = protocol.createKey(.{ 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0 });
+    try testing.expectEqual(@as(usize, protocol.create_key_len), low.len);
+    try testing.expectEqual(@as(usize, 16 * 2), low.len);
+    try testing.expectEqualStrings("000102030405060708090a0b0c0d0e0f", &low);
+    try testing.expectEqualStrings("0f0e0d0c0b0a09080706050403020100", &high);
+}
+
+test "every create builder writes the idempotency_key it is given, and only that member more (#796)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const bounds: [4]f64 = .{ 0.15, 0.15, 0.7, 0.7 };
+    const Case = struct { name: []const u8, payload: []const u8, fields: []const []const u8 };
+    const cases = [_]Case{
+        .{ .name = "session.create", .payload = try protocol.createSession(a, "work", create_key), .fields = &.{ "label", "idempotency_key", "initial_windows" } },
+        .{ .name = "session.create without a label", .payload = try protocol.createSession(a, null, create_key), .fields = &.{ "idempotency_key", "initial_windows" } },
+        .{ .name = "session.new_window", .payload = try protocol.newWindow(a, session_id, null, create_key), .fields = &.{ "session_id", "idempotency_key", "layout", "focus" } },
+        .{ .name = "session.new_window with a start", .payload = try protocol.newWindowWith(a, session_id, "/srv", .{ .shell = "fish" }, create_key), .fields = &.{ "session_id", "idempotency_key", "layout", "focus" } },
+        .{ .name = "session.new_split", .payload = try protocol.newSplit(a, session_id, block_a, .below, null, create_key), .fields = &.{ "session_id", "anchor_id", "direction", "side", "idempotency_key", "layout", "focus" } },
+        .{ .name = "session.new_layer", .payload = try protocol.newLayer(a, session_id, window_id, bounds, null, create_key), .fields = &.{ "session_id", "window_id", "bounds", "idempotency_key", "layout", "focus" } },
+        .{ .name = "session.new_layer of the method check", .payload = try protocol.newLayerCheck(a, bounds, create_key), .fields = &.{ "session_id", "bounds", "idempotency_key", "layout", "focus" } },
+        .{ .name = "session.new_window of a dock tab", .payload = try protocol.newDockTab(a, session_id, create_key), .fields = &.{ "session_id", "idempotency_key", "focus", "layout" } },
+        .{ .name = "session.new_block of a tunnel", .payload = try protocol.newTunnel(a, session_id, "localhost", 8080, 47111, create_key), .fields = &.{ "session_id", "flavor", "idempotency_key", "options" } },
+    };
+    for (cases) |case| {
+        errdefer std.debug.print("{s}: {s}\n", .{ case.name, case.payload });
+        const p = try parseValue(a, case.payload);
+        try expectFields(p, case.fields);
+        try expectStr(p, "idempotency_key", create_key);
+    }
+    // The key is the caller's: another one is written as it is.
+    try testing.expect(std.mem.indexOf(
+        u8,
+        try protocol.createSession(a, null, "ffffffffffffffffffffffffffffffff"),
+        "\"idempotency_key\":\"ffffffffffffffffffffffffffffffff\"",
+    ) != null);
 }

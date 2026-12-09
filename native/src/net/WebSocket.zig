@@ -80,6 +80,9 @@ pub const WebSocket = struct {
         /// Receives the body of an upgrade the server refused (error.UpgradeRejected).
         /// Left as it was on any other outcome.
         refusal_out: ?*Refusal = null,
+        /// Receives how far the connection got when it failed (`Conn.Stage`): `.upgrade`
+        /// once the server is connected. Left as it was when the locator does not parse.
+        stage_out: ?*conn_mod.Stage = null,
     };
 
     /// `connect` that also reports the HTTP status of the upgrade response, which is
@@ -99,8 +102,10 @@ pub const WebSocket = struct {
         const host = endpoint.hostHeader(&host_buffer);
         // An ssh locator's user is its login, not an account.
         const account = if (endpoint.kind == .https or endpoint.kind == .http) endpoint.user else "";
-        const conn = try Conn.openExplained(gpa, io, locator, net, options.problem_out);
+        const conn = try Conn.openExplained(gpa, io, locator, net, options.problem_out, options.stage_out);
         errdefer conn.deinit();
+        // From here a failure is the upgrade's.
+        if (options.stage_out) |out| out.* = .upgrade;
 
         var nonce: [16]u8 = undefined;
         io.random(&nonce);
