@@ -6,7 +6,12 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Added
 
+- Links and questions from Rex: `rex open` can now open a file of the remote in its app, or a mail link in the mail app, after asking you first.
 - Key bar: on the LG Velvet each key draws on a surface of its own, so a key lifts on time; a Keyboard setting turns it off.
+
+### Fixed
+
+- In the sidebar, a tab now shows a program working, waiting or failed in any of its panes, minimized panes included, not only in the pane the tab is named after.
 
 ## 2.32.0 - 2026-12-07
 

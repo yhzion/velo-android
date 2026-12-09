@@ -2733,9 +2733,10 @@ rules for reading a copy are `PaneEvents.ClipboardRead`.
 
 ## `rex/UrlOpen.zig` (Open URL from Rex)
 
-The rules for `client.url.open` (#546): the action a Rex user performs to open a web link on
-the phone, as `rex open URL` does. Pure decisions, no I/O; its tests are in the file and in
-`rex/test_core.zig` (`zig build test -Dtest-filter=UrlOpen`, `-Dtest-filter="Core: "`).
+The rules for `client.url.open` (#546): the action a Rex user performs to open a link on the
+phone — a web link, a file of the remote or a mail link (#791) — as `rex open` does. Pure
+decisions, no I/O; its tests are in the file and in `rex/test_core.zig` (`zig build test
+-Dtest-filter=UrlOpen`, `-Dtest-filter="Core: "`).
 
 The server passes a `client.perform` request on from any of its clients as a
 `client_perform_requested` event (`call_id`, `action`, `args`, `session_id`, `block_id`), and
@@ -2748,11 +2749,11 @@ that declared no action too. So `Core.performRequested` answers every request:
   the action with `client.keymap` once per connection (`keymap_payload`). The server keeps a
   declared list until the client ends, and an empty list does not clear it; a request that
   comes after the switch went off is answered `not_supported` by the core.
-- `read(url)`: only `http` and `https`. Refused, not guessed at: every other scheme
-  (`intent:`, `file:`, `content:`, `javascript:`, `mailto:` …), a user name before the host, a
-  backslash, a space or control character, a host with characters beyond ASCII letters,
-  digits, `-`, `.` and `_`, an address that is not four decimal numbers, an IPv6 address other
-  than `[::1]`, a port that is not 1 to 65535, more than 8192 bytes. Also a link-local address
+- `read(url)`: a web link is `http` or `https`. Refused, not guessed at: every other scheme
+  (`intent:`, `content:`, `javascript:`, `tel:` …), a user name before the host, a backslash,
+  a space or control character, a host with characters beyond ASCII letters, digits, `-`, `.`
+  and `_`, an address that is not four decimal numbers, an IPv6 address other than `[::1]`, a
+  port that is not 1 to 65535, more than 8192 bytes. Also a link-local address
   (`169.254.0.0/16`, and `fe80::/10` by its own reason), and a character that turns the
   direction of text (Unicode `Bidi_Control`, raw in the link): a web link's too, since a link
   that means one writes it percent-encoded.
@@ -2765,6 +2766,19 @@ that declared no action too. So `Core.performRequested` answers every request:
   check is one of consistency, not of who asks.
 - A link to the remote's loopback (`localhost`, `*.localhost`, `127.*`, `0.0.0.0`, `[::1]`)
   needs a pane of the remote on screen (`Core.forwardPane`): a parked core refuses it.
+- A `file:` link (#791), as `rex open notes.pdf` sends it (measured on 2026-12-08, with the
+  CLI 1.0.0-snapshot.2913 against Rex Server 1.0.1: the absolute path,
+  `file:///home/u/notes.pdf`, a space as `%20`; a file that does not exist is not sent): a file
+  of the remote itself, with no machine named or `localhost` (`file:///path`, `file:/path`,
+  `file://localhost/path`). Refused: another machine's name (`file://build-box/x`, as an ssh
+  session inside the terminal prints for another machine's file), a machine written with a port
+  or a user name, a path that is not absolute, and a percent escape that is not two hex digits
+  or that stands for a control character, a backslash or a character that turns the direction of
+  text. The app shows the decoded path in its question and asks the remote for it, and a raw one
+  of those characters is refused; an escaped space opens. Like a loopback link it needs a pane
+  of the remote on screen, which its download goes through (`Core.downloadBegin`).
+- A `mailto:` link (#791): anything after `mailto:`, without `//` (read two ways). The phone's
+  mail app opens it as written. It needs no pane.
 - `Pace`: one link opens in `quiet_ms` (3 s) for a core, so for a remote. A request that
   would open a link within the quiet time of a link that opened is answered `refused`
   (`Verdict.hold`), and it starts the quiet time anew: a loop of requests opens one link, also
@@ -2921,12 +2935,23 @@ that declared no action too. So `Core.performRequested` answers every request:
       could open.
 
 A request that passes goes to the app (`Host.onUrlOpen`, JSON from `handoff`: `call`, `url`,
-and for a loopback link `loopback{scheme,host,port,rest}` and `block`). The app opens a web
-link as a tap on one does, in the browser or the app the phone uses for it, and puts a
-loopback link through the same forward question as a tap on one (`ui/UrlOpens.kt`,
-`forwardTap`); it answers with the intent `urlOpened{call,outcome,detail?}`, and `outcome`
-words the `client.reply` (`opened`; `declined`, `away`, `busy` → `refused`; `off` →
-`not_supported`; `no_app`, `blocked`, `forward_failed` → `internal`). `away` is also the
+and for a loopback link `loopback{scheme,host,port,rest}` and `block`, the pane the forward is
+made for; for a file link `file{path}` — the path with its percent escapes decoded, the path
+the remote is asked for — and `block`, the pane the download goes through; for a mail link
+`mail:true`). The app opens a web link as a tap on one does, in the browser or the app the phone
+uses for it, and puts a loopback link through the same forward question as a tap on one
+(`ui/UrlOpens.kt`, `forwardTap`). A file link and a mail link bring another app to the front
+for a link the person did not tap, so each asks first, with the kind of question the forward
+gets (`UrlOpens.takeFile`, `takeMail`), and the request is answered with the person's answer.
+Open on a file runs the same download as a tap on such a link (`RemoteFileOpener.open`), with
+the same question before an app package, and how the download ended answers the request; Open
+on a mail link opens it as a tap on one does. It answers with the intent
+`urlOpened{call,outcome,detail?}`, and `outcome` words the `client.reply` by the kind of link
+the core holds (`opened`; `declined`, `away`, `busy`, `no_file` → `refused`; `off` →
+`not_supported`; `no_app`, `blocked`, `forward_failed`, `download_failed` → `internal`).
+`declined` says the port was not forwarded for a loopback link, and that the link was declined
+for the others; `no_app` names what no app on the phone opens; `download_failed` carries the
+app's own words, as `forward_failed` does. `away` is also the
 answer when the workspace leaves the screen under the question, as when the phone turns to
 another remote (`UrlOpens.left`), and `off` is the app's own look at the switch
 (`urlOpenStop`). `Host.onUrlOpen` returns false when the app did not take the handoff (it
