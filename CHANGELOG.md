@@ -4,10 +4,6 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
-### Added
-
-- Remote Control: `rex do session.select` shows one of a remote's sessions, and Show Keyboard and Hide Keyboard open and close the keyboard, once “Links and questions from Rex” is on for it.
-
 ## 2.32.0 - 2026-12-07
 
 ### Added
@@ -15,6 +11,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Forward Port: while the dialog is open, a port that starts listening appears and one that stops goes, without opening the dialog again.
 - Iosevka is a new bundled terminal font, with its regular, bold, italic and bold italic faces; Hangul still comes from D2Coding.
 - Settings › Keyboard has a Joystick part: set how long the Arrows key waits before its first arrow, and how far apart its arrows go toward Up and Down and toward Left and Right.
+- Remote Control: `rex do session.select` shows one of a remote's sessions, and Show Keyboard and Hide Keyboard open and close the keyboard, once “Links and questions from Rex” is on for it.
 - Links and questions from Rex: `rex open` can now open a file of the remote in its app, or a mail link in the mail app, after asking you first.
 - Appearance has Undo Close lasts: Off, 30 seconds, 1 minute (default), 2 or 5 minutes. A close's notice stays while the close can be undone; over a minute needs Rex Server 1.0.2. Off shows no notice.
 - Key bar: on the LG Velvet each key draws on a surface of its own, so a key lifts on time; a Keyboard setting turns it off.
