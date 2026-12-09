@@ -34,13 +34,16 @@ internal fun tabTile(row: TabRow, activity: TabActivity): TabTileLook {
 }
 
 /**
- * The progress the tile of [row] shows as a pie in place of its logo (#250): the percent its focused pane's program
- * reports while that program works and the tab shows it working with nothing unseen. A program that waits, fails or
- * finishes goes back to its logo and dot, as Rex for Mac's does (report 242, section 6), even with a progress.
+ * The progress the tile of [row] shows as a pie in place of its logo (#250): the percent the program of the pane whose
+ * report the tile shows reports ([TabRow.tileReport]: the worst of the tab's panes', #790) while that program works and
+ * the tab shows it working with nothing unseen. A program that waits, fails or finishes goes back to its logo and dot,
+ * as Rex for Mac's does (report 242, section 6), even with a progress.
  */
-internal fun tileProgress(row: TabRow, activity: TabActivity): Int? =
-    row.progress?.takeIf { row.activity == "working" && activity.indicator == TabIndicator.Working &&
+internal fun tileProgress(row: TabRow, activity: TabActivity): Int? {
+    val report = row.tileReport
+    return report.progress?.takeIf { report.activity == "working" && activity.indicator == TabIndicator.Working &&
         (activity.badge == null || activity.badge == TabIndicator.Unread) }
+}
 
 /**
  * The dot a report not yet seen ([TabActivity.badge]) puts at the tile's upper right: blue for a

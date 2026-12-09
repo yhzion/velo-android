@@ -189,9 +189,43 @@ class ShadowVeloCore {
 
         /** Each set of demanded blocks sent, as the JSON `demandBlocks` takes, since a test last cleared it. */
         val demands = mutableListOf<String>()
-
         @JvmStatic @Implementation fun demandBlocks(core: Long, json: String) {
             demands += json
+        }
+
+        /**
+         * What the download calls answer (`RemoteFileOpener`): [downloadBegin], [downloadFetch] and [downloadRelease]
+         * of a test, as the core's (`Core.paneDownloadBegin` and the download of `native/src/rex/Download.zig`). The
+         * defaults are a download that is not a file, nothing fetched and nothing released. A test that sets one puts
+         * it back, as it puts back its recorded calls.
+         */
+        var downloadBegin: (block: String, path: String, ifNoneMatch: String?, generation: Long) -> String? =
+            { _, _, _, _ -> """{"status":"error","code":"not_found"}""" }
+        var downloadFetch: (ticket: String, fd: Int, announced: Long, generation: Long) -> Long = { _, _, _, _ -> -2L }
+        var downloadRelease: (ticket: String, generation: Long) -> Boolean = { _, _ -> false }
+
+        /** Each download begin asked, as `block path ifNoneMatch generation`, and each ticket fetched and released. */
+        val downloads = mutableListOf<String>()
+
+        @JvmStatic @Implementation fun downloadGeneration(core: Long): Long = 1L
+
+        @JvmStatic @Implementation fun paneDownloadBegin(core: Long, block: String, path: String, ifNoneMatch: String?, generation: Long): String? {
+            downloads += "begin $block $path ${ifNoneMatch ?: "-"} $generation"
+            return downloadBegin(block, path, ifNoneMatch, generation)
+        }
+
+        @JvmStatic @Implementation fun downloadFetch(core: Long, ticket: String, fd: Int, announced: Long, generation: Long): Long {
+            downloads += "fetch $ticket ${fd >= 0} $announced $generation"
+            return downloadFetch(ticket, fd, announced, generation)
+        }
+
+        @JvmStatic @Implementation fun downloadRelease(core: Long, ticket: String, generation: Long): Boolean {
+            downloads += "release $ticket $generation"
+            return downloadRelease(ticket, generation)
+        }
+
+        @JvmStatic @Implementation fun downloadCancel(core: Long) {
+            downloads += "cancel"
         }
 
         /** The blocks whose pane holds its latest screen, as a test says them (#511); none until it does. */

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,11 +40,14 @@ internal val ListeningPort.link: LoopbackLink get() = LoopbackLink("http", if ('
 /**
  * The core's answer to `panePorts`: the [ports] (at most eight, the first in the server's order) of [total] endpoints,
  * how much of the list to trust ([status] `ok`, `partial` or `unsupported`, as `protocol.PortsAnswer` words it), or
- * why there is no list.
+ * why there is no list. [read] is the number the core gave this look at the pane's ports: from the app's question on
+ * it follows the pane (#799) and reads the list again on each of its `ports_changed`, each told as [portsChanged]
+ * reports. The answer with the greatest [read] is the newest, whichever reached the app last.
  */
 @Serializable
 internal data class PortsAnswer(
     val status: String = "error", val ports: List<ListeningPort> = emptyList(), val total: Int = 0, val code: String = "", val message: String = "",
+    val read: Long = 0,
 ) {
     val choices: List<ListeningPort> get() = if (status == "ok") ports else emptyList()
 
@@ -56,6 +60,21 @@ internal data class PortsAnswer(
         fun parse(text: String?): PortsAnswer =
             text?.let { runCatching { json.decodeFromString<PortsAnswer>(it) }.getOrNull() } ?: PortsAnswer(code = "unreadable")
     }
+}
+
+@Serializable
+private data class PortsChangedReport(val portsChanged: PortsChanged)
+
+@Serializable
+private data class PortsChanged(val block: String, val answer: PortsAnswer)
+
+/**
+ * The pane and the list a pane report tells for a pane the app follows (#799): the core read the list again on the
+ * pane's `ports_changed`, and it is read as [PortsAnswer.parse] reads the app's own answer. Null for any other report.
+ */
+internal fun portsChanged(report: String): Pair<String, PortsAnswer>? {
+    if (!report.startsWith("{\"portsChanged\":")) return null
+    return runCatching { Json.decodeFromString<PortsChangedReport>(report).portsChanged.let { it.block to it.answer } }.getOrNull()
 }
 
 /** The dialog's title: its command's words, as a dialog's title has no ellipsis. */
@@ -197,15 +216,18 @@ internal class ForwardPortFlow(
 /**
  * "Forward Port" (#633) for the pane of [target]: one row for each endpoint its programs listen on, read
  * from the remote when the dialog opens ([ports], `HostConnection.panePorts`), and a field for a port that
- * is not listed. A row, or the field with its Forward, hands its link to [onForward], which sends it the
- * way of a tapped loopback link; nothing is done unless [current] says the pane, its session and the link
- * are still the picker's. What is typed or pasted into the field stays as it came: Forward runs only when
- * it names a port ([typedPort]).
+ * is not listed. While the dialog is open the list follows the pane (#799): the core reads it again on
+ * each of its `ports_changed` and it arrives where the first answer did, and the dialog shows the newest.
+ * A row, or the field with its Forward, hands its link to [onForward], which sends it the way of a tapped
+ * loopback link; nothing is done unless [current] says the pane, its session and the link are still the
+ * picker's. What is typed or pasted into the field stays as it came: Forward runs only when it names a
+ * port ([typedPort]). [unfollow] ends the following when the dialog goes, so that nothing is asked of the
+ * remote for a pane whose ports nobody looks at.
  */
 @Composable
 internal fun ForwardPortDialog(
     target: ForwardTarget, ports: (block: String, done: (PortsAnswer) -> Unit) -> Unit, current: () -> Boolean, onDismiss: () -> Unit,
-    onForward: (port: LoopbackLink, typed: Boolean) -> Unit,
+    onForward: (port: LoopbackLink, typed: Boolean) -> Unit, unfollow: () -> Unit,
 ) {
     // Null until the remote answered: the rows and what is said of them follow the answer.
     var answer by remember(target) { mutableStateOf<PortsAnswer?>(null) }
@@ -215,10 +237,14 @@ internal fun ForwardPortDialog(
     LaunchedEffect(target) {
         if (!current()) onDismiss() else ports(target.block) { result ->
             if (current()) {
-                if (result.code in setOf("not_found", "UnknownBlock", "NotConnected")) onDismiss() else answer = result
+                if (result.code in setOf("not_found", "UnknownBlock", "NotConnected")) onDismiss()
+                // The answer of the question, then each list the core read again for the open dialog: a list read
+                // before the one shown brings nothing, whichever of the two reached the app last.
+                else if (result.read >= (answer?.read ?: 0)) answer = result
             }
         }
     }
+    DisposableEffect(target) { onDispose { unfollow() } }
     // With no port to pick, the field is the way on: it takes the keys then, as a dialog's field does on open.
     LaunchedEffect(answer) { if (answer?.choices?.isEmpty() == true) field.requestFocus() }
     val port = typedPort(typed)
