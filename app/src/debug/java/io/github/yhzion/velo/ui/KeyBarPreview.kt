@@ -141,6 +141,9 @@ class KeyBarPreviewActivity : ComponentActivity() {
                     strokes.sent(key, rules.group(key), repeated, key in REPEAT_KEYS, key in armed)
                     if (key in StickyKeys) armed = if (key in armed) armed - key else armed + key
                 }
+                // The hosted caps read the latch where they draw (#837): the one instance, as the workspace's
+                // [BarModifiers.latchedOf] is, so handing it over the bridge recomposes nothing.
+                val latchedOf = remember { { k: String -> k in armed } }
                 KeyBarBoard(keys, armed, size, enabled = !paused, grid = shown,
                     bar = if (surfaceBar) {
                         {
@@ -160,6 +163,7 @@ class KeyBarPreviewActivity : ComponentActivity() {
                                     grid = shown, uiSize = size, hapticsOn = true, taps = barTaps,
                                     onTouch = barTouch, onKey = barKey, places = null,
                                     barSize = hostedBarSize, onBarSize = { if (it != hostedBarSize) hostedBarSize = it },
+                                    latched = latchedOf,
                                     onHostedView = { view -> measure?.presentHostView = view },
                                     onHostingFailed = { hostingFailed = true })
                                 if (hostingFailed || hostedBarSize.height <= 0)

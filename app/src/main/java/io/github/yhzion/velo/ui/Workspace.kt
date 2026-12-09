@@ -1478,6 +1478,10 @@ internal fun Workspace(
                                     barSize = hostedBarSize,
                                     onBarSize = { if (it != hostedBarSize) hostedBarSize = it },
                                     onShown = barOnShown, onTwoRows = s::saveTwoRowWidth, covered = barCoveredNow,
+                                    // The hosted caps read the latch where they draw (#837): a tap on a modifier
+                                    // recomposes that cap alone, not this bar into the lift's frame. The one
+                                    // instance, so handing it over the bridge recomposes nothing.
+                                    latched = modifiers.latchedOf,
                                     onHostedView = { view -> barWatcher?.hostedBarView(view) },
                                     onHostingFailed = { hostingFailed = true })
                             }

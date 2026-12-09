@@ -440,10 +440,12 @@ class ShownTap {
  *
  * The face goes down in the frame after a finger touches the key, with no animation, and comes back in
  * [KeyReleaseMillis] when the finger leaves; while [armed] (a modifier the next key takes) it stays down, in the
- * latched blue. The press is the cap's own pointer input, so a bar that scrolls does not delay it: a touch that turns
- * into a scroll, or is taken away, lifts the face and sends nothing. [onTouch] tells each of these ([KeyTouch]).
- * [onClick] sends the key when the finger leaves, or when a screen reader or a keyboard clicks. With [holdRepeat], a
- * hold sends [onClick] at the long-press timeout, then [onRepeat] until release or cancellation.
+ * latched blue. [armed] is the cap's own read of the latch, handed as a lambda that reads the latch's state and stays
+ * the one read for the cap's lifetime: the cap composes and draws from it when it changes (#837), and the bar that
+ * composes the cap does not. The press is the cap's own pointer input, so a bar that scrolls does not delay it: a
+ * touch that turns into a scroll, or is taken away, lifts the face and sends nothing. [onTouch] tells each of these
+ * ([KeyTouch]). [onClick] sends the key when the finger leaves, or when a screen reader or a keyboard clicks. With
+ * [holdRepeat], a hold sends [onClick] at the long-press timeout, then [onRepeat] until release or cancellation.
  *
  * The way back up starts in the frame after the finger leaves, counted from its leaving. A key a tap arms instead of
  * sending (Ctrl, Alt, Shift) starts its way up as any key's does, and a tap that arms it keeps it drawn down from that
@@ -460,7 +462,7 @@ class ShownTap {
 @Composable
 fun KeyCap(
     label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    armed: Boolean = false, contentDescription: String? = null, enabled: Boolean = true,
+    armed: () -> Boolean = { false }, contentDescription: String? = null, enabled: Boolean = true,
     holdRepeat: Boolean = false, onRepeat: () -> Unit = onClick,
     capInsets: PaddingValues = PaddingValues(), capModifier: Modifier = Modifier,
     group: KeyCapGroup = rememberKeyCapGroup(label), onTouch: (KeyTouch) -> Unit = {},
@@ -468,7 +470,12 @@ fun KeyCap(
 ) {
     val c = VeloTheme.surface
     val s = VeloTheme.sizes
-    val latched = armed && enabled
+    // [armed] is read here, in the cap's own composition, and [latchedNow] carries the gated answer to
+    // where the cap is drawn — never once for the bar that composes it (#837): an arm or a release then
+    // recomposes this cap alone, and the bar, its keys' measure and the shadow's layout do not move with
+    // it. The remembered lambdas below capture [latchedNow], which every recomposition of this cap
+    // updates, so they stay fresh whatever the caller's lambda does between them.
+    val latched = armed() && enabled
     val presses = remember { MutableInteractionSource() }
     // The cap's own pointer input takes the fingers: what clickable still sees pressed is a keyboard's Enter on the focused key.
     val keyHeldState = presses.collectIsPressedAsState()

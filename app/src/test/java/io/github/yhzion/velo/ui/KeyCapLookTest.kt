@@ -428,6 +428,33 @@ class KeyCapLookTest {
         assertTrue("${faceInsets("Ctrl", KeyCapColors.modifier)}", faceInsets("Ctrl", KeyCapColors.modifier).second > 2f)
     }
 
+    @Test fun aLatchTheCapsReadOnTheirOwnArmsTheCapAloneAndNotThroughTheBarsArmedSet() {
+        // The surface bar's shape (#837): the bar is handed no armed set — each cap takes the latch from the per-key
+        // state where it composes and draws — so a tap on a modifier recomposes that cap alone, and the drawn look is
+        // still the #386 one: armed down in the latched blue, back up when it is taken away. A read that does not
+        // reach the cap's own draw (the set read once, for the bar) would draw nothing here.
+        val latched = mutableStateOf(emptySet<String>())
+        compose.setContent {
+            WithBoardKeyRules {
+                VeloTheme(UiSize.Medium) {
+                    KeyBar(listOf("Esc", "Ctrl", "Alt"), emptySet(), Modifier.width(400.dp), upright = false,
+                        latched = { k -> k in latched.value }) { _, _ -> }
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertDrawnIn("Ctrl", toneOf("Ctrl"))
+        assertDrawnIn("Alt", toneOf("Alt"))
+        latched.value = setOf("Ctrl")
+        compose.waitForIdle()
+        assertDrawnIn("Ctrl", KeyCapColors.latched, down = true)
+        // The cap beside it is where it was: the flip recomposes the one cap, not the bar.
+        assertDrawnIn("Alt", toneOf("Alt"))
+        latched.value = emptySet()
+        compose.waitForIdle()
+        assertDrawnIn("Ctrl", toneOf("Ctrl"))
+    }
+
     /** A bar of Esc, Tab and Home whose Tab shows [tap] (#402). */
     private fun showTapOnTab(tap: ShownTap) {
         compose.setContent {

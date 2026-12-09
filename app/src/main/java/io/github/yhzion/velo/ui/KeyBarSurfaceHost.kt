@@ -137,7 +137,15 @@ fun rememberSurfaceKeyBarFlag(): State<Int?> {
  */
 internal class KeyBarSurfaceState {
     var keys by mutableStateOf(emptyList<String>())
-    var armed by mutableStateOf(emptySet<String>())
+    /**
+     * The per-key latch the hosted caps read where they compose and draw (#837): the caller's one
+     * instance ([BarModifiers.latchedOf]), so the write here recomposes nothing and a tap on a
+     * modifier recomposes that cap alone — the bar, its keys' measure and the shadow's layout do not
+     * move with it, which is what made a modifier's lift frame miss its deadline for about a third of
+     * the taps on the Velvet. The armed set itself stays with the caller: the shadow's nodes read it
+     * in the window, where it is cheap, and the hosted bar is handed no set at all.
+     */
+    var latched by mutableStateOf<(String) -> Boolean>({ false })
     var locked by mutableStateOf(emptySet<String>())
     var enabled by mutableStateOf(true)
     var radius by mutableStateOf(Dp(16f))
@@ -193,6 +201,10 @@ interface KeyBarSurfaceWatcher {
  * in-window bar carries the nodes then, so every key has exactly one node at any time.
  * [onHostingFailed] runs when the phone would not host the surface: the caller then keeps the
  * in-window bar, exactly as with the flag off.
+ *
+ * [armed] feeds the shadow's nodes (their `selected`, in the window); the hosted caps take the
+ * latch from [latched] instead ([KeyBarSurfaceState.latched], #837), so an arm or a release never
+ * recomposes the hosted bar.
  */
 @Composable
 internal fun KeyBarSurfaceHost(
@@ -203,6 +215,7 @@ internal fun KeyBarSurfaceHost(
     places: KeyPlaces?, barSize: IntSize, onBarSize: (IntSize) -> Unit,
     onShown: (List<String>) -> Unit = {}, onTwoRows: (Float) -> Unit = {},
     covered: Boolean = false,
+    latched: (String) -> Boolean = { false },
     spoken: (String) -> String = ::spokenKeyName,
     onHostedView: (View?) -> Unit = {},
     onHostingFailed: () -> Unit = {},
@@ -210,7 +223,7 @@ internal fun KeyBarSurfaceHost(
     val cells = remember { KeyBarCells() }
     val state = remember { KeyBarSurfaceState() }
     state.keys = keys
-    state.armed = armed
+    state.latched = latched
     state.locked = locked
     state.enabled = enabled
     state.radius = radius
@@ -330,14 +343,18 @@ internal fun KeyBarSurfaceContent(state: KeyBarSurfaceState) {
                 // not in configChanges, so a font change recreates the activity and the size starts
                 // over.
                 Box(Modifier.fillMaxSize().wrapContentHeight(align = Alignment.Top, unbounded = true)) {
-                    KeyBar(state.keys, state.armed, Modifier.fillMaxWidth().onSizeChanged { size ->
+                    // No armed set here (#837): the caps take the latch from [state.latched], read where
+                    // each composes and draws, so a tap on a modifier recomposes the one cap and never this
+                    // bar — its keys' measure and the shadow's layout with it — into the lift's frame.
+                    KeyBar(state.keys, emptySet(), Modifier.fillMaxWidth().onSizeChanged { size ->
                         state.onBarSize(size)
                     },
                         enabled = state.enabled, locked = state.locked,
                         radius = state.radius, upright = state.upright, grid = state.grid,
                         onTwoRows = { state.onTwoRows(it) }, onShown = { state.onShown(it) },
                         onTouch = { key, touch -> state.onTouch(key, touch) },
-                        places = state.places, taps = state.taps, cellRects = state.cells) { key, repeated ->
+                        places = state.places, taps = state.taps, cellRects = state.cells,
+                        latched = state.latched) { key, repeated ->
                         state.onKey(key, repeated)
                     }
                 }

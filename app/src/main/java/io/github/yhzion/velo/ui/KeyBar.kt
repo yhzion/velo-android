@@ -204,6 +204,9 @@ private val ModifierCodes = mapOf("Ctrl" to 0, "Alt" to 1, "Shift" to 2)
  */
 internal fun surfaceLiftOnTime(key: String, barSurface: Boolean): Boolean = barSurface && key !in StickyKeys
 
+/** The latch of a cap no tap arms: one instance, so that a cap whose armed answer never changes is skipped as before (#837). */
+private val NeverLatched: () -> Boolean = { false }
+
 /** What a screen reader hears of a locked modifier, in place of the "Selected" of an armed one (#654). */
 internal const val LockedKeyState = "Locked"
 
@@ -222,6 +225,9 @@ value class ModifierState(val code: Long) {
 
     /** The modifiers that stay for every key until a tap lets them go. */
     val locked: Set<String> get() = StickyKeys.filterTo(LinkedHashSet()) { hold(it) == 2L }
+
+    /** Whether [key] is latched now, armed or locked. */
+    fun holds(key: String): Boolean = hold(key) != 0L
 
     companion object {
         /** Nothing armed or locked, and no tap to make a double tap of. */
@@ -287,6 +293,17 @@ internal class BarModifiers(private val rules: ModifierLockRules, private val no
 
     /** The modifiers that stay until they are tapped. */
     val locked: Set<String> get() = state.locked
+
+    /**
+     * Whether [key] is latched now (armed or locked), read when it runs (#837): the read the surface bar's caps take
+     * where they compose and draw, so a tap on a modifier recomposes that cap alone and the bar, its keys' measure and
+     * the shadow's layout do not move with it. [latchedOf] is the one instance of it — handing the same object across
+     * the surface bar's bridge at every write recomposes nothing.
+     */
+    fun latchedNow(key: String): Boolean = state.holds(key)
+
+    /** The one instance of [latchedNow], for the surface bar's caps to read ([KeyBarSurfaceState.latched]). */
+    val latchedOf: (String) -> Boolean = { key -> latchedNow(key) }
 
     /**
      * What [touch] on [key] is told as latched ([KeyStrokes.touch]): as a finger lands, whether the key is latched now;
@@ -465,6 +482,13 @@ internal fun keyTestTag(key: String, prefix: String = "key"): String = "$prefix-
  * A bar that is not the workspace's (the Keyboard settings' Try it bar, #402) names its parts with its own [tag]
  * (`<tag>-bar`, `<tag>-esc`), says each key as [spoken] gives it, and shows on a key of [taps] the tap given for it
  * ([ShownTap]): the key held with no finger on it.
+ *
+ * [latched] hands the latch to the caps to read where each composes and draws, instead of this bar reading the armed
+ * set here: the surface bar's caller gives its per-key read (one instance, so handing it across the bridge recomposes
+ * nothing), and a tap on a modifier then recomposes that cap alone — never the bar, its keys' measure or the shadow's
+ * layout, whose re-run was what made a modifier's lift frame miss its deadline for about a third of the taps on the
+ * Velvet (#837). With [latched] here, [armed] is read by no cap and the caller passes an empty set; without it, the
+ * in-window bar reads the set as it always did, through a state it keeps fresh.
  */
 @Composable
 internal fun KeyBar(
@@ -475,6 +499,7 @@ internal fun KeyBar(
     places: KeyPlaces? = null,
     tag: String = "key", spoken: (String) -> String = ::spokenKeyName, taps: Map<String, ShownTap> = emptyMap(),
     cellRects: KeyBarCells? = null,
+    latched: ((String) -> Boolean)? = null,
     onKey: (String, Boolean) -> Unit,
 ) {
     val sizes = VeloTheme.sizes
@@ -498,6 +523,18 @@ internal fun KeyBar(
     var shownKeys by remember { mutableStateOf<List<String>?>(null) }
     val onTwoRowsNow by rememberUpdatedState(onTwoRows)
     val onShownNow by rememberUpdatedState(onShown)
+    val armedNow = rememberUpdatedState(armed)
+    // The latch each cap reads, where the cap composes and draws (#837): a sticky cap takes the per-key read —
+    // [latched] on the surface bar, or the set through [armedNow] in the window — and another cap is never latched.
+    // The lambdas are made once here and read the latch's state when they run, so a tap on a modifier recomposes
+    // that cap alone and nothing re-measures the bar for it.
+    val capArmed = remember(latched, armedNow) {
+        if (latched != null) {
+            { k: String -> if (k in StickyKeys) ({ latched(k) }) else NeverLatched }
+        } else {
+            { k: String -> if (k in StickyKeys) ({ k in armedNow.value }) else NeverLatched }
+        }
+    }
     LaunchedEffect(twoRowWidth) { twoRowWidth?.let { onTwoRowsNow(it) } }
     LaunchedEffect(shownKeys) { shownKeys?.let { onShownNow(it) } }
     KeyStrip(modifier.testTag("$tag-bar").onPlaced {
@@ -543,7 +580,7 @@ internal fun KeyBar(
                             }
                             // The Arrows key takes its finger itself, drawn held while it is on it, and sends the arrows (#669).
                             val stick = if (key == ArrowsKey) remember { ShownTap() } else null
-                            KeyCap(key, { if (stick == null) onKey(key, false) }, armed = key in armed,
+                            KeyCap(key, { if (stick == null) onKey(key, false) }, armed = capArmed(key),
                                 // The Arrows key takes its own pointer input (#669); a locked modifier tells a screen reader its state (#654).
                                 // A key is one or the other: Arrows is no modifier, and a modifier is never Arrows.
                                 modifier = (if (stick != null && enabled) arrowStick(stick, spoken, onTouch, onKey) else Modifier)

@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -23,6 +24,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.github.yhzion.velo.KeyMacro
 import io.github.yhzion.velo.fidelity.HostActivityRule
+import io.github.yhzion.velo.ui.theme.KeyCapColors
 import io.github.yhzion.velo.ui.theme.KeyLiftBoost
 import io.github.yhzion.velo.ui.theme.KeyTouch
 import io.github.yhzion.velo.ui.theme.VeloPalettes
@@ -31,6 +33,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
+import kotlin.math.abs
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -183,5 +186,39 @@ class KeyBarSurfaceContentTest {
         val accent = VeloPalettes.dark.chrome.accent
         val ringed = (0 until image.height).any { y -> (0 until image.width).any { x -> image[x, y] == accent } }
         assertTrue("the hosted cap draws no ring with the focus", !ringed)
+    }
+
+    @Test
+    fun anArmReachesTheHostedCapsThroughTheLatchTheyReadNotThroughAnArmedSet() {
+        // #837: the hosted bar is handed no armed set — the caps read [KeyBarSurfaceState.latched]
+        // where each composes and draws — so a tap on a modifier recomposes that cap alone and never
+        // this bar, and the armed look is still the #386 one: down in the latched blue, back up when
+        // it is taken away.
+        val state = show("Esc", "Ctrl", "Alt")
+        var latched by mutableStateOf(emptySet<String>())
+        state.latched = { k -> k in latched }
+        compose.waitForIdle()
+        assertFaceTop("Ctrl", KeyCapColors.modifier.faceTop, 4f)
+        compose.runOnIdle { latched = setOf("Ctrl") }
+        compose.waitForIdle()
+        assertFaceTop("Ctrl", KeyCapColors.latched.faceTop, 9f)
+        compose.runOnIdle { latched = emptySet() }
+        compose.waitForIdle()
+        assertFaceTop("Ctrl", KeyCapColors.modifier.faceTop, 4f)
+    }
+
+    /** The colour the face of [key]'s cap shows [dpFromTop] inside it, five pixels across a little inside its left. */
+    private fun faceColour(key: String, dpFromTop: Float): Color {
+        val map = compose.onNodeWithTag(keyTestTag(key), useUnmergedTree = true).captureToImage().toPixelMap()
+        val px = compose.density.density
+        val row = (Math.round(5f * px)..Math.round(5f * px) + 4).map { map[it, Math.round(dpFromTop * px)] }
+        return Color(row.map { it.red }.average().toFloat(), row.map { it.green }.average().toFloat(), row.map { it.blue }.average().toFloat())
+    }
+
+    /** [colour] is what [key]'s face shows [dpFromTop] inside it, within 5 of 255 a channel. */
+    private fun assertFaceTop(key: String, colour: Color, dpFromTop: Float) {
+        val drawn = faceColour(key, dpFromTop)
+        val apart = maxOf(abs(drawn.red - colour.red), abs(drawn.green - colour.green), abs(drawn.blue - colour.blue)) * 255f
+        assertTrue("$key face at $dpFromTop dp: expected $colour, drawn $drawn", apart <= 5f)
     }
 }
