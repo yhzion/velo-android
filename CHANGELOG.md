@@ -10,6 +10,11 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Iosevka is a new bundled terminal font, with its regular, bold, italic and bold italic faces; Hangul still comes from D2Coding.
 - Settings › Keyboard has a Joystick part: set how long the Arrows key waits before its first arrow, and how far apart its arrows go toward Up and Down and toward Left and Right.
 
+### Changed
+
+- A remote that cannot be reached says how far its connection got (nothing answered, the TLS handshake did not finish, the server did not answer the upgrade) and which ports were tried.
+- A remote whose name the phone cannot look up is reported as that, instead of as an address where nothing answered.
+
 ### Fixed
 
 - New session, tab, split or floating pane: when the connection drops before the answer comes, the request is sent once more if Velo reconnects within two minutes, so the server makes one, not two.

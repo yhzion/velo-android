@@ -4979,7 +4979,9 @@ pub const Core = struct {
 
     /// No address of the locator answered (`failure`): noted like a connection that never
     /// reached a bootstrap, in the SSH pool's words when it explained the failure. A
-    /// greeting that failed says why in `reason`.
+    /// greeting that failed says why in `reason`. Otherwise the failure that says how far
+    /// its address got is told in those words (`reach.Failure.sentence`), as a timeout that
+    /// no longer looks the same wherever it ran out (#798).
     fn connectRefused(self: *Core, epoch: u64, failure: reach.Failure, problem: *const SshProblem, reason: []const u8) Outcome {
         if (problem.code().len > 0) {
             // A failure that stops the core is noted even after a first connection:
@@ -4998,7 +5000,7 @@ pub const Core = struct {
             // Only a Unix socket path gives it (`UnixAddress.init`).
             socket_path_too_long
         else
-            std.fmt.bufPrint(&buf, "could not reach the server ({s})", .{@errorName(err)}) catch "could not reach the server";
+            failure.sentence(&buf) orelse std.fmt.bufPrint(&buf, "could not reach the server ({s})", .{@errorName(err)}) catch "could not reach the server";
         self.connectFailed(epoch, message);
         return .failed;
     }
