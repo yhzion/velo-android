@@ -608,18 +608,14 @@ private fun PickerCapsules(
                         Box(Modifier.size(unit * 6).background(dotTint(dot, sheet.accent, sheet.warning, sheet.danger), CircleShape))
                     }
                     // The number is weighted no more, as before #800: a capsule without a record draws as one did then,
-                    // the name free to the whole width the number leaves. With a record, the name and the record's line
-                    // are weighted, each held to half of what is left; the line is drawn on one line with an ellipsis,
-                    // for a wrap would leave only the number's start and hide the program's name (#800).
+                    // the name free to the whole width the number leaves. A record's line is not drawn: a capsule's
+                    // record share was 45.3 dp at Medium and "· claude" alone needs 45.05 dp there, so a drawn line
+                    // only ever showed "· clau…". It is said to a screen reader in the capsule's description, and the
+                    // pane menu's row for the minimized pane draws it under its name (PaneMenu) (#800).
                     Text(named, Modifier.weight(1f, fill = false).clearAndSetSemantics { testTag = "$tag-${cell.block}-name" }, color = if (on) c.onAccent else c.text,
                         style = VeloTheme.type.caption.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("Pane ${index + 1}", Modifier.clearAndSetSemantics { testTag = "$tag-${cell.block}-number" },
                         color = if (on) c.onAccent.copy(alpha = 0.7f) else c.secondary, style = VeloTheme.type.caption, maxLines = 1)
-                    resume?.let {
-                        Text("· $it", Modifier.weight(1f, fill = false).clearAndSetSemantics { testTag = "$tag-${cell.block}-line" },
-                            color = if (on) c.onAccent.copy(alpha = 0.7f) else c.secondary, style = VeloTheme.type.caption,
-                            softWrap = false, overflow = TextOverflow.Ellipsis)
-                    }
                 }
             }
         }

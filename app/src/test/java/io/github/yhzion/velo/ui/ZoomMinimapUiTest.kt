@@ -242,56 +242,50 @@ class ZoomMinimapUiTest {
     }
 
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    @Test fun aMinimizedPaneCapsuleKeepsItsNameBesideALongResumeLine() {
-        // The line of a minimized pane far wider than its capsule: it takes half of what the number leaves, on one
-        // line with an ellipsis, so the program's name shows; the name is drawn whole (#800). Measured at the Medium
-        // size in Robolectric's native graphics: the name 38.5 dp wide, the line 44.6 of the 45.3 it is offered, the
-        // capsule 163.8 of its 171.4 max.
-        val resume = "claude-with-a-name-long-enough-to-take-the-whole-capsule-if-it-had-it"
-        show(blocks = blocks + ("m" to BlockInfo(title = "claude", resume = resume)), minimized = listOf("m"))
+    @Test fun aCapsuleWithARecordDrawsAsOneWithoutOne() {
+        // A capsule says a record to a screen reader only, in its description: a capsule's record share was 45.3 dp
+        // at Medium and "· claude" alone needs 45.05 dp there, so a drawn line only ever showed "· clau…" (#800).
+        // Two capsules with the same name, one with a record and one without, draw the same two texts as wide as
+        // each other; a pane under a floating one and a minimized one, each capsule alone in its row under the map,
+        // so no row's end clips either. Measured at the Medium size in Robolectric's native graphics: both capsules
+        // 115.81 dp wide, both names 38.48 dp.
+        floating = listOf(FloatingLayer("f", x = 0f, y = 0f, w = 0.5f, h = 1f))
+        show(blocks = blocks + mapOf("a" to BlockInfo(title = "claude", resume = "claude"), "n" to BlockInfo(title = "claude")),
+            minimized = listOf("n"))
         compose.onNodeWithTag("caption-minimap").performClick()
-        val capsule = compose.onNodeWithTag("minimap-picker-minimized-m", useUnmergedTree = true).getBoundsInRoot()
-        val name = compose.onNodeWithTag("minimap-picker-minimized-m-name", useUnmergedTree = true).getBoundsInRoot()
-        val line = compose.onNodeWithTag("minimap-picker-minimized-m-line", useUnmergedTree = true).getBoundsInRoot()
-        assertTrue("the name is drawn whole: $name", name.right - name.left in 38.dp..39.dp)
-        assertTrue("the line stays on one line: $line", line.bottom - line.top < name.bottom - name.top + 1.dp)
-        assertTrue("the line takes its share, ellipsized: $line", line.right - line.left in 44.dp..45.dp)
-        assertTrue("the capsule is as wide as its content: $capsule", capsule.right - capsule.left in 163.dp..165.dp)
+        val with = compose.onNodeWithTag("minimap-picker-covered-a", useUnmergedTree = true).getBoundsInRoot()
+        val withName = compose.onNodeWithTag("minimap-picker-covered-a-name", useUnmergedTree = true).getBoundsInRoot()
+        val without = compose.onNodeWithTag("minimap-picker-minimized-n", useUnmergedTree = true).getBoundsInRoot()
+        val withoutName = compose.onNodeWithTag("minimap-picker-minimized-n-name", useUnmergedTree = true).getBoundsInRoot()
+        val withNameWidth = withName.right - withName.left
+        val withoutNameWidth = withoutName.right - withoutName.left
+        val withWidth = with.right - with.left
+        val withoutWidth = without.right - without.left
+        assertTrue("the name is drawn as wide as a capsule without a record draws it: $withNameWidth $withoutNameWidth",
+            abs(withNameWidth.value - withoutNameWidth.value) <= 1f)
+        assertTrue("the capsule with a record is as wide as one without: $withWidth $withoutWidth",
+            abs(withWidth.value - withoutWidth.value) <= 1f)
+        compose.onNodeWithTag("minimap-picker-covered-a-line", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("minimap-picker-covered-a").assertContentDescriptionEquals("Pane 1 of 5, claude, claude resumes after a restart")
+        compose.onNodeWithTag("minimap-picker-minimized-n").assertContentDescriptionEquals("Pane 5 of 5, claude")
     }
 
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test fun aLongPaneNameLeavesTheCapsuleItsPaneNumber() {
-        // A name wider than the capsule: with no record, the name alone is weighted and is drawn to the whole width
-        // the number leaves, as before #800 (#800). Measured at the Medium size in Robolectric's native graphics: the
-        // name 92.6 dp wide, the number 39.6, the capsule 169.9 of its 171.4 max.
+        // A name wider than the capsule: with no record, the name alone is weighted, so it is drawn to the whole
+        // width the number leaves and ellipsized when even that is too narrow. Measured at the Medium size in
+        // Robolectric's native graphics: the name drawn 92.6 of its ~223 dp, the number 39.6, the capsule 169.9 of
+        // its 171.4 max, where menuMinWidth holds it.
         val workdir = "~/yhzion/velo-wt/800-resume-records"
         show(blocks = blocks + ("m" to BlockInfo(title = "vim", givenName = workdir)), minimized = listOf("m"))
         compose.onNodeWithTag("caption-minimap").performClick()
         val capsule = compose.onNodeWithTag("minimap-picker-minimized-m", useUnmergedTree = true).getBoundsInRoot()
         val name = compose.onNodeWithTag("minimap-picker-minimized-m-name", useUnmergedTree = true).getBoundsInRoot()
         val number = compose.onNodeWithTag("minimap-picker-minimized-m-number", useUnmergedTree = true).getBoundsInRoot()
-        assertTrue("the whole name is drawn, not held to half the capsule: $name", name.right - name.left in 92.dp..93.dp)
+        assertTrue("the name is drawn to the whole width the number leaves, ellipsized: $name", name.right - name.left in 92.dp..93.dp)
         assertTrue("the pane's number is drawn whole: $number", number.right - number.left in 39.dp..40.dp)
-        assertTrue("the name ends where the number begins: $name $number", number.left - name.right in 3.dp..4.dp)
-        assertTrue("the capsule grows to fit the name: $capsule", capsule.right - capsule.left in 169.dp..171.dp)
-    }
-
-    @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    @Test fun aCapsuleWithARecordDrawsTheProgramsNameOnOneLineBesideItsNumber() {
-        // A record whose program is the pane's name: the line beside the number is one line, ellipsized at its share,
-        // so "claude" is read before the ellipsis — wrapped, only the number's start would show (#800). Measured at
-        // the Medium size in Robolectric's native graphics: the line 44.6 of the 45.3 it is offered.
-        show(blocks = blocks + ("m" to BlockInfo(title = "claude", resume = "claude")), minimized = listOf("m"))
-        compose.onNodeWithTag("caption-minimap").performClick()
-        val capsule = compose.onNodeWithTag("minimap-picker-minimized-m", useUnmergedTree = true).getBoundsInRoot()
-        val name = compose.onNodeWithTag("minimap-picker-minimized-m-name", useUnmergedTree = true).getBoundsInRoot()
-        val number = compose.onNodeWithTag("minimap-picker-minimized-m-number", useUnmergedTree = true).getBoundsInRoot()
-        val line = compose.onNodeWithTag("minimap-picker-minimized-m-line", useUnmergedTree = true).getBoundsInRoot()
-        assertTrue("the name is drawn whole: $name", name.right - name.left in 38.dp..39.dp)
-        assertTrue("the number is drawn whole: $number", number.right - number.left in 39.dp..40.dp)
-        assertTrue("the line stays on one line: $line", line.bottom - line.top < name.bottom - name.top + 1.dp)
-        assertTrue("the line shows the program's name, ellipsized at its share: $line", line.right - line.left in 44.dp..45.dp)
-        assertTrue("the capsule is as wide as its content: $capsule", capsule.right - capsule.left in 163.dp..165.dp)
+        assertTrue("the number follows the name at the row's gap: $name $number", number.left - name.right in 3.dp..4.dp)
+        assertTrue("the capsule is at its widest, held by its max width: $capsule", capsule.right - capsule.left in 169.dp..171.dp)
     }
 
     @Test fun aPaneTheServerLabelledFromItsIdIsNamedTerminalOnTheMapAndInTheRow() {
