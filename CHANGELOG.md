@@ -7,6 +7,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Added
 
 - Remote Control: `rex do` can also mark or mute a tab, step through the places visited, scroll the pane on screen, list a new tab's shells, start one with a shell, and disconnect a host.
+- A pane's row says under its name when its program resumes after a restart, with the program's name, in the pane switcher, the full-screen picker and the palette's pane commands.
 
 ### Changed
 

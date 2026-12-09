@@ -192,11 +192,14 @@ internal fun KeyboardPanePicker(
         val first = remember { FocusRequester() }
         for ((index, block) in panes.withIndex()) {
             val label = keyboardPaneLabel(tabPanes, block, focused, blocks[block]) ?: continue
-            MenuItem(label, onClick = { onPick(block) },
+            // Under its name, the line of a program that resumes after a restart; a pane without a record has no note (#800).
+            MenuItem(label, onClick = { onPick(block) }, note = resumeLine(blocks[block]?.resume.orEmpty()),
                 modifier = if (index == 0) Modifier.focusRequester(first) else Modifier)
         }
         minimized.forEach { block ->
-            MenuItem("View on This Device: ${paneName(blocks[block])}", onClick = { onPick(block) })
+            // A minimized pane's row says it here too, as its capsule cannot (#800).
+            MenuItem("View on This Device: ${paneName(blocks[block])}", onClick = { onPick(block) },
+                note = resumeLine(blocks[block]?.resume.orEmpty()))
         }
         LaunchedEffect(panes.first()) { first.requestFocus() }
     }

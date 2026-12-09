@@ -574,24 +574,33 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
     ).filterNotNull() + u.acrossRemotes
 }
 
-/** A palette command that moves the focus to [block]. */
-data class FocusPaneCommand(val label: String, val block: String)
+/**
+ * A palette command that moves the focus to [block], with the line its row says of what resumes after a restart
+ * ([resumeLine]), if any (#800).
+ */
+data class FocusPaneCommand(val label: String, val block: String, val description: String? = null)
 
 /**
  * The palette's `Focus Pane` commands: one for every pane the shown tab [window] of [state] draws
  * ([keyboardPaneBlocks]: a zoomed tab draws only the zoomed pane and the floating ones), but the
  * [focused] one. Each is named as the minimap's picker names it (#172): the pane's label ([paneLabel], its
- * number in the whole tab, which the pane menu shows as its target), then its row's name ([zoomPaneName]).
+ * number in the whole tab, which the pane menu shows as its target), then its row's name ([zoomPaneName]),
+ * and its description is the line that row says of what resumes (#800).
  */
 fun focusPaneCommands(window: WindowInfo, state: UiState, focused: String?): List<FocusPaneCommand> {
     val tabPanes = tabBlocks(window)
     return keyboardPaneBlocks(window).filter { it != focused }.mapNotNull { block ->
-        paneCommandLabel("Focus Pane", tabPanes, block, state, window)?.let { FocusPaneCommand(it, block) }
+        paneCommandLabel("Focus Pane", tabPanes, block, state, window)?.let {
+            FocusPaneCommand(it, block, paneResumeLine(state, window, block))
+        }
     }
 }
 
-/** A palette command that makes [block] the full screen pane in place of the one that is (#157). */
-data class FullScreenPaneCommand(val label: String, val block: String)
+/**
+ * A palette command that makes [block] the full screen pane in place of the one that is (#157), with the line its
+ * row says of what resumes after a restart ([resumeLine]), if any (#800).
+ */
+data class FullScreenPaneCommand(val label: String, val block: String, val description: String? = null)
 
 /**
  * The palette's `Full Screen Pane` commands while the shown tab [window] is zoomed: one for every other pane of the
@@ -603,7 +612,9 @@ fun fullScreenPaneCommands(window: WindowInfo, state: UiState): List<FullScreenP
     val tabPanes = tabBlocks(window)
     if (zoomed !in tabPanes) return emptyList()
     return tabPanes.filter { it != zoomed }.mapNotNull { block ->
-        paneCommandLabel("Full Screen Pane", tabPanes, block, state, window)?.let { FullScreenPaneCommand(it, block) }
+        paneCommandLabel("Full Screen Pane", tabPanes, block, state, window)?.let {
+            FullScreenPaneCommand(it, block, paneResumeLine(state, window, block))
+        }
     }
 }
 
@@ -615,6 +626,10 @@ private fun paneCommandLabel(verb: String, tabPanes: List<String>, block: String
     val label = paneLabel(tabPanes, block) ?: return null
     return "$verb: $label · ${zoomPaneName(state, window, block)}"
 }
+
+/** The line [block]'s row of [window] says of its resume record, or null while it has none (#800). */
+private fun paneResumeLine(state: UiState, window: WindowInfo, block: String): String? =
+    resumeLine(window.paneRow(state, state.session.orEmpty(), block).resume)
 
 /** How a remote's connection reads: the colour and the glyph of its mark. */
 enum class ConnectionLevel { Up, Busy, Down }
