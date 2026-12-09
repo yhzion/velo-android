@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Forward Port: while the dialog is open, a port that starts listening appears and one that stops goes, without opening the dialog again.
+
 ### Fixed
 
 - New session, tab, split or floating pane: when the connection drops before the answer comes, the request is sent once more if Velo reconnects within two minutes, so the server makes one, not two.

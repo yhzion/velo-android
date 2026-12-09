@@ -2899,6 +2899,11 @@ fn awaitedBroken(core: *Core) ?[]const u8 {
                 const follow = core.follows.get(session) orelse return "a time of a view request of a session followed no more";
                 if (!follow.inflight) return "a time of a followed session's view request answered or given up";
             },
+            .ports_follow => |serial| {
+                // A read of a follow that ended waits for its answer or its time, and tells nothing.
+                if (core.ports_watch.serial == serial and core.ports_watch.reading == 0)
+                    return "a time of a ports read answered or given up";
+            },
             else => return "a time of a request the core does not time",
         }
     }
@@ -18382,7 +18387,7 @@ test "Core: the ports a pane's programs listen on are asked for its session and 
     try testing.expectEqual(@as(?anyerror, null), worker.err);
     // The program is named as the server says to label a port: with no `script`, `argv0` before `name`.
     try testing.expectEqualStrings(
-        "{\"status\":\"ok\",\"ports\":[{\"port\":18765,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"python3\"},{\"port\":18766,\"address\":\"0.0.0.0\",\"target\":\"127.0.0.1\",\"process\":\"python3\"}],\"total\":2}",
+        "{\"status\":\"ok\",\"ports\":[{\"port\":18765,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"python3\"},{\"port\":18766,\"address\":\"0.0.0.0\",\"target\":\"127.0.0.1\",\"process\":\"python3\"}],\"total\":2,\"read\":1}",
         worker.answer.?,
     );
     try testing.expect((try pendingId(core, .ask)) == null);
@@ -18420,7 +18425,7 @@ test "Core: a ports answer is read defensively: a port without its program still
     // `script` names the program before `argv0` and `name` do, by the last part of its path. A wildcard bind reaches
     // its family's loopback, one endpoint is listed once, and a bind no supported target reaches is left out.
     try testing.expectEqualStrings(
-        "{\"status\":\"ok\",\"ports\":[{\"port\":8000,\"address\":\"0.0.0.0\",\"target\":\"127.0.0.1\",\"process\":\"vite\"},{\"port\":9000,\"address\":\"::1\",\"target\":\"::1\",\"process\":\"\"},{\"port\":9100,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"\"}],\"total\":3}",
+        "{\"status\":\"ok\",\"ports\":[{\"port\":8000,\"address\":\"0.0.0.0\",\"target\":\"127.0.0.1\",\"process\":\"vite\"},{\"port\":9000,\"address\":\"::1\",\"target\":\"::1\",\"process\":\"\"},{\"port\":9100,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"\"}],\"total\":3,\"read\":1}",
         complete.answer.?,
     );
 
@@ -18443,7 +18448,7 @@ test "Core: a ports answer is read defensively: a port without its program still
             \\{"status":"ok","truncated":true,"id":5,"ports":[{"port":8080,"address":"127.0.0.1","protocol":"tcp","pid":1}]}
         );
     }
-    try testing.expectEqualStrings("{\"status\":\"partial\",\"ports\":[],\"total\":0}", cut.answer.?);
+    try testing.expectEqualStrings("{\"status\":\"partial\",\"ports\":[],\"total\":0,\"read\":2}", cut.answer.?);
 
     // A server that cannot list ports for the terminal says so.
     var unsupported: PortsWorker = .{};
@@ -18453,7 +18458,7 @@ test "Core: a ports answer is read defensively: a port without its program still
         defer t.join();
         try answer(core, try waitAsk(core, ports_method), "{\"status\":\"unsupported\",\"ports\":[{\"port\":8000,\"protocol\":\"tcp\",\"address\":\"::1\"}],\"processes\":[]}");
     }
-    try testing.expectEqualStrings("{\"status\":\"unsupported\",\"ports\":[],\"total\":0}", unsupported.answer.?);
+    try testing.expectEqualStrings("{\"status\":\"unsupported\",\"ports\":[],\"total\":0,\"read\":3}", unsupported.answer.?);
 
     // A word Velo does not know is read as a partial look, as the server's notes say to.
     var tomorrow: PortsWorker = .{};
@@ -18463,7 +18468,7 @@ test "Core: a ports answer is read defensively: a port without its program still
         defer t.join();
         try answer(core, try waitAsk(core, ports_method), "{\"status\":\"tomorrow\",\"ports\":[{\"port\":22,\"address\":\"::1\",\"protocol\":\"tcp\"}]}");
     }
-    try testing.expectEqualStrings("{\"status\":\"partial\",\"ports\":[],\"total\":0}", tomorrow.answer.?);
+    try testing.expectEqualStrings("{\"status\":\"partial\",\"ports\":[],\"total\":0,\"read\":4}", tomorrow.answer.?);
     try testing.expect((try pendingId(core, .ask)) == null);
 }
 
@@ -18482,7 +18487,10 @@ test "Core: a ports answer that refuses says whether the pane is gone or the ser
         try refusePorts(core, try waitAsk(core, ports_method), "not_found", "block not found: block:t", 404);
     }
     try testing.expectEqual(@as(?anyerror, null), gone.err);
-    try testing.expectEqualStrings("{\"status\":\"error\",\"code\":\"not_found\",\"message\":\"block not found: block:t\"}", gone.answer.?);
+    try testing.expectEqualStrings(
+        "{\"status\":\"error\",\"code\":\"not_found\",\"message\":\"block not found: block:t\",\"read\":1}",
+        gone.answer.?,
+    );
 
     // A connection below the method's revision (15): the server names what it needs.
     var old: PortsWorker = .{};
@@ -18492,7 +18500,10 @@ test "Core: a ports answer that refuses says whether the pane is gone or the ser
         defer t.join();
         try refusePorts(core, try waitAsk(core, ports_method), "revision_too_low", "needs API revision 15", 400);
     }
-    try testing.expectEqualStrings("{\"status\":\"error\",\"code\":\"revision_too_low\",\"message\":\"needs API revision 15\"}", old.answer.?);
+    try testing.expectEqualStrings(
+        "{\"status\":\"error\",\"code\":\"revision_too_low\",\"message\":\"needs API revision 15\",\"read\":2}",
+        old.answer.?,
+    );
 
     // A pane this remote does not show is not asked for: nothing is sent.
     try testing.expectError(error.UnknownBlock, core.panePorts(testing.allocator, "block:elsewhere"));
@@ -18547,7 +18558,7 @@ test "Core: a ports answer keeps one port number on two addresses as two endpoin
             "{\"port\":8080,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"node\"}," ++
             "{\"port\":8080,\"address\":\"::1\",\"target\":\"::1\",\"process\":\"redis-server\"}," ++
             "{\"port\":8081,\"address\":\"::\",\"target\":\"::1\",\"process\":\"postgres\"}," ++
-            "{\"port\":8082,\"address\":\"127.0.0.2\",\"target\":\"127.0.0.2\",\"process\":\"caddy\"}],\"total\":4}",
+            "{\"port\":8082,\"address\":\"127.0.0.2\",\"target\":\"127.0.0.2\",\"process\":\"caddy\"}],\"total\":4,\"read\":1}",
         worker.answer.?,
     );
 }
@@ -18581,9 +18592,215 @@ test "Core: a ports answer hands the app at most eight endpoints and counts the 
     const got = worker.answer.?;
     // The first eight, in the server's order, and the count of all of them.
     try testing.expect(std.mem.startsWith(u8, got, "{\"status\":\"ok\",\"ports\":[{\"port\":31000,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"many\"}"));
-    try testing.expect(std.mem.endsWith(u8, got, "{\"port\":31007,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"many\"}],\"total\":30}"));
+    try testing.expect(std.mem.endsWith(u8, got, "{\"port\":31007,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"many\"}],\"total\":30,\"read\":1}"));
     try testing.expect(std.mem.indexOf(u8, got, "31008") == null);
     try testing.expectEqual(@as(usize, 8), std.mem.count(u8, got, "\"port\":"));
+}
+
+/// Asks the ports of the pane the tests show, as the app does (`VeloCore.panePorts`), and answers the question with
+/// `reply`. The answer, owned by the caller.
+fn askPorts(core: *Core, reply: []const u8) ![]u8 {
+    var worker: PortsWorker = .{};
+    defer worker.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, PortsWorker.ask, .{ &worker, core });
+        defer t.join();
+        try answer(core, try waitAsk(core, ports_method), reply);
+    }
+    if (worker.err) |err| return err;
+    const kept = worker.answer orelse return error.NoAnswer;
+    worker.answer = null;
+    return kept;
+}
+
+/// The time of the followed pane's ports read on its way (`Core.awaited`), under the core's lock; null with none.
+fn awaitedPorts(core: *Core) ?*core_mod.Awaited {
+    for (core.awaited.keys(), core.awaited.values()) |id, *wait| {
+        const p = core.pending.get(id) orelse continue;
+        if (p == .ports_follow) return wait;
+    }
+    return null;
+}
+
+test "Core: a ports_changed of the pane the app asked about has its list read again and told to the host, and one of another pane asks nothing" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const none = "{\"status\":\"ok\",\"ports\":[],\"processes\":[]}";
+    const python = "{\"status\":\"ok\",\"ports\":[{\"port\":8765,\"address\":\"127.0.0.1\",\"protocol\":\"tcp\",\"pid\":1}],\"processes\":[{\"pid\":1,\"name\":\"python3\"}]}";
+
+    // Until the app asks for a pane's ports, a change in any pane asks nothing.
+    try blockEvent(core, "session:a", term_block, "ports_changed", python);
+    try testing.expectEqual(@as(usize, 0), queued(core, ports_method));
+
+    const first = try askPorts(core, none);
+    defer testing.allocator.free(first);
+    try testing.expectEqualStrings("{\"status\":\"ok\",\"ports\":[],\"total\":0,\"read\":1}", first);
+
+    // An event of another pane of the shown session is not the pane the app asked about.
+    try blockEvent(core, "session:a", other_block, "ports_changed", python);
+    try testing.expectEqual(@as(usize, 1), queued(core, ports_method));
+    try testing.expectEqual(@as(usize, 0), recorder.reports.items.len);
+
+    // The pane's own event: the control thread reads the list again, for the pane alone.
+    try blockEvent(core, "session:a", term_block, "ports_changed", python);
+    try testing.expectEqual(@as(usize, 2), queued(core, ports_method));
+    try expectRequest(core, ports_method, "{\"session_id\":\"session:a\",\"block_id\":\"block:t\"}");
+    const read = (try pendingId(core, .ports_follow)).?;
+    // A second change while that read is on its way sends no second read: the list is read again after its answer.
+    try blockEvent(core, "session:a", term_block, "ports_changed", python);
+    try testing.expectEqual(@as(usize, 2), queued(core, ports_method));
+    try testing.expectEqual(read, (try pendingId(core, .ports_follow)).?);
+    try testing.expectEqual(@as(usize, 0), recorder.reports.items.len);
+
+    // The answer is the app's own, named for the pane and for the read after the app's.
+    try answer(core, read, python);
+    try testing.expectEqual(@as(usize, 1), recorder.reports.items.len);
+    try testing.expectEqualStrings(
+        "{\"portsChanged\":{\"block\":\"block:t\",\"answer\":{\"status\":\"ok\",\"ports\":[{\"port\":8765,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"python3\"}],\"total\":1,\"read\":2}}}",
+        recorder.reports.items[0],
+    );
+    // The change that came meanwhile is read now, and its answer is told the same way.
+    try testing.expectEqual(@as(usize, 3), queued(core, ports_method));
+    try answer(core, (try pendingId(core, .ports_follow)).?, none);
+    try testing.expectEqual(@as(usize, 2), recorder.reports.items.len);
+    try testing.expectEqualStrings(
+        "{\"portsChanged\":{\"block\":\"block:t\",\"answer\":{\"status\":\"ok\",\"ports\":[],\"total\":0,\"read\":3}}}",
+        recorder.reports.items[1],
+    );
+    try testing.expect((try pendingId(core, .ports_follow)) == null);
+}
+
+test "Core: a pane the app asked about is followed no more after portsUnfollow, a later ask or a link that goes, and the answer of a read from before tells nothing" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const none = "{\"status\":\"ok\",\"ports\":[],\"processes\":[]}";
+    const python = "{\"status\":\"ok\",\"ports\":[{\"port\":8765,\"address\":\"127.0.0.1\",\"protocol\":\"tcp\",\"pid\":1}],\"processes\":[{\"pid\":1,\"name\":\"python3\"}]}";
+
+    const first = try askPorts(core, none);
+    defer testing.allocator.free(first);
+    try blockEvent(core, "session:a", term_block, "ports_changed", python);
+    const stale = (try pendingId(core, .ports_follow)).?;
+
+    // The app follows the pane no more: an event asks nothing, and the read on its way tells nothing when it answers.
+    core.command("{\"op\":\"portsUnfollow\"}");
+    try blockEvent(core, "session:a", term_block, "ports_changed", python);
+    try testing.expectEqual(@as(usize, 2), queued(core, ports_method));
+    try answer(core, stale, python);
+    try testing.expectEqual(@as(usize, 0), recorder.reports.items.len);
+    try testing.expect((try pendingId(core, .ports_follow)) == null);
+
+    // Asked for again: followed again, from that read.
+    const second = try askPorts(core, none);
+    defer testing.allocator.free(second);
+    try testing.expectEqualStrings("{\"status\":\"ok\",\"ports\":[],\"total\":0,\"read\":3}", second);
+    try blockEvent(core, "session:a", term_block, "ports_changed", python);
+    const told = (try pendingId(core, .ports_follow)).?;
+    try answer(core, told, python);
+    try testing.expectEqual(@as(usize, 1), recorder.reports.items.len);
+    try testing.expect(std.mem.endsWith(u8, recorder.reports.items[0], "\"total\":1,\"read\":4}}}"));
+
+    // A read sent before the app asks again is older than that question's answer: it tells nothing.
+    try blockEvent(core, "session:a", term_block, "ports_changed", python);
+    const before = (try pendingId(core, .ports_follow)).?;
+    const third = try askPorts(core, none);
+    defer testing.allocator.free(third);
+    try testing.expectEqualStrings("{\"status\":\"ok\",\"ports\":[],\"total\":0,\"read\":6}", third);
+    try answer(core, before, python);
+    try testing.expectEqual(@as(usize, 1), recorder.reports.items.len);
+    try testing.expect((try pendingId(core, .ports_follow)) == null);
+
+    // The link goes: so does the follow of the pane asked for on it.
+    try blockEvent(core, "session:a", term_block, "ports_changed", python);
+    try testing.expect((try pendingId(core, .ports_follow)) != null);
+    core.lock.lock();
+    core.linkEnded();
+    const followed = core.ports_watch.block;
+    core.lock.unlock();
+    try testing.expect(followed == null);
+}
+
+test "Core: a read of a followed pane's ports that is lost says nothing and is made again for a change that came meanwhile, and a refusal is told as the app's own question is answered" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const none = "{\"status\":\"ok\",\"ports\":[],\"processes\":[]}";
+    const python = "{\"status\":\"ok\",\"ports\":[{\"port\":8765,\"address\":\"127.0.0.1\",\"protocol\":\"tcp\",\"pid\":1}],\"processes\":[{\"pid\":1,\"name\":\"python3\"}]}";
+
+    const first = try askPorts(core, none);
+    defer testing.allocator.free(first);
+    try blockEvent(core, "session:a", term_block, "ports_changed", python);
+    const lost = (try pendingId(core, .ports_follow)).?;
+    try blockEvent(core, "session:a", term_block, "ports_changed", python);
+
+    // Past its time the read is given up: nothing is told, and the change that came meanwhile is read.
+    core.lock.lock();
+    const now = ds.nowMs(core.io);
+    const wait = awaitedPorts(core).?;
+    wait.sent_ms = now - core_mod.Awaited.lost_ms - 1;
+    wait.passed_ms = now - core_mod.Awaited.after_ms - 1;
+    core.last_rx_ms = now;
+    core.lock.unlock();
+    _ = watchAt(core, now);
+    try testing.expectEqual(@as(usize, 0), recorder.reports.items.len);
+    try testing.expectEqual(@as(usize, 3), queued(core, ports_method));
+    const again = (try pendingId(core, .ports_follow)).?;
+    try testing.expect(again != lost);
+
+    // The answer of the read given up, should it come after all, tells nothing.
+    try answer(core, lost, python);
+    try testing.expectEqual(@as(usize, 0), recorder.reports.items.len);
+
+    // A read the server refuses is told with why, as the app's own question is answered.
+    try refusePorts(core, again, "not_found", "block not found: block:t", 404);
+    try testing.expectEqual(@as(usize, 1), recorder.reports.items.len);
+    try testing.expectEqualStrings(
+        "{\"portsChanged\":{\"block\":\"block:t\",\"answer\":{\"status\":\"error\",\"code\":\"not_found\",\"message\":\"block not found: block:t\",\"read\":3}}}",
+        recorder.reports.items[0],
+    );
+    try testing.expect((try pendingId(core, .ports_follow)) == null);
+}
+
+/// An `event_dropped` of a `block_event` named `name` of `block`, a pane of the shown session.
+fn droppedBlockEvent(core: *Core, block: []const u8, name: []const u8) !void {
+    try receiveFmt(core,
+        \\{{"type":"event","seq":60,"payload":{{"type":"event_dropped","payload":{{"event_type":"block_event",
+        \\"session_id":"session:a","block_id":"{s}","block_event_name":"{s}","size":70000}}}}}}
+    , .{ block, name });
+}
+
+test "Core: a ports_changed of the followed pane that the server dropped has its list read again, and one of another pane asks nothing" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const none = "{\"status\":\"ok\",\"ports\":[],\"processes\":[]}";
+    const python = "{\"status\":\"ok\",\"ports\":[{\"port\":8765,\"address\":\"127.0.0.1\",\"protocol\":\"tcp\",\"pid\":1}],\"processes\":[{\"pid\":1,\"name\":\"python3\"}]}";
+
+    // Until the app asks for a pane's ports, a dropped change in any pane asks for no list.
+    try droppedBlockEvent(core, term_block, "ports_changed");
+    try testing.expectEqual(@as(usize, 0), queued(core, ports_method));
+
+    const first = try askPorts(core, none);
+    defer testing.allocator.free(first);
+
+    // A dropped event of another pane of the shown session is not the pane the app asked about.
+    try droppedBlockEvent(core, other_block, "ports_changed");
+    try testing.expectEqual(@as(usize, 1), queued(core, ports_method));
+    try testing.expectEqual(@as(usize, 0), recorder.reports.items.len);
+
+    // The pane's own change, dropped: the list is read again as the event itself has it, and told the same way.
+    try droppedBlockEvent(core, term_block, "ports_changed");
+    try testing.expectEqual(@as(usize, 2), queued(core, ports_method));
+    try expectRequest(core, ports_method, "{\"session_id\":\"session:a\",\"block_id\":\"block:t\"}");
+    try answer(core, (try pendingId(core, .ports_follow)).?, python);
+    try testing.expectEqual(@as(usize, 1), recorder.reports.items.len);
+    try testing.expect(std.mem.endsWith(u8, recorder.reports.items[0], "\"total\":1,\"read\":2}}}"));
+    try testing.expect((try pendingId(core, .ports_follow)) == null);
 }
 
 test "ports inventory over the scan limit does not offer an unchecked prefix" {

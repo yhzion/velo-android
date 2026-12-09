@@ -2,8 +2,12 @@ package io.github.yhzion.velo.ui
 
 import android.app.Application
 import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.fidelity.CorePackage
 import io.github.yhzion.velo.fidelity.HostActivityRule
@@ -34,6 +38,10 @@ class ForwardPortDialogScreenTest {
     private var dismissed = 0
     /** Whether the pane, its session and the link are still the picker's; what the host is asked before any work. */
     private var current = true
+    /** The connection whose dialog is open: a test tells it what the core would. */
+    private lateinit var conn: HostConnection
+    /** Whether the host shows the dialog: one that went leaves the composition, as a workspace's does. */
+    private var shown by mutableStateOf(true)
 
     @After fun noPortsAnswerRemains() {
         ShadowVeloCore.ports = null
@@ -43,13 +51,25 @@ class ForwardPortDialogScreenTest {
     private fun open(ports: String?) {
         ShadowVeloCore.ports = ports
         compose.setContent {
-            val conn = rememberFakeConnection(UiState(status = "connected"))
+            val connection = rememberFakeConnection(UiState(status = "connected"))
+            conn = connection
             VeloTheme {
-                ForwardPortDialog(ForwardTarget(0, "session:a", "block:one"), ports = conn::panePorts, current = { current },
-                    onDismiss = { dismissed++ }, onForward = { port, typed -> chosen += port to typed })
+                if (shown) ForwardPortDialog(ForwardTarget(0, "session:a", "block:one"), ports = connection::panePorts, current = { current },
+                    onDismiss = { dismissed++; shown = false }, onForward = { port, typed -> chosen += port to typed },
+                    unfollow = connection::unfollowPorts)
             }
         }
     }
+
+    /** The list the core read again for the pane [block] (#799), as `HostConnection.onPaneReport` hears it; what it posted to main runs. */
+    private fun told(block: String, answer: String) {
+        conn.onPaneReport("""{"portsChanged":{"block":"$block","answer":$answer}}""")
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun rows(port: Int) = compose.onAllNodesWithTag("forward-port-row-127.0.0.1-$port").fetchSemanticsNodes(atLeastOneRootRequired = false)
+
+    private val pythonOn8765 = """{"port":8765,"address":"127.0.0.1","target":"127.0.0.1","process":"python3"}"""
 
     /** Runs what the connection's worker posts to main, until [text] is on screen. */
     private fun awaitText(text: String) {
@@ -145,7 +165,38 @@ class ForwardPortDialogScreenTest {
         assertEquals(1, dismissed)
     }
 
+    @Test fun aListTheCoreReadsAgainForTheOpenDialogReplacesItsRowsTheNewestListIsShownAndTheFollowEndsWhenTheDialogGoes() {
+        open("""{"status":"ok","total":0,"ports":[],"processes":[]}""")
+        awaitText(NoListeningPortText)
+        // A program of the pane came to listen while the dialog is open: the core read the list again, and its row is there.
+        told("block:one", """{"status":"ok","ports":[$pythonOn8765],"total":1,"read":2}""")
+        awaitText("8765")
+        compose.onNodeWithText("python3").assertExists()
+        compose.onNodeWithText(NoListeningPortText).assertDoesNotExist()
+        // Another pane's list is not this dialog's.
+        told("block:two", """{"status":"ok","ports":[{"port":3000,"address":"127.0.0.1","target":"127.0.0.1","process":"node"}],"total":1,"read":3}""")
+        compose.waitForIdle()
+        assertEquals(0, rows(3000).size)
+        assertEquals(1, rows(8765).size)
+        // The program stopped: its row goes, and the pane is said to listen on no port.
+        told("block:one", """{"status":"ok","ports":[],"total":0,"read":4}""")
+        compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); rows(8765).isEmpty() }
+        awaitText(NoListeningPortText)
+        // A list read before the one shown brings nothing back, whichever of the two reached the app last.
+        told("block:one", """{"status":"ok","ports":[$pythonOn8765],"total":1,"read":2}""")
+        compose.waitForIdle()
+        assertEquals(0, rows(8765).size)
+        // The dialog goes: the core is told to follow the pane no more, once, and nothing else was asked of it.
+        val commandsBefore = ShadowVeloCore.commands.size
+        compose.onNodeWithTag("forward-port-cancel").performClick()
+        compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); dismissed == 1 }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"portsUnfollow"}"""), ShadowVeloCore.commands.drop(commandsBefore))
+        assertEquals(emptyList<Pair<LoopbackLink, Boolean>>(), chosen)
+    }
+
     @Test fun aPickerWhosePaneSessionOrLinkWentClosesWithoutAsking() {
+        val commandsBefore = ShadowVeloCore.commands.size
         current = false
         open("""{"status":"ok","total":1,"ports":[{"port":8765,"address":"127.0.0.1","target":"127.0.0.1","process":"python3"}]}""")
         compose.waitForIdle()
@@ -154,5 +205,7 @@ class ForwardPortDialogScreenTest {
         repeat(3) { shadowOf(Looper.getMainLooper()).idle(); compose.waitForIdle() }
         compose.onAllNodesWithText("8765").fetchSemanticsNodes(atLeastOneRootRequired = false).also { assertEquals(0, it.size) }
         assertEquals(emptyList<Pair<String, Boolean>>(), chosen.map { it.first.url to it.second })
+        // It told the core nothing of following as it went: it never asked for the pane's ports, so it follows none.
+        assertEquals(emptyList<String>(), ShadowVeloCore.commands.drop(commandsBefore).filter { it.contains("portsUnfollow") })
     }
 }

@@ -1867,7 +1867,9 @@ internal fun Workspace(
         // The endpoint chosen there goes the way of a tapped loopback link: the forward question, which shows the target,
         // then the forward on that pane, then the page. A forward of that endpoint that exists already opens the page at once.
         ForwardPortDialog(target, ports = conn::panePorts, current = { forwardPort === target && current(target) },
-            onDismiss = { if (forwardPort === target) forwardPort = null }, onForward = { port, typed ->
+            onDismiss = { if (forwardPort === target) forwardPort = null },
+            // The picker goes: the core reads the pane's ports no more on its changes (#799).
+            unfollow = conn::unfollowPorts, onForward = { port, typed ->
                 if (forwardPort === target && linkQuestion == null) {
                     forwardPortFlow.choose(target, port, typed) { current(target) }
                     forwardPort = null

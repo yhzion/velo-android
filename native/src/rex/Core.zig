@@ -959,6 +959,9 @@ const Pending = union(enum) {
     pane_focused: u64,
     /// A request whose answer a thread other than the control thread waits for (`Core.ask`).
     ask: *Ask,
+    /// `com.superlogical.terminal.ports` of the pane whose ports the app follows, read again on its `ports_changed`
+    /// (#799): the follow's serial (`PortsWatch.serial`).
+    ports_follow: u64,
     /// A `paneWrite` reading the pane's program status before it writes.
     pane_write_check: *PaneWriteOp,
     /// A `paneWrite` whose record held, reading the pane's processes: the record's owner
@@ -1334,6 +1337,54 @@ const Ask = struct {
     }
 };
 
+/// A pane's ports as the app reads them, from its own ask (`Core.panePorts`) and as the host is told a followed
+/// pane's (`Core.noteFollowedPorts`): what `protocol.portsAnswer` read of the server's reply, and which read of the
+/// pane it is (`read`, [PortsWatch]).
+const PortsList = struct { status: []const u8, ports: []const protocol.ListeningPort, total: usize, read: u64 };
+
+/// Why a read of a pane's ports has no list: the server refused, or nothing answered.
+const PortsRefusal = struct { status: []const u8 = "error", code: []const u8, message: []const u8, read: u64 };
+
+/// The pane whose ports the app asked for last (`Core.panePorts`), followed from then on (#799): each of its
+/// `ports_changed` makes the core read the list again (`requestFollowedPorts`) and tell it to the host
+/// (`noteFollowedPorts`). The follow ends with the intent `portsUnfollow`, when another pane is asked for and when
+/// the link goes: nothing is asked while none is followed.
+const PortsWatch = struct {
+    /// Owned. Null while none is followed.
+    block: ?[]u8 = null,
+    /// Counts the follows: a read sent for one before tells nothing (`Pending.ports_follow`).
+    serial: u64 = 0,
+    /// Counts the reads of the list, the app's asks as the event's. Each answer names its own, and the newest list is
+    /// the one with the greatest: a list can reach the app after one read later than it (`Core.panePorts` on a thread
+    /// of its own, the others as reports).
+    reads: u64 = 0,
+    /// The read an event asked for while it is on its way; 0 when none is.
+    reading: u64 = 0,
+    /// An event came while that read was on its way: its answer is read again after.
+    again: bool = false,
+
+    /// The app asked for the ports of `block`: from now its changes are followed. Without memory for its id none is
+    /// followed: the app's question is still answered.
+    fn follow(w: *PortsWatch, gpa: Allocator, block: []const u8) void {
+        w.end(gpa);
+        w.block = gpa.dupe(u8, block) catch return;
+    }
+
+    /// Nothing is followed any more, and no read on its way tells.
+    fn end(w: *PortsWatch, gpa: Allocator) void {
+        if (w.block) |old| gpa.free(old);
+        w.block = null;
+        w.serial += 1;
+        w.reading = 0;
+        w.again = false;
+    }
+
+    fn deinit(w: *PortsWatch, gpa: Allocator) void {
+        if (w.block) |old| gpa.free(old);
+        w.* = .{};
+    }
+};
+
 const too_old_message = "This remote's Rex server is too old to forward ports.";
 
 /// The connections one forward serves at a time. Any app on the phone can connect to its
@@ -1627,6 +1678,8 @@ pub const Core = struct {
     download_cancel: std.atomic.Value(u64) = .init(0),
     /// The port forwards (#226), in the order they were made.
     forwards: std.ArrayList(*Forward) = .empty,
+    /// The pane whose ports the app follows (#799), as its last `panePorts` left it.
+    ports_watch: PortsWatch = .{},
     dock_tab: ?DockTab = null,
     /// The session revision the last pane move ended with: the highest `revision` among
     /// the answers to its requests. An Undo is exact only for that layout, so it is refused
@@ -1893,6 +1946,7 @@ pub const Core = struct {
         gpa.free(self.home);
         gpa.free(self.client_id);
         if (self.pane_watches) |watches| watches.deinit(gpa);
+        self.ports_watch.deinit(gpa);
         self.freeNotes(&self.notes);
         if (self.last_state) |last| last.deinit(gpa);
         self.patch_buf.deinit(gpa);
@@ -2144,6 +2198,7 @@ pub const Core = struct {
                 self.pickSession();
             },
             .fence => |prefix| self.setFence(prefix),
+            .ports_unfollow => self.unfollowPorts(),
             .send_text => |t| {
                 if (self.sessionForCommand() == null) return;
                 _ = self.writeText(t.block, t.text);
@@ -4003,14 +4058,17 @@ pub const Core = struct {
     /// Blocking, on an app thread: asks the terminal `block`, a pane of the selected session, for
     /// the ports its programs listen to (`com.superlogical.terminal.ports`, #633) and answers as
     /// JSON: `{"status":"ok"|"partial"|"unsupported","ports":[{port,address,target,process}],
-    /// "total":N}`, as `protocol.portsAnswer` reads the reply, or `{"status":"error","code",
-    /// "message"}` when the server refused (a pane it no longer knows: `not_found`) or nothing
-    /// answered. The list is read each time the app asks; `ports_changed` is not followed. The
-    /// lock is held for the question alone: the reply is read and written without it, so the
-    /// control thread goes on while a long one is parsed.
+    /// "total":N,"read":R}`, as `protocol.portsAnswer` reads the reply, or `{"status":"error",
+    /// "code","message","read":R}` when the server refused (a pane it no longer knows:
+    /// `not_found`) or nothing answered. From this ask on the pane is followed (#799,
+    /// [PortsWatch]): each of its `ports_changed` has the core read the list again and tell it
+    /// to the host, while the app follows it. The lock is held for the question alone: the
+    /// reply is read and written without it, so the control thread goes on while a long one is
+    /// parsed.
     pub fn panePorts(self: *Core, gpa: Allocator, block: []const u8) ![]u8 {
         var asked: Ask = .{};
         defer asked.deinit(self.gpa);
+        var read: u64 = 0;
         {
             self.lock.lock();
             defer self.release();
@@ -4018,12 +4076,80 @@ pub const Core = struct {
             if (!self.ready) return error.NotConnected;
             const session = try self.gpa.dupe(u8, self.selected orelse return error.NotConnected);
             defer self.gpa.free(session);
-            try self.ask(&asked, protocol.methods.terminalPorts, try protocol.blockCall(self.gpa, session, block), null, ticket_wait_ms);
+            const payload = try protocol.blockCall(self.gpa, session, block);
+            self.ports_watch.follow(self.gpa, block);
+            self.ports_watch.reads += 1;
+            read = self.ports_watch.reads;
+            try self.ask(&asked, protocol.methods.terminalPorts, payload, null, ticket_wait_ms);
         }
         // The reply is this thread's alone: its request left `pending` inside `ask`.
-        if (asked.code) |code| return forwardRefusal(gpa, code, asked.message orelse "");
-        const reply = asked.ports_payload orelse return forwardRefusal(gpa, "invalid", "Velo could not read the remote's answer.");
-        return json.Stringify.valueAlloc(gpa, protocol.portsAnswer(asked.reply_arena.?.allocator(), reply), .{});
+        if (asked.code) |code| return json.Stringify.valueAlloc(gpa, PortsRefusal{ .code = code, .message = asked.message orelse "", .read = read }, .{});
+        const reply = asked.ports_payload orelse
+            return json.Stringify.valueAlloc(gpa, PortsRefusal{ .code = "invalid", .message = "Velo could not read the remote's answer.", .read = read }, .{});
+        const list = protocol.portsAnswer(asked.reply_arena.?.allocator(), reply);
+        return json.Stringify.valueAlloc(gpa, PortsList{ .status = list.status, .ports = list.ports, .total = list.total, .read = read }, .{});
+    }
+
+    /// A `ports_changed` of `block`: when it is the pane the app follows, its list is read
+    /// again (#799). The event carries the list too, but a reply is never cut, and the app
+    /// reads replies the one way (`protocol.portsAnswer`). An event of another pane changes
+    /// nothing.
+    fn portsChanged(self: *Core, block: []const u8) void {
+        const followed = self.ports_watch.block orelse return;
+        if (!std.mem.eql(u8, followed, block)) return;
+        self.requestFollowedPorts();
+    }
+
+    /// Reads the list of the followed pane. One read is on its way at a time, so their answers
+    /// come in the order of the changes; an event that comes meanwhile is read after its answer.
+    fn requestFollowedPorts(self: *Core) void {
+        const watch = &self.ports_watch;
+        const block = watch.block orelse return;
+        if (watch.reading != 0) {
+            watch.again = true;
+            return;
+        }
+        const session = self.selected orelse return;
+        const payload = protocol.blockCall(self.gpa, session, block) catch return;
+        watch.again = false;
+        watch.reads += 1;
+        const read = watch.reads;
+        watch.reading = read;
+        if (!self.sendAwaited(protocol.methods.terminalPorts, payload, .{ .ports_follow = watch.serial })) watch.reading = 0;
+    }
+
+    /// The read of the followed pane ended, answered or lost (`giveUp`): one an event asked for
+    /// meanwhile is sent now. Caller holds the lock.
+    fn followedPortsReadEnded(self: *Core) void {
+        self.ports_watch.reading = 0;
+        if (self.ports_watch.again) self.requestFollowedPorts();
+    }
+
+    /// Tells the host the list `answer` of its read `read` for the pane `block` it follows, as
+    /// `panePorts` would answer it: `{"portsChanged":{"block":…,"answer":…}}`, a pane report
+    /// (`Host.onPaneReport`), which the app shows in place of what it had (#799).
+    fn noteFollowedPorts(self: *Core, block: []const u8, read: u64, payload: ?json.Value, err: ?protocol.ResponseError) void {
+        var arena: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena.deinit();
+        const report = blk: {
+            if (err) |e| break :blk json.Stringify.valueAlloc(
+                self.gpa,
+                .{ .portsChanged = .{ .block = block, .answer = PortsRefusal{ .code = e.code, .message = e.message, .read = read } } },
+                .{},
+            ) catch return;
+            const list = protocol.portsAnswer(arena.allocator(), payload);
+            break :blk json.Stringify.valueAlloc(
+                self.gpa,
+                .{ .portsChanged = .{ .block = block, .answer = PortsList{ .status = list.status, .ports = list.ports, .total = list.total, .read = read } } },
+                .{},
+            ) catch return;
+        };
+        self.notes.append(self.gpa, .{ .pane_report = report }) catch self.gpa.free(report);
+    }
+
+    /// The app follows no pane's ports (`portsUnfollow`, #799): nothing is asked for one again.
+    fn unfollowPorts(self: *Core) void {
+        self.ports_watch.end(self.gpa);
     }
 
     /// Blocking, on an app thread: ends the forward of the tunnel block `block`, its
@@ -5143,6 +5269,8 @@ pub const Core = struct {
             freePending(gpa, p.*);
         }
         self.pending.clearRetainingCapacity();
+        // The pane whose ports the app followed was asked for on this link (#799): its reads are gone with it.
+        self.ports_watch.end(gpa);
         // The server answers for a client whose link dropped: the request the host holds has no call to answer.
         self.actions_declared = false;
         self.dropUrlCall();
@@ -5875,6 +6003,15 @@ pub const Core = struct {
                 a.done = true;
                 self.lock.signal();
             },
+            .ports_follow => |serial| {
+                // A follow that ended, or a pane asked for since, shows nothing of this read: the
+                // answer would be named with a pane it was not read for.
+                if (self.ports_watch.serial != serial) return;
+                const read = self.ports_watch.reading;
+                const block = self.ports_watch.block orelse return;
+                self.followedPortsReadEnded();
+                self.noteFollowedPorts(block, read, payload, err);
+            },
             .download => {
                 const op = self.download orelse return;
                 if (op.id != request_id) return;
@@ -6559,6 +6696,13 @@ pub const Core = struct {
                     const entry = self.shownEntry(model.str(model.get(payload, "block_id")) orelse return) orelse return;
                     self.requestEntryTitle(entry);
                 }
+                // A `ports_changed` the server dropped is a change of the followed pane's list too (#799): the list is read
+                // again, as it is for the event itself. One of another pane asks nothing.
+                if (std.mem.eql(u8, model.str(model.get(payload, "event_type")) orelse "", "block_event") and
+                    std.mem.eql(u8, model.str(model.get(payload, "block_event_name")) orelse "", "ports_changed"))
+                {
+                    self.portsChanged(model.str(model.get(payload, "block_id")) orelse return);
+                }
             } else if (self.follows.get(session.?)) |follow| {
                 self.requestFollowView(follow);
                 const block = model.str(model.get(payload, "block_id")) orelse "";
@@ -7239,6 +7383,8 @@ pub const Core = struct {
             self.terminal_alerts.hold(self.gpa, notice) catch {};
             return;
         }
+        // Before the pane is looked up: one the app follows is read again also while it is minimized.
+        if (std.mem.eql(u8, name, "ports_changed")) self.portsChanged(block);
         const entry = self.shownEntry(block) orelse {
             // A minimized pane: named in the state, with no pane to refresh.
             if (self.stashed.get(block)) |lead| self.leadEvent(lead, payload);
@@ -7852,6 +7998,8 @@ pub const Core = struct {
     ///   (`Follow.again`) or a newer revision than the view held is known, else nothing is
     ///   asked until the next change or list. Its late answer is taken (`late_follow`),
     ///   with a view held or none: nothing was said of it.
+    /// - The followed pane's ports (#799): nothing is said, and the list the app has stays; a
+    ///   change that came meanwhile is read again.
     ///
     /// `said`: the shown session was told of a loss in this turn. Returns what to keep under
     /// the request's id for its late answer (`keepLate`), which owns what `p` owned; with
@@ -7914,6 +8062,12 @@ pub const Core = struct {
                 follow.again = false;
                 if (again or behind) self.requestFollowView(follow);
                 return .{ .late_follow = session };
+            },
+            // Nothing is said of a lost read of the followed pane's ports (#799): the list the
+            // app has stays, and a change that came meanwhile is read again.
+            .ports_follow => |serial| {
+                if (self.ports_watch.serial != serial or self.ports_watch.reading == 0) return null;
+                self.followedPortsReadEnded();
             },
             else => {},
         }

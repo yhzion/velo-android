@@ -576,9 +576,11 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_forwardSweep(_: Env, _: c.jcl
 
 /// panePorts(core: Long, block: String): String?
 /// Blocking: asks the terminal `block` which ports its programs listen to (`Core.panePorts`).
-/// `{"status":"ok"|"partial"|"unsupported","ports":[{port,address,target,process}],"total":N}`, or
-/// `{"status":"error","code","message"}` when the server refused (a pane it no longer knows: `not_found`), nothing answered
-/// or the pane is not shown.
+/// `{"status":"ok"|"partial"|"unsupported","ports":[{port,address,target,process}],"total":N,"read":R}`, or
+/// `{"status":"error","code","message","read":R}` when the server refused (a pane it no longer knows: `not_found`) or
+/// nothing answered, and `{"status":"error","code"}` when the pane is not shown. From the ask on the pane is followed
+/// (#799): each list read again on its `ports_changed` is told as a pane report, `onPaneReport`'s `{"portsChanged":…}`,
+/// until the command `portsUnfollow`.
 export fn Java_io_github_yhzion_velo_core_VeloCore_panePorts(env: Env, _: c.jclass, core: c.jlong, block: c.jstring) callconv(.c) c.jstring {
     const self = handleFrom(core) orelse return null;
     const b = Text.init(env, block) orelse return null;
