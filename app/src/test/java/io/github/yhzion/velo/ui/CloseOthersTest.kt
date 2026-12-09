@@ -159,7 +159,7 @@ class CloseOthersTest {
     fun closingOneOtherTabOrPaneOffersItsUndoAsItsOwnCloseWouldButClosingSeveralOffersNone() {
         // Session t's tabs: work and logs. Keeping work closes logs alone, named as Close Tab names it.
         val two = listed.copy(sessions = listOf(SessionInfo("session:t", "t", tabs.take(2))))
-        assertEquals("Closed “logs”.", closedNoticeText(two, CloseTarget.OtherTabs("session:t", "w1")))
+        assertEquals("Closed logs", closedNoticeText(two, CloseTarget.OtherTabs("session:t", "w1")))
         assertEquals(closedNoticeText(two, CloseTarget.Tab("session:t", "w2")), closedNoticeText(two, CloseTarget.OtherTabs("session:t", "w1")))
         // Two other tabs: an undo would bring back only the last, so none is offered.
         assertNull(closedNoticeText(listed, CloseTarget.OtherTabs("session:s", "w2")))
@@ -167,7 +167,7 @@ class CloseOthersTest {
         val pair = UiState(status = "connected", sessions = listOf(SessionInfo("session:s", "s")), session = "session:s", window = "w",
             windows = listOf(WindowInfo("w", layout = LayoutNode(dir = "row", first = LayoutNode(block = "block:1"), second = LayoutNode(block = "block:2")))),
             blocks = mapOf("block:1" to BlockInfo(title = "logs"), "block:2" to BlockInfo(title = "notes")))
-        assertEquals("Closed “notes”.", closedNoticeText(pair, CloseTarget.OtherPanes("session:s", "w", "block:1")))
+        assertEquals("Closed notes", closedNoticeText(pair, CloseTarget.OtherPanes("session:s", "w", "block:1")))
         assertEquals(closedNoticeText(pair, CloseTarget.Pane("block:2")), closedNoticeText(pair, CloseTarget.OtherPanes("session:s", "w", "block:1")))
         // Three other panes (one minimized): none.
         assertNull(closedNoticeText(panes, CloseTarget.OtherPanes("session:s", "w", "block:1")))

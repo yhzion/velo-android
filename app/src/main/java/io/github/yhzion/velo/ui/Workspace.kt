@@ -491,6 +491,10 @@ internal fun Workspace(
     fun undoClose(offer: ClosedNotice<HostConnection>) {
         if (offer.conn === conn) closeOffers.undo(offer, activeCloseId()) { c, id -> c.op("undoClose", "request" to id) }
     }
+    /** Hides a close's notice, by its close button or once the state stops offering the close; the offer itself stays (#845). */
+    fun dismissCloseNotice(it: ClosedNotice<HostConnection>) {
+        if (closeNotice === it) closeNotice = null
+    }
     fun askToClose(target: CloseTarget) {
         if (closeQuestion(conn.state, target) != null) confirm = Confirm(conn, target)
     }
@@ -1161,7 +1165,7 @@ internal fun Workspace(
                 // Undo Close there at once (#662).
                 notices = if (panesHidden && (anyNotice || closeNotice != null)) {
                     {
-                        UndoCloseNotice(closeOffers, closeNotice, heard)
+                        UndoCloseNotice(closeOffers, closeNotice, heard, onDismiss = ::dismissCloseNotice)
                         UploadToast(conn, heard, waits = true)
                         ErrorNotice(conn, text = ::noticeText, heard = heard, waits = true)
                     }
@@ -1544,7 +1548,7 @@ internal fun Workspace(
             PaneNotices({ paneBox.value }, { if (keyBarShown) keyBarBox.value else null }, sizes.overlayPadding, sizes.gap,
                 lift = noticeLift(hasMinimized, corner, MinimizedCapsuleHeight, sizes.gap), modifier = Modifier.matchParentSize()) {
                 UndoNotice(conn, moveNotice, onDone = { moveNotice = null })
-                UndoCloseNotice(closeOffers, closeNotice, heard)
+                UndoCloseNotice(closeOffers, closeNotice, heard, onDismiss = ::dismissCloseNotice)
                 // These two wait behind newer notices where the row has no room (#192); the Undo never does.
                 UploadToast(conn, heard, waits = true)
                 ErrorNotice(conn, text = ::noticeText, heard = heard, waits = true)
@@ -1975,7 +1979,7 @@ internal fun Workspace(
     ErrorNoticeTimer(conn, heard)
     // Beside the notice, wherever that is drawn: a move between the pane column and the sidebar does not start its wait
     // for the state again (#662).
-    UndoCloseNoticeTimer(closeOffers, closeNotice, dismiss = { if (closeNotice === it) closeNotice = null })
+    UndoCloseNoticeTimer(closeOffers, closeNotice, dismiss = ::dismissCloseNotice)
 }
 
 /**

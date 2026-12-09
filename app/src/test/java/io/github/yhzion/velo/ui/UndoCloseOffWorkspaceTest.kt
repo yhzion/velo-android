@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -49,7 +50,8 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * Undo Close lasts at Off (#793): a close sends its intent, and its receipt is no undoable close, so the workspace
  * shows no notice and the palette does not list Undo Close. At a minute, as before, the notice follows the state, and
- * at five minutes it stays as long as the state says the close is held, as the issue asks.
+ * at five minutes it stays as long as the state says the close is held, as the issue asks. The notice's close button
+ * (#845) hides the notice and leaves the close undoable.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -135,7 +137,7 @@ class UndoCloseOffWorkspaceTest {
         // The core asked the server for no hold, but even a state that says a close is held shows no notice at Off.
         c.publish(state.copy(undoCloseAvailable = true, undoCloseId = 42, settledCloseId = 42, confirmedCloseId = 42))
         settle()
-        compose.onNodeWithText("Closed “notes”.").assertDoesNotExist()
+        compose.onNodeWithText("Closed notes").assertDoesNotExist()
         compose.onNodeWithText(UndoCloseCommand).assertDoesNotExist()
         assertTrue(ShadowVeloCore.commands.none { "\"op\":\"undoClose\"" in it })
     }
@@ -148,7 +150,7 @@ class UndoCloseOffWorkspaceTest {
         assertEquals(listOf("""{"op":"closeWindow","session":"s","window":"w2"}"""), closes())
         c.publish(state.copy(undoCloseAvailable = true, undoCloseId = 42, settledCloseId = 42, confirmedCloseId = 42))
         settle()
-        compose.onNodeWithText("Closed “notes”.").assertExists()
+        compose.onNodeWithText("Closed notes").assertExists()
         compose.onNodeWithText(UndoCloseCommand).assertExists()
     }
 
@@ -159,18 +161,18 @@ class UndoCloseOffWorkspaceTest {
         settle()
         c.publish(state.copy(undoCloseAvailable = true, undoCloseId = 42, settledCloseId = 42, confirmedCloseId = 42))
         settle()
-        compose.onNodeWithText("Closed “notes”.").assertExists()
+        compose.onNodeWithText("Closed notes").assertExists()
         compose.onNodeWithText(UndoCloseCommand).assertExists()
         // 10 s after the close, past the six seconds a notice once kept: the state still says the close is held, so
         // the notice and its Undo Close are still there.
         compose.mainClock.advanceTimeBy(10_000)
         compose.waitForIdle()
-        compose.onNodeWithText("Closed “notes”.").assertExists()
+        compose.onNodeWithText("Closed notes").assertExists()
         compose.onNodeWithText(UndoCloseCommand).assertExists()
         // The state says the server keeps the close no longer: the notice goes with its Undo Close.
         c.publish(state.copy(undoCloseAvailable = false, settledCloseId = 42, confirmedCloseId = 42))
         settle()
-        compose.onNodeWithText("Closed “notes”.").assertDoesNotExist()
+        compose.onNodeWithText("Closed notes").assertDoesNotExist()
         compose.onNodeWithText(UndoCloseCommand).assertDoesNotExist()
     }
 
@@ -182,5 +184,32 @@ class UndoCloseOffWorkspaceTest {
     @Test fun atAMinuteThePaletteListsUndoClose() {
         workspace(UndoCloseLasts.Minute)
         assertEquals(true, paletteListsUndoClose())
+    }
+
+    @Test fun theNoticesCloseButtonHidesItAndLeavesTheCloseUndoable() {
+        val c = workspace(UndoCloseLasts.Minute)
+        ShadowVeloCore.receipt = { json -> if ("closeWindow" in json) 42 else 0 }
+        compose.runOnIdle { rowActions("w2").first { it.label == "Close" }.action() }
+        settle()
+        c.publish(state.copy(undoCloseAvailable = true, undoCloseId = 42, settledCloseId = 42, confirmedCloseId = 42))
+        settle()
+        compose.onNodeWithText("Closed notes").assertExists()
+        compose.onNodeWithContentDescription(DismissNotice).performClick()
+        settle()
+        // Hidden at once, and nothing was asked of the server: the close stays made.
+        compose.onNodeWithText("Closed notes").assertDoesNotExist()
+        assertTrue(ShadowVeloCore.commands.none { "\"op\":\"undoClose\"" in it })
+        // It does not come back while the state still says the close is held.
+        compose.mainClock.advanceTimeBy(10_000)
+        compose.waitForIdle()
+        compose.onNodeWithText("Closed notes").assertDoesNotExist()
+        // The palette's Undo Close still brings the closed tab back.
+        compose.onNodeWithTag("command-palette-button").performClick()
+        settle()
+        compose.onNode(hasSetTextAction() and hasContentDescription("Command Palette")).performTextInput("undo")
+        settle()
+        compose.onNodeWithText(UndoCloseCommand).performClick()
+        settle()
+        assertEquals(listOf("""{"op":"undoClose","request":42}"""), ShadowVeloCore.commands.filter { "\"op\":\"undoClose\"" in it })
     }
 }

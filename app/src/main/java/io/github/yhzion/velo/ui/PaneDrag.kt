@@ -93,6 +93,7 @@ import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.core.BlockInfo
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
+import io.github.yhzion.velo.ui.theme.CloseButton
 import io.github.yhzion.velo.ui.theme.VeloButton
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.glass
@@ -1006,14 +1007,19 @@ internal fun UndoNotice(conn: HostConnection, notice: MoveNotice?, onDone: () ->
 /**
  * A notice in a glass capsule over the panes: its [text], and a [button] that runs [onClick] where it has one. The
  * notice of a pane move ([UndoNotice]) and of a close ([UndoCloseNotice]) share it. Its text is a polite live region
- * while [live]: not where it only moved, and was read where it first showed ([liveNotice]).
+ * while [live]: not where it only moved, and was read where it first showed ([liveNotice]). Where it has an
+ * [onDismiss], a close button after the button runs it: the close's notice has one, for a person who means the close
+ * (#845); a move's notice leaves by itself.
  */
 @Composable
-internal fun NoticeRow(modifier: Modifier, text: String, button: String?, live: Boolean = true, onClick: () -> Unit) {
+internal fun NoticeRow(
+    modifier: Modifier, text: String, button: String?, live: Boolean = true, onDismiss: (() -> Unit)? = null, onClick: () -> Unit,
+) {
     val sizes = VeloTheme.sizes
     Row(modifier.height(sizes.capsule).glass(), verticalAlignment = Alignment.CenterVertically) {
         Text(text, Modifier.weight(1f, fill = false).padding(horizontal = sizes.rowPadding).semantics { if (live) liveRegion = LiveRegionMode.Polite },
             color = VeloTheme.surface.onGlass, style = VeloTheme.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (button != null) VeloButton(button, onClick, Modifier.padding(end = sizes.cellInset))
+        if (button != null) VeloButton(button, onClick, Modifier.padding(end = if (onDismiss != null) sizes.rowGap / 2 else sizes.cellInset))
+        if (onDismiss != null) CloseButton(onDismiss, Modifier.padding(end = sizes.cellInset), contentDescription = DismissNotice)
     }
 }

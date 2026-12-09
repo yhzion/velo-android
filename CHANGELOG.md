@@ -4,6 +4,14 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+
+- Undo Close: the notice after a close names what was closed as a move's notice does, without quotes or a period: Closed notes, Closed build.
+
+### Fixed
+
+- Undo Close: the notice after a close has a close button. It hides the notice, and the close can still be undone from the palette or with Ctrl+Shift+Z.
+
 ## 2.32.0 - 2026-12-07
 
 ### Added
