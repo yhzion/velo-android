@@ -125,7 +125,7 @@ class UndoCloseWorkspaceTest {
                 assertFalse(input.workspaceAcceptsInput)
                 val undo = checkNotNull(input.onUndoCloseShortcut?.invoke())
                 undo.second()
-                assertEquals(listOf("""{"op":"undoClose","request":42}"""), ShadowVeloCore.commands.filter { "undoClose" in it })
+                assertEquals(listOf("""{"op":"undoClose","request":42}"""), ShadowVeloCore.commands.filter { "\"op\":\"undoClose\"" in it })
                 assertNull(input.onUndoCloseShortcut?.invoke())
             }
         } finally {

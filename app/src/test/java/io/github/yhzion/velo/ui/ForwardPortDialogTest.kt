@@ -270,7 +270,7 @@ class ForwardPortDialogTest {
         val remote = Remote()
         var onScreen: LinkQuestion? = null
         // As the workspace wires it: a question on screen, or the picker that owns the interaction.
-        val opens = UrlOpens(question = { linkQuestionOnScreen(onScreen, picker) }, ask = { onScreen = it })
+        val opens = UrlOpens(question = { linkQuestionOnScreen(onScreen, picker) }, ask = { onScreen = it }, files = RexFileOpener { _, _, _, _ -> })
         val request = UrlOpenRequest("7", "http://localhost:5173/", UrlOpenRequest.Loopback("http", "localhost", 5173), block = "block:one")
         picker = target
         opens.take(remote, request, shown = true, remote = "workstation") { LinkLaunch.Opened }

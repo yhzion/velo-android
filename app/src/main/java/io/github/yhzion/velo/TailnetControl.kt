@@ -45,6 +45,39 @@ internal class TailnetControlSettings(val prefs: SharedPreferences) {
         login = null
         prefs.edit().putBoolean("tailnetControlLocked", false).apply()
     }
+
+    /**
+     * The MagicDNS suffix the node last reported for its tailnet ("" when it named none), kept while the
+     * node is off: a name under it still reads as one the tailnet reaches (#794).
+     */
+    var magicDnsSuffix by mutableStateOf(prefs.getString("tailnetMagicDnsSuffix", "").orEmpty())
+        private set
+
+    /** Whether this phone has been on a tailnet at all, which stays true after the node stops or logs out (#794). */
+    var joined by mutableStateOf(prefs.getBoolean("tailnetJoined", login != null))
+        private set
+
+    init {
+        // A login kept from before this fact was written gives the default alone, which would not outlive the
+        // login: written here, the fact stays through a logout and a new process (#794).
+        if (!prefs.contains("tailnetJoined") && login != null) prefs.edit().putBoolean("tailnetJoined", true).apply()
+    }
+
+    /**
+     * A status read of the node named the tailnet ending in [suffix] ("" when it named none) and says whether
+     * the node runs. The suffix is kept from then on, and so is the fact that this phone has been on a tailnet:
+     * a 100.64.0.0/10 address is the tailnet's only on a phone that has had one (#794).
+     */
+    fun sawTailnet(suffix: String, running: Boolean) {
+        if (suffix.isNotEmpty() && suffix != magicDnsSuffix) {
+            magicDnsSuffix = suffix
+            prefs.edit().putString("tailnetMagicDnsSuffix", suffix).apply()
+        }
+        if (!joined && (suffix.isNotEmpty() || running)) {
+            joined = true
+            prefs.edit().putBoolean("tailnetJoined", true).apply()
+        }
+    }
 }
 
 private fun webUri(text: String): URI? {
