@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.33.1 - 2026-12-10
+
 ### Fixed
 
 - Terminal: a long session that shows many different glyphs, as CJK text and emoji do, no longer takes more and more memory for them; a pane draws its glyphs again when their store is full.
