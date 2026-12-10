@@ -1005,8 +1005,12 @@ const Pending = union(enum) {
     /// The `block.close` of a dock tab's temporary anchor, as `close`. Its revision counts
     /// for the pane move with this serial (0: none).
     dock_tab_closed: u64,
-    /// `session.move_block` or `session.swap_blocks` of a pane move or an Undo. Owned.
+    /// `session.move_block` of a pane move or an Undo. Owned.
     pane_moved: PaneMove,
+    /// `session.swap_blocks` of a pane swap or its Undo, under a marker of its own: a swap
+    /// makes no split, so unlike a move it leaves no ask of one at the link's end (#872).
+    /// Owned.
+    swap_blocks: PaneMove,
     /// The `session.focus_block` after the pane move with this serial (0: an Undo).
     pane_focused: u64,
     /// A request whose answer a thread other than the control thread waits for (`Core.ask`).
@@ -3313,9 +3317,11 @@ pub const Core = struct {
         const copy = gpa.dupe(u8, s.id) catch return;
         const owner = gpa.dupe(u8, session) catch return gpa.free(copy);
         // Seen for the first time: while an ask of its session stands, it is taken as the split
-        // a request of this phone made whose answer was lost (#872). Of a view that may have
-        // been read before the ask nothing is known: that one is told of never too.
-        const asked = !undecided and self.unansweredHere(session);
+        // a request of this phone made whose answer was lost (#872) — unless a made entry
+        // names it already: that one is this phone's own without an ask, and must not take
+        // the one another split waits for. Of a view that may have been read before the ask
+        // nothing is known: that one is told of never too.
+        const asked = !made and !undecided and self.unansweredHere(session);
         self.seen_splits.append(gpa, .{ .session = owner, .id = copy, .own = !(made or asked or undecided) and balance.ofItsOwn(layout), .held = true }) catch {
             gpa.free(copy);
             gpa.free(owner);
@@ -3410,6 +3416,13 @@ pub const Core = struct {
             self.gpa.free(s.session);
         }
         self.seen_splits.clearRetainingCapacity();
+        self.forgetMadeSplits();
+    }
+
+    /// The splits this phone's own requests made and the asks of the ones it asked for, all
+    /// of them: they belong to the server the answers came from, and none comes back from a
+    /// different one (#872).
+    fn forgetMadeSplits(self: *Core) void {
         for (self.made_splits.items) |kept| kept.free(self.gpa);
         self.made_splits.clearRetainingCapacity();
         for (self.unanswered_splits.items) |kept| self.gpa.free(kept);
@@ -5764,8 +5777,9 @@ pub const Core = struct {
 
     /// The session a request of this phone may have made a split in, whose answer names the
     /// splits it made (`splitMade`): `session.new_split`, a pane move, a pane docked beside an
-    /// anchor. Null of every other request, and of the temporary split of a tab a pane is moved
-    /// to (`moveIntoDockTab`): its anchor closes at once, and no view shows it.
+    /// anchor. Null of every other request: a pane swap (`session.swap_blocks`) makes no
+    /// split, and the temporary split of a tab a pane is moved to (`moveIntoDockTab`) has an
+    /// anchor that closes at once, which no view shows.
     fn splitSession(p: Pending) ?[]const u8 {
         return switch (p) {
             .split_asked => |session| session,
@@ -5797,7 +5811,7 @@ pub const Core = struct {
             .pane_write_check, .pane_write_owner => |op| op.destroy(gpa),
             .pane_write => |w| gpa.free(w.tag),
             .pane_screen, .pane_screen_tail => |op| op.free(gpa),
-            .pane_moved => |m| {
+            .pane_moved, .swap_blocks => |m| {
                 gpa.free(m.session);
                 gpa.free(m.block);
             },
@@ -6210,7 +6224,7 @@ pub const Core = struct {
         const view = self.view orelse return self.refuseMove(undo);
         if (std.mem.eql(u8, block, anchor) or !placed(&view, block) or !tiled(&view, anchor)) return self.refuseMove(undo);
         const payload = protocol.moveTo(self.gpa, session, block, anchor, direction, ratio) catch return;
-        self.sendMove(protocol.methods.moveBlock, payload, session, block, undo);
+        self.sendMove(protocol.methods.moveBlock, payload, session, block, undo, false);
     }
 
     /// Intents `swapPanes` and Undo `swap`. The other block may float: the server swaps
@@ -6219,11 +6233,12 @@ pub const Core = struct {
         const view = self.view orelse return self.refuseMove(undo);
         if (std.mem.eql(u8, block, other) or !placed(&view, block) or !placed(&view, other)) return self.refuseMove(undo);
         const payload = protocol.swapBlocks(self.gpa, session, block, other) catch return;
-        self.sendMove(protocol.methods.swapBlocks, payload, session, block, undo);
+        self.sendMove(protocol.methods.swapBlocks, payload, session, block, undo, true);
     }
 
-    /// Send a pane move or an Undo that is one request. Takes `payload`.
-    fn sendMove(self: *Core, method: []const u8, payload: []u8, session: []const u8, block: []const u8, undo: bool) void {
+    /// Send a pane move, a pane swap or an Undo that is one request. Takes `payload`. A swap
+    /// goes under its own pending marker, which no ask of a split waits behind (#872).
+    fn sendMove(self: *Core, method: []const u8, payload: []u8, session: []const u8, block: []const u8, undo: bool, swap: bool) void {
         const gpa = self.gpa;
         const session_copy = gpa.dupe(u8, session) catch return gpa.free(payload);
         const block_copy = gpa.dupe(u8, block) catch {
@@ -6231,7 +6246,8 @@ pub const Core = struct {
             return gpa.free(payload);
         };
         const move: PaneMove = .{ .session = session_copy, .block = block_copy, .select_gen = self.select_gen, .serial = self.beginMove(undo) };
-        if (!self.sendRequest(method, payload, .{ .pane_moved = move })) {
+        const pending: Pending = if (swap) .{ .swap_blocks = move } else .{ .pane_moved = move };
+        if (!self.sendRequest(method, payload, pending)) {
             gpa.free(session_copy);
             gpa.free(block_copy);
         }
@@ -6405,7 +6421,7 @@ pub const Core = struct {
                 if (err) |e| self.noteResponseError(e);
             },
             .dock_tab_closed => |serial| if (err) |e| self.noteCloseError(e) else self.noteMoveRevision(serial, payload),
-            .pane_moved => |m| {
+            .pane_moved, .swap_blocks => |m| {
                 if (err) |e| return self.noteResponseError(e);
                 self.noteMoveRevision(m.serial, payload);
                 if (m.select_gen == self.select_gen) self.focusMoved(m.session, m.block, m.serial);
@@ -8232,6 +8248,9 @@ pub const Core = struct {
         freeDemand(self.gpa, &self.demanded);
         self.clearView();
         self.clearFollows();
+        // The made splits and the asks are this server's too: a different server's splits
+        // cannot come back, and one this phone asked a server it left for is gone with it.
+        self.forgetMadeSplits();
         self.clearAttachments();
         self.freeSessions();
         self.ever_connected = false;

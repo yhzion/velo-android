@@ -23167,6 +23167,188 @@ test "Core: a pane docked beside an anchor makes a split this phone's own, by th
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
 
+/// Two tabs of `session:a`, for `moveView`: `window:one` holds layout `one` with the blocks
+/// `one_blocks`, `window:two` holds `two` with `two_blocks`.
+fn twoTabs(comptime one: []const u8, comptime one_blocks: []const u8, comptime two: []const u8, comptime two_blocks: []const u8) []const u8 {
+    return "\"windows\":[" ++
+        "{\"window_id\":\"window:one\",\"label\":\"w\",\"layers\":[{\"layer_id\":\"layer:l\",\"kind\":\"tiled\",\"bounds\":[0,0,1,1],\"layout\":" ++ one ++ ",\"blocks\":[" ++ one_blocks ++ "]}]}," ++
+        "{\"window_id\":\"window:two\",\"label\":\"w\",\"layers\":[{\"layer_id\":\"layer:l\",\"kind\":\"tiled\",\"bounds\":[0,0,1,1],\"layout\":" ++ two ++ ",\"blocks\":[" ++ two_blocks ++ "]}]}]";
+}
+
+/// A view of `session:a` at `revision` whose two tabs `window:one` and `window:two` hold
+/// `one` and `two`.
+fn twoTabView(a: std.mem.Allocator, revision: i64, one: []const u8, two: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(a,
+        \\{{"session_id":"session:a","label":"a","revision":{d},"active_window_id":"window:two","windows":[
+        \\{{"window_id":"window:one","label":"w","layers":[{{"layer_id":"layer:l","kind":"tiled",
+        \\"bounds":[0,0,1,1],"layout":{s},"blocks":[]}}]}},
+        \\{{"window_id":"window:two","label":"w","layers":[{{"layer_id":"layer:l","kind":"tiled",
+        \\"bounds":[0,0,1,1],"layout":{s},"blocks":[]}}]}}]}}
+    , .{ revision, one, two });
+}
+
+/// The server announces a new revision of `session:a` and answers the view request it
+/// causes: the two tabs hold `one` and `two`.
+fn answerTwoTabView(core: *Core, a: std.mem.Allocator, revision: i64, one: []const u8, two: []const u8) !void {
+    var buf: [32]u8 = undefined;
+    try sessionEvent(core, "session:a", "session_view_changed", try std.fmt.bufPrint(&buf, "{{\"revision\":{d}}}", .{revision}));
+    try answer(core, (try pendingId(core, .view)) orelse return error.NoViewRequest, try twoTabView(a, revision, one, two));
+}
+
+/// The next connection's bootstrap answer, after `linkEnded`: it comes with a first view of
+/// `session:a`, whose two tabs hold `one` and `two` at `revision`.
+fn relinkTwoTabs(core: *Core, a: std.mem.Allocator, revision: i64, one: []const u8, two: []const u8) !void {
+    try receiveFmt(core,
+        \\{{"type":"response","id":"{d}","payload":{{"attach_all":{{"sessions":[
+        \\{{"session_id":"session:a","label":"a"}},{{"session_id":"session:b","label":"b"}}]}},
+        \\"attached_sessions":[{{"session":{{"session_id":"session:a","label":"a"}},"view":{s}}}],"data_tickets":[]}}}}
+    , .{ registerBootstrap(core), try twoTabView(a, revision, one, two) });
+}
+
+/// Tab one before the split: C alone.
+const tabs_c_layout =
+    \\{"block_id":"block:c"}
+;
+
+/// The one block of that tab.
+const tabs_c_blocks = "{\"block_id\":\"block:c\"}";
+
+/// Tab two before the move: `A | B` at the half.
+const tabs_halves_ab_layout =
+    \\{"split":{"split_id":"split:ab","direction":"horizontal","ratio":0.5,"before":{"block_id":"block:a"},"after":{"block_id":"block:b"}}}
+;
+
+/// Tab one's split this phone made, which the first view shows at a ratio of its own.
+const made_split_x_layout =
+    \\{"split":{"split_id":"split:x","direction":"horizontal","ratio":0.3,"before":{"block_id":"block:c"},"after":{"block_id":"block:n"}}}
+;
+
+/// `A | B` at a ratio of its own, as another device's split: none of this phone's own.
+const other_ratio_layout =
+    \\{"split":{"split_id":"split:other","direction":"horizontal","ratio":0.3,"before":{"block_id":"block:a"},"after":{"block_id":"block:b"}}}
+;
+
+test "Core: a split with a made entry takes no ask, and the one Undo put back takes it, when one first view shows both (#872)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    const initial = "{\"view\":" ++ comptime moveView("1", twoTabs(tabs_c_layout, tabs_c_blocks, tabs_halves_ab_layout, panes_ab)) ++ "}}";
+    try answer(core, try shownAttachId(core), initial);
+    core.command(auto_balance_on);
+
+    try testing.expect(core.view != null);
+    try testing.expectEqual(@as(usize, 2), core.view.?.windows.len);
+
+    // Tab one's C is split on this phone, and the answer names the split: a made entry, which
+    // no view has shown yet. Tab two holds `A | B`.
+    core.command("{\"op\":\"split\",\"block\":\"block:c\",\"dir\":\"right\"}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:c\""),
+        "{\"anchor_id\":\"block:c\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:x\"],\"revision\":2}");
+    try testing.expectEqual(@as(usize, 1), core.made_splits.items.len);
+
+    // Tab two's A is dragged to the right of B, and Undo asks it back to the left at 0.3; the
+    // link ends before the Undo's answer comes: one ask of the session, and the made entry
+    // stays.
+    core.command("{\"op\":\"movePane\",\"block\":\"block:a\",\"anchor\":\"block:b\",\"dir\":\"right\"}");
+    try answer(core, try requestId(core, protocol.methods.moveBlock, "\"block:a\""), "{\"created_split_id\":\"split:dragged\",\"revision\":3}");
+    try answer(core, try requestId(core, protocol.methods.focusBlock, "\"block:a\""), "{\"revision\":3}");
+    core.command("{\"op\":\"undoMove\",\"kind\":\"beside\",\"block\":\"block:a\",\"anchor\":\"block:b\",\"dir\":\"left\",\"ratio\":0.3}");
+    _ = try requestId(core, protocol.methods.moveBlock, "\"block:a\"");
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try testing.expectEqual(@as(usize, 2), core.made_splits.items.len);
+    try testing.expectEqual(@as(usize, 1), core.unanswered_splits.items.len);
+
+    // The new link's first view shows tab one's split and tab two's `split:back` together.
+    // Tab one's split is the made one: it takes no ask, and the Undo's split takes the one
+    // ask there is.
+    try relinkTwoTabs(core, a, 4, made_split_x_layout, undo_back_layout);
+    try testing.expectEqual(@as(usize, 0), core.made_splits.items.len);
+    try testing.expectEqual(@as(usize, 0), core.unanswered_splits.items.len);
+
+    // B is split on this phone in tab two: the balance moves the Undo's border to a third,
+    // and tells nothing — the split it moves is this phone's own.
+    core.command("{\"op\":\"split\",\"block\":\"block:b\",\"dir\":\"right\"}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:b\""),
+        "{\"anchor_id\":\"block:b\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":5}");
+    try answerTwoTabView(core, a, 5, made_split_x_layout, undo_split_again_layout);
+    try expectBalanceResize(core, a, 1, "block:a", "block:b", 1.0 / 3.0);
+    try testing.expectEqual(@as(i64, 0), try balanceNotices(&recorder, a));
+}
+
+test "Core: a view the connection before read that shows only another device's split decides nothing of the ask (#872)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // A is split on this phone, and another session is shown before the answer comes. That
+    // one's view is read again meanwhile, and shows a split another device made, at a ratio
+    // of its own: none of the split this phone asked for, which it is older than.
+    const core = try withBalanceView(&recorder, "{\"block_id\":\"block:a\"}", "", "");
+    defer core.destroy();
+    core.command(auto_balance_on);
+    core.command("{\"op\":\"split\",\"block\":\"block:a\",\"dir\":\"right\"}");
+    _ = try requestId(core, protocol.methods.newSplit, "\"block:a\"");
+    core.selectSession("session:b");
+    try answerAttach(core, "{\"session_id\":\"session:b\",\"label\":\"b\",\"revision\":1,\"windows\":[]}");
+    try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":2}");
+    try answer(core, (try pendingId(core, .follow_view)) orelse return error.NoFollowRequest, try tabView(a, 2, other_ratio_layout, ""));
+
+    // The link ends before the answer comes. The new link shows the other session, and
+    // attaches this one without a view: its follow keeps the view the connection before read.
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try testing.expectEqual(@as(usize, 1), core.unanswered_splits.items.len);
+    try receiveFmt(core,
+        \\{{"type":"response","id":"{d}","payload":{{"attach_all":{{"sessions":[
+        \\{{"session_id":"session:a","label":"a"}},{{"session_id":"session:b","label":"b"}}]}},
+        \\"attached_sessions":[{{"session":{{"session_id":"session:b","label":"b"}},"view":{{"session_id":"session:b","label":"b","revision":1,"windows":[]}}}}],
+        \\"data_tickets":[]}}}}
+    , .{registerBootstrap(core)});
+    try answerAttachWithoutView(core, a, "session:a");
+
+    // This one is selected: the view taken over was read before the link ended, and may be
+    // older than the split that was asked for. It decides nothing: the split another device
+    // made takes no ask, and the ask waits for the view read after it.
+    core.selectSession("session:a");
+
+    // That view is this link's word: it shows the split this phone asked for, at a ratio
+    // another device left it at, and it takes the ask.
+    try answer(core, (try pendingId(core, .view)) orelse return error.NoViewRequest, try tabView(a, 2, asked_left_layout, ""));
+    try testing.expectEqual(@as(usize, 0), core.unanswered_splits.items.len);
+
+    // N is split on this phone: the balance moves the border, and tells nothing — the split
+    // it moves is this phone's own.
+    try splitTheAskedPane(core, a, 1);
+    try testing.expectEqual(@as(i64, 0), try balanceNotices(&recorder, a));
+}
+
+test "Core: a pane swap whose answer the link took leaves no ask: a swap makes no split (#872)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withMoveView(&recorder);
+    defer core.destroy();
+
+    // A is swapped with F, and the link ends before the answer comes: no split was asked
+    // for, so no ask of one waits for a view.
+    core.command("{\"op\":\"swapPanes\",\"block\":\"block:a\",\"other\":\"block:f\"}");
+    _ = try requestId(core, protocol.methods.swapBlocks, "\"block:a\"");
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try testing.expectEqual(@as(usize, 0), core.unanswered_splits.items.len);
+    try testing.expectEqual(@as(usize, 0), core.made_splits.items.len);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
 // ---------------------------------------------------------- close the others (#663)
 
 const close_window_method = "session.close_window";
