@@ -2,6 +2,7 @@ package io.github.yhzion.velo.ui
 
 import io.github.yhzion.velo.PaneNotificationGate
 import io.github.yhzion.velo.PaneNotificationLaunches
+import io.github.yhzion.velo.LaunchKind
 import io.github.yhzion.velo.PaneNotificationNotice
 import io.github.yhzion.velo.Tailnet
 import io.github.yhzion.velo.newTabWithArgs
@@ -130,14 +131,15 @@ internal fun ResetTerminalDialog(onDismiss: () -> Unit, onReset: () -> Unit) {
 
 /**
  * The active remote's session: [conn] is the connection the panes, key bar and palette act on.
- * [onSettings] opens the app's settings (the sidebar's gear, the palette) and [onTailscale]
+ * [onSettings] opens the app's settings (the sidebar's gear, the palette) at the page a `rex://settings/…` link names
+ * when it has one ([RexLink.Settings]), and else at its start, and [onTailscale]
  * This Device's own screen (its row).
  */
 @OptIn(ExperimentalLayoutApi::class, kotlinx.coroutines.FlowPreview::class)
 @Composable
 internal fun Workspace(
     app: AppController, conn: HostConnection, input: TerminalInputView, fold: FoldInfo, notification: PaneNotificationGate?,
-    launches: PaneNotificationLaunches, settingsOpen: Boolean, onSettings: () -> Unit, onTailscale: () -> Unit,
+    launches: PaneNotificationLaunches, settingsOpen: Boolean, onSettings: (RexLink.Settings?) -> Unit, onTailscale: () -> Unit,
 ) {
     // The state without the titles, which an agent changes many times a second: the workspace is not composed
     // again for each. What draws a title reads [HostConnection.state] itself: the caption, the rail's wheel, the
@@ -1103,7 +1105,7 @@ internal fun Workspace(
             val device = deviceRow(Tailnet.state, Tailnet.paused, s.tailnetName, s.deviceIcon)
             Sidebar(device, hosts, sidebarSlot(fit.place), SidebarActions(
                 toggleSidebar = { sidebar = false },
-                openSettings = onSettings,
+                openSettings = { onSettings(null) },
                 openPalette = ::openPalette,
                 openDevice = onTailscale,
                 selectRemote = { remote -> showing { on(remote) {} }() },
@@ -1292,6 +1294,8 @@ internal fun Workspace(
                                                 openTerminalLink(linkContext, c, tap.uri)
                                             }
                                             is LinkTap.File -> files.open(c, block, tap.target, notAFile)
+                                            // A `rex://` link: Velo opens it, or says that it does not; no other app is asked for it (#860).
+                                            is RexTap -> openRexTap(c, tap, settings = { onSettings(it) }) { launches.open(it, LaunchKind.RexTab) }
                                             is LinkTap.Forward -> forward(tap.link, hidden = false)
                                             // The terminal did not show where it goes: the question does, and Open goes on as for a shown link.
                                             is LinkTap.Hidden -> when (val then = tap.then) {
@@ -1801,7 +1805,7 @@ internal fun Workspace(
                     // is no editor the keyboard comes back to when the main window has the focus
                     // again, on a screen that draws no pane.
                     input.clearFocus()
-                    onSettings()
+                    onSettings(null)
                 }
                 PaletteAction.PreviousPlace -> stepPlace(forward = false)
                 PaletteAction.NextPlace -> stepPlace(forward = true)

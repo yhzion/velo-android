@@ -17,9 +17,7 @@ import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -58,8 +56,8 @@ class HomeShortcutRestoreTest {
             }
             var launches by mutableStateOf(PaneNotificationLaunches())
             // Two launches in this activity: its generation is 2.
-            launches.open("velo-shortcut://open/${remote.id}/session:z", shortcut = true)
-            launches.open(address, shortcut = true)
+            launches.open("velo-shortcut://open/${remote.id}/session:z", kind = LaunchKind.Shortcut)
+            launches.open(address, kind = LaunchKind.Shortcut)
             tester.setContent {
                 VeloTheme(size = UiSize.Medium) {
                     key(launches.generation) {
@@ -76,7 +74,7 @@ class HomeShortcutRestoreTest {
             val saved = Bundle().also { launches.saveTo(it, received = address) }
             lose(saved)
             compose.runOnIdle {
-                launches = PaneNotificationLaunches().apply { restoreFrom(saved, received = address, receivedShortcut = true) }
+                launches = PaneNotificationLaunches().apply { restoreFrom(saved, received = address, receivedKind = LaunchKind.Shortcut) }
             }
             tester.emulateSavedInstanceStateRestore()
             compose.waitForIdle()
@@ -101,63 +99,78 @@ class HomeShortcutRestoreTest {
 
     @Test fun aRestoredOpeningIsShownUnderItsGenerationAndANewLaunchOpensAbove() {
         val launches = PaneNotificationLaunches()
-        launches.open("velo-shortcut://open/remote:r1/session:a", shortcut = true)
-        launches.open("velo-shortcut://open/remote:r1/session:b", shortcut = true)
+        launches.open("velo-shortcut://open/remote:r1/session:a", kind = LaunchKind.Shortcut)
+        launches.open("velo-shortcut://open/remote:r1/session:b", kind = LaunchKind.Shortcut)
         val saved = Bundle().also { launches.saveTo(it, received = "velo-shortcut://open/remote:r1/session:b") }
         // The same intent again: what the activity left, under its generation, and not a launch of its own.
-        val again = PaneNotificationLaunches().apply { restoreFrom(saved, "velo-shortcut://open/remote:r1/session:b", receivedShortcut = true) }
+        val again = PaneNotificationLaunches().apply { restoreFrom(saved, "velo-shortcut://open/remote:r1/session:b", receivedKind = LaunchKind.Shortcut) }
         assertEquals("velo-shortcut://open/remote:r1/session:b", again.token)
-        assertTrue(again.shortcut)
+        assertEquals(LaunchKind.Shortcut, again.kind)
         assertEquals(2, again.generation)
         // A new notification over the restored task: it opens, one generation on, as a notification.
-        val next = PaneNotificationLaunches().apply { restoreFrom(saved, "token-1", receivedShortcut = false) }
+        val next = PaneNotificationLaunches().apply { restoreFrom(saved, "token-1", receivedKind = LaunchKind.Pane) }
         assertEquals("token-1", next.token)
-        assertFalse(next.shortcut)
+        assertEquals(LaunchKind.Pane, next.kind)
         assertEquals(3, next.generation)
         // A cold start: no saved state.
-        val cold = PaneNotificationLaunches().apply { restoreFrom(null, "velo-shortcut://open/remote:r1/session:a", receivedShortcut = true) }
+        val cold = PaneNotificationLaunches().apply { restoreFrom(null, "velo-shortcut://open/remote:r1/session:a", receivedKind = LaunchKind.Shortcut) }
         assertEquals(1, cold.generation)
-        assertTrue(cold.shortcut)
+        assertEquals(LaunchKind.Shortcut, cold.kind)
     }
 
     @Test fun aLaunchWaitingBehindADraftIsSavedWithItsKind() {
         val launches = PaneNotificationLaunches()
         launches.open("token-1")
         launches.draftOpened()
-        launches.open("velo-shortcut://open/remote:r1/session:a", shortcut = true)
+        launches.open("velo-shortcut://open/remote:r1/session:a", kind = LaunchKind.Shortcut)
         val saved = Bundle().also { launches.saveTo(it, received = "velo-shortcut://open/remote:r1/session:a") }
-        val restored = PaneNotificationLaunches().apply { restoreFrom(saved, "velo-shortcut://open/remote:r1/session:a", receivedShortcut = true) }
+        val restored = PaneNotificationLaunches().apply { restoreFrom(saved, "velo-shortcut://open/remote:r1/session:a", receivedKind = LaunchKind.Shortcut) }
         assertEquals("velo-shortcut://open/remote:r1/session:a", restored.token)
-        assertTrue(restored.shortcut)
+        assertEquals(LaunchKind.Shortcut, restored.kind)
         assertEquals(1, restored.generation)
     }
 
     @Test fun whetherALaunchIsAShortcutIsKeptWithIt() {
         val launches = PaneNotificationLaunches()
-        launches.open("velo-shortcut://open/remote:r1/session:a", shortcut = true)
-        assertTrue(launches.shortcut)
+        launches.open("velo-shortcut://open/remote:r1/session:a", kind = LaunchKind.Shortcut)
+        assertEquals(LaunchKind.Shortcut, launches.kind)
         // A notification's token is a token, whatever its text.
-        launches.open("velo-shortcut://open/remote:r1/session:a", shortcut = false)
-        assertFalse(launches.shortcut)
+        launches.open("velo-shortcut://open/remote:r1/session:a", kind = LaunchKind.Pane)
+        assertEquals(LaunchKind.Pane, launches.kind)
         // Waiting behind a draft, each keeps its own kind.
         launches.draftOpened()
-        launches.open("velo-shortcut://open/remote:r1/session:b", shortcut = true)
-        assertTrue(launches.pendingShortcut)
-        assertFalse(launches.shortcut)
+        launches.open("velo-shortcut://open/remote:r1/session:b", kind = LaunchKind.Shortcut)
+        assertEquals(LaunchKind.Shortcut, launches.pendingKind)
+        assertEquals(LaunchKind.Pane, launches.kind)
         launches.draftClosed()
         assertEquals("velo-shortcut://open/remote:r1/session:b", launches.token)
-        assertTrue(launches.shortcut)
-        assertFalse(launches.pendingShortcut)
+        assertEquals(LaunchKind.Shortcut, launches.kind)
+        assertEquals(LaunchKind.Pane, launches.pendingKind)
         // An opening that ended keeps nothing: a recreated activity does not open it again.
         launches.clear()
         assertNull(launches.token)
-        assertFalse(launches.shortcut)
-        launches.restore(null, shortcut = true)
-        assertFalse(launches.shortcut)
+        assertEquals(LaunchKind.Pane, launches.kind)
+        launches.restore(null, kind = LaunchKind.Shortcut)
+        assertEquals(LaunchKind.Pane, launches.kind)
         // A restored generation is kept, and the next launch counts on from it.
-        launches.restore("velo-shortcut://open/remote:r1/session:a", shortcut = true, generation = 7)
+        launches.restore("velo-shortcut://open/remote:r1/session:a", kind = LaunchKind.Shortcut, generation = 7)
         assertEquals(7, launches.generation)
-        launches.open("velo-shortcut://open/remote:r1/session:b", shortcut = true)
+        launches.open("velo-shortcut://open/remote:r1/session:b", kind = LaunchKind.Shortcut)
         assertEquals(8, launches.generation)
+    }
+
+    @Test fun aTabLinksLaunchKeepsItsKindBehindADraftAndAcrossTheActivity() {
+        val window = "window:00000000-0000-7000-8000-0000000000a1"
+        val launches = PaneNotificationLaunches()
+        launches.draftOpened()
+        launches.open(window, kind = LaunchKind.RexTab)
+        assertEquals(LaunchKind.RexTab, launches.pendingKind)
+        assertEquals(LaunchKind.Pane, launches.kind)
+        launches.draftClosed()
+        assertEquals(LaunchKind.RexTab, launches.kind)
+        val saved = Bundle().also { launches.saveTo(it, received = null) }
+        val restored = PaneNotificationLaunches().apply { restoreFrom(saved, null, receivedKind = LaunchKind.RexTab) }
+        assertEquals(window, restored.token)
+        assertEquals(LaunchKind.RexTab, restored.kind)
     }
 }

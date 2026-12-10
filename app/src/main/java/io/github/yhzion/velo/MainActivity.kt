@@ -39,6 +39,12 @@ import io.github.yhzion.velo.ui.PaneMenuShortcut
 import io.github.yhzion.velo.ui.PaneSurfaceView
 import io.github.yhzion.velo.ui.SettingsSheet
 import io.github.yhzion.velo.ui.SshQuestionDialog
+import io.github.yhzion.velo.ui.RexLink
+import io.github.yhzion.velo.ui.RexLinks
+import io.github.yhzion.velo.ui.SettingsRoute
+import io.github.yhzion.velo.ui.asText
+import io.github.yhzion.velo.ui.rexSettingsRoute
+import io.github.yhzion.velo.ui.settingsLinkPath
 import io.github.yhzion.velo.ui.OpeningView
 import io.github.yhzion.velo.ui.Splash
 import io.github.yhzion.velo.ui.SplashSeen
@@ -79,9 +85,14 @@ class MainActivity : ComponentActivity() {
     /** Ctrl+Shift+P, which opens the palette, is followed like the pane picker's F10, by a tracker of its own. */
     private val paletteShortcut = PaneMenuShortcut()
     private val movePaneShortcut = PaneMenuShortcut()
-    /** A pane notification's token, or a home-screen shortcut's address (#545): both open their target the same way. */
+    /**
+     * A pane notification's token, a home-screen shortcut's address (#545) or the window id of a `rex://tab` link (#860):
+     * each opens its target the same way.
+     */
     private val notificationLaunches = PaneNotificationLaunches()
     private var receivedNotification: String? = null
+    /** The path of the `rex://settings/…` link the activity's intent brought (#860), which the screens have not opened yet. */
+    private var broughtSettingsLink by mutableStateOf<String?>(null)
     /** A home-screen shortcut's rules (#545): the core's. */
     private val shortcuts: ShortcutRules = NativeShortcutRules
     /** The cold start's splash is playing over the screens ([showSplash]). */
@@ -98,13 +109,15 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         input = TerminalInputView(this)
         val received = launchTarget(intent)
-        receivedNotification = received?.value
+        // A `rex://settings/…` link is no launch the notice shows: Settings opens at its page, below, once.
+        val opening = received as? LaunchTarget.Opening
+        receivedNotification = opening?.value
         // A restored task may be launched by a new notification or shortcut. Consume a new target,
         // but do not replay an intent the previous activity already finished handling.
-        notificationLaunches.restoreFrom(savedInstanceState, received?.value, received?.shortcut == true)
+        notificationLaunches.restoreFrom(savedInstanceState, opening?.value, opening?.kind ?: LaunchKind.Pane)
         // Once per process, and not for a restored activity or a notification: those go straight to their screen.
         splash = showSplash(shownInProcess = SplashSeen.inProcess, restored = savedInstanceState != null,
-            deepLink = receivedNotification != null || intent?.hasExtra(SshQuestionNotices.EXTRA_TARGET) == true)
+            deepLink = received != null || intent?.hasExtra(SshQuestionNotices.EXTRA_TARGET) == true)
         SplashSeen.inProcess = true
 
         // The area behind edge-to-edge content stays dark, including during IME resize.
@@ -128,10 +141,14 @@ class MainActivity : ComponentActivity() {
                             key(notificationLaunches.generation) {
                                 val gate = notificationLaunches.token?.let { token ->
                                     val leave = { notificationLaunches.clear() }
-                                    // A remote the user disconnected is offered, not opened (#630): Connect lets the launch go on as before.
-                                    disconnectedLaunchGate(app, token, notificationLaunches.shortcut, shortcuts, leave)
-                                        // A shortcut's address names its target itself; a notification's token is looked up.
-                                        ?: if (notificationLaunches.shortcut) homeShortcutGate(app, token, shortcuts, leave) else paneNotificationGate(app, token, leave)
+                                    // The tab a `rex://tab` link names is found among the remotes Velo is connected to before it opens (#860).
+                                    if (notificationLaunches.kind == LaunchKind.RexTab) rexTabGate(app, token, shortcuts, leave) else {
+                                        // A remote the user disconnected is offered, not opened (#630): Connect lets the launch go on as before.
+                                        disconnectedLaunchGate(app, token, notificationLaunches.kind == LaunchKind.Shortcut, shortcuts, leave)
+                                            // A shortcut's address names its target itself; a notification's token is looked up.
+                                            ?: if (notificationLaunches.kind == LaunchKind.Shortcut) homeShortcutGate(app, token, shortcuts, leave)
+                                            else paneNotificationGate(app, token, leave)
+                                    }
                                 }
                                 Screens(gate)
                             }
@@ -146,6 +163,7 @@ class MainActivity : ComponentActivity() {
         setContentView(root)
         // A recreated activity still holds its first intent: what it asked for was done then.
         if (savedInstanceState == null) {
+            (received as? LaunchTarget.Settings)?.let { broughtSettingsLink = it.link.asText() }
             sshQuestionIntent(intent)
             debugIntent(intent)
         }
@@ -172,6 +190,11 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Screens(gate: PaneNotificationGate?) {
         var settings by rememberSaveable { mutableStateOf(false) }
+        // The `rex://settings/…` link Settings opens at, as the link spells its path ([RexLink.Settings.asText]); null: its start.
+        var settingsLink by rememberSaveable { mutableStateOf<String?>(null) }
+        // A settings link another app's intent brought ([onNewIntent]) opens when the screens are next drawn, once.
+        val brought = broughtSettingsLink
+        if (brought != null) SideEffect { settingsLink = brought; settings = true; broughtSettingsLink = null }
         var tailscale by rememberSaveable { mutableStateOf(false) }
         var pairing by rememberSaveable { mutableStateOf(false) }
         val paired = app.pairingRemoteId?.let(app::savedConnection)
@@ -208,7 +231,7 @@ class MainActivity : ComponentActivity() {
             // server found there, connect a saved one again, or scan a code. The computer picked there stays on the
             // start screen while it opens: at once when it is fast, as step 3 when not.
             conn == null || openingView != OpeningView.None -> StartScreen(
-                app, onAddByQr = { pairing = true }, onSettings = { settings = true },
+                app, onAddByQr = { pairing = true }, onSettings = { settingsLink = null; settings = true },
                 opening = opening.takeIf { openingView == OpeningView.Show }, keep = opening?.url,
                 onConnect = { server ->
                     if (opening == null) {
@@ -223,10 +246,11 @@ class MainActivity : ComponentActivity() {
             )
             else -> CompositionLocalProvider(LocalMacroKeys provides app.settings.macros) {
                 Workspace(app, conn, input, fold, gate, notificationLaunches, settingsOpen = settings,
-                    onSettings = { settings = true }, onTailscale = { tailscale = true })
+                    onSettings = { link -> settingsLink = link?.asText(); settings = true }, onTailscale = { tailscale = true })
             }
         }
-        if (settings && !notice && !pairing && !tailscale && paired == null) SettingsSheet(app, onClose = { settings = false })
+        if (settings && !notice && !pairing && !tailscale && paired == null) SettingsSheet(app, onClose = { settings = false },
+            start = settingsLink?.let { rexSettingsRoute(settingsLinkPath(it)) } ?: SettingsRoute())
         // First time a remote is connected: ask whether Velo may stay connected off screen.
         if (!notice && !pairing && !tailscale && paired == null && conn?.connected == true) BackgroundPrompt(app)
         // An SSH login that waits for the user (a host key, a password): over whatever screen is up.
@@ -380,22 +404,34 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        launchTarget(intent)?.let {
-            receivedNotification = it.value
-            input.disconnectInput()
-            notificationLaunches.open(it.value, it.shortcut)
+        when (val target = launchTarget(intent)) {
+            is LaunchTarget.Opening -> {
+                receivedNotification = target.value
+                input.disconnectInput()
+                notificationLaunches.open(target.value, target.kind)
+            }
+            is LaunchTarget.Settings -> broughtSettingsLink = target.link.asText()
+            null -> Unit
         }
         sshQuestionIntent(intent)
         debugIntent(intent)
     }
 
     /**
-     * What [intent] asks to open: a pane notification's token, or a home-screen shortcut's address (#545); null for
-     * neither. Which of the two it is, is decided here, from the intent's action, and stays with it.
+     * What [intent] asks to open: a pane notification's token, a home-screen shortcut's address (#545), or a `rex://`
+     * link (#860): the window id of a tab's, which opens as a shortcut's tab does, or a settings link, which opens
+     * Settings at its page. Null for none of them. Which it is, is decided here, from the intent's action and its data,
+     * and stays with it.
      */
     private fun launchTarget(intent: Intent?): LaunchTarget? =
-        PaneNotifications.token(intent)?.let { LaunchTarget(it, shortcut = false) }
-            ?: HomeShortcuts.address(intent, shortcuts)?.let { LaunchTarget(it, shortcut = true) }
+        PaneNotifications.token(intent)?.let { LaunchTarget.Opening(it, LaunchKind.Pane) }
+            ?: HomeShortcuts.address(intent, shortcuts)?.let { LaunchTarget.Opening(it, LaunchKind.Shortcut) }
+            ?: RexLinks.target(intent)?.let { link ->
+                when (link) {
+                    is RexLink.Tab -> LaunchTarget.Opening(link.window, LaunchKind.RexTab)
+                    is RexLink.Settings -> LaunchTarget.Settings(link)
+                }
+            }
 
     /** "REMOTE needs your answer to connect" was tapped: its remote is shown, with the question if it still waits. */
     private fun sshQuestionIntent(intent: Intent?) {
@@ -453,5 +489,12 @@ internal fun HoldWindowInsets() {
     WindowInsets.safeDrawing
 }
 
-/** A pane notification's token, or a home-screen shortcut's address ([shortcut], #545), as an intent brought it. */
-private data class LaunchTarget(val value: String, val shortcut: Boolean)
+/**
+ * What an intent asks to open ([MainActivity.launchTarget]). [Opening] is a launch the notice shows in the place of
+ * the screens ([PaneNotificationLaunches]): [value] is the token or the address, of its [kind]. [Settings] is a
+ * `rex://settings/…` link (#860), whose page Settings opens at.
+ */
+private sealed interface LaunchTarget {
+    data class Opening(val value: String, val kind: LaunchKind) : LaunchTarget
+    data class Settings(val link: RexLink.Settings) : LaunchTarget
+}

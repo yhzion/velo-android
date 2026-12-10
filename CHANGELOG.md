@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- A rex:// link tapped in the terminal, or opened from the browser, no longer dead-ends: one to a tab selects it and one to a settings page opens Settings there; Velo does not open a pairing link.
+
 ## 2.33.0 - 2026-12-10
 
 ### Changed
