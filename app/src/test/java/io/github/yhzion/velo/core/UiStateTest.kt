@@ -82,4 +82,15 @@ class UiStateTest {
         // The steady copy, which leaves out what changes many times a second, keeps the layout.
         assertEquals(tab.layout, delivered.steady.sessions[1].tabs!![0].layout)
     }
+
+    /** A delivery may carry a top-level key no field of the state has: the core sent `url`, `hosts` and
+     *  `hostsHash` until #359 removed them, and the wire decoder must keep taking such a state (`UiState.wireJson`
+     *  ignores unknown keys, #873). */
+    @Test fun aStateCarryingAnExtraTopLevelKeyStillDecodes() {
+        val withExtra = text.replaceFirst("{", """{"url":"rex://127.0.0.1",""")
+        val delivered = checkNotNull(StateAccumulator { error("unexpected resync") }.accept(1, true, withExtra))
+        assertEquals(UiState.decode(text).sessions, delivered.state.sessions)
+        assertEquals(UiState.decode(text).blocks, delivered.state.blocks)
+        assertEquals("block:m", delivered.state.focused)
+    }
 }

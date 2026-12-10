@@ -12,6 +12,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 /**
@@ -27,13 +28,21 @@ internal object ScalarFixtures {
     /** The fields that are each a group of their own: a patch carries them without the scalars. */
     private val groups = setOf("sessions", "windows", "blocks")
 
+    /** The scalars: every field of the descriptor but the groups. [scalars]' `without` may name only one of these. */
+    private val scalarNames = (0 until fields.elementsCount).map(fields::getElementName).toSet() - groups
+
     /**
      * A patch of the scalar group: every scalar but [without], complete otherwise. A field [values] give nothing
      * takes what its type allows: null when it can be null, false for a boolean, 0 for a counter and "" for a
      * string that cannot be null.
      */
-    fun scalars(values: Map<String, Any?> = emptyMap(), without: String? = null): String =
-        write(values, leftOut = groups + listOfNotNull(without))
+    fun scalars(values: Map<String, Any?> = emptyMap(), without: String? = null): String {
+        // A name that is not a scalar of the state would leave out nothing: a misspelling, or a group's name.
+        // It is refused as an unknown key of [values] is at the end of [write].
+        if (without != null && without !in scalarNames)
+            error("ScalarFixtures leaves no scalar named \"$without\" out: the state has no such scalar")
+        return write(values, leftOut = groups + listOfNotNull(without))
+    }
 
     /** A whole state: the scalar group and the other groups, which [values] give or which are empty. */
     fun state(values: Map<String, Any?> = emptyMap()): String = write(values, leftOut = emptySet())
@@ -102,5 +111,14 @@ class ScalarFixturesTest {
         assertEquals("", checkNotNull(stream.accept(1, true, ScalarFixtures.state())).state.status)
         val patched = checkNotNull(stream.accept(2, false, ScalarFixtures.scalars(mapOf("status" to "connected"))))
         assertEquals("connected", patched.state.status)
+    }
+
+    @Test fun aNameThatIsNoScalarOfTheStateCannotBeLeftOut() {
+        // A misspelt scalar, or a group's name, in `without` would leave out nothing: the fixture would be a
+        // complete scalar group. Both are refused, as an unknown key of `values` is.
+        val misspelt = assertThrows(IllegalStateException::class.java) { ScalarFixtures.scalars(without = "balanceNoticeID") }
+        assertEquals("""ScalarFixtures leaves no scalar named "balanceNoticeID" out: the state has no such scalar""", misspelt.message)
+        val group = assertThrows(IllegalStateException::class.java) { ScalarFixtures.scalars(without = "blocks") }
+        assertEquals("""ScalarFixtures leaves no scalar named "blocks" out: the state has no such scalar""", group.message)
     }
 }
