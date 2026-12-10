@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- Balance splits after opening or closing: a notice no longer comes for a split this phone made itself when the connection dropped before the server's answer came.
+
 ## 2.33.2 - 2026-12-10
 
 ### Added

@@ -585,6 +585,9 @@ const Follow = struct {
     again: bool = false,
     /// The view was asked for or brought on this control connection.
     asked: bool = false,
+    /// The view is this connection's word: read on it. One held from the connection before
+    /// (`clearLink`) is not, and says nothing of what the session has now (`adopt`, #872).
+    view_current: bool = false,
 };
 
 /// The lead block of a tab of a followed session, when it is a terminal: what the state
@@ -881,6 +884,20 @@ const BalanceNote = struct {
 /// Owned.
 const SeenSplit = struct { session: []u8, id: []u8, own: bool, held: bool = false };
 
+/// A split this phone's own request made, by session and by the id its answer gave, until a
+/// view shows it (#859). `revision` is the session's revision that answer named: a view older
+/// than that was asked before the split was made, and says nothing of it (#872). Owned.
+const MadeSplit = struct {
+    session: []u8,
+    id: []u8,
+    revision: ?i64 = null,
+
+    fn free(s: MadeSplit, gpa: Allocator) void {
+        gpa.free(s.session);
+        gpa.free(s.id);
+    }
+};
+
 const Pending = union(enum) {
     bootstrap,
     pane_baseline: u64,
@@ -979,6 +996,10 @@ const Pending = union(enum) {
     /// it. `cwd` is the directory Velo keeps for the pane, sent when the answer names none.
     /// Owned.
     new_split_pwd: struct { session: []u8, anchor: []u8, direction: protocol.SplitDirection, cwd: []u8 },
+    /// `session.new_split`, or `session.move_block` of a pane docked beside an anchor (intent
+    /// `dock`), with the session it may make a split in (its id): its answer names the splits
+    /// it made (`splitMade`). Owned.
+    split_asked: []u8,
     dock_tab_created,
     dock_tab_moved,
     /// The `block.close` of a dock tab's temporary anchor, as `close`. Its revision counts
@@ -1810,6 +1831,8 @@ pub const Core = struct {
     picked_serial: u64 = 0,
     view_arena: ?std.heap.ArenaAllocator = null,
     view: ?model.View = null,
+    /// Whether the held view is this connection's word (`Follow.view_current`).
+    view_current: bool = false,
     /// Highest `session_view_changed` revision seen for the selected session.
     want_revision: i64 = -1,
     view_inflight: bool = false,
@@ -1851,9 +1874,17 @@ pub const Core = struct {
     /// (#859): auto-balance tells of those it evens out (`seeSplits`). Kept over a session
     /// change and a lost link: a split keeps its id while it exists.
     seen_splits: std.ArrayList(SeenSplit) = .empty,
-    /// The splits this phone's own requests made, by the id the answer gave, until a view shows
-    /// each (#859): told of never. Owned.
-    made_splits: std.ArrayList([]u8) = .empty,
+    /// The splits this phone's own requests made, by session and by the id the answer gave,
+    /// until a view shows each (#859): told of never. A view of their session that does not
+    /// show one drops it (#872). Owned.
+    made_splits: std.ArrayList(MadeSplit) = .empty,
+    /// The sessions of the splits this phone asked for whose answer the link took with it
+    /// (#872), one entry for each request that was on its way: the server may have made the
+    /// split, and no answer names it. The next view of a session that is this connection's
+    /// word takes each split it shows for the first time as this phone's own, one entry each,
+    /// and the entries of that session go with the view, taken or not. Kept over a session
+    /// change, as the made splits are. Owned.
+    unanswered_splits: std.ArrayList([]u8) = .empty,
     /// How many balances after this phone's own split or close moved a split that came with a
     /// ratio of its own: the state's `balanceNoticeId`, which the app shows a notice for each
     /// of (#859). A balance counts once, however many such splits it moved.
@@ -1997,6 +2028,7 @@ pub const Core = struct {
         self.forgetOwnRatios();
         self.seen_splits.deinit(gpa);
         self.made_splits.deinit(gpa);
+        self.unanswered_splits.deinit(gpa);
         self.forgetAllFloating();
         self.floating.deinit(gpa);
         self.follows.deinit(gpa);
@@ -2298,7 +2330,9 @@ pub const Core = struct {
                 } else {
                     // A pane the core does not know gets its split at once, in the home directory.
                     const request = self.next_id;
-                    _ = self.sendCreate(protocol.methods.newSplit, protocol.newSplit(gpa, session, s.block, s.direction, null, &self.createKey()), .command);
+                    const asked = self.splitAsked(session);
+                    const payload = protocol.newSplit(gpa, session, s.block, s.direction, null, &self.createKey());
+                    if (!self.sendCreate(protocol.methods.newSplit, payload, asked)) freePending(gpa, asked);
                     self.expectBalance(request, s.block, true);
                 }
             },
@@ -2308,7 +2342,7 @@ pub const Core = struct {
             .dock => |block| if (self.sessionForCommand()) |session| {
                 const anchor = if (self.view) |*v| dockAnchor(v, block) else null;
                 if (anchor) |a| {
-                    self.sendCommand(protocol.methods.moveBlock, protocol.moveBlock(gpa, session, block, a));
+                    self.sendSplitCommand(session, protocol.methods.moveBlock, protocol.moveBlock(gpa, session, block, a));
                 } else {
                     self.noteError("conflict", "no tiled pane to dock beside");
                 }
@@ -3196,14 +3230,27 @@ pub const Core = struct {
 
     /// A new view of its session is held: note its splits (#859), before anything is balanced
     /// in it. A split not seen before is remembered with whether it came with a ratio of its
-    /// own, unless this phone made it (`splitMade`); one that is no longer at such a ratio, as
-    /// Balance Splits or another device leaves it, is not one of its own any more. A split that
-    /// left the view is forgotten. The other sessions' splits stay as they were remembered,
-    /// until a view of theirs is held.
-    fn seeSplits(self: *Core, view: *const model.View) void {
+    /// own, unless this phone made it (`splitMade`) or asked for it and lost the answer
+    /// (`keepUnansweredSplits`); one that is no longer at such a ratio, as Balance Splits or
+    /// another device leaves it, is not one of its own any more. A split that left the view is
+    /// forgotten, and so is a split this phone made that the view, new enough to show it, does
+    /// not have, with every ask of the session (#872). The other sessions' splits stay as they
+    /// were remembered, until a view of theirs is held.
+    ///
+    /// `earlier`: the view is not this connection's word (`Follow.view_current`), one taken
+    /// over from a follow that the connection before read. It may have been read before the
+    /// link's end, so with an ask of the session standing it decides nothing of what is this
+    /// phone's own: a split it shows for the first time may be the one that was asked for as
+    /// well as one there before, and is told of never; the asks wait for the view read after it.
+    fn seeSplits(self: *Core, view: *const model.View, earlier: bool) void {
         const gpa = self.gpa;
+        var asks = false;
+        for (self.unanswered_splits.items) |kept| {
+            if (std.mem.eql(u8, kept, view.session)) asks = true;
+        }
+        const undecided = earlier and asks;
         for (self.seen_splits.items) |*s| s.held = false;
-        for (view.windows) |w| if (w.layout) |layout| self.seeSplit(view.session, layout);
+        for (view.windows) |w| if (w.layout) |layout| self.seeSplit(view.session, layout, undecided);
         var i: usize = 0;
         while (i < self.seen_splits.items.len) {
             const s = self.seen_splits.items[i];
@@ -3215,20 +3262,48 @@ pub const Core = struct {
             gpa.free(s.id);
             gpa.free(s.session);
         }
+        // What the view shows of the session's splits is all it has: a split this phone made
+        // that is not among them was closed, here or elsewhere, and is not kept past the view.
+        // A view older than the split's answer was asked before the split was made, and says
+        // nothing of it.
+        i = 0;
+        while (i < self.made_splits.items.len) {
+            const kept = self.made_splits.items[i];
+            if (!std.mem.eql(u8, kept.session, view.session) or (kept.revision != null and view.revision < kept.revision.?)) {
+                i += 1;
+                continue;
+            }
+            _ = self.made_splits.orderedRemove(i);
+            kept.free(gpa);
+        }
+        // The asks of the session go with its view, whether a split took one or not, but not
+        // with one that is not this connection's word: it may have been read before they were
+        // made, and the view read after it takes them.
+        if (undecided) return;
+        i = 0;
+        while (i < self.unanswered_splits.items.len) {
+            const kept = self.unanswered_splits.items[i];
+            if (!std.mem.eql(u8, kept, view.session)) {
+                i += 1;
+                continue;
+            }
+            _ = self.unanswered_splits.orderedRemove(i);
+            gpa.free(kept);
+        }
     }
 
-    fn seeSplit(self: *Core, session: []const u8, layout: *const model.Layout) void {
+    fn seeSplit(self: *Core, session: []const u8, layout: *const model.Layout, undecided: bool) void {
         const s = switch (layout.*) {
             .block => return,
             .split => |s| s,
         };
-        self.seeSplit(session, s.first);
-        self.seeSplit(session, s.second);
+        self.seeSplit(session, s.first, undecided);
+        self.seeSplit(session, s.second, undecided);
         // A split the server gave no id cannot be told from another across views.
         if (s.id.len == 0) return;
         const gpa = self.gpa;
         // This phone's own split, at whatever ratio the view first shows it.
-        const made = self.madeHere(s.id);
+        const made = self.madeHere(session, s.id);
         for (self.seen_splits.items) |*seen| {
             if (!std.mem.eql(u8, seen.id, s.id) or !std.mem.eql(u8, seen.session, session)) continue;
             seen.held = true;
@@ -3237,43 +3312,81 @@ pub const Core = struct {
         }
         const copy = gpa.dupe(u8, s.id) catch return;
         const owner = gpa.dupe(u8, session) catch return gpa.free(copy);
-        self.seen_splits.append(gpa, .{ .session = owner, .id = copy, .own = !made and balance.ofItsOwn(layout), .held = true }) catch {
+        // Seen for the first time: while an ask of its session stands, it is taken as the split
+        // a request of this phone made whose answer was lost (#872). Of a view that may have
+        // been read before the ask nothing is known: that one is told of never too.
+        const asked = !undecided and self.unansweredHere(session);
+        self.seen_splits.append(gpa, .{ .session = owner, .id = copy, .own = !(made or asked or undecided) and balance.ofItsOwn(layout), .held = true }) catch {
             gpa.free(copy);
             gpa.free(owner);
         };
     }
 
-    /// Whether `id` is a split this phone made that no view has shown yet (`splitMade`): this
-    /// view shows it now, so it is taken from those.
-    fn madeHere(self: *Core, id: []const u8) bool {
+    /// Whether `id` is a split of `session` this phone made that no view has shown yet
+    /// (`splitMade`): this view shows it now, so it is taken from those.
+    fn madeHere(self: *Core, session: []const u8, id: []const u8) bool {
         for (self.made_splits.items, 0..) |kept, i| {
-            if (!std.mem.eql(u8, kept, id)) continue;
+            if (!std.mem.eql(u8, kept.id, id) or !std.mem.eql(u8, kept.session, session)) continue;
             _ = self.made_splits.orderedRemove(i);
+            kept.free(self.gpa);
+            return true;
+        }
+        return false;
+    }
+
+    /// Whether a split this phone asked for is still waited for in `session`
+    /// (`keepUnansweredSplits`): the split is seen for the first time now, so it is taken as
+    /// the one that request made, and its ask goes.
+    fn unansweredHere(self: *Core, session: []const u8) bool {
+        for (self.unanswered_splits.items, 0..) |kept, i| {
+            if (!std.mem.eql(u8, kept, session)) continue;
+            _ = self.unanswered_splits.orderedRemove(i);
             self.gpa.free(kept);
             return true;
         }
         return false;
     }
 
-    /// The answer to a request of this phone names the splits it made: `split_ids` of
-    /// `session.new_split`, `created_split_id` of `session.move_block`. They are this phone's
-    /// own, told of never (#859), at whatever ratio a view first shows them: kept by id until
-    /// one does, as the answer does not say which session they are in.
-    fn splitMade(self: *Core, payload: ?json.Value) void {
+    /// The answer to a request of this phone names the splits it made in `session`: `split_ids`
+    /// of `session.new_split`, `created_split_id` of `session.move_block`. They are this
+    /// phone's own, told of never (#859), at whatever ratio a view first shows them: kept by
+    /// session and id until one does.
+    fn splitMade(self: *Core, session: []const u8, payload: ?json.Value) void {
         const value = payload orelse return;
+        const revision = model.int(model.get(value, "revision"));
         for (model.items(model.get(value, "split_ids"))) |id| {
-            if (model.str(id)) |named| self.keepMadeSplit(named);
+            if (model.str(id)) |named| self.keepMadeSplit(session, named, revision);
         }
-        if (model.str(model.get(value, "created_split_id"))) |id| self.keepMadeSplit(id);
+        if (model.str(model.get(value, "created_split_id"))) |id| self.keepMadeSplit(session, id, revision);
     }
 
-    fn keepMadeSplit(self: *Core, id: []const u8) void {
+    fn keepMadeSplit(self: *Core, session: []const u8, id: []const u8, revision: ?i64) void {
         if (id.len == 0) return;
         for (self.made_splits.items) |kept| {
-            if (std.mem.eql(u8, kept, id)) return;
+            if (std.mem.eql(u8, kept.id, id) and std.mem.eql(u8, kept.session, session)) return;
         }
-        const copy = self.gpa.dupe(u8, id) catch return;
-        self.made_splits.append(self.gpa, copy) catch self.gpa.free(copy);
+        const gpa = self.gpa;
+        const owner = gpa.dupe(u8, session) catch return;
+        const copy = gpa.dupe(u8, id) catch return gpa.free(owner);
+        self.made_splits.append(gpa, .{ .session = owner, .id = copy, .revision = revision }) catch {
+            gpa.free(owner);
+            gpa.free(copy);
+        };
+    }
+
+    /// The link ended with requests on their way that may have made splits: whether the server
+    /// ran each is not known, and no answer names what it made. Each leaves its session among
+    /// the unanswered splits until the next view of that session that is this connection's
+    /// word (`seeSplits`), where a split seen for the first time is taken as this phone's own
+    /// (#872). Called before `keepCreatesAgain`, which takes the creates' entries out of the
+    /// requests on their way.
+    fn keepUnansweredSplits(self: *Core) void {
+        var it = self.pending.iterator();
+        while (it.next()) |kv| {
+            const session = splitSession(kv.value_ptr.*) orelse continue;
+            const copy = self.gpa.dupe(u8, session) catch continue;
+            self.unanswered_splits.append(self.gpa, copy) catch self.gpa.free(copy);
+        }
     }
 
     /// Auto-balance is about to move the split `id` of `session`: true when that split came
@@ -3297,8 +3410,10 @@ pub const Core = struct {
             self.gpa.free(s.session);
         }
         self.seen_splits.clearRetainingCapacity();
-        for (self.made_splits.items) |kept| self.gpa.free(kept);
+        for (self.made_splits.items) |kept| kept.free(self.gpa);
         self.made_splits.clearRetainingCapacity();
+        for (self.unanswered_splits.items) |kept| self.gpa.free(kept);
+        self.unanswered_splits.clearRetainingCapacity();
     }
 
     /// Intent `minimizeFloating`: one request per floating layer of tab `window` (`minimize`),
@@ -5543,6 +5658,9 @@ pub const Core = struct {
     /// Forget everything tied to the control connection that just ended.
     fn clearLink(self: *Core) void {
         const gpa = self.gpa;
+        // Before their entries go, and before the creates are set apart: a request that may
+        // have made a split lost its answer with the link (#872).
+        self.keepUnansweredSplits();
         // Before their entries go: the creates on their way lost their answer with the link, and
         // each goes once more on the next connection (#796).
         self.keepCreatesAgain();
@@ -5607,11 +5725,14 @@ pub const Core = struct {
         if (self.pane_watches) |watches| for (watches.items) |*w| w.reset(gpa);
         self.view_inflight = false;
         self.view_again = false;
+        // The views held are the connection's that ended: none is the next one's word (#872).
+        self.view_current = false;
         var follows = self.follows.valueIterator();
         while (follows.next()) |f| {
             f.*.inflight = false;
             f.*.again = false;
             f.*.asked = false;
+            f.*.view_current = false;
         }
         for ([_]*std.StringHashMapUnmanaged(*Lead){ &self.leads, &self.stashed, &self.beside }) |map| {
             var leads = map.valueIterator();
@@ -5641,6 +5762,18 @@ pub const Core = struct {
         }
     }
 
+    /// The session a request of this phone may have made a split in, whose answer names the
+    /// splits it made (`splitMade`): `session.new_split`, a pane move, a pane docked beside an
+    /// anchor. Null of every other request, and of the temporary split of a tab a pane is moved
+    /// to (`moveIntoDockTab`): its anchor closes at once, and no view shows it.
+    fn splitSession(p: Pending) ?[]const u8 {
+        return switch (p) {
+            .split_asked => |session| session,
+            .pane_moved => |m| m.session,
+            else => null,
+        };
+    }
+
     fn freePending(gpa: Allocator, p: Pending) void {
         switch (p) {
             .new_tab_pwd => |question| {
@@ -5654,7 +5787,7 @@ pub const Core = struct {
                 gpa.free(question.anchor);
                 gpa.free(question.cwd);
             },
-            .attach, .follow_view, .late_follow, .window_moved, .stash_floated => |session| gpa.free(session),
+            .attach, .follow_view, .late_follow, .window_moved, .stash_floated, .split_asked => |session| gpa.free(session),
             .new_tab => |asked| gpa.free(asked.session),
             .undo_close => |sent| sent.free(gpa),
             .window_transferred => |m| {
@@ -6022,6 +6155,21 @@ pub const Core = struct {
         _ = self.sendRequest(method, text, .command);
     }
 
+    /// `sendCommand` for a request that may make a split of `session`: its answer names the
+    /// split, which is this phone's own (`splitMade`).
+    fn sendSplitCommand(self: *Core, session: []const u8, method: []const u8, payload: Allocator.Error![]u8) void {
+        const text = payload catch return;
+        const asked = self.splitAsked(session);
+        if (!self.sendRequest(method, text, asked)) freePending(self.gpa, asked);
+    }
+
+    /// The entry a request that may make a split of `session` goes under: the session (its
+    /// id), which says where the splits its answer names belong (`splitSession`); `.command`
+    /// without room for a copy.
+    fn splitAsked(self: *Core, session: []const u8) Pending {
+        return if (self.gpa.dupe(u8, session)) |copy| .{ .split_asked = copy } else |_| .command;
+    }
+
     // ------------------------------------------------------------- pane moves
     //
     // The app chose a move from a layout that may have changed since, so each move is
@@ -6227,7 +6375,7 @@ pub const Core = struct {
         // A request of this phone made splits: they are its own, at whatever ratio they come
         // (#859). Not the temporary split of a tab a pane is moved to (`moveIntoDockTab`):
         // its anchor closes at once, and no view shows it.
-        if (err == null and pending != .dock_tab_moved) self.splitMade(payload);
+        if (err == null) if (splitSession(pending)) |session| self.splitMade(session, payload);
         switch (pending) {
             .pane_write_check => |op| self.paneWriteChecked(op, payload, err),
             .pane_write_owner => |op| self.paneWriteOwned(op, payload, err),
@@ -6701,7 +6849,7 @@ pub const Core = struct {
                 if (model.str(model.get(payload orelse .null, "title"))) |title| _ = self.setTitle(&lead.title, title);
             },
             // A close that failed closed nothing: nothing is held for an undo (#631).
-            .close, .command => {
+            .close, .command, .split_asked => {
                 self.closeAnswered(request_id, err == null);
                 self.balanceAnswered(request_id, payload, err != null);
                 if (err) |e| {
@@ -6784,7 +6932,8 @@ pub const Core = struct {
                     null;
                 const cwd = reported orelse (if (question.cwd.len > 0) question.cwd else null);
                 const request = self.next_id;
-                self.sendCreateFor(question.session, protocol.methods.newSplit, protocol.newSplit(gpa, question.session, question.anchor, question.direction, cwd, &self.createKey()), .command);
+                const split = protocol.newSplit(gpa, question.session, question.anchor, question.direction, cwd, &self.createKey());
+                self.sendCreateFor(question.session, protocol.methods.newSplit, split, self.splitAsked(question.session));
                 if (self.view) |v| if (std.mem.eql(u8, v.session, question.session)) {
                     self.expectBalance(request, question.anchor, true);
                 };
@@ -8169,7 +8318,7 @@ pub const Core = struct {
             follow.view = null;
             follow.arena = null;
             self.want_revision = @max(self.want_revision, follow.want_revision);
-            self.installView(view, arena, null, .adopted);
+            self.installView(view, arena, null, .{ .adopted = follow.view_current });
         };
         // `installView` asked already when the follow knew of a newer revision.
         if (!self.view_inflight) self.requestView();
@@ -8565,12 +8714,13 @@ pub const Core = struct {
         self.installView(parsed, arena, tickets, source);
     }
 
-    const ViewSource = enum {
+    const ViewSource = union(enum) {
         bootstrap,
         attach,
         update,
-        /// The view the session was followed with, taken over when it is selected.
-        adopted,
+        /// The view the session was followed with, taken over when it is selected: whether it
+        /// is this connection's word (`Follow.view_current`).
+        adopted: bool,
     };
 
     /// Make `view`, which lives in `arena`, the selected session's: its panes follow.
@@ -8597,7 +8747,13 @@ pub const Core = struct {
         self.dirty = true;
         self.settleFloating();
         self.settleAsked();
-        if (self.view) |*held| self.seeSplits(held);
+        // A view read now is this connection's word; one taken over from a follow is it only
+        // if the follow's was (`seeSplits`).
+        self.view_current = switch (source) {
+            .adopted => |current| current,
+            else => true,
+        };
+        if (self.view) |*held| self.seeSplits(held, !self.view_current);
         self.settleBalance();
         // A new view: its active tab is the server's word, until a pick is written over it.
         if (self.picked) |*p| {
@@ -8870,6 +9026,7 @@ pub const Core = struct {
         follow.want_revision = self.want_revision;
         // A view held while the link is down is read again by the next connection.
         follow.asked = self.ready and follow.view != null;
+        follow.view_current = self.view_current;
         self.syncLeads(follow);
         if (follow.view) |v| if (follow.want_revision > v.revision) self.requestFollowView(follow);
     }
@@ -8921,6 +9078,7 @@ pub const Core = struct {
         if (follow.arena) |old| old.deinit();
         follow.arena = arena;
         follow.view = parsed;
+        follow.view_current = true;
         self.dirty = true;
         self.syncLeads(follow);
         // A demanded block the view draws now starts; one it no longer draws stops.

@@ -1190,13 +1190,25 @@ Behaviour:
     loss: a view of another session leaves it as it is, and an entry goes when a later view
     of its session no longer has the split. A split this phone made itself is known another
     way: by the ids the server's answers name, `split_ids` of `session.new_split` and
-    `created_split_id` of `session.move_block`, and it is never told of, whatever ratio it
-    first shows. When the balance after this phone's own split or close moves a split that
-    came with a ratio of its own, the state's `balanceNoticeId` counts it, once per balance
-    even where one balance moves several such splits, and each of them is told of once; the
-    app shows a notice that says what happened and how to keep a ratio. Balance Splits
-    itself tells nothing. A split left at the half or the even one, by Balance Splits or
-    another device, is no longer one of its own.
+    `created_split_id` of `session.move_block`, each kept with the session its request was
+    sent in until a view shows it, and it is never told of, whatever ratio it first shows
+    (#872). An entry goes when a later view of its session, at least at the revision the
+    answer named, no longer has the split: one closed elsewhere before any view showed it
+    is not kept past that view. A request that may have made a split and lost its answer
+    with the link leaves, by its session, an ask that no view has shown yet: the next view
+    of that session read on the new link takes each split it shows for the first time as
+    this phone's own, one ask each, and the asks of the session go with that view, taken or
+    not. A split this phone made whose answer was lost is so never told of, and a split
+    another device made in that window is taken as this phone's own, which tells nothing:
+    a wrong notice is the worse fault. While an ask of that session stands, a view taken
+    over from a follow that the connection before read may be older than it: that view
+    decides nothing of the ask, and tells of nothing it shows for the first time. When the
+    balance after this phone's own split or close moves a split that came with a ratio of
+    its own, the state's `balanceNoticeId` counts it, once per balance even where one
+    balance moves several such splits, and each of them is told of once; the app shows a
+    notice that says what happened and how to keep a ratio. Balance Splits itself tells
+    nothing. A split left at the half or the even one, by Balance Splits or another device,
+    is no longer one of its own.
 - paste → terminal write of the bytes of `protocol.pasteInput`. The terminal has bracketed paste
   when its pane has mode 2004 set and its stream shows a live snapshot (the test the
   composer uses); a terminal the core does not mirror has not. With bracketed paste the
