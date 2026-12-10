@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.core
 
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -14,9 +15,14 @@ class StatePatchTest {
         assertEquals(1, requests)
     }
 
-    private val scalars = """"status":"connected","server":"rex","account":"me","canTransferWindow":false,"canNewFloating":false,"canClearTerminal":false,"canResetTerminal":false,"undoCloseAvailable":false,"undoCloseId":0,"settledCloseId":0,"confirmedCloseId":0,"balanceNoticeId":0,"serverVersion":null,"controlApiRevision":null,"serverCommit":null,"serverApiRevision":null,"serverPlatform":null,"serverHostId":null,"session":"s","window":"w","focused":"b","forwards":[]"""
-    private val collections = """"sessions":[{"id":"s","tabs":[{"id":"w"}]}],"windows":[{"id":"w"}],"blocks":{"b":{"title":"old"}}"""
-    private val full = "{$scalars,$collections}"
+    /** What the fixtures here give the scalars; every other one takes the default of its type. */
+    private val given = mapOf("status" to "connected", "server" to "rex", "account" to "me", "session" to "s", "window" to "w", "focused" to "b")
+    private val scalars = ScalarFixtures.scalars(given)
+    private val full = ScalarFixtures.state(given + mapOf(
+        "sessions" to Json.parseToJsonElement("""[{"id":"s","tabs":[{"id":"w"}]}]"""),
+        "windows" to Json.parseToJsonElement("""[{"id":"w"}]"""),
+        "blocks" to Json.parseToJsonElement("""{"b":{"title":"old"}}"""),
+    ))
 
     @Test fun consecutiveCallbacksUseNativeBaselineBeforeMainDrains() {
         val stream = StateAccumulator { error("unexpected resync") }
@@ -27,8 +33,8 @@ class StatePatchTest {
         receive(8, true, full)
         receive(9, false, """{"blocks":{"b":{"title":"new"}}}""")
         receive(10, false, "{\"sessions\":[]}")
-        val cleared = scalars.substringBefore("\"session\":") + """"session":null,"window":null,"focused":null,"forwards":[]"""
-        receive(11, false, "{$cleared}")
+        val cleared = ScalarFixtures.scalars(given + mapOf("session" to null, "window" to null, "focused" to null))
+        receive(11, false, cleared)
 
         val (first, second, third, last) = queued
         assertEquals("old", first.state.blocks.getValue("b").title)
@@ -94,7 +100,7 @@ class StatePatchTest {
             val stream = StateAccumulator { requests++ }
             checkNotNull(stream.accept(5, true, full))
             assertNull(stream.accept(6, false, bad))
-            repeat(3) { assertNull(stream.accept(7, true, "{$scalars}")) }
+            repeat(3) { assertNull(stream.accept(7, true, scalars)) }
             assertEquals(1, requests)
             // A good full at the rejected patch's generation proves neither failure committed.
             assertEquals("old", checkNotNull(stream.accept(6, true, full)).state.blocks.getValue("b").title)
@@ -104,8 +110,8 @@ class StatePatchTest {
     @Test fun forwardsTravelWithTheScalars() {
         val stream = StateAccumulator { error("unexpected resync") }
         assertEquals(emptyList<ForwardInfo>(), checkNotNull(stream.accept(1, true, full)).state.forwards)
-        val forwarding = scalars.replace(""""forwards":[]""", """"forwards":[{"block":"block:f","host":"localhost","port":5173,"localPort":41000,"connections":2}]""")
-        val next = checkNotNull(stream.accept(2, false, "{$forwarding}")).state
+        val forwarding = ScalarFixtures.scalars(given + ("forwards" to Json.parseToJsonElement("""[{"block":"block:f","host":"localhost","port":5173,"localPort":41000,"connections":2}]""")))
+        val next = checkNotNull(stream.accept(2, false, forwarding)).state
         assertEquals(listOf(ForwardInfo("block:f", "localhost", 5173, 41000, 2)), next.forwards)
         // A patch of another group keeps them.
         assertEquals(next.forwards, checkNotNull(stream.accept(3, false, """{"blocks":{}}""")).state.forwards)
@@ -114,18 +120,18 @@ class StatePatchTest {
     @Test fun serverDiagnosticsTravelWithTheScalarsAndCanClearIndependently() {
         val stream = StateAccumulator { error("unexpected resync") }
         checkNotNull(stream.accept(1, true, full))
-        val withVersion = scalars.replace(""""serverVersion":null""", """"serverVersion":"1.0.1"""")
-        val withBoth = withVersion.replace(""""controlApiRevision":null""", """"controlApiRevision":22""")
-        val connected = checkNotNull(stream.accept(2, false, "{$withBoth}")).state
+        val withVersion = ScalarFixtures.scalars(given + ("serverVersion" to "1.0.1"))
+        val withBoth = ScalarFixtures.scalars(given + mapOf("serverVersion" to "1.0.1", "controlApiRevision" to 22L))
+        val connected = checkNotNull(stream.accept(2, false, withBoth)).state
         assertEquals("1.0.1", connected.serverVersion)
         assertEquals(22L, connected.controlApiRevision)
         val unchanged = checkNotNull(stream.accept(3, false, """{"blocks":{}}""")).state
         assertEquals(connected.serverVersion, unchanged.serverVersion)
         assertEquals(connected.controlApiRevision, unchanged.controlApiRevision)
-        val versionOnly = checkNotNull(stream.accept(4, false, "{$withVersion}")).state
+        val versionOnly = checkNotNull(stream.accept(4, false, withVersion)).state
         assertEquals("1.0.1", versionOnly.serverVersion)
         assertNull(versionOnly.controlApiRevision)
-        val older = checkNotNull(stream.accept(5, false, "{$scalars}")).state
+        val older = checkNotNull(stream.accept(5, false, scalars)).state
         assertNull(older.serverVersion)
         assertNull(older.controlApiRevision)
     }
@@ -133,10 +139,8 @@ class StatePatchTest {
     @Test fun theServersBuildTravelsWithTheScalars() {
         val stream = StateAccumulator { error("unexpected resync") }
         checkNotNull(stream.accept(1, true, full))
-        val build = scalars.replace(""""serverCommit":null""", """"serverCommit":"fd6318a"""")
-            .replace(""""serverApiRevision":null""", """"serverApiRevision":37""")
-            .replace(""""serverPlatform":null""", """"serverPlatform":"darwin_arm64"""")
-        val connected = checkNotNull(stream.accept(2, false, "{$build}")).state
+        val build = ScalarFixtures.scalars(given + mapOf("serverCommit" to "fd6318a", "serverApiRevision" to 37L, "serverPlatform" to "darwin_arm64"))
+        val connected = checkNotNull(stream.accept(2, false, build)).state
         assertEquals("fd6318a", connected.serverCommit)
         assertEquals(37L, connected.serverApiRevision)
         assertEquals("darwin_arm64", connected.serverPlatform)
@@ -144,7 +148,7 @@ class StatePatchTest {
         assertEquals("fd6318a", unchanged.serverCommit)
         assertEquals(37L, unchanged.serverApiRevision)
         assertEquals("darwin_arm64", unchanged.serverPlatform)
-        val gone = checkNotNull(stream.accept(4, false, "{$scalars}")).state
+        val gone = checkNotNull(stream.accept(4, false, scalars)).state
         assertNull(gone.serverCommit)
         assertNull(gone.serverApiRevision)
         assertNull(gone.serverPlatform)
@@ -153,10 +157,10 @@ class StatePatchTest {
     @Test fun theMachineTheServerRunsOnTravelsWithTheScalarsAndReplacesWhatWasKnown() {
         val stream = StateAccumulator { error("unexpected resync") }
         assertNull(checkNotNull(stream.accept(1, true, full)).state.serverHostId)
-        val named = scalars.replace(""""serverHostId":null""", """"serverHostId":"host-1"""")
-        assertEquals("host-1", checkNotNull(stream.accept(2, false, "{$named}")).state.serverHostId)
+        val named = ScalarFixtures.scalars(given + ("serverHostId" to "host-1"))
+        assertEquals("host-1", checkNotNull(stream.accept(2, false, named)).state.serverHostId)
         // Another delivery that says nothing new of it changes nothing; the group with none says none.
         assertEquals("host-1", checkNotNull(stream.accept(3, false, """{"blocks":{}}""")).state.serverHostId)
-        assertNull(checkNotNull(stream.accept(4, false, "{$scalars}")).state.serverHostId)
+        assertNull(checkNotNull(stream.accept(4, false, scalars)).state.serverHostId)
     }
 }

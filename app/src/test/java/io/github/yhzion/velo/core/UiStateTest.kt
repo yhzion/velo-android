@@ -1,15 +1,16 @@
 package io.github.yhzion.velo.core
 
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class UiStateTest {
     /** A state as the core writes it (#506): `session:o` is not shown, so its tab says how it places its panes. */
-    private val text = """
-        {"status":"connected","server":"rex","account":"me","canTransferWindow":false,"canNewFloating":false,"canClearTerminal":false,"canResetTerminal":false,"undoCloseAvailable":false,"undoCloseId":0,"settledCloseId":0,"confirmedCloseId":0,"balanceNoticeId":0,"serverVersion":null,"controlApiRevision":null,"serverCommit":null,"serverApiRevision":null,"serverPlatform":null,"serverHostId":null,"session":"session:me","window":"window:m",
-         "focused":"block:m","forwards":[],
-         "sessions":[
+    private val text = ScalarFixtures.state(mapOf(
+        "status" to "connected", "server" to "rex", "account" to "me",
+        "session" to "session:me", "window" to "window:m", "focused" to "block:m",
+        "sessions" to Json.parseToJsonElement("""[
           {"id":"session:me","label":"me","tabs":[{"id":"window:m","label":"m","panes":1,"terminalBlocks":["block:m"],"active":true,
            "minimized":false,"block":"block:m","title":"m","program":"zsh","cwd":"~","activity":"idle"}]},
           {"id":"session:o","label":"o","tabs":[
@@ -19,10 +20,11 @@ class UiStateTest {
              "second":{"dir":"column","ratio":0.5,"first":{"block":"block:a"},"second":{"block":"block:f"}}},
             "zoomed":"block:a","floating":[{"block":"block:w","x":0.125,"y":0.25,"w":0.5,"h":0.5}]},
            {"id":"window:e","label":"empty","panes":0,"terminalBlocks":[],"active":false,"minimized":false,
-            "title":"","program":"","cwd":"","activity":"idle","layout":null,"zoomed":null,"floating":[]}]}],
-         "windows":[{"id":"window:m","label":"m","layout":{"block":"block:m"},"zoomed":null,"minimized":false,"floating":[]}],
-         "blocks":{"block:m":{"title":"m","program":"zsh","cwd":"~","activity":"idle"}}}
-    """.trimIndent()
+            "title":"","program":"","cwd":"","activity":"idle","layout":null,"zoomed":null,"floating":[]}]}]
+        """.trimIndent()),
+        "windows" to Json.parseToJsonElement("""[{"id":"window:m","label":"m","layout":{"block":"block:m"},"zoomed":null,"minimized":false,"floating":[]}]"""),
+        "blocks" to Json.parseToJsonElement("""{"block:m":{"title":"m","program":"zsh","cwd":"~","activity":"idle"}}"""),
+    ))
 
     @Test fun aSessionTabsLayoutDecodes() {
         val tab = UiState.decode(text).sessions[1].tabs!![0]

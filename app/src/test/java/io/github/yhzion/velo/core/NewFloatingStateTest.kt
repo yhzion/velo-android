@@ -1,29 +1,34 @@
 package io.github.yhzion.velo.core
 
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /** `canNewFloating`, the state's word on whether the server offers New Floating Pane (#664). It travels with the other scalars. */
 class NewFloatingStateTest {
-    private val scalars = """"status":"connected","server":"rex","account":"me","canTransferWindow":false,"canNewFloating":false,"canClearTerminal":false,"canResetTerminal":false,"undoCloseAvailable":false,"undoCloseId":0,"settledCloseId":0,"confirmedCloseId":0,"balanceNoticeId":0,"serverVersion":null,"controlApiRevision":null,"serverCommit":null,"serverApiRevision":null,"serverPlatform":null,"serverHostId":null,"session":"s","window":"w","focused":"b","forwards":[]"""
-    private val offered = scalars.replace("\"canNewFloating\":false", "\"canNewFloating\":true")
-    private fun full(scalars: String) = """{$scalars,"sessions":[{"id":"s"}],"windows":[{"id":"w"}],"blocks":{}}"""
+    /** What the fixtures here give the scalars; every other one takes the default of its type. */
+    private val given = mapOf("status" to "connected", "server" to "rex", "account" to "me", "session" to "s", "window" to "w", "focused" to "b")
+    private val offered = given + ("canNewFloating" to true)
+    private fun full(values: Map<String, Any?>) = ScalarFixtures.state(values + mapOf(
+        "sessions" to Json.parseToJsonElement("""[{"id":"s"}]"""),
+        "windows" to Json.parseToJsonElement("""[{"id":"w"}]"""),
+    ))
 
     @Test fun aFullStateSaysWhetherTheServerOffersIt() {
         val on = checkNotNull(StateAccumulator { error("unexpected resync") }.accept(1, true, full(offered)))
         assertEquals(true, on.state.canNewFloating)
         assertEquals(true, on.steady.canNewFloating)
-        assertEquals(false, checkNotNull(StateAccumulator { error("unexpected resync") }.accept(1, true, full(scalars))).state.canNewFloating)
+        assertEquals(false, checkNotNull(StateAccumulator { error("unexpected resync") }.accept(1, true, full(given))).state.canNewFloating)
     }
 
     @Test fun aScalarPatchTurnsItOnAndOff() {
         val stream = StateAccumulator { error("unexpected resync") }
-        assertEquals(false, checkNotNull(stream.accept(1, true, full(scalars))).state.canNewFloating)
-        val on = checkNotNull(stream.accept(2, false, "{$offered}"))
+        assertEquals(false, checkNotNull(stream.accept(1, true, full(given))).state.canNewFloating)
+        val on = checkNotNull(stream.accept(2, false, ScalarFixtures.scalars(offered)))
         assertEquals(true, on.state.canNewFloating)
         assertEquals(true, on.steady.canNewFloating)
         // A patch of another group keeps what the scalars said.
         assertEquals(true, checkNotNull(stream.accept(3, false, """{"blocks":{}}""")).steady.canNewFloating)
-        assertEquals(false, checkNotNull(stream.accept(4, false, "{$scalars}")).steady.canNewFloating)
+        assertEquals(false, checkNotNull(stream.accept(4, false, ScalarFixtures.scalars(given))).steady.canNewFloating)
     }
 }
