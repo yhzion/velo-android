@@ -58,9 +58,15 @@ enum class FontSlot(val label: String, val preference: String, val style: Int) {
     BoldItalic("Bold italic", "fontBoldItalicFace", Typeface.BOLD_ITALIC),
 }
 
-/** One concrete design, not a family to which the rasterizer should apply weight or slant. */
+/** A design of this weight or more is a bold one. */
+internal const val BOLD_WEIGHT = 600
+
+/**
+ * One concrete design, not a family to which the rasterizer should apply weight or slant. [style] is the design's own
+ * style bits: they name the stock fallback face that matches it.
+ */
 class TerminalFace internal constructor(
-    val family: TerminalFont, key: String, val design: String, internal val italic: Boolean,
+    val family: TerminalFont, key: String, val design: String, internal val style: Int,
     internal val asset: String? = null, internal val member: Font? = null,
 ) {
     // Only the first slash separates the member key from the (possibly user-named) family.
@@ -69,12 +75,13 @@ class TerminalFace internal constructor(
 }
 
 internal fun TerminalFont.faceChoices(): List<TerminalFace> = when {
-    assets.isNotEmpty() -> assets.map { path ->
+    // A bundled font lists its assets Regular, Bold, Italic and BoldItalic, so an asset's place is its style.
+    assets.isNotEmpty() -> assets.mapIndexed { style, path ->
         val name = path.substringAfterLast('/')
         val design = name.substringAfterLast('-').removeSuffix(".ttf").replace("BoldItalic", "Bold Italic")
-        TerminalFace(this, name, design, design.endsWith("Italic"), asset = path)
+        TerminalFace(this, name, design, style, asset = path)
     }
-    this == TerminalFont.SYSTEM -> listOf(TerminalFace(this, "regular", "Regular", false))
+    this == TerminalFont.SYSTEM -> listOf(TerminalFace(this, "regular", "Regular", Typeface.NORMAL))
     else -> faces.sortedWith(compareBy({ it.style.weight }, { it.style.slant })).map { font ->
         val weight = font.style.weight
         val italic = font.style.slant == FontStyle.FONT_SLANT_ITALIC
@@ -84,7 +91,8 @@ internal fun TerminalFont.faceChoices(): List<TerminalFace> = when {
             else -> if (italic) "$weight Italic" else weight.toString()
         }
         val key = "${font.file?.name.orEmpty()}:${font.ttcIndex}:$weight:${font.style.slant}"
-        TerminalFace(this, key, design, italic, member = font)
+        val style = (if (weight >= BOLD_WEIGHT) Typeface.BOLD else 0) or (if (italic) Typeface.ITALIC else 0)
+        TerminalFace(this, key, design, style, member = font)
     }.distinctBy { it.id }
 }
 

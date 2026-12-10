@@ -202,8 +202,15 @@ pub const Net = struct {
     /// fail with error.SshUnavailable.
     ssh: ?SshDialer = null,
     /// Bound the connection in time (`Limits`): for one address of a locator that names
-    /// no port (`Reach.zig`). Null, as for every other connection.
+    /// no port (`Reach.zig`), and for a data stream's connection until the server answered
+    /// it (`rex/DataStream.zig`). Null, as for every other connection.
     limits: ?Limits = null,
+    /// Told of the connection while it is made, until it is freed (`Watch`). Null: nobody is.
+    watch: ?Watch = null,
+    /// How long a data stream's connection may take to be answered — its dial, the TLS
+    /// handshake, the WebSocket upgrade and the WELCOME or REJECT that answers its HELLO or
+    /// RESUME —, all together (`rex/DataStream.zig`).
+    stream_timeout_ms: u32 = 10_000,
     /// How long a locator that names no port may take to reach one of its addresses, all
     /// tries together (`Reach.zig`).
     reach_timeout_ms: u32 = ports_mod.timeout_ms,
@@ -216,8 +223,19 @@ pub const Net = struct {
 /// time at the latest, so the next one has the rest. While the bound lasts, a write is sent
 /// without waiting for the socket (`MSG_DONTWAIT`) and the socket is waited for only until
 /// the deadline; a failure of `poll` fails the read or the write. A connection without
-/// limits reads and writes as std does.
+/// limits reads and writes as std does. A data stream's connection is bound from its dial
+/// to the server's first answer (`rex/DataStream.zig`).
 pub const Limits = struct { until: Deadline };
+/// An owner told of its connection while it is made (`Conn.openExplained`), so that it can
+/// end the making from another thread: `connected` once the socket is connected, before the
+/// TLS handshake, and `released` right before the connection's memory goes, on every path.
+/// Between the two the owner may call `Conn.shutdown` from another thread, which ends a
+/// handshake that waits for a silent server at once.
+pub const Watch = struct {
+    ctx: ?*anyopaque = null,
+    connected: *const fn (ctx: ?*anyopaque, conn: *Conn) void,
+    released: *const fn (ctx: ?*anyopaque, conn: *Conn) void,
+};
 /// The time helpers of `net/Lookup.zig`, as `Conn` gives them.
 pub const Deadline = lookup_mod.Deadline;
 pub const afterMs = lookup_mod.afterMs;
@@ -877,6 +895,12 @@ Behaviour:
   keeps it. Then `StreamFilter` → `pane.write` / `pane.resize` /
   `pane.setTheme`. Count consumed stream bytes; on drop RESUME within the resume window,
   else new ticket + HELLO (pane gets a fresh snapshot). Close code 4000 = block closed.
+  A connection is bound from its dial to the server's first answer (`Net.stream_timeout_ms`,
+  10 s: the dial, the TLS handshake, the upgrade, then the WELCOME or REJECT), and not after
+  it (#854): a server that takes the connection and says nothing is a failed attempt, which
+  waits `backoffMs` as a host that is down does, where it was waited for forever. While the
+  connection is being made it is noted through `Net.watch`, so `stop` and `restart` shut it
+  down at once once its socket is connected.
   A failed attempt waits `backoffMs` (the control connection's gaps, #801; the count starts
   over when the pane has taken the stream — a RESUME's first data, a HELLO's snapshot once
   the pane takes it whole, however many messages it came in — and at a `restart`), except
