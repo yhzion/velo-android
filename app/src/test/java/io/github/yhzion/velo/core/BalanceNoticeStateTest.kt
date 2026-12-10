@@ -6,7 +6,7 @@ import org.junit.Test
 
 /** `balanceNoticeId`, how many balances the core told of (#859). It travels with the other scalars. */
 class BalanceNoticeStateTest {
-    private val scalars = """"status":"connected","server":"rex","account":"me","canTransferWindow":false,"canNewFloating":false,"canClearTerminal":false,"canResetTerminal":false,"undoCloseAvailable":false,"undoCloseId":0,"settledCloseId":0,"confirmedCloseId":0,"balanceNoticeId":0,"serverVersion":null,"controlApiRevision":null,"serverCommit":null,"serverApiRevision":null,"serverPlatform":null,"session":"s","window":"w","focused":"b","forwards":[]"""
+    private val scalars = """"status":"connected","server":"rex","account":"me","canTransferWindow":false,"canNewFloating":false,"canClearTerminal":false,"canResetTerminal":false,"undoCloseAvailable":false,"undoCloseId":0,"settledCloseId":0,"confirmedCloseId":0,"balanceNoticeId":0,"serverVersion":null,"controlApiRevision":null,"serverCommit":null,"serverApiRevision":null,"serverPlatform":null,"serverHostId":null,"session":"s","window":"w","focused":"b","forwards":[]"""
     private val full = """{$scalars,"sessions":[{"id":"s"}],"windows":[{"id":"w"}],"blocks":{}}"""
     private val told = scalars.replace("\"balanceNoticeId\":0", "\"balanceNoticeId\":1")
 
