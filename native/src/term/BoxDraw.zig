@@ -1,10 +1,12 @@
-//! Procedural box drawing (U+2500–U+257F) and block elements (U+2580–U+259F).
+//! Procedural box drawing (U+2500–U+257F), block elements (U+2580–U+259F), and the sextants
+//! (U+1FB00–U+1FB3B) and octants (U+1CD00–U+1CDE5) of Symbols for Legacy Computing and of its
+//! supplement, with the eight octant patterns those blocks place elsewhere (#857).
 //! Glyphs are rasterized into an A8 coverage bitmap exactly one cell (or two
 //! cells for wide) in size, so the quads tile edge to edge with no gaps between
-//! rows or columns. Fonts are never consulted for this range.
+//! rows or columns. Fonts are never consulted for any of them.
 const std = @import("std");
 
-pub const Kind = enum { none, lines, dash, arc, diagonal, block };
+pub const Kind = enum { none, lines, dash, arc, diagonal, block, mosaic };
 
 /// Line weights per direction, packed as 0xURDL (0 none, 1 light, 2 heavy, 3 double).
 /// Generated from Ghostty's src/font/sprite/draw/box.zig.
@@ -27,12 +29,95 @@ const line_table = [128]u16{
     0x0002, 0x2000, 0x0200, 0x0020, 0x0201, 0x1020, 0x0102, 0x2010,
 };
 
+/// BLOCK SEXTANT-n fills the sextants its name lists: one bit per sextant, read from the
+/// left, the first bit being sextant 1. `octant_table` is the same for the octants, 1 to
+/// 8. The rows follow the names in UnicodeData.txt in code point order; a comment gives the
+/// code point of the row's first entry and the digits of each entry's name (#857).
+const sextant_table = [60]u8{
+    0b100000, 0b010000, 0b110000, 0b001000, 0b101000, 0b011000, 0b111000, 0b000100, // U+1FB00: 1 2 12 3 13 23 123 4
+    0b100100, 0b010100, 0b110100, 0b001100, 0b101100, 0b011100, 0b111100, 0b000010, // U+1FB08: 14 24 124 34 134 234 1234 5
+    0b100010, 0b010010, 0b110010, 0b001010, 0b011010, 0b111010, 0b000110, 0b100110, // U+1FB10: 15 25 125 35 235 1235 45 145
+    0b010110, 0b110110, 0b001110, 0b101110, 0b011110, 0b111110, 0b000001, 0b100001, // U+1FB18: 245 1245 345 1345 2345 12345 6 16
+    0b010001, 0b110001, 0b001001, 0b101001, 0b011001, 0b111001, 0b000101, 0b100101, // U+1FB20: 26 126 36 136 236 1236 46 146
+    0b110101, 0b001101, 0b101101, 0b011101, 0b111101, 0b000011, 0b100011, 0b010011, // U+1FB28: 1246 346 1346 2346 12346 56 156 256
+    0b110011, 0b001011, 0b101011, 0b011011, 0b111011, 0b000111, 0b100111, 0b010111, // U+1FB30: 1256 356 1356 2356 12356 456 1456 2456
+    0b110111, 0b001111, 0b101111, 0b011111, // U+1FB38: 12456 3456 13456 23456
+};
+
+const octant_table = [230]u8{
+    0b00100000, 0b01100000, 0b11100000, 0b00010000, 0b10010000, 0b11010000, 0b00110000, 0b10110000, // U+1CD00: 3 23 123 4 14 124 34 134
+    0b01110000, 0b00001000, 0b10001000, 0b01001000, 0b11001000, 0b10101000, 0b01101000, 0b11101000, // U+1CD08: 234 5 15 25 125 135 235 1235
+    0b00011000, 0b10011000, 0b01011000, 0b11011000, 0b00111000, 0b10111000, 0b01111000, 0b11111000, // U+1CD10: 45 145 245 1245 345 1345 2345 12345
+    0b00000100, 0b10000100, 0b01000100, 0b11000100, 0b00100100, 0b10100100, 0b01100100, 0b11100100, // U+1CD18: 6 16 26 126 36 136 236 1236
+    0b10010100, 0b01010100, 0b11010100, 0b00110100, 0b10110100, 0b01110100, 0b11110100, 0b00001100, // U+1CD20: 146 246 1246 346 1346 2346 12346 56
+    0b10001100, 0b01001100, 0b11001100, 0b00101100, 0b10101100, 0b01101100, 0b11101100, 0b00011100, // U+1CD28: 156 256 1256 356 1356 2356 12356 456
+    0b10011100, 0b01011100, 0b11011100, 0b00111100, 0b10111100, 0b01111100, 0b10000010, 0b01000010, // U+1CD30: 1456 2456 12456 3456 13456 23456 17 27
+    0b11000010, 0b00100010, 0b10100010, 0b01100010, 0b11100010, 0b00010010, 0b10010010, 0b01010010, // U+1CD38: 127 37 137 237 1237 47 147 247
+    0b11010010, 0b00110010, 0b10110010, 0b01110010, 0b11110010, 0b10001010, 0b01001010, 0b11001010, // U+1CD40: 1247 347 1347 2347 12347 157 257 1257
+    0b00101010, 0b01101010, 0b11101010, 0b00011010, 0b10011010, 0b11011010, 0b00111010, 0b10111010, // U+1CD48: 357 2357 12357 457 1457 12457 3457 13457
+    0b01111010, 0b00000110, 0b10000110, 0b01000110, 0b11000110, 0b00100110, 0b10100110, 0b01100110, // U+1CD50: 23457 67 167 267 1267 367 1367 2367
+    0b11100110, 0b00010110, 0b10010110, 0b01010110, 0b11010110, 0b00110110, 0b10110110, 0b01110110, // U+1CD58: 12367 467 1467 2467 12467 3467 13467 23467
+    0b11110110, 0b00001110, 0b10001110, 0b01001110, 0b11001110, 0b00101110, 0b10101110, 0b01101110, // U+1CD60: 123467 567 1567 2567 12567 3567 13567 23567
+    0b11101110, 0b00011110, 0b10011110, 0b01011110, 0b11011110, 0b00111110, 0b10111110, 0b01111110, // U+1CD68: 123567 4567 14567 24567 124567 34567 134567 234567
+    0b11111110, 0b10000001, 0b01000001, 0b11000001, 0b00100001, 0b10100001, 0b01100001, 0b11100001, // U+1CD70: 1234567 18 28 128 38 138 238 1238
+    0b00010001, 0b10010001, 0b01010001, 0b11010001, 0b00110001, 0b10110001, 0b01110001, 0b11110001, // U+1CD78: 48 148 248 1248 348 1348 2348 12348
+    0b00001001, 0b10001001, 0b01001001, 0b11001001, 0b00101001, 0b10101001, 0b01101001, 0b11101001, // U+1CD80: 58 158 258 1258 358 1358 2358 12358
+    0b00011001, 0b10011001, 0b01011001, 0b11011001, 0b00111001, 0b10111001, 0b01111001, 0b11111001, // U+1CD88: 458 1458 2458 12458 3458 13458 23458 123458
+    0b10000101, 0b01000101, 0b11000101, 0b00100101, 0b01100101, 0b11100101, 0b00010101, 0b10010101, // U+1CD90: 168 268 1268 368 2368 12368 468 1468
+    0b11010101, 0b00110101, 0b10110101, 0b01110101, 0b00001101, 0b10001101, 0b01001101, 0b11001101, // U+1CD98: 12468 3468 13468 23468 568 1568 2568 12568
+    0b00101101, 0b10101101, 0b01101101, 0b11101101, 0b00011101, 0b10011101, 0b01011101, 0b11011101, // U+1CDA0: 3568 13568 23568 123568 4568 14568 24568 124568
+    0b00111101, 0b10111101, 0b01111101, 0b11111101, 0b10000011, 0b01000011, 0b11000011, 0b00100011, // U+1CDA8: 34568 134568 234568 1234568 178 278 1278 378
+    0b10100011, 0b01100011, 0b11100011, 0b00010011, 0b10010011, 0b01010011, 0b11010011, 0b00110011, // U+1CDB0: 1378 2378 12378 478 1478 2478 12478 3478
+    0b10110011, 0b01110011, 0b11110011, 0b00001011, 0b10001011, 0b01001011, 0b11001011, 0b00101011, // U+1CDB8: 13478 23478 123478 578 1578 2578 12578 3578
+    0b10101011, 0b01101011, 0b11101011, 0b00011011, 0b10011011, 0b01011011, 0b11011011, 0b00111011, // U+1CDC0: 13578 23578 123578 4578 14578 24578 124578 34578
+    0b10111011, 0b01111011, 0b11111011, 0b00000111, 0b10000111, 0b01000111, 0b11000111, 0b00100111, // U+1CDC8: 134578 234578 1234578 678 1678 2678 12678 3678
+    0b10100111, 0b01100111, 0b11100111, 0b00010111, 0b10010111, 0b01010111, 0b11010111, 0b00110111, // U+1CDD0: 13678 23678 123678 4678 14678 24678 124678 34678
+    0b10110111, 0b01110111, 0b11110111, 0b10001111, 0b01001111, 0b11001111, 0b00101111, 0b01101111, // U+1CDD8: 134678 234678 1234678 15678 25678 125678 35678 235678
+    0b11101111, 0b00011111, 0b10011111, 0b11011111, 0b10111111, 0b01111111, // U+1CDE0: 1235678 45678 145678 1245678 1345678 2345678
+};
+
+/// The eight octant patterns that stand outside U+1CD00–U+1CDE5 and outside the block elements,
+/// each with the octants it fills, bits as in `octant_table`. The standard gives each a name of
+/// its own, which says which quarters of the height and which half of the width it fills. With
+/// them and the block elements every octant pattern but the full block is drawn here, so none is
+/// left to a font (#857).
+const other_octants = [_]struct { cp: u32, parts: u8 }{
+    .{ .cp = 0x1CEA0, .parts = 0b00000001 }, // RIGHT HALF LOWER ONE QUARTER BLOCK: octant 8
+    .{ .cp = 0x1CEA3, .parts = 0b00000010 }, // LEFT HALF LOWER ONE QUARTER BLOCK: octant 7
+    .{ .cp = 0x1CEA8, .parts = 0b10000000 }, // LEFT HALF UPPER ONE QUARTER BLOCK: octant 1
+    .{ .cp = 0x1CEAB, .parts = 0b01000000 }, // RIGHT HALF UPPER ONE QUARTER BLOCK: octant 2
+    .{ .cp = 0x1FB82, .parts = 0b11000000 }, // UPPER ONE QUARTER BLOCK: octants 1 2
+    .{ .cp = 0x1FB85, .parts = 0b11111100 }, // UPPER THREE QUARTERS BLOCK: octants 1 2 3 4 5 6
+    .{ .cp = 0x1FBE6, .parts = 0b00101000 }, // MIDDLE LEFT ONE QUARTER BLOCK: octants 3 5
+    .{ .cp = 0x1FBE7, .parts = 0b00010100 }, // MIDDLE RIGHT ONE QUARTER BLOCK: octants 4 6
+};
+
+/// The octants a code point fills: those its BLOCK OCTANT-n name lists in U+1CD00–U+1CDE5, or
+/// those of `other_octants`. Null for any other code point.
+fn octantParts(cp: u32) ?u8 {
+    if (cp >= 0x1CD00 and cp <= 0x1CDE5) return octant_table[cp - 0x1CD00];
+    for (other_octants) |octant| if (octant.cp == cp) return octant.parts;
+    return null;
+}
+
+/// The parts of a mosaic, and how many it has: six for a sextant, eight for an octant.
+const Mosaic = struct { parts: u8, count: u4 };
+
+/// The mosaic a code point fills: the sextants its BLOCK SEXTANT-n name lists, or its octants.
+/// Null for any other code point.
+fn mosaicOf(cp: u32) ?Mosaic {
+    if (cp >= 0x1FB00 and cp <= 0x1FB3B) return .{ .parts = sextant_table[cp - 0x1FB00], .count = 6 };
+    if (octantParts(cp)) |parts| return .{ .parts = parts, .count = 8 };
+    return null;
+}
+
 pub fn isProcedural(cp: u32) bool {
-    return cp >= 0x2500 and cp <= 0x259F;
+    return (cp >= 0x2500 and cp <= 0x259F) or mosaicOf(cp) != null;
 }
 
 pub fn kind(cp: u32) Kind {
     if (!isProcedural(cp)) return .none;
+    if (cp < 0x2500 or cp > 0x259F) return .mosaic;
     if (cp >= 0x2580) return .block;
     return switch (cp) {
         0x2504...0x250B, 0x254C...0x254F => .dash,
@@ -87,6 +172,7 @@ pub fn render(cp: u32, out: []u8, w: u32, h: u32) bool {
         .arc => arc(c, cp, light),
         .diagonal => diagonal(c, cp, light),
         .block => block(c, cp),
+        .mosaic => if (mosaicOf(cp)) |m| mosaic(c, m),
         .none => return false,
     }
     return true;
@@ -288,5 +374,24 @@ fn block(c: Canvas, cp: u32) void {
             if (q & 8 != 0) c.rect(hx, hy, w, h, 255);
         },
         else => {},
+    }
+}
+
+/// A sextant or an octant: the parts its name lists (#857). A mosaic is two columns wide and
+/// three rows tall, four for an octant, and its parts are numbered from the upper left along the
+/// rows. The parts are rectangles, as the bundled Iosevka and Cascadia Code and the standard's
+/// reference glyphs draw them, so a mosaic reads the same whatever the font. They share the cell
+/// out in whole pixels along shared seams, as the quadrants of U+2596–U+259F do, so neighbouring
+/// cells meet without a hairline gap or a doubled edge at any cell size.
+fn mosaic(c: Canvas, m: Mosaic) void {
+    const count = m.count;
+    const rows: i32 = if (count == 8) 4 else 3;
+    const hx = @divFloor(c.w, 2);
+    var part: u4 = 1;
+    while (part <= count) : (part += 1) {
+        if (m.parts >> @intCast(count - part) & 1 == 0) continue;
+        const row = (part - 1) / 2;
+        const left = part & 1 == 1;
+        c.rect(if (left) 0 else hx, @divFloor(c.h * row, rows), if (left) hx else c.w, @divFloor(c.h * (row + 1), rows), 255);
     }
 }

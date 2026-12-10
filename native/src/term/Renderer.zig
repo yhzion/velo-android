@@ -997,6 +997,12 @@ fn buildRows(r: *R) !c.GhosttyRenderStateColors {
     var full = p.force_full;
     p.force_full = false;
     if (followCellSize(r)) full = true;
+    if (followPageBudget(r)) full = true;
+    // A frame that fails while every row was to be built again leaves rows built for what is
+    // gone, an emptied atlas or another cell size: the next frame builds every row too.
+    errdefer if (full) {
+        p.force_full = true;
+    };
 
     if (c.ghostty_render_state_update(r.state, p.term) != c.GHOSTTY_SUCCESS) return error.Update;
     var dirty: c.GhosttyRenderStateDirty = 0;
@@ -1170,9 +1176,24 @@ fn followCellSize(r: *R) bool {
     p.glyphs_stale = false;
     r.glyph_w = cs.w;
     r.glyph_h = cs.h;
+    emptyAtlas(r);
+    return true;
+}
+
+/// Empties the atlas: every row is built again from it, and the renderer allocates its
+/// texture arrays again for the pages that follow.
+fn emptyAtlas(r: *R) void {
     r.atlas.reset();
     r.mask_layers = 0;
     r.color_layers = 0;
+}
+
+/// Called with the pane lock held, before a row is built: a plane of the atlas holds its page
+/// budget (`Atlas.full`). True: the atlas was emptied, every row is built again from it, and
+/// the glyphs on screen are drawn again, from the shared cache where it has them (#856).
+fn followPageBudget(r: *R) bool {
+    if (!r.atlas.full()) return false;
+    emptyAtlas(r);
     return true;
 }
 
@@ -1468,8 +1489,8 @@ fn buildRow(r: *R, row: *Row, y: i32, screen_y: i64, colors: c.GhosttyRenderStat
 /// Longest grid-plus-composition glyph followed by one atlas flags byte.
 pub const GlyphKeyBuffer = [PaneMod.preedit_glyph_cap + 1]u8;
 
-/// Atlas lookup; rasterizes on miss (procedural for U+2500–U+259F, GlyphSource otherwise),
-/// at the size of the atlas glyphs.
+/// Atlas lookup; rasterizes on miss (procedural for U+2500–U+259F, the sextants and the octants,
+/// GlyphSource otherwise), at the size of the atlas glyphs.
 fn glyphSlot(r: *R, utf8: []const u8, flags: c.GhosttyStyleFlags, columns: u32) !?AtlasMod.Slot {
     const glyph_w = columns * r.glyph_w;
     if (utf8.len == 1 and utf8[0] == ' ') return null;
@@ -2300,6 +2321,58 @@ test "missing glyphs are drawn after the build, once each, without the pane lock
     try std.testing.expectEqual(@as(usize, 4), source.calls);
 }
 
+test "a sextant or an octant is drawn as geometry, in the colour of its text, without asking the glyph source" {
+    var source: CountingSource = .{};
+    const p = try Pane.create(std.testing.allocator, .{ .ctx = &source, .rasterize = CountingSource.raster });
+    defer p.destroy();
+    p.setTextContrast(false);
+    p.setFontSizePx(10);
+    // BLOCK SEXTANT-1 in red; BLOCK OCTANT-3 in inverse video; and under them U+1FB3C, which is
+    // no sextant and comes from the font as every other glyph does.
+    p.write("\x1b[38;2;255;0;0m\u{1FB00}\x1b[38;2;0;255;0m\x1b[48;2;0;0;255m\x1b[7m\u{1CD00}\x1b[0m\r\n\u{1FB3C}");
+    var t = try TestRenderer.init(p);
+    defer t.deinit();
+    try t.build();
+
+    // Only U+1FB3C was asked of the source, once, after the build.
+    try std.testing.expectEqual(@as(usize, 1), source.calls);
+    // The mask the atlas keeps for U+1FB00 is BLOCK SEXTANT-1's: ink at the middle of the upper
+    // left sixth of the cell, and nowhere else in it.
+    var kb: GlyphKeyBuffer = undefined;
+    const slot = t.r.atlas.get(AtlasMod.makeKey(&kb, "\u{1FB00}", .{ .box = true })).?;
+    const mask = t.r.atlas.mask.pages.items[slot.page];
+    const sixth = struct {
+        /// The texel at the middle of the part `part` of the mosaic in the slot `s`.
+        fn inked(page: []const u8, s: AtlasMod.Slot, part: u16) u8 {
+            const x = s.x + (2 * ((part - 1) % 2) + 1) * s.w / 4;
+            const y = s.y + (2 * ((part - 1) / 2) + 1) * s.h / 6;
+            return page[@as(usize, y) * AtlasMod.page_size + x];
+        }
+    }.inked;
+    try std.testing.expectEqual(@as(u8, 255), sixth(mask, slot, 1));
+    for ([_]u16{ 2, 3, 4, 5, 6 }) |part| try std.testing.expectEqual(@as(u8, 0), sixth(mask, slot, part));
+    const row = rowAt(&t.r, 0).?;
+    try std.testing.expectEqual(@as(usize, 2), row.fg.items.len);
+    try std.testing.expectEqual(@as(usize, 1), rowAt(&t.r, 1).?.fg.items.len);
+
+    // Each is a mask one cell in size, in the colour of its text: the red that was set, and in
+    // the inverse cell the blue that is its background.
+    const cw: f32 = @floatFromInt(t.r.cell_w);
+    const ch: f32 = @floatFromInt(t.r.cell_h);
+    const first = t.glyph(0);
+    try std.testing.expectEqual(@as(f32, 1), first.mode);
+    try std.testing.expectEqual([4]f32{ 0, 0, cw, ch }, first.rect);
+    try std.testing.expectEqual([4]f32{ @floatFromInt(slot.x), @floatFromInt(slot.y), @floatFromInt(slot.w), @floatFromInt(slot.h) }, first.uv);
+    try std.testing.expectEqual(@as(f32, @floatFromInt(slot.page)), first.layer);
+    try std.testing.expectEqual([4]u8{ 255, 0, 0, 255 }, first.color);
+    const second = t.glyph(1);
+    try std.testing.expectEqual([4]f32{ cw, 0, cw, ch }, second.rect);
+    try std.testing.expectEqual([4]u8{ 0, 0, 255, 255 }, second.color);
+    // The inverse cell's own background is the green that was its text colour.
+    try std.testing.expectEqual(@as(usize, 1), row.bg.items.len);
+    try std.testing.expectEqual([4]u8{ 0, 255, 0, 255 }, row.bg.items[0].color);
+}
+
 /// A glyph source whose call `give_up_at` gives the thread up (`waitEnd(0)`: the thread is outside
 /// the pane there), as a disconnect does while the thread waits in the source. It counts its calls
 /// and draws every glyph as a full cell of ink.
@@ -2725,6 +2798,202 @@ test "another font during a pinch drops the glyphs at once" {
     p.setFont(1.2);
     try t.build();
     try std.testing.expectEqual(@as(usize, 6), source.calls);
+}
+
+/// A glyph source whose every glyph is a quarter of an atlas page, 511×511 of one tone: the
+/// glyph's first byte, which tells what a quad samples apart.
+const QuarterSource = struct {
+    /// RGBA glyphs instead of A8.
+    color: bool = false,
+    calls: usize = 0,
+    /// The cell size the last glyph was drawn for.
+    cell: [2]u32 = .{ 0, 0 },
+    pixels: [511 * 511 * 4]u8 = undefined,
+
+    fn raster(ctx: *anyopaque, utf8: []const u8, _: bool, _: bool, w: u32, h: u32, _: u32) ?PaneMod.GlyphBitmap {
+        const self: *@This() = @ptrCast(@alignCast(ctx));
+        self.calls += 1;
+        self.cell = .{ w, h };
+        const len: usize = if (self.color) 511 * 511 * 4 else 511 * 511;
+        @memset(self.pixels[0..len], utf8[0]);
+        return .{ .w = 511, .h = 511, .pixels = self.pixels[0..len] };
+    }
+};
+
+/// The pages of the plane a source draws into.
+fn pagesOf(t: *const TestRenderer, source: *const QuarterSource) usize {
+    return (if (source.color) &t.r.atlas.color else &t.r.atlas.mask).pages.items.len;
+}
+
+/// Whether the glyphs of the viewport's row `y` are right: one quad for each byte of `text`,
+/// in its own cell, each sampling a quarter page of the atlas that holds that glyph's tone
+/// (`QuarterSource`) and nothing else.
+fn glyphsAreRight(t: *const TestRenderer, y: i32, text: []const u8) bool {
+    const row = rowAt(&t.r, y) orelse return false;
+    if (row.fg.items.len != text.len) return false;
+    for (row.fg.items, row.fg_col.items, 0..) |quad, col, i| {
+        if (col != i or quad.uv[2] != 511 or quad.uv[3] != 511) return false;
+        const plane = if (quad.mode == 1) &t.r.atlas.mask else if (quad.mode == 2) &t.r.atlas.color else return false;
+        const pages = plane.pages.items;
+        if (quad.layer < 0 or quad.layer >= @as(f32, @floatFromInt(pages.len))) return false;
+        const page: usize = @intFromFloat(quad.layer);
+        const x: usize = @intFromFloat(quad.uv[0]);
+        const top: usize = @intFromFloat(quad.uv[1]);
+        const bpp: usize = plane.bpp;
+        for (0..511) |r| {
+            const line = pages[page][(top + r) * page_size * bpp + x * bpp ..][0 .. 511 * bpp];
+            for (line) |texel| if (texel != text[i]) return false;
+        }
+    }
+    return true;
+}
+
+/// Nine frames, each showing four glyphs not drawn before, a quarter of a page each, under a
+/// budget of two pages.
+fn drawPastPageBudget(source: *QuarterSource) !void {
+    const p = try Pane.create(std.testing.allocator, .{ .ctx = source, .rasterize = QuarterSource.raster });
+    defer p.destroy();
+    p.setFontSizePx(10);
+    var t = try TestRenderer.init(p);
+    defer t.deinit();
+    t.r.atlas.cap = 2 * page_size * page_size * @as(usize, if (source.color) 4 else 1);
+    const rounds = [_][]const u8{ "abcd", "efgh", "ijkl", "mnop", "qrst", "uvwx", "yz01", "2345", "6789" };
+    const pages = [_]usize{ 1, 2, 1, 2, 1, 2, 1, 2, 1 };
+    for (rounds, pages) |text, count| {
+        p.write("\r");
+        p.write(text);
+        try t.build();
+        try std.testing.expect(glyphsAreRight(&t, 0, text));
+        try std.testing.expectEqual(count, pagesOf(&t, source));
+    }
+    // Thirty-six glyphs for a budget of eight, and none of them drawn twice.
+    try std.testing.expectEqual(@as(usize, 36), source.calls);
+}
+
+test "a plane that holds its page budget is emptied at the next frame's start, however many glyphs a session draws" {
+    var source: QuarterSource = .{};
+    try drawPastPageBudget(&source);
+}
+
+test "the color plane has the same budget in bytes, two pages of 4 MiB, and is emptied the same way" {
+    var source: QuarterSource = .{ .color = true };
+    try drawPastPageBudget(&source);
+}
+
+test "after the atlas was emptied for its budget, a row that did not change draws its glyphs from the new pages" {
+    var source: QuarterSource = .{};
+    const p = try Pane.create(std.testing.allocator, .{ .ctx = &source, .rasterize = QuarterSource.raster });
+    defer p.destroy();
+    p.setFontSizePx(10);
+    var t = try TestRenderer.init(p);
+    defer t.deinit();
+    // Three pages: twelve glyphs.
+    t.r.atlas.cap = 3 * page_size * page_size;
+    p.write("abcd\r\n");
+    p.write("efgh");
+    try t.build();
+    try std.testing.expectEqual(@as(usize, 2), t.r.atlas.mask.pages.items.len);
+    try std.testing.expectEqual(@as(usize, 8), source.calls);
+
+    // The second row shows four glyphs not drawn before, once per frame; the first row never
+    // changes. The frame that finds the plane at its budget empties the atlas: the first row
+    // is built again too, and the eight glyphs on screen are drawn again, once.
+    const rounds = [_][]const u8{ "ijkl", "mnop", "qrst", "uvwx" };
+    const pages = [_]usize{ 3, 2, 3, 2 };
+    const calls = [_]usize{ 12, 20, 24, 32 };
+    for (rounds, pages, calls) |text, count, drawn| {
+        p.write("\x1b[2;1H");
+        p.write(text);
+        try t.build();
+        try std.testing.expect(glyphsAreRight(&t, 0, "abcd"));
+        try std.testing.expect(glyphsAreRight(&t, 1, text));
+        try std.testing.expectEqual(count, t.r.atlas.mask.pages.items.len);
+        try std.testing.expectEqual(drawn, source.calls);
+    }
+}
+
+test "after the atlas was emptied for its budget, another text size empties it again and draws the screen at that size" {
+    var source: QuarterSource = .{};
+    const p = try Pane.create(std.testing.allocator, .{ .ctx = &source, .rasterize = QuarterSource.raster });
+    defer p.destroy();
+    p.setFontSizePx(10);
+    var t = try TestRenderer.init(p);
+    defer t.deinit();
+    t.r.atlas.cap = 3 * page_size * page_size;
+    p.write("abcd\r\n");
+    p.write("efgh");
+    try t.build();
+    p.write("\x1b[2;1H");
+    p.write("ijkl");
+    try t.build();
+    try std.testing.expectEqual(@as(usize, 3), t.r.atlas.mask.pages.items.len);
+
+    // The text size changes: as before, the atlas is emptied and the screen is drawn again,
+    // at the new size.
+    p.setFontSizePx(14);
+    try t.build();
+    const size = cellOf(p);
+    try std.testing.expectEqual([2]u32{ size.w, size.h }, source.cell);
+    try std.testing.expectEqual(@as(usize, 20), source.calls);
+    try std.testing.expectEqual(@as(usize, 2), t.r.atlas.mask.pages.items.len);
+    try std.testing.expect(glyphsAreRight(&t, 0, "abcd"));
+    try std.testing.expect(glyphsAreRight(&t, 1, "ijkl"));
+
+    // A pinch still moving keeps that atlas and stretches its glyphs; the size it settles at
+    // is drawn once.
+    p.setScale(1.5, true);
+    try t.build();
+    try std.testing.expectEqual(@as(usize, 20), source.calls);
+    p.setScale(1.5, false);
+    try t.build();
+    const settled = cellOf(p);
+    try std.testing.expectEqual([2]u32{ settled.w, settled.h }, source.cell);
+    try std.testing.expectEqual(@as(usize, 28), source.calls);
+    try std.testing.expectEqual(@as(usize, 2), t.r.atlas.mask.pages.items.len);
+    try std.testing.expect(glyphsAreRight(&t, 0, "abcd"));
+    try std.testing.expect(glyphsAreRight(&t, 1, "ijkl"));
+    try t.build();
+    try std.testing.expectEqual(@as(usize, 28), source.calls);
+}
+
+test "a screen whose own glyphs need as many pages as the budget keeps them: its atlas is not emptied for every frame" {
+    var source: QuarterSource = .{};
+    const p = try Pane.create(std.testing.allocator, .{ .ctx = &source, .rasterize = QuarterSource.raster });
+    defer p.destroy();
+    p.setFontSizePx(10);
+    var t = try TestRenderer.init(p);
+    defer t.deinit();
+    // Two pages: eight glyphs, all on screen.
+    t.r.atlas.cap = 2 * page_size * page_size;
+    p.write("abcd\r\n");
+    p.write("efgh");
+    try t.build();
+    // The frame that first finds the plane at its budget cannot know that the screen needs
+    // every page: it empties the atlas once.
+    try t.build();
+    try std.testing.expectEqual(@as(usize, 16), source.calls);
+    try std.testing.expectEqual(@as(usize, 2), t.r.atlas.mask.pages.items.len);
+    try t.build();
+    try t.build();
+    try std.testing.expectEqual(@as(usize, 16), source.calls);
+
+    // A ninth glyph is more than the budget holds, and the screen needs it. The plane is
+    // emptied once more, and takes three pages again: from then on they are known to be what
+    // the screen needs.
+    p.write("\x1b[3;1H");
+    p.write("i");
+    try t.build();
+    try std.testing.expectEqual(@as(usize, 17), source.calls);
+    try t.build();
+    try std.testing.expectEqual(@as(usize, 26), source.calls);
+    try std.testing.expectEqual(@as(usize, 3), t.r.atlas.mask.pages.items.len);
+    try t.build();
+    try t.build();
+    try std.testing.expectEqual(@as(usize, 26), source.calls);
+    try std.testing.expectEqual(@as(usize, 3), t.r.atlas.mask.pages.items.len);
+    try std.testing.expect(glyphsAreRight(&t, 0, "abcd"));
+    try std.testing.expect(glyphsAreRight(&t, 1, "efgh"));
+    try std.testing.expect(glyphsAreRight(&t, 2, "i"));
 }
 
 test "a pinch that never ends is over when the pane loses its surface" {
