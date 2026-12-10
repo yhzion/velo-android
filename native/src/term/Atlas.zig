@@ -2,7 +2,10 @@
 //! monochrome glyphs and procedural box drawing, and an RGBA (premultiplied)
 //! plane for color glyphs. Each plane grows by adding fixed-size pages; the
 //! renderer mirrors pages into GL texture-array layers and re-uploads pages
-//! flagged dirty.
+//! flagged dirty. A plane does not grow without end as a session draws glyphs
+//! it has not drawn before (#856): at a frame's start, one that holds its page
+//! budget has the atlas emptied (`full`), and the glyphs on screen are drawn
+//! again.
 const std = @import("std");
 
 pub const page_size: u32 = 1024;
@@ -30,6 +33,9 @@ pub const Plane = struct {
     x: u32 = 0,
     y: u32 = 0,
     shelf: u32 = 0,
+    /// The pages the rows took once they were all built again after the atlas was last
+    /// emptied (`Atlas.reset`). Null until the next frame began and read them (`Atlas.full`).
+    needed: ?usize = 0,
 
     fn deinit(p: *Plane, gpa: std.mem.Allocator) void {
         for (p.pages.items) |pg| gpa.free(pg);
@@ -83,11 +89,19 @@ pub const Plane = struct {
     }
 };
 
+/// What each plane's pages may take before the atlas is emptied for its size (#856): as much
+/// as the glyph source's cache keeps (`GlyphCache.default_cap`). Eight 1 MiB A8 pages, or two
+/// 4 MiB RGBA pages.
+pub const default_cap: usize = 8 << 20;
+
 pub const Atlas = struct {
     gpa: std.mem.Allocator,
     map: std.StringHashMapUnmanaged(Slot) = .empty,
     mask: Plane = .{ .bpp = 1 },
     color: Plane = .{ .bpp = 4 },
+    /// The bytes of pages each plane may hold before the atlas is emptied for its size
+    /// (`full`).
+    cap: usize = default_cap,
 
     pub fn init(gpa: std.mem.Allocator) Atlas {
         return .{ .gpa = gpa };
@@ -106,12 +120,41 @@ pub const Atlas = struct {
         a.map.clearRetainingCapacity();
     }
 
-    /// Drop every glyph (the cell size they were drawn for changed). The pages go too: the
-    /// renderer allocates its texture arrays again for the pages that follow.
+    /// Drop every glyph: the cell size they were drawn for changed, or a plane held its page
+    /// budget (#856). The pages go too: the renderer allocates its texture arrays again for
+    /// the pages that follow. What the rows take from the empty atlas is not known until the
+    /// next frame begins (`needed`).
     pub fn reset(a: *Atlas) void {
         a.clearMap();
         a.mask.deinit(a.gpa);
         a.color.deinit(a.gpa);
+        a.mask.needed = null;
+        a.color.needed = null;
+    }
+
+    /// Whether the atlas is to be emptied for its size (#856): a plane holds as many pages as
+    /// `cap` pays for and more than the rows took once they were last all built from an empty
+    /// atlas. The glyphs a frame draws can take a plane past its budget; the next frame's
+    /// start (`Renderer.followPageBudget`) sees to it. What the rows took is read at the first
+    /// frame after an emptying, and until then nothing is emptied: a screen whose own glyphs
+    /// fill the budget would otherwise be emptied for every frame.
+    pub fn full(a: *Atlas) bool {
+        var over = false;
+        for ([_]*Plane{ &a.mask, &a.color }) |p| {
+            const n = p.pages.items.len;
+            const needed = p.needed orelse {
+                p.needed = n;
+                continue;
+            };
+            if (n >= a.pageBudget(p) and n > needed) over = true;
+        }
+        return over;
+    }
+
+    /// The pages `cap` pays for in a plane, at least one: a plane takes its first page
+    /// whatever the cap.
+    fn pageBudget(a: *const Atlas, p: *const Plane) usize {
+        return @max(1, a.cap / (@as(usize, page_size) * page_size * p.bpp));
     }
 
     pub fn get(a: *const Atlas, key: []const u8) ?Slot {

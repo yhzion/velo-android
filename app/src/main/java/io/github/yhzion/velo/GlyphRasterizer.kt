@@ -10,6 +10,7 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.fonts.Font
 import android.graphics.fonts.FontFamily
+import android.graphics.fonts.FontStyle
 import android.graphics.fonts.SystemFonts
 import android.icu.lang.UCharacter
 import android.icu.lang.UProperty
@@ -37,6 +38,11 @@ import java.util.Locale
  * Font size and baseline depend only on (cellW, cellH) and come from the terminal font's
  * regular face, so Latin, Hangul, symbols and emoji share one size and one baseline. A glyph
  * from a fallback face is centered in its cell and scaled down when it is wider than the cell.
+ *
+ * A glyph the terminal font lacks is looked for in the stock fallback of the text's style, JetBrains Mono's face of
+ * the same weight and slant, and then in the system's fonts. When the face that draws it has no design of the text's
+ * style, the paint emboldens or slants it as it does a terminal font without that style; an installed or imported
+ * font leaves its missing styles to Typeface.create (#858).
  */
 class GlyphRasterizer(private val assets: AssetManager) {
     /** Which styles a face set draws with its own designs; the paint emboldens or slants the rest. */
@@ -82,9 +88,10 @@ class GlyphRasterizer(private val assets: AssetManager) {
     }
 
     private fun exactFace(face: TerminalFace): Typeface = when {
-        face.asset != null -> bundledFace(assets, face.asset)
+        // The slot draws the chosen design as it is, so a glyph it lacks takes the stock fallback of that design.
+        face.asset != null -> bundledFace(assets, face.asset, face.style)
         face.member != null -> memberFaces.computeIfAbsent(face.id) {
-            withFallbacks(assets, FontFamily.Builder(face.member).build())
+            withFallbacks(assets, FontFamily.Builder(face.member).build(), SYMBOL_FALLBACK[face.style])
         }
         else -> faces(TerminalFont.SYSTEM)[Typeface.NORMAL]
     }
@@ -160,7 +167,12 @@ class GlyphRasterizer(private val assets: AssetManager) {
 
     private companion object {
         val exactDesign = Designs(bold = true, italic = true) // Never synthesize styles on an explicit face.
-        val SYMBOL_FALLBACK = TerminalFont.JETBRAINS.assets[0]
+        /**
+         * The stock fallback for symbols, one face for each Typeface style: JetBrains Mono's Regular, Bold, Italic and
+         * BoldItalic, so that a glyph the terminal font lacks is looked for in a design of the text's own weight and
+         * slant (#858).
+         */
+        val SYMBOL_FALLBACK = TerminalFont.JETBRAINS.assets
         const val EMOJI = "fonts/Noto-COLRv1.ttf"
         /**
          * Each bundled font file, read once per process by whichever rasterizer asks first (#336, #482). It stays
@@ -172,54 +184,71 @@ class GlyphRasterizer(private val assets: AssetManager) {
         private val faceSets = ConcurrentHashMap<String, Faces>()
 
         // Shared by automatic styles and explicit overrides; switching slots must not rebuild a typeface.
-        private val bundledTypefaces = ConcurrentHashMap<String, Typeface>()
+        private val bundledTypefaces = ConcurrentHashMap<Pair<String, Int>, Typeface>()
         private val memberFaces = ConcurrentHashMap<String, Typeface>()
 
-        private fun bundledFace(assets: AssetManager, path: String): Typeface = bundledTypefaces.computeIfAbsent(path) {
-            withFallbacks(assets, FontFamily.Builder(file(assets, path)).build(), includeSymbolFallback = path != SYMBOL_FALLBACK)
-        }
+        /**
+         * [path]'s typeface: its file, then the stock fallback face of [fallbackStyle] unless that is [path] itself,
+         * then the system's fonts.
+         */
+        private fun bundledFace(assets: AssetManager, path: String, fallbackStyle: Int): Typeface =
+            bundledTypefaces.computeIfAbsent(path to fallbackStyle) {
+                withFallbacks(assets, FontFamily.Builder(file(assets, path)).build(), SYMBOL_FALLBACK[fallbackStyle].takeUnless { it == path })
+            }
 
         private fun file(assets: AssetManager, path: String): Font = files.computeIfAbsent(path) { lazy { Font.Builder(assets, path).build() } }.value
 
-        /** [family] first, then stock JetBrains Mono, then the system's fonts. */
-        private fun withFallbacks(assets: AssetManager, family: FontFamily, includeSymbolFallback: Boolean = true): Typeface =
+        /** [family] first, then the stock fallback face [symbolFallback] when there is one, then the system's fonts. */
+        private fun withFallbacks(assets: AssetManager, family: FontFamily, symbolFallback: String?): Typeface =
             Typeface.CustomFallbackBuilder(family)
-                .apply { if (includeSymbolFallback) addCustomFallback(FontFamily.Builder(file(assets, SYMBOL_FALLBACK)).build()) }
+                .apply { if (symbolFallback != null) addCustomFallback(FontFamily.Builder(file(assets, symbolFallback)).build()) }
                 .setSystemFallback("sans-serif").build()
 
         /**
          * The faces of a bundled [font] by style. A missing italic reuses the upright face of the same weight,
-         * and each asset is loaded once however many styles share it.
+         * and each asset is loaded once however many styles share it. The stock fallback a face carries is chosen
+         * by [fallbackStyle].
          */
         private fun bundledFaces(assets: AssetManager, font: TerminalFont): Faces {
             return Faces { style ->
-                val asset = font.assets[when (font.assets.size) {
+                val own = when (font.assets.size) {
                     4 -> style
                     2 -> style and Typeface.BOLD
                     else -> 0
-                }]
-                bundledFace(assets, asset)
+                }
+                bundledFace(assets, font.assets[own], fallbackStyle(own, style))
             }
         }
 
+        /**
+         * The style of the stock fallback a face of design [own] carries for text of [style]: the text's own, so that
+         * a glyph the face lacks keeps the text's weight and slant. API 30 cannot say which face drew a glyph, so there
+         * the paint gives a terminal font's missing styles to every glyph it draws, and a font without the style asked
+         * for carries the fallback of the design it draws with.
+         */
+        private fun fallbackStyle(own: Int, style: Int) =
+            if (own == style || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) style else own
+
         /** The system's monospace from its own file: vendors replace what the "monospace" family name resolves to. */
         private fun systemFaces(assets: AssetManager): Faces {
-            val base by lazy {
-                val file = SystemFonts.getAvailableFonts().firstOrNull { it.file?.name == "DroidSansMono.ttf" }
-                if (file != null) withFallbacks(assets, FontFamily.Builder(file).build()) else Typeface.MONOSPACE
+            val mono by lazy { SystemFonts.getAvailableFonts().firstOrNull { it.file?.name == "DroidSansMono.ttf" } }
+            // DroidSansMono has one regular face, so the stock fallback of a style is chosen as for a font without it.
+            return Faces { style ->
+                val file = mono
+                if (file == null) Typeface.MONOSPACE
+                else withFallbacks(assets, FontFamily.Builder(file).build(), SYMBOL_FALLBACK[fallbackStyle(Typeface.NORMAL, style)])
             }
-            return Faces { base }
         }
 
         /** An installed or imported font, whose files [Typeface.create] completes with the styles it lacks. */
         private fun installedFaces(assets: AssetManager, font: TerminalFont): Faces {
-            val base by lazy {
-                val members = font.faces.distinctBy { it.style }
+            val members by lazy { font.faces.distinctBy { it.style } }
+            return Faces { style ->
                 val builder = FontFamily.Builder(members.first())
                 members.drop(1).forEach(builder::addFont)
-                withFallbacks(assets, builder.build())
+                // A file that lacks the style is completed by Typeface.create, so the stock fallback keeps the style asked for.
+                Typeface.create(withFallbacks(assets, builder.build(), SYMBOL_FALLBACK[style]), style)
             }
-            return Faces { style -> Typeface.create(base, style) }
         }
 
         /** 4-byte little-endian header: `u16 width`, `i16 offsetX` (#352). */
@@ -278,13 +307,17 @@ class GlyphRasterizer(private val assets: AssetManager) {
             chosen != null -> chosen
             else -> mono[style]
         }
+        // The paint keeps the synthesis of the glyph drawn before: the faces that answer a text are asked without one.
+        paint.isFakeBoldText = false
+        paint.textSkewX = 0f
+        paint.textSize = textSize
+        val shaped = if (color || hangul) null else shape(text)
         val designs = when {
             color -> Designs(bold = false, italic = false)
             koreanFace -> koreanDesigns
             chosen != null -> exactDesign
-            else -> monoDesigns
+            else -> shaped?.designs ?: monoDesigns
         }
-        paint.textSize = textSize
         paint.isFakeBoldText = bold && !designs.bold
         paint.textSkewX = if (italic && !designs.italic) -0.2f else 0f
         if (operatorRun) {
@@ -300,7 +333,7 @@ class GlyphRasterizer(private val assets: AssetManager) {
         }
         // A fallback face (Hangul, emoji) has its own vertical metrics; keep its ink inside the cell.
         var y = baseline
-        if (color || hangul || !primaryCovers(text)) {
+        if (color || hangul || shaped?.covers != true) {
             val fm = paint.fontMetrics
             if (fm.descent - fm.ascent > cellH) paint.textSize *= cellH / (fm.descent - fm.ascent)
             adv = paint.measureText(text)
@@ -325,7 +358,7 @@ class GlyphRasterizer(private val assets: AssetManager) {
         // Italic glyphs (dedicated faces or synthetic shear) may extend past their cell edges.
         // Draw into a horizontally padded bitmap and trim back to the union of the cell and ink;
         // operator ligatures keep exact cell width for per-cell UV slicing in the renderer (#352).
-        val pad = if ((italic || (chosen != null && selected.face.italic)) && !operatorRun) {
+        val pad = if ((italic || (chosen != null && selected.face.style and Typeface.ITALIC != 0)) && !operatorRun) {
             val maxPad = ((MAX_GLYPH_WIDTH - w) / 2).coerceAtLeast(0)
             maxOf(ceil(cellW * 0.5f).toInt(), ceil(abs(paint.textSkewX) * cellH).toInt(), 1).coerceAtMost(maxPad)
         } else 0
@@ -374,15 +407,32 @@ class GlyphRasterizer(private val assets: AssetManager) {
         return packed
     }
 
-    /** Whether the terminal font itself, not a fallback, draws [text] with the current paint. */
-    private fun primaryCovers(text: String): Boolean {
-        // API 30 can shape runs with Canvas.drawText, but cannot inspect which
-        // family supplied each glyph. Fit the selected face to the cell on that API.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+    /** What [shape] reads of the faces that draw a text. */
+    private data class Shaped(val covers: Boolean, val designs: Designs?)
+
+    /**
+     * Shapes [text] with the current paint and reads which faces answer. [Shaped.covers] is whether the terminal font
+     * itself drew every glyph, not a fallback that has its own vertical metrics. [Shaped.designs] is which styles the
+     * faces have designs for: a face that answers with less weight than a bold's, or upright, is emboldened or slanted
+     * by the paint, as a terminal font without the style is (#858). It is null for an installed or imported font, whose
+     * files Typeface.create completes, and on API 30, which can shape runs with Canvas.drawText but cannot inspect which
+     * family supplied each glyph: there a selected face is fitted to its cell.
+     */
+    private fun shape(text: String): Shaped? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
         val glyphs = TextRunShaper.shapeTextRun(text, 0, text.length, 0, text.length, 0f, 0f, false, paint)
-        if (glyphs.glyphCount() == 0) return false
-        // Asset fonts have no file; every system fallback has one.
-        return (0 until glyphs.glyphCount()).all { glyphs.getFont(it).file?.name.let { n -> n == null || n == "DroidSansMono.ttf" } }
+        if (glyphs.glyphCount() == 0) return null
+        var covers = true
+        var bold = true
+        var italic = true
+        for (i in 0 until glyphs.glyphCount()) {
+            val face = glyphs.getFont(i)
+            // Asset fonts have no file; every system fallback has one.
+            covers = covers && face.file?.name.let { n -> n == null || n == "DroidSansMono.ttf" }
+            bold = bold && face.style.weight >= BOLD_WEIGHT
+            italic = italic && face.style.slant == FontStyle.FONT_SLANT_ITALIC
+        }
+        return Shaped(covers, if (font.faces.isEmpty()) Designs(bold = bold, italic = italic) else null)
     }
 }
 
