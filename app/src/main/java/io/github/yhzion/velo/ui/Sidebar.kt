@@ -103,21 +103,23 @@ import kotlinx.serialization.json.putJsonObject
  * [disconnected]: the user closed its connection and kept the remote (#630). It has no connection and lists
  * nothing. [mutedTabs] keeps the tabs muted on it (#644) where it has a connection: a remote of a fixed
  * state has none, so its rows neither show nor change a mute.
+ * [sameServer]: the remote is another address of a server another saved remote connects (#855). It has no
+ * connection of its own: it draws that remote's state, says so, and lists nothing.
  */
 internal class SidebarHost private constructor(
     val remote: Remote, private val stateNow: () -> UiState, val readState: ActivityReadState, val active: Boolean, val removed: Boolean,
-    val needsAnswer: Boolean, val disconnected: Boolean, val noNetwork: Boolean, val mutedTabs: MutedTabs?,
+    val needsAnswer: Boolean, val disconnected: Boolean, val noNetwork: Boolean, val mutedTabs: MutedTabs?, val sameServer: Boolean,
 ) {
     /** Read where the sidebar draws it, so that a change of another remote's state redraws the sidebar, not the workspace. */
     val state: UiState get() = stateNow()
 
     constructor(remote: Remote, conn: HostConnection, active: Boolean, removed: Boolean, needsAnswer: Boolean = false, noNetwork: Boolean = false) :
         this(remote, { conn.state }, conn.activityReadState, active, removed, needsAnswer, disconnected = false, noNetwork = noNetwork,
-            mutedTabs = conn.store.mutedTabs)
+            mutedTabs = conn.store.mutedTabs, sameServer = false)
 
     /** A remote of a fixed [state], such as a fidelity scene draws. */
     constructor(remote: Remote, state: UiState, readState: ActivityReadState, active: Boolean, removed: Boolean, needsAnswer: Boolean = false, noNetwork: Boolean = false) :
-        this(remote, { state }, readState, active, removed, needsAnswer, disconnected = false, noNetwork = noNetwork, mutedTabs = null)
+        this(remote, { state }, readState, active, removed, needsAnswer, disconnected = false, noNetwork = noNetwork, mutedTabs = null, sameServer = false)
 
     /**
      * A saved remote without a connection, as the saved list says of it (#630): one the user disconnected has no
@@ -125,7 +127,15 @@ internal class SidebarHost private constructor(
      */
     constructor(remote: Remote, active: Boolean) :
         this(remote, { UiState() }, ActivityReadState(), active, removed = false, needsAnswer = false, disconnected = remote.disconnected, noNetwork = false,
-            mutedTabs = null)
+            mutedTabs = null, sameServer = false)
+
+    /**
+     * A saved remote that is another address of the server the saved remote [other]'s connection reaches (#855): it
+     * has no connection of its own, draws that one's state (connecting until there is one), says so and lists nothing.
+     */
+    constructor(remote: Remote, other: HostConnection?, active: Boolean) :
+        this(remote, { other?.state ?: UiState(status = "connecting") }, other?.activityReadState ?: ActivityReadState(), active, removed = false, needsAnswer = false,
+            disconnected = false, noNetwork = false, mutedTabs = null, sameServer = true)
 }
 
 /**
@@ -251,6 +261,9 @@ fun hostName(state: UiState): String {
 /** The second line of a row the user disconnected (#630): its status word, as "Removed" is one. */
 internal const val DISCONNECTED_NOTE = "Disconnected"
 
+/** The second line of a remote that is another address of a server another saved remote connects (#855): Rex's words. */
+internal const val SAME_SERVER_NOTE = "Same server as the other host"
+
 /**
  * The second line of a remote row: the words of its connection's phase ([connectionPhase]) in
  * lower case, as a row's note reads, and nothing while it is connected. "Removed" stays as it
@@ -258,13 +271,15 @@ internal const val DISCONNECTED_NOTE = "Disconnected"
  * [disconnected], whatever the state says. The core retries by itself, so a row needs no tap.
  * An SSH login that [needsAnswer] says so instead: its question is on screen, or went
  * unanswered and waits for Reconnect, which the pool reports as a cancel the user never made.
+ * A remote that is the [sameServer] as another says [SAME_SERVER_NOTE] instead, whatever the state says.
  */
-fun remoteRowNote(status: String, removed: Boolean, needsAnswer: Boolean = false, disconnected: Boolean = false, noNetwork: Boolean = false): String? =
-    if (disconnected) DISCONNECTED_NOTE else when (val phase = connectionPhase(status, removed, noNetwork)) {
-        ConnectionPhase.Connected -> null
-        ConnectionPhase.Removed -> phase.words
-        else -> if (needsAnswer) NEEDS_ANSWER_NOTE else phase.words.lowercase()
-    }
+fun remoteRowNote(status: String, removed: Boolean, needsAnswer: Boolean = false, disconnected: Boolean = false, noNetwork: Boolean = false,
+    sameServer: Boolean = false,
+): String? = if (disconnected) DISCONNECTED_NOTE else if (sameServer) SAME_SERVER_NOTE else when (val phase = connectionPhase(status, removed, noNetwork)) {
+    ConnectionPhase.Connected -> null
+    ConnectionPhase.Removed -> phase.words
+    else -> if (needsAnswer) NEEDS_ANSWER_NOTE else phase.words.lowercase()
+}
 
 /**
  * The remotes ([remotes], by id) and sessions ([sessions], by their remote's id, then the server's id) folded away in
@@ -430,7 +445,7 @@ internal fun Sidebar(
     if (sidebarFolds.lasting) {
         val foldRules = LocalSidebarFoldRules.current
         val saved = hosts.filterNot { it.removed }.map { host ->
-            FoldRemote(host.remote.id, host.state.takeIf { it.status == "connected" }?.sessions?.map { it.id })
+            FoldRemote(host.remote.id, host.state.takeIf { it.status == "connected" && !host.sameServer }?.sessions?.map { it.id })
         }
         LaunchedEffect(saved, foldRules) { sidebarFolds.set(foldRules.kept(saved, sidebarFolds.value)) }
     }
@@ -531,7 +546,7 @@ internal fun Sidebar(
         // finished, failed or waiting report not yet seen); seeing the last one puts it out.
         val anyUnread = hosts.any { host ->
             val connected = host.state.status == "connected"
-            !host.removed && connected && sessionGroups(host.state, host.active, emptySet(), true, "") { row ->
+            !host.removed && !host.sameServer && connected && sessionGroups(host.state, host.active, emptySet(), true, "") { row ->
                 wantsAttention(host.readState.activity(row, true))
             }.isNotEmpty()
         }
@@ -610,8 +625,8 @@ internal fun Sidebar(
                     // What it lists when unfolded, whether it is folded or not: the core's rule folds a row only over
                     // something (RemoteTap.zig).
                     val foldedSessions = sidebarFolds.value.sessionsOf(key)
-                    val groups = if (host.removed) emptyList() else sessionGroups(state, host.active, foldedSessions, false, query)
-                    val tap = tapRules.remoteTap(RemoteRowFacts(connected, groups.size, host.needsAnswer, host.removed))
+                    val groups = if (host.removed || host.sameServer) emptyList() else sessionGroups(state, host.active, foldedSessions, false, query)
+                    val tap = if (host.sameServer) RemoteTap.Select else tapRules.remoteTap(RemoteRowFacts(connected, groups.size, host.needsAnswer, host.removed))
                     // Folded, the rows above it are the other remotes' rows (and the head's, where it is in the list).
                     val remoteTarget = if (remotesLiftable && !host.removed) LiftTarget(REMOTES_GROUP, key, remoteOrder, { "h:$it" }, 0,
                         foldedAt = remoteOrder.indexOf(key) + (if (headRow) 1 else 0)) else null
@@ -628,7 +643,7 @@ internal fun Sidebar(
                                 menu = kept.remoteMenu == key, onMenu = { open -> kept.remoteMenu = if (open) key else null }) { collapsed = if (key in collapsed) collapsed - key else collapsed + key }
                         }
                     }
-                    if (host.removed) continue
+                    if (host.removed || host.sameServer) continue
                     val emptyRow = tapRules.emptyRow(EmptyRowFacts(connected, folded = !expanded, sessions = state.sessions.size,
                         listed = groups.size, filtering = query.isNotBlank()))
                     val readState = host.readState
@@ -919,7 +934,7 @@ private enum class HeadRow { Head, Left }
  * the same curve; a new row fades in. Nothing moves while the system's animations are off ([motion]).
  */
 private fun LazyListScope.activityList(hosts: List<SidebarHost>, query: String, motion: Float, actions: SidebarActions) {
-    val sources = hosts.filter { !it.removed && it.state.status == "connected" }.map { host ->
+    val sources = hosts.filter { !it.removed && !it.sameServer && it.state.status == "connected" }.map { host ->
         ActivitySource(host.remote.id, host.state, host.active, host.readState.entered) { host.readState.activity(it, true) }
     }
     val byId = hosts.associateBy { it.remote.id }
@@ -1319,7 +1334,7 @@ private fun RemoteHeader(
 ) {
     val remote = host.remote
     val status = host.state.status
-    val note = remoteRowNote(status, host.removed, host.needsAnswer, disconnected = host.disconnected, noNetwork = host.noNetwork)
+    val note = remoteRowNote(status, host.removed, host.needsAnswer, disconnected = host.disconnected, noNetwork = host.noNetwork, sameServer = host.sameServer)
     val items = remoteMenu(status, host.removed, isSshLocator(remote.url), up = onMoveUp != null, down = onMoveDown != null, disconnected = host.disconnected,
         homeScreen = actions.homeScreen)
     var choosingIcon by remember { mutableStateOf(false) }
@@ -1334,6 +1349,8 @@ private fun RemoteHeader(
     // The removed row and a disconnected one (#630) are written in the disabled grey, with no connection dot.
     val greyed = host.removed || host.disconnected
     val dot = if (greyed) null else connectionMark(status, removed = false, noNetwork = host.noNetwork)
+    // A remote that is the same server as another (#855) has that server's dot, and is dimmed only while it is not connected.
+    val dimmed = note != null && !(host.sameServer && status == "connected")
     // The row's pill is for the tab the panes show; the active remote is marked by its icon's colour, and says so here.
     // The row says its words itself, its parts hidden, so that they stay with it half under the Filter field (#238).
     val folds = tap == RemoteTap.Collapse
@@ -1352,14 +1369,14 @@ private fun RemoteHeader(
         Icon(painterResource(remoteIconDrawable(remote.icon, forDevice = false)), null, Modifier.size(22.bd).testTag("remote-row-icon-$name"), tint = when {
             host.active -> c.accent
             host.disconnected -> c.disabled
-            note != null -> c.secondary
+            dimmed -> c.secondary
             else -> c.text
         })
         Column(Modifier.weight(1f)) {
             Text(name, Modifier.testTag("remote-name-$name").fillMaxWidth().saidBy(name), style = VeloTheme.type.bodyStrong.naturalLines(), maxLines = 1,
                 overflow = TextOverflow.Ellipsis, color = when {
                     greyed -> c.disabled
-                    note != null -> c.secondary
+                    dimmed -> c.secondary
                     else -> c.text
                 })
             if (note != null) Text(note, Modifier.saidBy(note), style = VeloTheme.type.caption.naturalLines(), color = if (greyed) c.disabled else c.secondary,

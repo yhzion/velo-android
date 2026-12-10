@@ -469,6 +469,9 @@ pub const UiState = struct {
     server_commit: ?[]const u8 = null,
     server_platform: ?[]const u8 = null,
     server_api_revision: ?i64 = null,
+    /// The `host_id` of the machine and account the server runs as, from `server.status` (#855);
+    /// null until it says, and while not connected.
+    server_host_id: ?[]const u8 = null,
     pane_watches: []const PaneAddress = &.{},
     sessions: []const Session,
     session: ?Id,
@@ -608,6 +611,8 @@ fn writeState(jw: *json.Stringify, state: UiState) std.Io.Writer.Error![4]usize 
     try jw.write(state.server_api_revision);
     try jw.objectField("serverPlatform");
     try writeOptString(jw, state.server_platform);
+    try jw.objectField("serverHostId");
+    try writeOptString(jw, state.server_host_id);
 
     try jw.objectField("session");
     try writeOptString(jw, state.session);

@@ -105,6 +105,17 @@ class HostStore(private val prefs: SharedPreferences) {
     }
 
     /**
+     * Keep [hostId] as the server the remote [id]'s address reached: the `host_id` its `server.status` reports, the
+     * machine and account it runs as ([Remote.hostId], #855); "" forgets it. Its place, name, icon, URL and flag
+     * stay. An unknown [id], or one that already keeps [hostId], changes nothing; no server is told.
+     */
+    fun setRemoteHostId(id: String, hostId: String) {
+        val saved = remotes()
+        if (saved.none { it.id == id && it.hostId != hostId }) return
+        writeRemotes(saved.map { if (it.id == id) it.copy(hostId = hostId) else it })
+    }
+
+    /**
      * Move the remote [id] just before the remote [before], or to the end when [before] is null (#317). Only the saved
      * list's order changes: what is stored by the URL (its reconnect token, last session and reports seen) stays. An
      * unknown [id] or [before], or [before] the same remote, changes nothing; no server is told.

@@ -3292,6 +3292,47 @@ test "server diagnostics follow the current welcome and never require a version 
     try testing.expectEqual(@as(usize, 0), recorder.errorCount());
 }
 
+test "server.status names the machine and account the server runs as, and a server without the method names none" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try Core.create(testing.allocator, recorder.host(), .{}, 1);
+    defer core.destroy();
+
+    const bootstrap = "{\"attach_all\":{\"sessions\":[{\"session_id\":\"session:a\",\"label\":\"a\"}]}}";
+    core.receive(
+        \\{"type":"welcome","protocol":"rex.control.v1","client":{"id":"client:me"},"api_revision":22,"api_server_revision":31}
+    );
+    try answer(core, registerBootstrap(core), bootstrap);
+    try testing.expectEqualStrings("connected", try recorder.lastString(a, "status"));
+    try testing.expect(try recorder.lastValue(a, "serverHostId") == .null);
+    // Every address that reaches one server is told the same host_id (#855).
+    try answer(core, try requestId(core, protocol.methods.serverStatus, ""),
+        \\{"pid":7,"instance_id":"ac705565-ddde-40d5-9d92-1e8948174895","host_id":" d1543791-b94e-492b-af28-8a0f542aa542 ","started_at":"2026-12-10T00:00:00Z","exit_empty":false,"session_count":1}
+    );
+    try testing.expectEqualStrings("d1543791-b94e-492b-af28-8a0f542aa542", try recorder.lastString(a, "serverHostId"));
+    try testing.expectEqualStrings("connected", try recorder.lastString(a, "status"));
+    try testing.expectEqual(@as(usize, 0), recorder.errorCount());
+
+    // The link down, the state says none of it, as it does of the version.
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    core.receive(
+        \\{"type":"welcome","protocol":"rex.control.v1","client":{"id":"client:me"},"api_server_revision":18}
+    );
+    try answer(core, registerBootstrap(core), bootstrap);
+    try answerError(core, try requestId(core, protocol.methods.serverStatus, ""), "method_not_found");
+    try testing.expectEqualStrings("connected", try recorder.lastString(a, "status"));
+    try testing.expect(try recorder.lastValue(a, "serverHostId") == .null);
+    // A reply that names none, as one of a server without a state directory does, names none.
+    const none = try std.json.parseFromSliceLeaky(std.json.Value, a, "{\"pid\":7,\"instance_id\":\"ac705565\"}", .{});
+    try testing.expectEqualStrings("", protocol.serverHostId(none));
+    try testing.expectEqual(@as(usize, 0), recorder.errorCount());
+}
+
 fn receiveFmt(core: *Core, comptime fmt: []const u8, args: anytype) !void {
     const text = try std.fmt.allocPrint(testing.allocator, fmt, args);
     defer testing.allocator.free(text);

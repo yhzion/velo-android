@@ -160,7 +160,7 @@ internal fun Workspace(
     // states without their titles: it is worked out again only when a remote, a session or a tab comes or goes, and
     // only while something reads it (the open row).
     val globalOrder = remember(app) {
-        derivedStateOf { app.globalTabs.order(globalInput(app.rows, { app.connectionOf(it)?.steady }, app.activeRemote?.id, newTabs = true)) }
+        derivedStateOf { app.globalTabs.order(globalInput(app.rows, { app.ownConnection(it)?.steady }, app.activeRemote?.id, newTabs = true)) }
     }
     // The rail's window wheel walks the same order, without New Tab cards (#510).
     val wheelOrder = remember(app) {
@@ -569,7 +569,7 @@ internal fun Workspace(
     fun stripRemote(remote: StripRemote): Remote? = app.rows.firstOrNull { it.id == remote.id }
     val stripRemotesNow by rememberUpdatedState({
         stripRemotes(chosen = overview.chosen, remotes = app.rows.mapNotNull { r ->
-            app.connectionOf(r)?.let { c ->
+            app.ownConnection(r)?.let { c ->
                 val online = c.connected
                 StripRemote(r.id, r.label.ifEmpty { "Remote" }, active = c === conn, connected = online, icon = r.icon,
                     chips = sessionChips(c.state) { row -> wantsAttention(c.activityReadState.activity(row, online)) })
@@ -1095,9 +1095,10 @@ internal fun Workspace(
                 app.connectionOf(remote)?.let(f)
             }
             val hosts = app.rows.map { remote ->
-                app.connectionOf(remote)?.let {
+                app.ownConnection(remote)?.let {
                     SidebarHost(remote, it, active = remote == activeRemote, removed = remote == app.removed, needsAnswer = remote.url in needsAnswer, noNetwork = noNetwork)
-                }
+                // An extra address of a server another row connects (#855) lists nothing of its own, and says so.
+                } ?: app.sameServerAs(remote)?.let { other -> SidebarHost(remote, app.ownConnection(other), active = false) }
                     ?: SidebarHost(remote, active = remote == activeRemote)
             }
             val device = deviceRow(Tailnet.state, Tailnet.paused, s.tailnetName, s.deviceIcon)
@@ -1674,12 +1675,12 @@ internal fun Workspace(
     if (palette) {
         var paletteQuery by remember { mutableStateOf("") }
         val connectedPaletteRemotes = app.saved.mapNotNull { remote ->
-            val c = app.connectionOf(remote)?.takeIf { it.connected } ?: return@mapNotNull null
+            val c = app.ownConnection(remote)?.takeIf { it.connected } ?: return@mapNotNull null
             PaletteRemote(remote, UiState(status = "connected"), active = c === conn, connected = true)
         }
         val acrossRemotes = if (paletteQuery.isNotBlank()) {
             val snapshot = app.saved.mapNotNull { remote ->
-                val c = app.connectionOf(remote)?.takeIf { it.connected } ?: return@mapNotNull null
+                val c = app.ownConnection(remote)?.takeIf { it.connected } ?: return@mapNotNull null
                 PaletteRemote(remote, c.state, active = c === conn, connected = c.connected)
             }
             acrossRemoteCommands(snapshot, paletteQuery)
@@ -2371,7 +2372,7 @@ fun closingSidebarAfter(commands: List<PaletteCommand>, close: () -> Unit): List
  * titles, without New Tab cards. A title an agent changes is no part of it.
  */
 internal fun wheelOrderOf(app: AppController): GlobalOrder =
-    app.globalTabs.order(globalInput(app.rows, { app.connectionOf(it)?.steady }, app.activeRemote?.id, newTabs = false))
+    app.globalTabs.order(globalInput(app.rows, { app.ownConnection(it)?.steady }, app.activeRemote?.id, newTabs = false))
 
 /**
  * The wheel's windows while the wheel is closed (#525): the tabs of the shown session named as their rows are

@@ -37,7 +37,8 @@ import kotlinx.coroutines.flow.first
  * The sidebar boards of #316, drawn as the app draws them so that their parts can be measured by test tag:
  * SbDragSession (studio-mac's review header lifted, its siblings folded, the slot at its own place) and SbSessionMenu
  * (the agents session's `…` menu open, Move Up greyed out at the top). The rules are fixed answers ([FakeReorderRules]):
- * the scenes check the drawing, not the rules. #317 adds SbDragRemote and SbRemoteMenu.
+ * the scenes check the drawing, not the rules. #317 adds SbDragRemote and SbRemoteMenu; #855 the row of a saved
+ * remote that is another address of a server another row connects.
  */
 val SidebarOrderScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
     "sidebar-drag-session" to { DragSessionScene() },
@@ -46,6 +47,8 @@ val SidebarOrderScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
     // #317: SbDragRemote and SbRemoteMenu.
     "sidebar-drag-remote" to { DragRemoteScene() },
     "sidebar-remote-menu" to { RemoteMenuScene(open = !LocalMenusShut.current) },
+    // #855: a saved remote that is another address of studio-mac's server.
+    "sidebar-same-server" to { SameServerScene() },
 )
 
 private val studio = Remote("remote:studio-mac", "studio-mac", "https://studio-mac.example.ts.net")
@@ -194,6 +197,27 @@ private fun RemoteMenuScene(open: Boolean) = VeloTheme(UiSize.Medium) {
         ) {
             Sidebar(device, remember { boardHosts(sessions, now) }, Modifier.fillMaxSize(), OrderActions,
                 state = remember { boardState(setOf("session:dev")).apply { if (open) remoteMenu = nas.id } })
+        }
+    }
+}
+
+/**
+ * A saved remote that is another address of studio-mac's server (#855): its row says "Same server as the other host",
+ * shows that server's dot and lists nothing. studio-mac's and build-server's rows are as on the board.
+ */
+@Composable
+private fun SameServerScene() = VeloTheme(UiSize.Medium) {
+    // The overlay layer inside the theme: a menu it draws is Medium too, as the app's menu window inherits the theme.
+    SceneLayer {
+        val now = remember { System.currentTimeMillis() }
+        val sessions = remember { listOf(SessionInfo("session:agents", "agents", agentTabs(now)), SessionInfo("session:dev", "dev", devTabs)) }
+        // The connection of the remote that reaches the server: the extra address's row draws its state.
+        val other = rememberFakeConnection(UiState(status = "connected", server = "studio-mac", sessions = sessions, session = "session:agents",
+            window = "port-parser-tests"))
+        val lan = remember { Remote("remote:studio-lan", "studio-mac (LAN)", "http://192.168.1.20:7297") }
+        CompositionLocalProvider(LocalReorderRules provides remember { FakeReorderRules() }) {
+            Sidebar(device, remember { boardHosts(sessions, now).let { board -> listOf(board[0], SidebarHost(lan, other, active = false)) + board.drop(1) } },
+                Modifier.fillMaxSize(), OrderActions, state = remember { boardState(setOf("session:dev")) })
         }
     }
 }

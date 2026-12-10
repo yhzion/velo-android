@@ -914,6 +914,8 @@ const Pending = union(enum) {
     whoami,
     /// `server.version`: the running server's version, for the details panel.
     server_version,
+    /// `server.status`: the `host_id` of the machine and account the server runs as (#855).
+    server_status,
     /// `protocol.newLayerCheck`, sent after the bootstrap: its answer says whether the
     /// server has `session.new_layer` (`protocol.methodOffered`, #664).
     new_layer_check,
@@ -1663,6 +1665,9 @@ pub const Core = struct {
     server_commit: []u8 = &.{},
     server_platform: []u8 = &.{},
     server_api_revision: ?i64 = null,
+    /// The `host_id` of the machine and account the server runs as, from `server.status`
+    /// (#855); "" until it says, and once the link is down.
+    server_host_id: []u8 = &.{},
     /// Whether the server has `session.new_layer`, from its answer to `new_layer_check`; null
     /// until it answers, and while not connected (#664).
     new_layer_offered: ?bool = null,
@@ -4729,6 +4734,7 @@ pub const Core = struct {
             .server_commit = if (self.status == .connected and self.ready and self.server_commit.len > 0) self.server_commit else null,
             .server_platform = if (self.status == .connected and self.ready and self.server_platform.len > 0) self.server_platform else null,
             .server_api_revision = if (self.status == .connected and self.ready) self.server_api_revision else null,
+            .server_host_id = if (self.status == .connected and self.ready and self.server_host_id.len > 0) self.server_host_id else null,
             .sessions = sessions,
             .session = self.selected,
             .view = try self.drawnView(a),
@@ -5433,6 +5439,8 @@ pub const Core = struct {
         self.server_commit = &.{};
         self.gpa.free(self.server_platform);
         self.server_platform = &.{};
+        self.gpa.free(self.server_host_id);
+        self.server_host_id = &.{};
         self.server_api_revision = null;
         self.control_api_revision = null;
         self.new_layer_offered = null;
@@ -6378,6 +6386,11 @@ pub const Core = struct {
                     self.dirty = true;
                 }
             },
+            .server_status => {
+                // An older server without the method leaves the machine unknown (#855).
+                if (err != null) return;
+                self.setText(&self.server_host_id, protocol.serverHostId(payload orelse .null));
+            },
             // Commands are offered independently, based on the terminal creator on this link.
             .creators => {
                 const clear = err == null and protocol.terminalHasMethod(payload orelse .null, "clear");
@@ -6743,6 +6756,7 @@ pub const Core = struct {
         _ = self.sendRequest(protocol.methods.listCreators, &.{}, .creators);
         // Diagnostics never hold up bootstrap or turn an unavailable method into a connection error.
         _ = self.sendRequest(protocol.methods.serverVersion, &.{}, .server_version);
+        _ = self.sendRequest(protocol.methods.serverStatus, &.{}, .server_status);
         // Whether the server has `session.new_layer`: a request it cannot act on (#664).
         if (protocol.newLayerCheck(self.gpa, float_move.floated, &self.createKey())) |check| {
             _ = self.sendRequest(protocol.methods.newLayer, check, .new_layer_check);

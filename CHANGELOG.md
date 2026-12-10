@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- Remotes: two saved addresses of one server, such as its tailnet address and its name, connect once; the other row says Same server as the other host.
+
 ## 2.33.0 - 2026-12-10
 
 ### Changed

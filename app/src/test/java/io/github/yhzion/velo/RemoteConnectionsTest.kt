@@ -24,6 +24,9 @@ private class FakeLink(
     var parked = initiallyParked
     var destroyed = false
     var composerInvalidations = 0
+    /** The `host_id` the server at [url] reported in its `server.status`, once it did (#855). */
+    override var serverId: String? = null
+        private set
     init { stream(connected && !parked) }
 
     fun reportConnected(value: Boolean) {
@@ -31,6 +34,12 @@ private class FakeLink(
         connected = value
         // Bootstrap can open the stream before main sees the connected snapshot.
         stream(connected && !parked)
+        onConnectivityChanged()
+    }
+
+    /** The server answered `server.status` with the `host_id` [id]. */
+    fun reportServer(id: String) {
+        serverId = id
         onConnectivityChanged()
     }
     override fun invalidateComposer() { composerInvalidations++ }
@@ -47,7 +56,9 @@ private class Fixture(prefs: FakePrefs = FakePrefs(), initiallyOffline: Set<Stri
         private set
     /** The reconnect token each link was opened with, as the app's connection dials with the one kept for its URL. */
     val tokens = mutableListOf<Pair<String, String?>>()
-    val remotes = RemoteConnections(store) { url, parked, changed ->
+    /** The addresses whose connection was closed as the extra address of a server another remote connects (#855). */
+    val closed = mutableListOf<String>()
+    val remotes = RemoteConnections(store, extraClosed = { closed += it }) { url, parked, changed ->
         tokens += url to store.token(url)
         FakeLink(url, parked, changed, initiallyConnected = url !in initiallyOffline) { streaming ->
             if (streaming) streams.add(url) else streams.remove(url)
@@ -741,5 +752,193 @@ class RemoteConnectionsTest {
         assertNull(f.store.activeUrl)
         assertEquals(listOf(mac), f.remotes.rows.map { it.url })
         assertTrue(f.remotes.rows.single().disconnected)
+    }
+
+    // Two saved addresses of one server (#855): the server says which machine it runs as, and Velo connects once.
+
+    /** `workstation` then `mac` saved; `mac` spoke first, and both reached the server that says it is `host-1`. */
+    private fun learned(prefs: FakePrefs = FakePrefs()): Fixture {
+        val f = Fixture(prefs)
+        f.remotes.add("workstation", workstation)
+        f.remotes.add("mac", mac)
+        f.link(mac).reportServer("host-1")
+        f.link(workstation).reportServer("host-1")
+        assertEquals(listOf("host-1", "host-1"), f.store.remotes().map { it.hostId })
+        return f
+    }
+
+    private fun saved(f: Fixture, url: String) = f.remotes.saved.single { it.url == url }
+
+    @Test
+    fun twoAddressesOfOneServerKeepOneConnectionAndTheExtraRemoteIsTheSameServerAsTheOther() {
+        val f = Fixture()
+        f.remotes.add("workstation", workstation)
+        f.remotes.add("mac", mac)
+        val extra = f.link(mac)
+        assertEquals(2, f.remotes.all.size)
+
+        extra.reportServer("host-1")
+        f.link(workstation).reportServer("host-1")
+
+        // The first saved remote is the one connected, though the other spoke first.
+        assertEquals(listOf(f.link(workstation)), f.remotes.all.toList())
+        assertTrue(extra.destroyed)
+        assertEquals("host-1", saved(f, workstation).hostId)
+        assertEquals("host-1", saved(f, mac).hostId)
+        assertEquals(saved(f, workstation), f.remotes.sameServerAs(saved(f, mac)))
+        assertNull(f.remotes.sameServerAs(saved(f, workstation)))
+        // The extra remote has no connection of its own; the one that reaches its server is the other remote's.
+        assertNull(f.remotes.ownConnection(saved(f, mac)))
+        assertSame(f.link(workstation), f.remotes.connectionOf(saved(f, mac)))
+        assertEquals(listOf(mac), f.closed.toList())
+        assertEquals(listOf("workstation", "mac"), f.remotes.rows.map { it.label })
+    }
+
+    @Test
+    fun twoServersKeepTwoConnectionsAndNoRemoteIsTheSameServerAsAnother() {
+        val f = Fixture()
+        f.remotes.add("workstation", workstation)
+        f.remotes.add("mac", mac)
+
+        f.link(mac).reportServer("host-1")
+        f.link(workstation).reportServer("host-2")
+
+        assertEquals(2, f.remotes.all.size)
+        assertFalse(f.link(mac).destroyed)
+        assertFalse(f.link(workstation).destroyed)
+        assertNull(f.remotes.sameServerAs(saved(f, workstation)))
+        assertNull(f.remotes.sameServerAs(saved(f, mac)))
+        assertSame(f.link(mac), f.remotes.connectionOf(saved(f, mac)))
+        assertEquals(emptyList<String>(), f.closed.toList())
+    }
+
+    @Test
+    fun anAddressWhoseServerThePhoneRemembersIsNotDialedAtTheNextStart() {
+        val prefs = FakePrefs()
+        learned(prefs)
+        val next = Fixture(prefs)
+
+        assertEquals(listOf(workstation), next.opened.map { it.url })
+        assertEquals(saved(next, workstation), next.remotes.sameServerAs(saved(next, mac)))
+        assertSame(next.link(workstation), next.remotes.connectionOf(saved(next, mac)))
+        assertEquals(saved(next, workstation), next.remotes.activeRemote)
+    }
+
+    @Test
+    fun anAddressTypedWithItsPortIsOneLocatorAndTheServerOfThePortlessAddressOnceItSaysSo() {
+        val f = Fixture()
+        assertNull(f.remotes.add("", "https://WORKSTATION.tailnet.example:443/"))
+        // However it is spelled, the same locator is the remote saved already (#632).
+        assertEquals("workstation", f.remotes.add("", " HTTPS://Workstation.tailnet.example:443/llms.txt?x=1#y "))
+        assertEquals(1, f.opened.size)
+        // The address without its port is another locator: the core tries it on more than one.
+        assertNull(f.remotes.add("", "https://workstation.tailnet.example"))
+        assertEquals(2, f.opened.size)
+
+        f.link("https://workstation.tailnet.example:443").reportServer("host-1")
+        f.link("https://workstation.tailnet.example").reportServer("host-1")
+
+        assertEquals(1, f.remotes.all.size)
+        val typed = saved(f, "https://workstation.tailnet.example:443")
+        assertEquals(typed, f.remotes.sameServerAs(saved(f, "https://workstation.tailnet.example")))
+    }
+
+    @Test
+    fun disconnectingTheDrawnRemoteLetsTheOtherAddressOfItsServerTakeOver() {
+        val f = learned()
+        f.remotes.add("pc", pc)
+        f.link(pc).reportServer("host-2")
+        val kept = saved(f, workstation)
+        val extra = saved(f, mac)
+        f.remotes.activate(pc)
+        f.remotes.activate(workstation)
+
+        f.remotes.disconnect(kept.id)
+
+        // The other address is connected now, and is the one drawn: not the remote worked in before this one.
+        assertFalse(f.link(mac).destroyed)
+        assertEquals(extra, f.remotes.activeRemote)
+        assertSame(f.link(mac), f.remotes.active)
+        assertNull(f.remotes.sameServerAs(extra))
+        assertNull(f.remotes.connectionOf(kept))
+        assertEquals(listOf(true, false, false), f.remotes.rows.map { it.disconnected })
+    }
+
+    @Test
+    fun removingTheRemoteThatConnectsAServerConnectsItsOtherAddress() {
+        val f = learned()
+        val kept = saved(f, workstation)
+        val extra = saved(f, mac)
+
+        f.remotes.remove(kept.id)
+
+        assertFalse(f.link(mac).destroyed)
+        assertEquals(listOf(f.link(mac)), f.remotes.all.toList())
+        assertNull(f.remotes.sameServerAs(extra))
+        assertSame(f.link(mac), f.remotes.connectionOf(extra))
+        // As for any remote removed while it is drawn: its row stays until the user leaves it.
+        assertEquals(kept, f.remotes.removed)
+        assertEquals(listOf(kept, extra), f.remotes.rows)
+    }
+
+    @Test
+    fun aDisconnectedRemoteHasNoConnectionThoughItReachedTheServerAnotherRemoteConnects() {
+        val f = learned()
+        val extra = saved(f, mac)
+
+        f.remotes.disconnect(extra.id)
+
+        assertNull(f.remotes.sameServerAs(extra))
+        assertNull(f.remotes.connectionOf(extra))
+        assertEquals(listOf(f.link(workstation)), f.remotes.all.toList())
+        assertEquals(2, f.opened.size)
+    }
+
+    @Test
+    fun connectingADisconnectedRemoteAsksItsAddressAgain() {
+        val f = learned()
+        val extra = saved(f, mac)
+        f.remotes.disconnect(extra.id)
+
+        f.remotes.connect(extra.id, makeActive = true)
+
+        assertEquals(3, f.opened.size)
+        assertEquals("", saved(f, mac).hostId)
+        assertSame(f.link(mac), f.remotes.active)
+        // Its address leads to the server the other remote connects: its connection gives way to that one's.
+        f.link(mac).reportServer("host-1")
+        assertTrue(f.link(mac).destroyed)
+        assertEquals("host-1", saved(f, mac).hostId)
+        assertEquals(saved(f, workstation), f.remotes.sameServerAs(saved(f, mac)))
+        assertSame(f.link(workstation), f.remotes.active)
+    }
+
+    @Test
+    fun anExtraAddressThatWasDrawnHandsTheWorkspaceToTheRemoteThatConnectsItsServer() {
+        val f = Fixture()
+        f.remotes.add("workstation", workstation)
+        f.remotes.add("mac", mac)
+        f.remotes.activate(mac)
+
+        f.link(mac).reportServer("host-1")
+        f.link(workstation).reportServer("host-1")
+
+        assertTrue(f.link(mac).destroyed)
+        assertSame(f.link(workstation), f.remotes.active)
+        assertEquals(saved(f, workstation), f.remotes.activeRemote)
+    }
+
+    @Test
+    fun anExtraSshAddressClosesTheLoginThePhoneKeepsForIt() {
+        val f = Fixture()
+        val login = "ssh://alice@studio.example:2222"
+        f.remotes.add("workstation", workstation)
+        f.remotes.add("studio", login)
+
+        f.link(login).reportServer("host-1")
+        f.link(workstation).reportServer("host-1")
+
+        assertEquals(listOf(login), f.closed.toList())
+        assertTrue(f.link(login).destroyed)
     }
 }
