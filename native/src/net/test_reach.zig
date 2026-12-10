@@ -1,5 +1,6 @@
 //! Host tests for net/Reach.zig: the addresses a locator that names no port is tried on,
-//! which of them is kept, and the one timeout they share (`Ports.zig`). Run:
+//! which of them is kept, the one timeout they share (`Ports.zig`), and what bounds a
+//! locator with one address (#870). Run:
 //!   zig test native/src/net/test_reach.zig -lc
 //! The addresses here are `http` ones whose two ports a `Dialer` hands out, each to a
 //! server of the test: nothing unprivileged can listen on 443, and no port is left to this
@@ -78,6 +79,8 @@ const Behaviour = enum {
     rex,
     /// Rex, whose welcome comes after twice the test's timeout.
     late,
+    /// Rex, whose welcome comes after half the test's timeout: late, within the reach's time.
+    slow,
     /// Rex, which says "later" twice the test's timeout after its welcome.
     rex_and_later,
 };
@@ -142,7 +145,12 @@ const Peer = struct {
         if ((std.posix.poll(&fds, 5000) catch 0) == 0) return;
         const stream = self.server.accept(io) catch return;
         defer stream.close(io);
-        const fd = stream.socket.handle;
+        return self.serveOn(stream.socket.handle);
+    }
+
+    /// Plays `behaviour` on the connected socket `fd`: the connection `serve` took, or the
+    /// stream a login handed over (`Login`). The socket is closed by whoever gave it.
+    fn serveOn(self: *Peer, fd: std.posix.fd_t) !void {
         // A read gives up after 5 s, so a client a test lost track of cannot hold the thread.
         const patience = std.posix.timeval{ .sec = 5, .usec = 0 };
         std.posix.setsockopt(fd, std.posix.SOL.SOCKET, std.posix.SO.RCVTIMEO, std.mem.asBytes(&patience)) catch {};
@@ -202,6 +210,11 @@ const Peer = struct {
                 sendText(fd, welcome);
                 drain(fd);
             },
+            .slow => {
+                std.Io.sleep(io, .fromMilliseconds(silent_ms), .awake) catch {};
+                sendText(fd, welcome);
+                drain(fd);
+            },
             .rex_and_later => {
                 sendText(fd, welcome);
                 std.Io.sleep(io, .fromMilliseconds(2 * timeout_ms), .awake) catch {};
@@ -222,6 +235,48 @@ const Peer = struct {
         self.thread.join();
         self.server.deinit(io);
         return self.hello[0..self.hello_len];
+    }
+};
+
+/// Stands in for the app's SSH pool (`sys/ssh.zig`), which gives a login no time of the
+/// core's own: a question waits for the user as long as its dialog is up (#786). A dial
+/// waits `login_ms`, the user's answer, then hands out one end of a socketpair whose other
+/// end plays Rex (`Peer.serveOn`) from a thread of its own.
+const Login = struct {
+    login_ms: u32 = 0,
+    /// The Rex behind the stream.
+    rex: Peer = .{ .server = undefined, .behaviour = .rex },
+    thread: ?std.Thread = null,
+
+    fn net(self: *Login, reach_timeout_ms: u32) reach_mod.Net {
+        return .{ .ssh = .{ .ctx = self, .dial = dial }, .reach_timeout_ms = reach_timeout_ms };
+    }
+
+    fn dial(ctx: ?*anyopaque, _: []const u8, problem: *conn_mod.SshProblem) anyerror!std.posix.fd_t {
+        const self: *Login = @ptrCast(@alignCast(ctx.?));
+        problem.* = .{};
+        std.Io.sleep(io, .fromMilliseconds(self.login_ms), .awake) catch {};
+        var fds: [2]std.posix.fd_t = undefined;
+        if (std.c.socketpair(std.posix.AF.UNIX, std.posix.SOCK.STREAM, 0, &fds) != 0) return error.SystemResources;
+        self.thread = std.Thread.spawn(.{}, serve, .{ &self.rex, fds[1] }) catch |err| {
+            _ = std.c.close(fds[0]);
+            _ = std.c.close(fds[1]);
+            return err;
+        };
+        return fds[0];
+    }
+
+    /// Rex on its end of the stream, which is closed when the connection ends.
+    fn serve(rex: *Peer, fd: std.posix.fd_t) void {
+        defer _ = std.c.close(fd);
+        rex.serveOn(fd) catch {};
+    }
+
+    /// Waits for Rex, once the connection ended; the hello it kept.
+    fn finish(self: *Login) []const u8 {
+        if (self.thread) |t| t.join();
+        self.thread = null;
+        return self.rex.hello[0..self.rex.hello_len];
     }
 };
 
@@ -349,6 +404,32 @@ fn expectWaited(waited: i64, least: i64, most: i64) !void {
     }
 }
 
+/// The failure of a `dial` that was to fail. One that reached an address instead says so,
+/// drops the connection and is an error.
+fn theFailure(result: reach_mod.Result) !reach_mod.Failure {
+    switch (result) {
+        .failed => |failure| return failure,
+        .reached => |reached| {
+            std.debug.print("reached {s}, where nothing was to answer\n", .{reached.address});
+            reached.ws.deinit();
+            return error.TestUnexpectedResult;
+        },
+    }
+}
+
+/// The address reached by a `dial` that was to reach one. One that failed instead says
+/// how, and is an error.
+fn theReached(result: reach_mod.Result) !reach_mod.Reached {
+    switch (result) {
+        .reached => |reached| return reached,
+        .failed => |failure| {
+            var text: [reach_mod.Failure.sentence_len]u8 = undefined;
+            std.debug.print("failed ({s}, {s}), where an address was to answer: {s}\n", .{ @errorName(failure.err), @tagName(failure.stage), failure.sentence(&text) orelse "" });
+            return error.TestUnexpectedResult;
+        },
+    }
+}
+
 // ---- Which address is kept ----
 
 test "the first address that answers is kept, and the next is asked only when it did not" {
@@ -434,41 +515,164 @@ test "the kept connection is no longer bound: it waits for its server as long as
     try testing.expectEqualStrings("hello", slow.finish());
 }
 
-test "a locator with one address is connected as before: no bound, and the dial its own time" {
+// ---- A locator with one address (#870) ----
+
+/// The address that names its port here: the one `http://127.0.0.1` has on `port_b`.
+const one_address = "http://127.0.0.1:17297";
+
+test "a locator with one address is given up at the reach's time too: a server that takes the connection and never answers the upgrade" {
     // An address that names its port, although the ports here are two.
     {
-        var late: Peer = undefined;
-        try late.start(.late);
-        defer _ = late.finish();
-        var net = Network{ .what = .{ .closed, .{ .server = late.server.socket.address.getPort() } } };
+        var silent: Peer = undefined;
+        try silent.start(.silent);
+        defer _ = silent.finish();
+        var net = Network{ .what = .{ .closed, .{ .server = silent.server.socket.address.getPort() } } };
         var greeting: Greeting = .{};
         var found: reach_mod.Addresses = .{};
-        const result = reach_mod.dial(gpa, io, "http://127.0.0.1:17297", net.net(), greeting.handshake(), null, &found);
-        try testing.expect(result == .reached);
-        const reached = result.reached;
-        defer reached.ws.deinit();
-        try testing.expectEqualStrings("http://127.0.0.1:17297", reached.address);
+        const started = now();
+        const failure = try theFailure(reach_mod.dial(gpa, io, one_address, net.net(), greeting.handshake(), null, &found));
+        try testing.expectEqual(@as(anyerror, error.Timeout), failure.err);
+        try testing.expectEqual(conn_mod.Stage.upgrade, failure.stage);
+        try testing.expect(!failure.in_greet);
+        try testing.expectEqual(@as(usize, 0), greeting.greeted);
+        // The address is the one that was tried, and the only one.
+        try testing.expectEqualStrings(one_address, failure.address);
+        try expectAddresses(&.{one_address}, failure.tried);
         try testing.expectEqualSlices(u16, &.{port_b}, net.askedPorts());
-        try testing.expectEqualSlices(u32, &.{conn_mod.dial_timeout_ms}, net.given[0..net.asked_len]);
-        try testing.expect(reached.ws.conn.?.bound == null);
+        // The dial was given what the bound leaves, the reach's own time, not a dial's ten seconds.
+        try testing.expect(net.given[0] > timeout_ms - 50 and net.given[0] <= timeout_ms);
+        try expectWaited(now() - started, timeout_ms - 150, 2 * timeout_ms);
+        var text: [reach_mod.Failure.sentence_len]u8 = undefined;
+        try testing.expectEqualStrings("the server at 127.0.0.1:17297 did not answer the upgrade (Timeout)", failure.sentence(&text).?);
     }
-    // An http address without a port, by the core's own rule: 80 alone.
+    // An http address without a port, by the core's own rule: 80 alone, the same.
     {
-        var late: Peer = undefined;
-        try late.start(.late);
-        defer _ = late.finish();
-        var net = Network{ .what = .{ .{ .server = late.server.socket.address.getPort() }, .closed } };
+        var silent: Peer = undefined;
+        try silent.start(.silent);
+        defer _ = silent.finish();
+        var net = Network{ .what = .{ .{ .server = silent.server.socket.address.getPort() }, .closed } };
         var plain = net.net();
         plain.candidates = null;
         var greeting: Greeting = .{};
         var found: reach_mod.Addresses = .{};
-        const result = reach_mod.dial(gpa, io, locator, plain, greeting.handshake(), null, &found);
-        try testing.expect(result == .reached);
-        const reached = result.reached;
-        defer reached.ws.deinit();
+        const started = now();
+        const failure = try theFailure(reach_mod.dial(gpa, io, locator, plain, greeting.handshake(), null, &found));
+        try testing.expectEqual(@as(anyerror, error.Timeout), failure.err);
+        try testing.expectEqualStrings(locator, failure.address);
+        try expectAddresses(&.{locator}, failure.tried);
         try testing.expectEqualSlices(u16, &.{80}, net.askedPorts());
-        try testing.expectEqualSlices(u32, &.{conn_mod.dial_timeout_ms}, net.given[0..net.asked_len]);
+        try expectWaited(now() - started, timeout_ms - 150, 2 * timeout_ms);
+        var text: [reach_mod.Failure.sentence_len]u8 = undefined;
+        try testing.expectEqualStrings("the server at 127.0.0.1:80 did not answer the upgrade (Timeout)", failure.sentence(&text).?);
     }
+    // A socket path, on the system network: its server never takes the connection.
+    {
+        var scratch: ScratchDir = .{};
+        try scratch.init();
+        defer scratch.deinit();
+        var text: [96]u8 = undefined;
+        const sock_path = try std.fmt.bufPrint(&text, "{s}/rex.sock", .{scratch.path()});
+        const address = try std.Io.net.UnixAddress.init(sock_path);
+        var listener = try address.listen(io, .{});
+        defer listener.deinit(io);
+        var greeting: Greeting = .{};
+        var found: reach_mod.Addresses = .{};
+        const started = now();
+        const failure = try theFailure(reach_mod.dial(gpa, io, sock_path, .{ .reach_timeout_ms = timeout_ms }, greeting.handshake(), null, &found));
+        try testing.expectEqual(@as(anyerror, error.Timeout), failure.err);
+        try testing.expectEqual(conn_mod.Stage.upgrade, failure.stage);
+        try testing.expectEqualStrings(sock_path, failure.address);
+        try expectAddresses(&.{sock_path}, failure.tried);
+        try expectWaited(now() - started, timeout_ms - 150, 2 * timeout_ms);
+    }
+}
+
+test "a locator with one address is given up at the reach's time to the end of its greeting: a welcome that comes later is not waited for, and one within it is kept" {
+    // Rex, whose welcome comes after twice the reach's time: the dial ends at the time, in the greeting.
+    {
+        var late: Peer = undefined;
+        try late.start(.late);
+        errdefer _ = late.finish();
+        var net = Network{ .what = .{ .closed, .{ .server = late.server.socket.address.getPort() } } };
+        var greeting: Greeting = .{};
+        var found: reach_mod.Addresses = .{};
+        const started = now();
+        const failure = try theFailure(reach_mod.dial(gpa, io, one_address, net.net(), greeting.handshake(), null, &found));
+        try testing.expectEqual(@as(anyerror, error.Timeout), failure.err);
+        try testing.expect(failure.in_greet);
+        try testing.expectEqual(@as(usize, 1), greeting.greeted);
+        try expectAddresses(&.{one_address}, failure.tried);
+        try expectWaited(now() - started, timeout_ms - 150, 2 * timeout_ms);
+        var text: [reach_mod.Failure.sentence_len]u8 = undefined;
+        try testing.expectEqualStrings("the server at 127.0.0.1:17297 did not answer the greeting (Timeout)", failure.sentence(&text).?);
+        // The hello was had: only its answer was late.
+        try testing.expectEqualStrings("hello", late.finish());
+    }
+    // Rex, whose welcome comes after half the reach's time: kept, and no longer bound from then.
+    {
+        var slow: Peer = undefined;
+        try slow.start(.slow);
+        errdefer _ = slow.finish();
+        var net = Network{ .what = .{ .closed, .{ .server = slow.server.socket.address.getPort() } } };
+        var greeting: Greeting = .{};
+        var found: reach_mod.Addresses = .{};
+        const started = now();
+        const reached = try theReached(reach_mod.dial(gpa, io, one_address, net.net(), greeting.handshake(), null, &found));
+        errdefer reached.ws.deinit();
+        // Late, within the reach's time: waited for.
+        try expectWaited(now() - started, silent_ms - 150, 2 * timeout_ms);
+        try testing.expectEqualStrings(one_address, reached.address);
+        // The bound ended at the answer: the kept connection waits for its server as long as it takes.
+        try testing.expect(reached.ws.conn.?.bound == null);
+        reached.ws.deinit();
+        try testing.expectEqualStrings("hello", slow.finish());
+    }
+}
+
+test "an ssh login is not given up at the reach's time: a login longer than it still reaches its server" {
+    // A login that asked its question and waits for the user, as the pool does (#786): twice
+    // the reach's time here. A bound taken before the login would be up when the stream came,
+    // and the Rex server behind it, which answers at once, would be said not to have answered
+    // the upgrade.
+    var login: Login = .{ .login_ms = 2 * timeout_ms };
+    var problem: conn_mod.SshProblem = .{};
+    var greeting: Greeting = .{};
+    var found: reach_mod.Addresses = .{};
+    const started = now();
+    const reached = try theReached(reach_mod.dial(gpa, io, "ssh://me@rex.example", login.net(timeout_ms), greeting.handshake(), &problem, &found));
+    errdefer reached.ws.deinit();
+    try testing.expectEqualStrings("ssh://me@rex.example", reached.address);
+    // The login was no failure, and explained none.
+    try testing.expectEqualStrings("", problem.code());
+    try expectWaited(now() - started, 2 * timeout_ms - 150, 4 * timeout_ms);
+    try testing.expectEqual(@as(usize, 1), greeting.greeted);
+    reached.ws.deinit();
+    try testing.expectEqualStrings("hello", login.finish());
+}
+
+test "several addresses are as before: one that takes the connection and says nothing gives way at its share of the time, and the next is reached" {
+    var silent: Peer = undefined;
+    try silent.start(.silent);
+    defer _ = silent.finish();
+    var rex: Peer = undefined;
+    try rex.start(.rex);
+    errdefer _ = rex.finish();
+    var net = Network{ .what = .{ .{ .server = silent.server.socket.address.getPort() }, .{ .server = rex.server.socket.address.getPort() } } };
+    var greeting: Greeting = .{};
+    var found: reach_mod.Addresses = .{};
+    const started = now();
+    const reached = try theReached(reach_mod.dial(gpa, io, locator, net.net(), greeting.handshake(), null, &found));
+    errdefer reached.ws.deinit();
+    try testing.expectEqualStrings("http://127.0.0.1:17297", reached.address);
+    try testing.expectEqualSlices(u16, &.{ port_a, port_b }, net.askedPorts());
+    // The address that says nothing has half the time, not the whole: each dial is given half
+    // (what is left of it, for the second: a few ms less).
+    try testing.expect(net.given[0] > silent_ms - 50 and net.given[0] <= silent_ms);
+    try testing.expect(net.given[1] > silent_ms - 50 and net.given[1] <= silent_ms);
+    try expectWaited(now() - started, silent_ms - 150, 2 * timeout_ms);
+    try testing.expectEqual(@as(usize, 1), greeting.greeted);
+    reached.ws.deinit();
+    try testing.expectEqualStrings("hello", rex.finish());
 }
 
 // ---- What is reported, and the one timeout ----

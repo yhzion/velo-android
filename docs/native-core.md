@@ -137,8 +137,16 @@ Each address gets the WebSocket upgrade of `path` with `subprotocol`, then `gree
 when both succeed. All tries share `Net.reach_timeout_ms`: an address that fails gives way at
 once, one that says nothing gives way at its share of the time at the latest (half, of two),
 and the last address ends when the whole time is up (`Net.limits`, `Dialer.dial`'s
-`timeout_ms`). A locator with one address (one that names its port, an ssh login, a socket
-path) is connected without a bound, as before. A failure that is the phone's own (no memory,
+`timeout_ms`). A locator with one address (one that names its port, a socket path) has the
+whole time for its own connection, as the last of several has (#870): a server that takes
+the connection and never answers the upgrade, or the hello, is given up with error.Timeout
+at that address, which is reported as tried, where it was waited for forever. An ssh login
+is connected without a bound, as before: its login waits for the user as long as a
+question's dialog is up, and for the host for minutes after it (#786), so a bound taken
+before the login would be up when the stream came. A Rex server behind that stream that
+takes the connection and never answers is waited for as before: that bound belongs where
+the stream is opened (`Conn.openExplained`), not in `dial`.
+A failure that is the phone's own (no memory,
 no trust store, no name for the host) ends the tries. When nothing answered, the failure
 reported is the last one's, unless it only says that nothing listens there and an earlier
 address said more. Either says how far its address got (`Failure.sentence`: the stage, or
