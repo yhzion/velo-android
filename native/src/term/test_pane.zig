@@ -2576,32 +2576,51 @@ fn indexOfNames(names: []const u8, digits: []const u8) ?usize {
 }
 
 /// Whether the mosaic `names` lists is the one painted in `px`, a cell `w` by `h` that is two
-/// columns wide and `rows` tall. A pixel whose centre is more than a pixel from the mosaic's
-/// ideal dividing lines is painted exactly when its part is named. Where a line falls within a
-/// pixel of a pixel's centre is not looked at: the lines are snapped to whole pixels.
+/// columns wide and `rows` tall. A pixel is painted to the full where its part is named and not
+/// at all where it is not. A pixel's part is the one its middle lies in, except that a pixel an
+/// ideal dividing line passes through, or that begins at one, belongs to the part below or to
+/// the right of the line: the rule the half blocks and the quadrants cut a cell by.
 fn mosaicPaintedAs(px: []const u8, w: i32, h: i32, rows: i32, names: []const u8) bool {
-    const half_w = @as(f32, @floatFromInt(w)) / 2;
-    const row_h = @as(f32, @floatFromInt(h)) / @as(f32, @floatFromInt(rows));
     var y: i32 = 0;
     while (y < h) : (y += 1) {
-        const fy = @as(f32, @floatFromInt(y)) + 0.5;
-        const place = fy / row_h;
-        if (@abs(fy - @round(place) * row_h) <= 1) continue;
-        const row: usize = @intFromFloat(place);
+        // Each ideal line above the pixel's bottom edge is one row of the mosaic crossed.
+        var row: usize = 0;
+        for (1..@as(usize, @intCast(rows))) |line| {
+            if (h * @as(i32, @intCast(line)) < (y + 1) * rows) row = line;
+        }
         var x: i32 = 0;
         while (x < w) : (x += 1) {
-            const fx = @as(f32, @floatFromInt(x)) + 0.5;
-            if (@abs(fx - half_w) <= 1) continue;
-            const part: u8 = @intCast(2 * row + @as(usize, if (fx < half_w) 0 else 1) + 1);
-            if ((px[@intCast(y * w + x)] != 0) != namesPart(names, part)) return false;
+            const column: usize = @intFromBool(2 * (x + 1) > w);
+            const part: u8 = @intCast(2 * row + column + 1);
+            if ((px[@intCast(y * w + x)] == 255) != namesPart(names, part)) return false;
         }
     }
     return true;
 }
 
+/// The first pixel of the row `y` of `px`, a cell `w` wide, that is painted to the full, and the
+/// first after it that is not: where a glyph's paint starts and ends, `w` for both when the row
+/// is not painted at all.
+fn paintSpan(px: []const u8, w: i32, y: i32) [2]i32 {
+    var x: i32 = 0;
+    while (x < w and px[@intCast(y * w + x)] != 255) : (x += 1) {}
+    const first = x;
+    while (x < w and px[@intCast(y * w + x)] == 255) : (x += 1) {}
+    return .{ first, x };
+}
+
+/// `paintSpan` of the column `x` of a cell `h` tall.
+fn paintSpanOfColumn(px: []const u8, w: i32, h: i32, x: i32) [2]i32 {
+    var y: i32 = 0;
+    while (y < h and px[@intCast(y * w + x)] != 255) : (y += 1) {}
+    const first = y;
+    while (y < h and px[@intCast(y * w + x)] == 255) : (y += 1) {}
+    return .{ first, y };
+}
+
 test "every sextant and octant is procedural and fills the parts its name lists, at any cell size" {
     const Set = struct { names: []const u8, first: u32, rows: i32 };
-    const sizes = [_][2]i32{ .{ 10, 20 }, .{ 13, 27 }, .{ 24, 49 }, .{ 7, 13 }, .{ 33, 54 } };
+    const sizes = [_][2]i32{ .{ 10, 20 }, .{ 13, 27 }, .{ 24, 49 }, .{ 7, 13 }, .{ 33, 53 } };
     var px: [64 * 64]u8 = undefined;
     for ([_]Set{
         .{ .names = sextant_names, .first = 0x1FB00, .rows = 3 },
@@ -2626,7 +2645,7 @@ test "every sextant and octant is procedural and fills the parts its name lists,
     }
 }
 
-test "sextants and octants that name every part of the mosaic between them paint each pixel of a cell exactly once" {
+test "sextants and octants that name every part of the mosaic between them paint each pixel of a cell exactly once, on the seams of the half blocks" {
     const Set = struct { names: []const u8, first: u32, parts: u8, paired: usize };
     const sizes = [_][2]i32{ .{ 10, 20 }, .{ 13, 27 }, .{ 24, 49 }, .{ 7, 13 } };
     var a: [64 * 64]u8 = undefined;
@@ -2660,16 +2679,66 @@ test "sextants and octants that name every part of the mosaic between them paint
                 errdefer std.debug.print("U+{X:0>5} and U+{X:0>5}, {d} by {d}\n", .{ cp, other_cp, size[0], size[1] });
                 try std.testing.expect(BoxDraw.render(cp, &a, w, h));
                 try std.testing.expect(BoxDraw.render(other_cp, &b, w, h));
-                for (a[0..count], b[0..count]) |pa, pb| try std.testing.expect((pa != 0) != (pb != 0));
+                for (a[0..count], b[0..count]) |pa, pb| try std.testing.expect((pa == 255) != (pb == 255));
             }
         }
         try std.testing.expectEqual(set.paired, paired);
+    }
+
+    // The seams are those of the half blocks at an odd width and an odd height: a part that
+    // reaches the left or the right edge of the cell stops where U+258C and U+2590 stop, and
+    // the middle of the octants is where U+2580 stops.
+    for ([_][2]i32{ .{ 7, 13 }, .{ 9, 21 }, .{ 13, 27 }, .{ 21, 45 }, .{ 33, 53 } }) |size| {
+        errdefer std.debug.print("{d} by {d}\n", .{ size[0], size[1] });
+        const w: u32 = @intCast(size[0]);
+        const h: u32 = @intCast(size[1]);
+        const right = [2]i32{ @divFloor(size[0], 2), size[0] };
+        const lower = [2]i32{ 0, @divFloor(size[1], 2) };
+        var left_px: [64 * 64]u8 = undefined;
+        var right_px: [64 * 64]u8 = undefined;
+        var upper_px: [64 * 64]u8 = undefined;
+        var mosaic_px: [64 * 64]u8 = undefined;
+        try std.testing.expect(BoxDraw.render(0x258C, &left_px, w, h));
+        try std.testing.expect(BoxDraw.render(0x2590, &right_px, w, h));
+        try std.testing.expect(BoxDraw.render(0x2580, &upper_px, w, h));
+        var y: i32 = 0;
+        while (y < size[1]) : (y += 1) {
+            try std.testing.expectEqual([2]i32{ 0, right[0] }, paintSpan(&left_px, size[0], y));
+            try std.testing.expectEqual(right, paintSpan(&right_px, size[0], y));
+        }
+        for ([_]i32{ 0, size[0] - 1 }) |x| try std.testing.expectEqual(lower, paintSpanOfColumn(&upper_px, size[0], size[1], x));
+        // One tile of each of the six sextants and of the eight octants, and the two quarters of
+        // the middle. Wherever one of them reaches an edge of the cell, it stops where the half
+        // block of that edge stops.
+        for ([_]u32{
+            0x1FB00, 0x1FB01, 0x1FB03, 0x1FB07, 0x1FB0F, 0x1FB1E, 0x1CD00, 0x1CD03,
+            0x1CD09, 0x1CD18, 0x1CEA8, 0x1CEAB, 0x1CEA3, 0x1CEA0, 0x1FBE6, 0x1FBE7,
+        }) |cp| {
+            try std.testing.expect(BoxDraw.render(cp, &mosaic_px, w, h));
+            y = 0;
+            while (y < size[1]) : (y += 1) {
+                const span = paintSpan(&mosaic_px, size[0], y);
+                if (span[0] == size[0]) continue; // nothing in this row
+                if (span[0] == 0) try std.testing.expectEqual(paintSpan(&left_px, size[0], y), span);
+                if (span[1] == size[0]) try std.testing.expectEqual(paintSpan(&right_px, size[0], y), span);
+            }
+        }
+        // BLOCK OCTANT-34: the second row of the octants, whose lower edge is the cell's middle.
+        try std.testing.expect(BoxDraw.render(0x1CD06, &mosaic_px, w, h));
+        for ([_]i32{ 0, size[0] - 1 }) |x| {
+            const upper = paintSpanOfColumn(&upper_px, size[0], size[1], x);
+            try std.testing.expectEqual(upper[1], paintSpanOfColumn(&mosaic_px, size[0], size[1], x)[1]);
+        }
     }
 }
 
 test "the code points beside the sextants and the octants are left to the font, and U+2500–U+259F is as before" {
     var px: [16]u8 = @splat(0xEE);
-    for ([_]u32{ 0x1CCFC, 0x1CDE6, 0x1FAFF, 0x1FB3C, 0x25A0, 'a' }) |cp| {
+    for ([_]u32{
+        0x1CCFC, 0x1CDE6, 0x1CE9F, 0x1CEA1, 0x1CEA2, 0x1CEA4, 0x1CEA9, 0x1CEAA, 0x1CEAC, 0x1CEB0,
+        0x1FAFF, 0x1FB3C, 0x1FB81, 0x1FB83, 0x1FB84, 0x1FB86, 0x1FBE4, 0x1FBE5, 0x1FBE8, 0x25A0,
+        'a',
+    }) |cp| {
         try std.testing.expect(!BoxDraw.isProcedural(cp));
         try std.testing.expectEqual(BoxDraw.Kind.none, BoxDraw.kind(cp));
         try std.testing.expect(!BoxDraw.render(cp, &px, 4, 4));
@@ -2684,6 +2753,95 @@ test "the code points beside the sextants and the octants are left to the font, 
         try std.testing.expect(BoxDraw.render(cp, &px, 4, 4));
     }
     try std.testing.expect(!BoxDraw.isProcedural(0x24FF));
+}
+
+/// The eight octant patterns that stand outside U+1CD00–U+1CDE5 and outside the block elements,
+/// each with the octants its name in UnicodeData.txt says (#857), and the block elements whose
+/// shape is whole octants, each with those.
+const other_octants = [_]struct { cp: u32, octants: []const u8 }{
+    .{ .cp = 0x1CEA0, .octants = "8" }, // RIGHT HALF LOWER ONE QUARTER BLOCK
+    .{ .cp = 0x1CEA3, .octants = "7" }, // LEFT HALF LOWER ONE QUARTER BLOCK
+    .{ .cp = 0x1CEA8, .octants = "1" }, // LEFT HALF UPPER ONE QUARTER BLOCK
+    .{ .cp = 0x1CEAB, .octants = "2" }, // RIGHT HALF UPPER ONE QUARTER BLOCK
+    .{ .cp = 0x1FB82, .octants = "12" }, // UPPER ONE QUARTER BLOCK
+    .{ .cp = 0x1FB85, .octants = "123456" }, // UPPER THREE QUARTERS BLOCK
+    .{ .cp = 0x1FBE6, .octants = "35" }, // MIDDLE LEFT ONE QUARTER BLOCK
+    .{ .cp = 0x1FBE7, .octants = "46" }, // MIDDLE RIGHT ONE QUARTER BLOCK
+};
+
+const octant_blocks = [_]struct { cp: u32, octants: []const u8 }{
+    .{ .cp = 0x2580, .octants = "1234" }, // UPPER HALF BLOCK
+    .{ .cp = 0x2582, .octants = "78" }, // LOWER ONE QUARTER BLOCK
+    .{ .cp = 0x2584, .octants = "5678" }, // LOWER HALF BLOCK
+    .{ .cp = 0x2586, .octants = "345678" }, // LOWER THREE QUARTERS BLOCK
+    .{ .cp = 0x258C, .octants = "1357" }, // LEFT HALF BLOCK
+    .{ .cp = 0x2590, .octants = "2468" }, // RIGHT HALF BLOCK
+    .{ .cp = 0x2596, .octants = "57" }, // QUADRANT LOWER LEFT
+    .{ .cp = 0x2597, .octants = "68" }, // QUADRANT LOWER RIGHT
+    .{ .cp = 0x2598, .octants = "13" }, // QUADRANT UPPER LEFT
+    .{ .cp = 0x2599, .octants = "135678" }, // QUADRANT UPPER LEFT AND LOWER LEFT AND LOWER RIGHT
+    .{ .cp = 0x259A, .octants = "1368" }, // QUADRANT UPPER LEFT AND LOWER RIGHT
+    .{ .cp = 0x259B, .octants = "123457" }, // QUADRANT UPPER LEFT AND UPPER RIGHT AND LOWER LEFT
+    .{ .cp = 0x259C, .octants = "123468" }, // QUADRANT UPPER LEFT AND UPPER RIGHT AND LOWER RIGHT
+    .{ .cp = 0x259D, .octants = "24" }, // QUADRANT UPPER RIGHT
+    .{ .cp = 0x259E, .octants = "2457" }, // QUADRANT UPPER RIGHT AND LOWER LEFT
+    .{ .cp = 0x259F, .octants = "245678" }, // QUADRANT UPPER RIGHT AND LOWER LEFT AND LOWER RIGHT
+};
+
+test "the eight octant patterns outside the octant block are procedural and fill the octants their names say" {
+    const sizes = [_][2]i32{ .{ 10, 20 }, .{ 13, 27 }, .{ 24, 49 }, .{ 7, 13 }, .{ 33, 53 } };
+    var px: [64 * 64]u8 = undefined;
+    for (other_octants) |other| {
+        errdefer std.debug.print("U+{X:0>5}, octants {s}\n", .{ other.cp, other.octants });
+        try std.testing.expect(BoxDraw.isProcedural(other.cp));
+        try std.testing.expectEqual(BoxDraw.Kind.mosaic, BoxDraw.kind(other.cp));
+        for (sizes) |size| {
+            const w: u32 = @intCast(size[0]);
+            const h: u32 = @intCast(size[1]);
+            try std.testing.expect(BoxDraw.render(other.cp, &px, w, h));
+            try std.testing.expect(mosaicPaintedAs(&px, size[0], size[1], 4, other.octants));
+        }
+    }
+}
+
+test "the octant names, the eight others and the block elements cover every octant pattern but the full block once" {
+    const pattern = struct {
+        /// The octants a name lists, one bit each.
+        fn of(octants: []const u8) usize {
+            var bits: usize = 0;
+            for (octants) |digit| bits |= @as(usize, 1) << @intCast(digit - '1');
+            return bits;
+        }
+    }.of;
+    var seen: [256]bool = @splat(false);
+    var it = std.mem.tokenizeAny(u8, octant_names, " \n");
+    while (it.next()) |names| {
+        const bits = pattern(names);
+        try std.testing.expect(!seen[bits]);
+        seen[bits] = true;
+    }
+    for (other_octants) |other| {
+        errdefer std.debug.print("U+{X:0>5}, octants {s}\n", .{ other.cp, other.octants });
+        const bits = pattern(other.octants);
+        try std.testing.expect(!seen[bits]);
+        seen[bits] = true;
+        try std.testing.expect(BoxDraw.isProcedural(other.cp));
+    }
+    for (octant_blocks) |element| {
+        errdefer std.debug.print("U+{X:0>5}, octants {s}\n", .{ element.cp, element.octants });
+        const bits = pattern(element.octants);
+        try std.testing.expect(!seen[bits]);
+        seen[bits] = true;
+        try std.testing.expect(BoxDraw.isProcedural(element.cp));
+        try std.testing.expectEqual(BoxDraw.Kind.block, BoxDraw.kind(element.cp));
+    }
+    // Every pattern but the empty one and the full block, which is U+2588.
+    var covered: usize = 0;
+    for (seen) |s| {
+        if (s) covered += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 254), covered);
+    try std.testing.expect(!seen[0] and !seen[255]);
 }
 
 test "atlas packs A8 and RGBA, negative entries, page growth" {

@@ -1468,8 +1468,8 @@ fn buildRow(r: *R, row: *Row, y: i32, screen_y: i64, colors: c.GhosttyRenderStat
 /// Longest grid-plus-composition glyph followed by one atlas flags byte.
 pub const GlyphKeyBuffer = [PaneMod.preedit_glyph_cap + 1]u8;
 
-/// Atlas lookup; rasterizes on miss (procedural for U+2500–U+259F, U+1CD00–U+1CDE5 and
-/// U+1FB00–U+1FB3B, GlyphSource otherwise), at the size of the atlas glyphs.
+/// Atlas lookup; rasterizes on miss (procedural for U+2500–U+259F, the sextants and the octants,
+/// GlyphSource otherwise), at the size of the atlas glyphs.
 fn glyphSlot(r: *R, utf8: []const u8, flags: c.GhosttyStyleFlags, columns: u32) !?AtlasMod.Slot {
     const glyph_w = columns * r.glyph_w;
     if (utf8.len == 1 and utf8[0] == ' ') return null;
@@ -2315,7 +2315,21 @@ test "a sextant or an octant is drawn as geometry, in the colour of its text, wi
 
     // Only U+1FB3C was asked of the source, once, after the build.
     try std.testing.expectEqual(@as(usize, 1), source.calls);
-    try std.testing.expectEqual(@as(usize, 0), t.r.missing.items.len);
+    // The mask the atlas keeps for U+1FB00 is BLOCK SEXTANT-1's: ink at the middle of the upper
+    // left sixth of the cell, and nowhere else in it.
+    var kb: GlyphKeyBuffer = undefined;
+    const slot = t.r.atlas.get(AtlasMod.makeKey(&kb, "\u{1FB00}", .{ .box = true })).?;
+    const mask = t.r.atlas.mask.pages.items[slot.page];
+    const sixth = struct {
+        /// The texel at the middle of the part `part` of the mosaic in the slot `s`.
+        fn inked(page: []const u8, s: AtlasMod.Slot, part: u16) u8 {
+            const x = s.x + (2 * ((part - 1) % 2) + 1) * s.w / 4;
+            const y = s.y + (2 * ((part - 1) / 2) + 1) * s.h / 6;
+            return page[@as(usize, y) * AtlasMod.page_size + x];
+        }
+    }.inked;
+    try std.testing.expectEqual(@as(u8, 255), sixth(mask, slot, 1));
+    for ([_]u16{ 2, 3, 4, 5, 6 }) |part| try std.testing.expectEqual(@as(u8, 0), sixth(mask, slot, part));
     const row = rowAt(&t.r, 0).?;
     try std.testing.expectEqual(@as(usize, 2), row.fg.items.len);
     try std.testing.expectEqual(@as(usize, 1), rowAt(&t.r, 1).?.fg.items.len);
@@ -2327,7 +2341,8 @@ test "a sextant or an octant is drawn as geometry, in the colour of its text, wi
     const first = t.glyph(0);
     try std.testing.expectEqual(@as(f32, 1), first.mode);
     try std.testing.expectEqual([4]f32{ 0, 0, cw, ch }, first.rect);
-    try std.testing.expectEqual([4]f32{ first.uv[0], first.uv[1], @floatFromInt(t.r.glyph_w), @floatFromInt(t.r.glyph_h) }, first.uv);
+    try std.testing.expectEqual([4]f32{ @floatFromInt(slot.x), @floatFromInt(slot.y), @floatFromInt(slot.w), @floatFromInt(slot.h) }, first.uv);
+    try std.testing.expectEqual(@as(f32, @floatFromInt(slot.page)), first.layer);
     try std.testing.expectEqual([4]u8{ 255, 0, 0, 255 }, first.color);
     const second = t.glyph(1);
     try std.testing.expectEqual([4]f32{ cw, 0, cw, ch }, second.rect);

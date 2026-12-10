@@ -1,9 +1,9 @@
 //! Procedural box drawing (U+2500–U+257F), block elements (U+2580–U+259F), and the sextants
 //! (U+1FB00–U+1FB3B) and octants (U+1CD00–U+1CDE5) of Symbols for Legacy Computing and of its
-//! supplement (#857).
+//! supplement, with the eight octant patterns those blocks place elsewhere (#857).
 //! Glyphs are rasterized into an A8 coverage bitmap exactly one cell (or two
 //! cells for wide) in size, so the quads tile edge to edge with no gaps between
-//! rows or columns. Fonts are never consulted for these ranges.
+//! rows or columns. Fonts are never consulted for any of them.
 const std = @import("std");
 
 pub const Kind = enum { none, lines, dash, arc, diagonal, block, mosaic };
@@ -76,18 +76,43 @@ const octant_table = [230]u8{
     0b11101111, 0b00011111, 0b10011111, 0b11011111, 0b10111111, 0b01111111, // U+1CDE0: 1235678 45678 145678 1245678 1345678 2345678
 };
 
-/// U+1CD00–U+1CDE5: the octants, BLOCK OCTANT-n.
-pub fn isOctant(cp: u32) bool {
-    return cp >= 0x1CD00 and cp <= 0x1CDE5;
+/// The eight octant patterns that stand outside U+1CD00–U+1CDE5 and outside the block elements,
+/// each with the octants it fills, bits as in `octant_table`. The standard gives each a name of
+/// its own, which says which quarters of the height and which half of the width it fills. With
+/// them and the block elements every octant pattern but the full block is drawn here, so none is
+/// left to a font (#857).
+const other_octants = [_]struct { cp: u32, parts: u8 }{
+    .{ .cp = 0x1CEA0, .parts = 0b00000001 }, // RIGHT HALF LOWER ONE QUARTER BLOCK: octant 8
+    .{ .cp = 0x1CEA3, .parts = 0b00000010 }, // LEFT HALF LOWER ONE QUARTER BLOCK: octant 7
+    .{ .cp = 0x1CEA8, .parts = 0b10000000 }, // LEFT HALF UPPER ONE QUARTER BLOCK: octant 1
+    .{ .cp = 0x1CEAB, .parts = 0b01000000 }, // RIGHT HALF UPPER ONE QUARTER BLOCK: octant 2
+    .{ .cp = 0x1FB82, .parts = 0b11000000 }, // UPPER ONE QUARTER BLOCK: octants 1 2
+    .{ .cp = 0x1FB85, .parts = 0b11111100 }, // UPPER THREE QUARTERS BLOCK: octants 1 2 3 4 5 6
+    .{ .cp = 0x1FBE6, .parts = 0b00101000 }, // MIDDLE LEFT ONE QUARTER BLOCK: octants 3 5
+    .{ .cp = 0x1FBE7, .parts = 0b00010100 }, // MIDDLE RIGHT ONE QUARTER BLOCK: octants 4 6
+};
+
+/// The octants a code point fills: those its BLOCK OCTANT-n name lists in U+1CD00–U+1CDE5, or
+/// those of `other_octants`. Null for any other code point.
+fn octantParts(cp: u32) ?u8 {
+    if (cp >= 0x1CD00 and cp <= 0x1CDE5) return octant_table[cp - 0x1CD00];
+    for (other_octants) |octant| if (octant.cp == cp) return octant.parts;
+    return null;
 }
 
-/// U+1FB00–U+1FB3B: the sextants, BLOCK SEXTANT-n.
-pub fn isSextant(cp: u32) bool {
-    return cp >= 0x1FB00 and cp <= 0x1FB3B;
+/// The parts of a mosaic, and how many it has: six for a sextant, eight for an octant.
+const Mosaic = struct { parts: u8, count: u4 };
+
+/// The mosaic a code point fills: the sextants its BLOCK SEXTANT-n name lists, or its octants.
+/// Null for any other code point.
+fn mosaicOf(cp: u32) ?Mosaic {
+    if (cp >= 0x1FB00 and cp <= 0x1FB3B) return .{ .parts = sextant_table[cp - 0x1FB00], .count = 6 };
+    if (octantParts(cp)) |parts| return .{ .parts = parts, .count = 8 };
+    return null;
 }
 
 pub fn isProcedural(cp: u32) bool {
-    return (cp >= 0x2500 and cp <= 0x259F) or isOctant(cp) or isSextant(cp);
+    return (cp >= 0x2500 and cp <= 0x259F) or mosaicOf(cp) != null;
 }
 
 pub fn kind(cp: u32) Kind {
@@ -147,7 +172,7 @@ pub fn render(cp: u32, out: []u8, w: u32, h: u32) bool {
         .arc => arc(c, cp, light),
         .diagonal => diagonal(c, cp, light),
         .block => block(c, cp),
-        .mosaic => mosaic(c, cp),
+        .mosaic => if (mosaicOf(cp)) |m| mosaic(c, m),
         .none => return false,
     }
     return true;
@@ -358,15 +383,13 @@ fn block(c: Canvas, cp: u32) void {
 /// reference glyphs draw them, so a mosaic reads the same whatever the font. They share the cell
 /// out in whole pixels along shared seams, as the quadrants of U+2596–U+259F do, so neighbouring
 /// cells meet without a hairline gap or a doubled edge at any cell size.
-fn mosaic(c: Canvas, cp: u32) void {
-    const octant = isOctant(cp);
-    const parts: u8 = if (octant) octant_table[cp - 0x1CD00] else sextant_table[cp - 0x1FB00];
-    const count: u4 = if (octant) 8 else 6;
-    const rows: i32 = if (octant) 4 else 3;
+fn mosaic(c: Canvas, m: Mosaic) void {
+    const count = m.count;
+    const rows: i32 = if (count == 8) 4 else 3;
     const hx = @divFloor(c.w, 2);
     var part: u4 = 1;
     while (part <= count) : (part += 1) {
-        if (parts >> @intCast(count - part) & 1 == 0) continue;
+        if (m.parts >> @intCast(count - part) & 1 == 0) continue;
         const row = (part - 1) / 2;
         const left = part & 1 == 1;
         c.rect(if (left) 0 else hx, @divFloor(c.h * row, rows), if (left) hx else c.w, @divFloor(c.h * (row + 1), rows), 255);
