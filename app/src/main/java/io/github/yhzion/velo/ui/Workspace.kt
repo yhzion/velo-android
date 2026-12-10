@@ -397,7 +397,7 @@ internal fun Workspace(
     val railAction = app.railRules.activeAction(s.railPosition, s.railSwitchAction, app.shakeSensor)
     // Whether the sidebar that covers the panes holds notices ([Sidebar]'s notices), with the keyboard up or not (#195).
     // Read as whether some notice shows, so that a new upload or error text composes the notices and not the workspace (#335).
-    val anyNotice by remember(conn) { derivedStateOf { conn.uploading != null || conn.error != null } }
+    val anyNotice by remember(conn) { derivedStateOf { conn.uploading != null || conn.error != null || conn.balanceNotice != null } }
     // What a screen reader has heard of the notices that move between the pane column and that sidebar (#195).
     val heard = remember(conn) { HeardNotices() }
     /** The palette's docking command and the sidebar's pin (sidebar-dock): [toggleSidebarDock]. */
@@ -1166,6 +1166,7 @@ internal fun Workspace(
                 notices = if (panesHidden && (anyNotice || closeNotice != null)) {
                     {
                         UndoCloseNotice(closeOffers, closeNotice, heard, onDismiss = ::dismissCloseNotice)
+                        BalanceNotice(conn, heard, waits = true)
                         UploadToast(conn, heard, waits = true)
                         ErrorNotice(conn, text = ::noticeText, heard = heard, waits = true)
                     }
@@ -1549,7 +1550,8 @@ internal fun Workspace(
                 lift = noticeLift(hasMinimized, corner, MinimizedCapsuleHeight, sizes.gap), modifier = Modifier.matchParentSize()) {
                 UndoNotice(conn, moveNotice, onDone = { moveNotice = null })
                 UndoCloseNotice(closeOffers, closeNotice, heard, onDismiss = ::dismissCloseNotice)
-                // These two wait behind newer notices where the row has no room (#192); the Undo never does.
+                // The balance notice, the toast and the error wait behind newer notices where the row has no room (#192); the Undos never do.
+                BalanceNotice(conn, heard, waits = true)
                 UploadToast(conn, heard, waits = true)
                 ErrorNotice(conn, text = ::noticeText, heard = heard, waits = true)
             }
@@ -1977,6 +1979,7 @@ internal fun Workspace(
         else LaunchedEffect(asked) { remoteDetailsFor = null }
     }
     ErrorNoticeTimer(conn, heard)
+    BalanceNoticeTimer(conn, heard)
     // Beside the notice, wherever that is drawn: a move between the pane column and the sidebar does not start its wait
     // for the state again (#662).
     UndoCloseNoticeTimer(closeOffers, closeNotice, dismiss = ::dismissCloseNotice)

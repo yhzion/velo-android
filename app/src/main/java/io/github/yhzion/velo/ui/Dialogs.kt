@@ -102,21 +102,30 @@ internal fun ErrorNoticeTimer(conn: HostConnection, heard: HeardNotices? = null)
         LaunchedEffect(conn, msg, reports, heard) {
             // Any showing of this renewal: its words can change while it shows, as an SSH login's answer does.
             val mine = { key: Any -> key is ErrorNoticeKey && key.reports == reports }
-            var left = accessibility?.calculateRecommendedTimeoutMillis(4000L, containsText = true) ?: 4000L
-            while (left > 0) {
-                if (heard != null) snapshotFlow { heard.offScreen(mine) }.first { !it }
-                val step = minOf(left, ErrorNoticeStepMs)
-                delay(step)
-                left -= step
-            }
+            noticeTime(accessibility?.calculateRecommendedTimeoutMillis(4000L, containsText = true) ?: 4000L) { heard != null && heard.offScreen(mine) }
             // Not a notice that came in as this one ended, before the effect was replaced.
             conn.expireError(msg, reports)
         }
     }
 }
 
-/** How often [ErrorNoticeTimer] looks whether its notice waits: a step that starts on screen counts whole. */
+/** How often a notice's time looks whether it waits ([noticeTime]): a step that starts on screen counts whole. */
 private const val ErrorNoticeStepMs = 100L
+
+/**
+ * Counts [millis] down for a notice, only while the notice is on screen (#280): where [offScreen] says it waits
+ * behind a newer one, the time stops until it shows again. The error notice's time and the balance notice's are
+ * counted by it.
+ */
+internal suspend fun noticeTime(millis: Long, offScreen: () -> Boolean) {
+    var left = millis
+    while (left > 0) {
+        if (offScreen()) snapshotFlow { offScreen() }.first { !it }
+        val step = minOf(left, ErrorNoticeStepMs)
+        delay(step)
+        left -= step
+    }
+}
 
 /**
  * The notice for [HostConnection.error]. The caller places it with [modifier] inside a box that is

@@ -22013,6 +22013,161 @@ test "Core: autoBalanceSplits on: a pending balance is dropped when the link end
     try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
 }
 
+// --- a split that came with a ratio of its own (#859) --------------------------------------
+
+/// Another device split A at a ratio of its own, as `rex split --ratio` does, and B in halves:
+/// `A | (B | C)`.
+const own_ratio_layout =
+    \\{"split":{"split_id":"split:own","direction":"horizontal","ratio":0.3,"before":{"block_id":"block:a"},"after":
+    \\{"split":{"split_id":"split:half","direction":"horizontal","ratio":0.5,"before":{"block_id":"block:b"},"after":{"block_id":"block:c"}}}}}
+;
+
+/// The same with C closed: `A | B`, the ratio kept.
+const own_ratio_kept_layout =
+    \\{"split":{"split_id":"split:own","direction":"horizontal","ratio":0.3,"before":{"block_id":"block:a"},"after":{"block_id":"block:b"}}}
+;
+
+/// B split on this phone before the server shows A's border moved: `A | (B | N)`, that border at its own ratio still.
+const split_again_layout =
+    \\{"split":{"split_id":"split:own","direction":"horizontal","ratio":0.3,"before":{"block_id":"block:a"},"after":
+    \\{"split":{"split_id":"split:new","direction":"horizontal","ratio":0.5,"before":{"block_id":"block:b"},"after":{"block_id":"block:n"}}}}}
+;
+
+/// `A | (B | C)` with A's border at the third, where a balance leaves it.
+const third_layout =
+    \\{"split":{"split_id":"split:own","direction":"horizontal","ratio":0.3333333,"before":{"block_id":"block:a"},"after":
+    \\{"split":{"split_id":"split:half","direction":"horizontal","ratio":0.5,"before":{"block_id":"block:b"},"after":{"block_id":"block:c"}}}}}
+;
+
+/// `A | B` at that third.
+const third_kept_layout =
+    \\{"split":{"split_id":"split:own","direction":"horizontal","ratio":0.3333333,"before":{"block_id":"block:a"},"after":{"block_id":"block:b"}}}
+;
+
+/// `A | N`, as the server makes a split this phone asked for: at the half, no ratio sent.
+const made_halves_layout =
+    \\{"split":{"split_id":"split:n","direction":"horizontal","ratio":0.5,"before":{"block_id":"block:a"},"after":{"block_id":"block:n"}}}
+;
+
+/// N split on this phone too: `A | (N | M)`, both at the half.
+const made_thirds_layout =
+    \\{"split":{"split_id":"split:n","direction":"horizontal","ratio":0.5,"before":{"block_id":"block:a"},"after":
+    \\{"split":{"split_id":"split:m","direction":"horizontal","ratio":0.5,"before":{"block_id":"block:n"},"after":{"block_id":"block:m"}}}}}
+;
+
+/// The `balanceNoticeId` of the last published state: how many balances were told of (#859).
+fn balanceNotices(recorder: *Recorder, a: std.mem.Allocator) !i64 {
+    return model.int(try recorder.lastValue(a, "balanceNoticeId")) orelse error.NoCount;
+}
+
+test "Core: autoBalanceSplits on: a split that came with a ratio of its own is told of once, when a balance evens it out" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withBalanceView(&recorder, own_ratio_layout, "", "");
+    defer core.destroy();
+    core.command(auto_balance_on);
+    try testing.expectEqual(@as(i64, 0), try balanceNotices(&recorder, a));
+
+    // A pane closed on this phone: the balance that follows moves A's border off the ratio another device asked for.
+    core.command("{\"op\":\"close\",\"block\":\"block:c\"}");
+    try answer(core, try requestId(core, protocol.methods.closeBlock, "\"block:c\""), "{\"block_id\":\"block:c\",\"revision\":2}");
+    try answerChangedView(core, 2, "window:w", own_ratio_kept_layout);
+    const sent_now = try sentResizes(core, a);
+    try testing.expectEqual(@as(usize, 1), sent_now.len);
+    try testing.expectEqualStrings("block:a", sent_now[0].before);
+    try testing.expectEqualStrings("block:b", sent_now[0].after);
+    try testing.expectApproxEqAbs(@as(f64, 0.5), sent_now[0].ratio, 1e-9);
+    try testing.expectEqual(@as(i64, 1), try balanceNotices(&recorder, a));
+
+    // Told once: the server has not shown the border moved when B is split on this phone, and the balance that
+    // follows moves the same border again, still at its own ratio.
+    try answerChangedView(core, 3, "window:w", own_ratio_kept_layout);
+    core.command("{\"op\":\"split\",\"block\":\"block:b\",\"dir\":\"right\"}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:b\""),
+        "{\"anchor_id\":\"block:b\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:new\"],\"revision\":4}");
+    try answerChangedView(core, 4, "window:w", split_again_layout);
+    try testing.expectEqual(@as(usize, 2), queued(core, protocol.methods.resizePane));
+    try testing.expectEqual(@as(i64, 1), try balanceNotices(&recorder, a));
+}
+
+test "Core: autoBalanceSplits on: a split this phone made itself is not told of when a balance moves it" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withBalanceView(&recorder, "{\"block_id\":\"block:a\"}", "", "");
+    defer core.destroy();
+    core.command(auto_balance_on);
+    core.command("{\"op\":\"split\",\"block\":\"block:a\",\"dir\":\"right\"}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:a\""),
+        "{\"anchor_id\":\"block:a\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":2}");
+    // Halves: nothing to move.
+    try answerChangedView(core, 2, "window:w", made_halves_layout);
+    try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+
+    core.command("{\"op\":\"split\",\"block\":\"block:n\",\"dir\":\"right\"}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:n\""),
+        "{\"anchor_id\":\"block:n\",\"block_ids\":[\"block:m\"],\"split_ids\":[\"split:m\"],\"revision\":3}");
+    // The balance gives the three panes a third each: the split this phone made moves off its half.
+    try answerChangedView(core, 3, "window:w", made_thirds_layout);
+    const sent_now = try sentResizes(core, a);
+    try testing.expectEqual(@as(usize, 1), sent_now.len);
+    try testing.expectEqualStrings("block:a", sent_now[0].before);
+    try testing.expectEqualStrings("block:n", sent_now[0].after);
+    try testing.expectApproxEqAbs(@as(f64, 1.0 / 3.0), sent_now[0].ratio, 1e-9);
+    try testing.expectEqual(@as(i64, 0), try balanceNotices(&recorder, a));
+}
+
+test "Core: autoBalanceSplits on: a split at its even ratio is not told of, nor one another device evened out first" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    {
+        // Three panes a third each, as Balance Splits on another device leaves them.
+        const core = try withBalanceView(&recorder, third_layout, "", "");
+        defer core.destroy();
+        core.command(auto_balance_on);
+        core.command("{\"op\":\"close\",\"block\":\"block:c\"}");
+        try answer(core, try requestId(core, protocol.methods.closeBlock, "\"block:c\""), "{\"block_id\":\"block:c\",\"revision\":2}");
+        // A | B, still at the third: the border moves to the half.
+        try answerChangedView(core, 2, "window:w", third_kept_layout);
+        try testing.expectEqual(@as(usize, 1), queued(core, protocol.methods.resizePane));
+        try testing.expectEqual(@as(i64, 0), try balanceNotices(&recorder, a));
+    }
+    {
+        // A split that came with a ratio of its own, which another device evened out before a balance here could.
+        const core = try withBalanceView(&recorder, own_ratio_layout, "", "");
+        defer core.destroy();
+        core.command(auto_balance_on);
+        try answerChangedView(core, 2, "window:w", third_layout);
+        core.command("{\"op\":\"close\",\"block\":\"block:c\"}");
+        try answer(core, try requestId(core, protocol.methods.closeBlock, "\"block:c\""), "{\"block_id\":\"block:c\",\"revision\":3}");
+        try answerChangedView(core, 3, "window:w", third_kept_layout);
+        try testing.expectEqual(@as(usize, 1), queued(core, protocol.methods.resizePane));
+        try testing.expectEqual(@as(i64, 0), try balanceNotices(&recorder, a));
+    }
+}
+
+test "Core: Balance Splits evens out a split that came with a ratio of its own without a notice" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withBalanceView(&recorder, own_ratio_kept_layout, "", "");
+    defer core.destroy();
+    core.command(auto_balance_on);
+    core.command("{\"op\":\"balanceSplits\",\"window\":\"window:w\"}");
+    try testing.expectEqual(@as(usize, 1), queued(core, protocol.methods.resizePane));
+    try testing.expectEqual(@as(i64, 0), try balanceNotices(&recorder, a));
+}
+
 // ---------------------------------------------------------- close the others (#663)
 
 const close_window_method = "session.close_window";

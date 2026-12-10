@@ -22,6 +22,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import io.github.yhzion.velo.ui.BalanceNoticeText
 import io.github.yhzion.velo.ui.BoardKeyRules
 import io.github.yhzion.velo.ui.LocalKeyLayoutRules
 import io.github.yhzion.velo.ui.FakeRemoteIconRules
@@ -189,6 +190,8 @@ class DoubleSpeechTest(private val width: ScanWidth) {
         // text is not said again, and the upload notice says its words.
         MustHear("workspace-sidebar-notices", "the error notice") { it.parts == listOf("Error: $SidebarError") },
         MustHear("workspace-sidebar-notices", "the upload notice") { it.parts == listOf(SidebarUpload) },
+        // The notice of auto-balance says what happened and how to keep a ratio, in one node (#859).
+        MustHear("workspace-sidebar-balance-notice", "the balance notice") { it.parts == listOf(BalanceNoticeText) },
     )
 
     /** The scenes whose state a tap opens ([Taps]), by the tag tapped: the minimap's picker over the covered pane's row (#188). */

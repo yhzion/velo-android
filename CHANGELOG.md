@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Balance splits after opening or closing: a notice says when it evened out a split that came with its own ratio, and that turning the setting off keeps such ratios.
+
 ## 2.33.0 - 2026-12-10
 
 ### Changed

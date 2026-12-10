@@ -875,6 +875,11 @@ const BalanceNote = struct {
     }
 };
 
+/// A split of the held view, by the id the server gave it, that this device has seen (#859).
+/// `own`: it came with a ratio of its own (`Balance.ofItsOwn`), which auto-balance tells the
+/// person of when it evens the ratio out. Owned.
+const SeenSplit = struct { id: []u8, own: bool, held: bool = false };
+
 const Pending = union(enum) {
     bootstrap,
     pane_baseline: u64,
@@ -1836,6 +1841,12 @@ pub const Core = struct {
     undo_close_secs: u16 = 60,
     /// The splits and closes of this device that wait to be balanced (`settleBalance`).
     balance_notes: std.ArrayList(BalanceNote) = .empty,
+    /// The splits of the held view this device has seen, and which came with a ratio of their
+    /// own (#859): auto-balance tells of those it evens out (`seeSplits`).
+    seen_splits: std.ArrayList(SeenSplit) = .empty,
+    /// How many times auto-balance evened out a split that came with a ratio of its own: the
+    /// state's `balanceNoticeId`, which the app shows a notice for each of (#859).
+    balance_notice: u64 = 0,
     /// This connection declared the client's actions (`declareActions`).
     actions_declared: bool = false,
     /// The `call_id` of the request the host has and has not answered, of whichever action
@@ -1972,6 +1983,8 @@ pub const Core = struct {
         self.dropPicked();
         self.asked.deinit(gpa);
         self.balance_notes.deinit(gpa);
+        self.forgetOwnRatios();
+        self.seen_splits.deinit(gpa);
         self.forgetAllFloating();
         self.floating.deinit(gpa);
         self.follows.deinit(gpa);
@@ -2264,7 +2277,7 @@ pub const Core = struct {
             },
             .resize_pane => |resize| if (self.sessionForCommand()) |session|
                 self.sendCommand(protocol.methods.resizePane, protocol.resizePane(gpa, session, resize)),
-            .balance_splits => |window| if (self.sessionForCommand()) |session| self.balanceSplits(session, window),
+            .balance_splits => |window| if (self.sessionForCommand()) |session| self.balanceSplits(session, window, false),
             .split => |s| if (self.sessionForCommand()) |session| {
                 if (self.shownEntry(s.block) != null or self.stashed.contains(s.block)) {
                     var buf: [2 * (std.fs.max_path_bytes + 1)]u8 = undefined;
@@ -2946,7 +2959,7 @@ pub const Core = struct {
                 const second = try withoutLeaf(a, s.second, block) orelse return s.first;
                 if (first == s.first and second == s.second) return layout;
                 const out = try a.create(model.Layout);
-                out.* = .{ .split = .{ .column = s.column, .ratio = s.ratio, .first = first, .second = second } };
+                out.* = .{ .split = .{ .column = s.column, .ratio = s.ratio, .first = first, .second = second, .id = s.id } };
                 return out;
             },
         }
@@ -3038,7 +3051,12 @@ pub const Core = struct {
     /// Intent `balanceSplits`: one `session.resize_pane` per split of tab `window`'s tiled
     /// layout that is not at its equal-area ratio (`Balance.uneven`). A zoomed tab shows one
     /// pane, so nothing would change on screen: it is left as it is.
-    fn balanceSplits(self: *Core, session: []const u8, window: []const u8) void {
+    ///
+    /// `auto` is the balance after this phone's own split or close (#666). Where it moves a
+    /// split that came with a ratio of its own away from it, the person is told of that split
+    /// once (`evensOwnRatio`), and the state's `balanceNoticeId` counts it (#859). Balance
+    /// Splits is the person's own doing, and tells nothing.
+    fn balanceSplits(self: *Core, session: []const u8, window: []const u8, auto: bool) void {
         const gpa = self.gpa;
         const view = self.view orelse return;
         for (view.windows) |w| {
@@ -3047,12 +3065,20 @@ pub const Core = struct {
             const layout = w.layout orelse return;
             const borders = balance.uneven(gpa, layout) catch return;
             defer gpa.free(borders);
-            for (borders) |b| self.sendCommand(protocol.methods.resizePane, protocol.resizePane(gpa, session, .{
-                .before = b.before,
-                .after = b.after,
-                .direction = if (b.column) "vertical" else "horizontal",
-                .ratio = b.ratio,
-            }));
+            var told = false;
+            for (borders) |b| {
+                if (auto and self.evensOwnRatio(b.id)) told = true;
+                self.sendCommand(protocol.methods.resizePane, protocol.resizePane(gpa, session, .{
+                    .before = b.before,
+                    .after = b.after,
+                    .direction = if (b.column) "vertical" else "horizontal",
+                    .ratio = b.ratio,
+                }));
+            }
+            if (told) {
+                self.balance_notice += 1;
+                self.dirty = true;
+            }
             return;
         }
     }
@@ -3132,7 +3158,7 @@ pub const Core = struct {
                     other.free(self.gpa);
                 } else j += 1;
             }
-            self.balanceSplits(view.session, n.window);
+            self.balanceSplits(view.session, n.window, true);
         }
     }
 
@@ -3153,6 +3179,63 @@ pub const Core = struct {
     fn forgetBalance(self: *Core) void {
         for (self.balance_notes.items) |n| n.free(self.gpa);
         self.balance_notes.clearRetainingCapacity();
+    }
+
+    /// A new view is held: note its splits (#859), before anything is balanced in it. A split
+    /// not seen before is remembered with whether it came with a ratio of its own; one that is
+    /// no longer at such a ratio, as Balance Splits or another device leaves it, is not one of
+    /// its own any more. A split that left the view is forgotten.
+    fn seeSplits(self: *Core, view: *const model.View) void {
+        const gpa = self.gpa;
+        for (self.seen_splits.items) |*s| s.held = false;
+        for (view.windows) |w| if (w.layout) |layout| self.seeSplit(layout);
+        var i: usize = 0;
+        while (i < self.seen_splits.items.len) {
+            const s = self.seen_splits.items[i];
+            if (s.held) {
+                i += 1;
+                continue;
+            }
+            _ = self.seen_splits.orderedRemove(i);
+            gpa.free(s.id);
+        }
+    }
+
+    fn seeSplit(self: *Core, layout: *const model.Layout) void {
+        const s = switch (layout.*) {
+            .block => return,
+            .split => |s| s,
+        };
+        self.seeSplit(s.first);
+        self.seeSplit(s.second);
+        // A split the server gave no id cannot be told from another across views.
+        if (s.id.len == 0) return;
+        const gpa = self.gpa;
+        for (self.seen_splits.items) |*seen| {
+            if (!std.mem.eql(u8, seen.id, s.id)) continue;
+            seen.held = true;
+            if (seen.own and !balance.ofItsOwn(layout)) seen.own = false;
+            return;
+        }
+        const copy = gpa.dupe(u8, s.id) catch return;
+        self.seen_splits.append(gpa, .{ .id = copy, .own = balance.ofItsOwn(layout), .held = true }) catch gpa.free(copy);
+    }
+
+    /// Auto-balance is about to move the split `id`: true when that split came with a ratio of
+    /// its own (#859). From here it is not one of its own, so a split is told of once.
+    fn evensOwnRatio(self: *Core, id: []const u8) bool {
+        for (self.seen_splits.items) |*s| {
+            if (!std.mem.eql(u8, s.id, id)) continue;
+            const own = s.own;
+            s.own = false;
+            return own;
+        }
+        return false;
+    }
+
+    fn forgetOwnRatios(self: *Core) void {
+        for (self.seen_splits.items) |s| self.gpa.free(s.id);
+        self.seen_splits.clearRetainingCapacity();
     }
 
     /// Intent `minimizeFloating`: one request per floating layer of tab `window` (`minimize`),
@@ -4722,6 +4805,7 @@ pub const Core = struct {
             .can_clear_terminal = self.ready and self.can_clear_terminal,
             .can_reset_terminal = self.ready and self.can_reset_terminal,
             .confirmed_close_id = self.last_close_confirmed,
+            .balance_notice_id = self.balance_notice,
             .undo_close_id = self.undoCloseId(),
             .settled_close_id = if (self.pending_closes.items.len == 0) self.last_close_sent else 0,
             .server_version = if (self.status == .connected and self.ready and self.server_version.len > 0) self.server_version else null,
@@ -5452,6 +5536,8 @@ pub const Core = struct {
         self.forgetAllAsked();
         // Whether the server ran the splits and closes on their way is not known.
         self.forgetBalance();
+        // The next connection sees every split for the first time again (#859).
+        self.forgetOwnRatios();
         self.awaited.clearRetainingCapacity();
         self.terminal_alerts.reset(gpa);
         if (self.pane_watches) |watches| for (watches.items) |*w| w.reset(gpa);
@@ -8437,6 +8523,7 @@ pub const Core = struct {
         self.dirty = true;
         self.settleFloating();
         self.settleAsked();
+        if (self.view) |*held| self.seeSplits(held);
         self.settleBalance();
         // A new view: its active tab is the server's word, until a pick is written over it.
         if (self.picked) |*p| {

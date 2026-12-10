@@ -67,6 +67,7 @@ import io.github.yhzion.velo.ui.ComposerTarget
 import io.github.yhzion.velo.ui.DeviceNetwork
 import io.github.yhzion.velo.ui.EmptyRow
 import io.github.yhzion.velo.ui.EmptyRowFacts
+import io.github.yhzion.velo.ui.BalanceNotice
 import io.github.yhzion.velo.ui.ErrorNotice
 import io.github.yhzion.velo.ui.FakeRailRules
 import io.github.yhzion.velo.ui.FakeRemoteTapRules
@@ -131,6 +132,8 @@ val WorkspaceScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
     "workspace-sidebar" to { WorkspaceScene(sidebar = SidebarPlace.Covers) },
     // No board draws this: the sidebar that covers the panes holds an error notice and an upload notice (#195).
     "workspace-sidebar-notices" to { WorkspaceScene(sidebar = SidebarPlace.Covers, notices = true) },
+    // No board draws this: the sidebar that covers the panes holds the notice of auto-balance (#859).
+    "workspace-sidebar-balance-notice" to { WorkspaceScene(sidebar = SidebarPlace.Covers, balanceNotice = true) },
     "workspace-docked" to { WorkspaceScene(sidebar = SidebarPlace.Beside) },
     "workspace-panes" to { WorkspaceScene(sidebar = null) },
     // No board draws these: the rail's pane menu open (shut while MenuSpeechTest opens it), the remote
@@ -270,7 +273,7 @@ internal fun SceneLayer(content: @Composable () -> Unit) {
  */
 @Composable
 private fun WorkspaceScene(
-    sidebar: SidebarPlace?, paneMenu: Boolean = false, down: Boolean = false, notices: Boolean = false,
+    sidebar: SidebarPlace?, paneMenu: Boolean = false, down: Boolean = false, notices: Boolean = false, balanceNotice: Boolean = false,
     /** The rail's position, and the side the rail rules give it. */
     rail: SceneRail = RightRail,
     twoPanes: Boolean = false,
@@ -293,7 +296,12 @@ private fun WorkspaceScene(
             conn.error = SidebarError
             conn.uploading = SidebarUpload
         }
-        WorkspaceFrame(basis, sidebar, panes, conn, down = down, paneMenu = paneMenu, overviewOpen = false, notices = notices,
+        // The core's state counts a balance that evened out a split's own ratio (#859): the notice shows for it.
+        if (balanceNotice) LaunchedEffect(conn) {
+            snapshotFlow { conn.connected }.first { it }
+            conn.publish(panes.copy(balanceNoticeId = 1))
+        }
+        WorkspaceFrame(basis, sidebar, panes, conn, down = down, paneMenu = paneMenu, overviewOpen = false, notices = notices, balanceNotice = balanceNotice,
             page = page?.invoke(basis.shape) ?: RailPage(if (basis.threePanes) 2 else 1, 4), railOnLeft = onLeft,
             paneArea = { ScenePanes(basis.shape, basis.threePanes, sidebar == SidebarPlace.Beside) },
             caption = { modifier ->
@@ -329,8 +337,9 @@ internal fun WorkspaceFrame(
     overviewOpen: Boolean, page: RailPage?,
     /** The rail is at the left edge: the workspace's row ([WorkspaceRow]) places it there, the sidebar and panes after it. */
     railOnLeft: Boolean = false,
-    /** The sidebar holds [conn]'s notices, as the workspace's does while it covers the panes. */
+    /** The sidebar holds [conn]'s notices, as the workspace's does while it covers the panes: the error and the upload notice while [notices], the balance notice while [balanceNotice]. */
     notices: Boolean = false,
+    balanceNotice: Boolean = false,
     paneArea: @Composable ColumnScope.() -> Unit,
     caption: @Composable (Modifier) -> Unit,
     strip: @Composable ColumnScope.() -> Unit,
@@ -354,7 +363,7 @@ internal fun WorkspaceFrame(
                 Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(host), sidebarSlot(sidebar), NoActions,
                     // Only the docked board's window can dock: its pin is on (WsOpenDocked).
                     settingsBadge = true, docked = if (sidebar == SidebarPlace.Beside) true else null,
-                    notices = if (notices) { { UploadToast(conn); ErrorNotice(conn) } } else null,
+                    notices = if (notices || balanceNotice) { { UploadToast(conn); ErrorNotice(conn); if (balanceNotice) BalanceNotice(conn) } } else null,
                     state = remember(shape) { SidebarState(SidebarFolds(Folds(sessions = if (shape == Shape.Closed) mapOf("remote:studio" to setOf(Dev)) else emptyMap()))) })
             }
             if (sidebar == SidebarPlace.Beside) Spacer(Modifier.width(gap))

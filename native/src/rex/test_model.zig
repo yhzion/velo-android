@@ -62,7 +62,7 @@ fn leafCount(layout: ?*const model.Layout) usize {
 
 // --- model.parseView ------------------------------------------------------------------
 
-test "parseView: view.json split directions, ratios and blocks" {
+test "parseView: view.json split ids, directions, ratios and blocks" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -83,16 +83,19 @@ test "parseView: view.json split directions, ratios and blocks" {
 
     // horizontal root: [vertical: [horizontal: a | b] / c] | d
     const root = w.layout.?.split;
+    try testing.expectEqualStrings("split:00000000-0000-7000-a000-000000000009", root.id);
     try testing.expectEqual(false, root.column);
     try testing.expectApproxEqAbs(@as(f32, 0.5), root.ratio, 1e-6);
     try testing.expectEqualStrings(block_d, root.second.block);
 
     const left = root.first.split;
+    try testing.expectEqualStrings("split:00000000-0000-7000-8000-00000000000b", left.id);
     try testing.expectEqual(true, left.column);
     try testing.expectApproxEqAbs(@as(f32, 0.5), left.ratio, 1e-6);
     try testing.expectEqualStrings(block_c, left.second.block);
 
     const top = left.first.split;
+    try testing.expectEqualStrings("split:00000000-0000-7000-b000-000000000011", top.id);
     try testing.expectEqual(false, top.column);
     try testing.expectApproxEqAbs(@as(f32, 0.5), top.ratio, 1e-6);
     try testing.expectEqualStrings(block_a, top.first.block);
@@ -226,7 +229,7 @@ test "stateSnapshot: whole changed groups reconstruct the next state" {
     // Each bit independently changes one group. Include disjoint groups to exercise
     // joining fragments whose original neighbours are not in the patch.
     const groups = [_][]const []const u8{
-        &.{ "status", "server", "account", "canTransferWindow", "canNewFloating", "canClearTerminal", "canResetTerminal", "undoCloseAvailable", "undoCloseId", "settledCloseId", "confirmedCloseId", "serverVersion", "controlApiRevision", "serverCommit", "serverApiRevision", "serverPlatform", "session", "window", "focused", "forwards" },
+        &.{ "status", "server", "account", "canTransferWindow", "canNewFloating", "canClearTerminal", "canResetTerminal", "undoCloseAvailable", "undoCloseId", "settledCloseId", "confirmedCloseId", "balanceNoticeId", "serverVersion", "controlApiRevision", "serverCommit", "serverApiRevision", "serverPlatform", "session", "window", "focused", "forwards" },
         &.{"sessions"},
         &.{"windows"},
         &.{"blocks"},
@@ -298,13 +301,15 @@ test "stateJson: view.json round-trips as the JSON UiState.kt decodes" {
     defer testing.allocator.free(text);
 
     const root = try parseValue(a, text);
-    try expectFields(root, &.{ "status", "server", "account", "canTransferWindow", "canNewFloating", "canClearTerminal", "canResetTerminal", "undoCloseAvailable", "undoCloseId", "settledCloseId", "confirmedCloseId", "serverVersion", "controlApiRevision", "serverCommit", "serverApiRevision", "serverPlatform", "forwards", "sessions", "session", "windows", "window", "focused", "blocks" });
+    try expectFields(root, &.{ "status", "server", "account", "canTransferWindow", "canNewFloating", "canClearTerminal", "canResetTerminal", "undoCloseAvailable", "undoCloseId", "settledCloseId", "confirmedCloseId", "balanceNoticeId", "serverVersion", "controlApiRevision", "serverCommit", "serverApiRevision", "serverPlatform", "forwards", "sessions", "session", "windows", "window", "focused", "blocks" });
     try expectStr(root, "status", "connected");
     try expectStr(root, "server", "rex.test.example");
     try expectStr(root, "account", "alice");
     try expectStr(root, "session", session_id);
     try expectStr(root, "window", window_id);
     try expectStr(root, "focused", block_a);
+    // No balance has been told of (#859).
+    try expectNum(model.get(root, "balanceNoticeId"), 0);
 
     const s = model.items(model.get(root, "sessions"));
     try testing.expectEqual(@as(usize, 2), s.len);

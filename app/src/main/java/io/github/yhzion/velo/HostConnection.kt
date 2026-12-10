@@ -204,6 +204,14 @@ open class HostConnection(
     val errorReports: Long get() = errorNote.reports
     /** Ends the notice shown as [text] at [reports], unless another came since ([ErrorNotice]'s timer). */
     fun expireError(text: String, reports: Long) = errorNote.expire(text, reports)
+    private val balanceNote = BalanceNote()
+    /**
+     * The notice that auto-balance evened out a split that came with a ratio of its own (#859), while it shows: the
+     * core's count of it. Null hides it.
+     */
+    val balanceNotice: Long? get() = balanceNote.shown
+    /** Ends the notice shown for [count], unless a later one came ([io.github.yhzion.velo.ui.BalanceNoticeTimer]). */
+    fun expireBalanceNotice(count: Long) = balanceNote.expire(count)
 
     /**
      * Why the remote is not connected: the last failure `onError` reported while it was down
@@ -1093,6 +1101,8 @@ open class HostConnection(
         if (next.confirmedCloseId != state.confirmedCloseId || next.settledCloseId != state.settledCloseId || next.undoCloseId != state.undoCloseId) {
             onCloseSettled(this, next.settledCloseId, next.undoCloseId, next.confirmedCloseId)
         }
+        // Each count the core moves to is a notice. A new core's first state says zero: no notice.
+        if (next.balanceNoticeId > 0 && next.balanceNoticeId != state.balanceNoticeId) balanceNote.report(next.balanceNoticeId)
         publish(next, if (waiting) next.steady() else delivery.steady, dial)
         if (connected) updateActivityTargets(this, next)
         if (connected) noteActivity()
@@ -1394,6 +1404,24 @@ internal class ErrorNote {
     /** The notice shown as [seenText] at [seenReports] is over: clear it unless something came since. */
     fun expire(seenText: String, seenReports: Long) {
         if (text == seenText && reports == seenReports) text = null
+    }
+}
+
+/**
+ * The notice of auto-balance (#859), which the core counts each time it evens out a split that came with a ratio of
+ * its own ([UiState.balanceNoticeId]). Each count is shown anew ([io.github.yhzion.velo.ui.BalanceNotice] is keyed by
+ * it) and leaves by its time ([io.github.yhzion.velo.ui.BalanceNoticeTimer]).
+ */
+internal class BalanceNote {
+    /** The count shown; null hides the notice. */
+    var shown by mutableStateOf<Long?>(null)
+        private set
+
+    fun report(count: Long) { shown = count }
+
+    /** The notice shown for [count] is over: clear it unless a later one came. */
+    fun expire(count: Long) {
+        if (shown == count) shown = null
     }
 }
 

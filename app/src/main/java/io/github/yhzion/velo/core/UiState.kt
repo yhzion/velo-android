@@ -39,6 +39,8 @@ data class UiState(
     val undoCloseId: Long = 0,
     val settledCloseId: Long = 0,
     val confirmedCloseId: Long = 0,
+    /** How many times the core's auto-balance evened out a split that came with a ratio of its own (#859): the workspace shows a notice when it changes. */
+    val balanceNoticeId: Long = 0,
     val serverVersion: String? = null,
     val controlApiRevision: Long? = null,
     /** What the server's `server.version` names besides its version (#620): its commit, its own API revision, its platform. */
@@ -146,6 +148,7 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
         var undoCloseId = base?.undoCloseId
         var settledCloseId = base?.settledCloseId
         var confirmedCloseId = base?.confirmedCloseId
+        var balanceNoticeId = base?.balanceNoticeId
         var serverVersion = base?.serverVersion
         var controlApiRevision = base?.controlApiRevision
         var serverCommit = base?.serverCommit
@@ -177,6 +180,7 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
                 "undoCloseId" -> undoCloseId = decodeLongElement(descriptor, i)
                 "settledCloseId" -> settledCloseId = decodeLongElement(descriptor, i)
                 "confirmedCloseId" -> confirmedCloseId = decodeLongElement(descriptor, i)
+                "balanceNoticeId" -> balanceNoticeId = decodeLongElement(descriptor, i)
                 "serverVersion" -> serverVersion = decodeSerializableElement(descriptor, i, idSerializer)
                 "controlApiRevision" -> controlApiRevision = decodeSerializableElement(descriptor, i, revisionSerializer)
                 "serverCommit" -> serverCommit = decodeSerializableElement(descriptor, i, idSerializer)
@@ -207,6 +211,7 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
             undoCloseId = requireNotNull(undoCloseId),
             settledCloseId = requireNotNull(settledCloseId),
             confirmedCloseId = requireNotNull(confirmedCloseId),
+            balanceNoticeId = requireNotNull(balanceNoticeId),
             serverVersion = serverVersion, controlApiRevision = controlApiRevision,
             serverCommit = serverCommit, serverApiRevision = serverApiRevision, serverPlatform = serverPlatform,
             sessions = requireNotNull(sessions), windows = requireNotNull(windows), blocks = requireNotNull(blocks),
@@ -229,6 +234,7 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
             "undoCloseId",
             "settledCloseId",
             "confirmedCloseId",
+            "balanceNoticeId",
             "serverVersion", "controlApiRevision", "serverCommit", "serverApiRevision", "serverPlatform")
             .fold(0) { mask, name -> mask or (1 shl fields.getElementIndex(name)) }
     }

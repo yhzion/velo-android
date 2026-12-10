@@ -9,7 +9,9 @@ pub const Id = []const u8; // "session:<uuid>", "window:<uuid>", "block:<uuid>",
 
 pub const Layout = union(enum) {
     block: Id,
-    split: struct { column: bool, ratio: f32, first: *Layout, second: *Layout }, // column = vertical
+    /// `id` is the server's `split_id`, which stays the same while the split exists, so a
+    /// split is told from any other across views (#859); "" where the server gave none.
+    split: struct { column: bool, ratio: f32, first: *Layout, second: *Layout, id: Id = "" }, // column = vertical
 };
 /// A pane of a floating layer, and where it is drawn (`x`, `y`, `w`, `h`). `bounds` is its
 /// layer's own box as the server gave it, in the server's precision: what a move of the
@@ -138,7 +140,7 @@ pub fn writeString(jw: *json.Stringify, s: []const u8) std.Io.Writer.Error!void 
 /// Parse a `session.view` result (also the `view` member of bootstrap/attach results).
 /// All memory from `arena`. Rex layout: `layers[]` (first kind "tiled" fills the window;
 /// "floating" layers have `bounds` [x,y,w,h]; skip state "minimized"); layout node is
-/// `{rect, block_id}` or `{rect, split:{direction:"horizontal"|"vertical", ratio, before, after}}`.
+/// `{rect, block_id}` or `{rect, split:{split_id, direction:"horizontal"|"vertical", ratio, before, after}}`.
 /// A floating layer with a split layout yields one Floating per leaf using the leaf `rect`.
 /// `terminal` = creator_name == "com.superlogical.terminal".
 pub fn parseView(arena: Allocator, value: json.Value) ParseError!View {
@@ -261,6 +263,7 @@ fn parseLayout(arena: Allocator, node: json.Value, depth: usize) ParseError!?*La
         .ratio = if (std.math.isFinite(ratio)) @floatCast(std.math.clamp(ratio, 0.0, 1.0)) else 0.5,
         .first = a,
         .second = b,
+        .id = try arena.dupe(u8, str(get(split, "split_id")) orelse ""),
     } };
     return out;
 }
@@ -460,6 +463,9 @@ pub const UiState = struct {
     settled_close_id: u64 = 0,
     /// Latest successful close, whether or not it can still be undone. Survives link loss.
     confirmed_close_id: u64 = 0,
+    /// How many times auto-balance evened out a split that came with a ratio of its own (#859):
+    /// the app shows a notice for each.
+    balance_notice_id: u64 = 0,
     /// The running server's version; null until the server says, and while not connected.
     server_version: ?[]const u8 = null,
     /// The control API revision negotiated with the server; null until known, and while not connected.
@@ -491,7 +497,7 @@ pub fn leadBlock(w: *const Window) ?*const Block {
 }
 
 /// The JSON Kotlin consumes (app/src/main/java/io/github/yhzion/velo/core/UiState.kt):
-/// {status, server, account, canTransferWindow, canNewFloating, canClearTerminal, canResetTerminal, undoCloseAvailable, undoCloseId, settledCloseId, confirmedCloseId, serverVersion, controlApiRevision,
+/// {status, server, account, canTransferWindow, canNewFloating, canClearTerminal, canResetTerminal, undoCloseAvailable, undoCloseId, settledCloseId, confirmedCloseId, balanceNoticeId, serverVersion, controlApiRevision,
 ///  forwards:[{block,host,port,localPort,connections}], sessions:[{id,label,tabs:[{id,label,icon?,panes,active,minimized,block,title,program,cwd,
 ///  activity,since?,progress?,others?,layout?,zoomed?,floating?,floatingLayouts?}]}], session, windows:[{id,label,icon?,
 ///  layout,zoomed,minimized, floating:[{block,x,y,w,h,layer?,box?}], floatingLayouts?:[{layer,layout}]}], window, focused,
@@ -598,6 +604,8 @@ fn writeState(jw: *json.Stringify, state: UiState) std.Io.Writer.Error![4]usize 
     try jw.write(state.settled_close_id);
     try jw.objectField("confirmedCloseId");
     try jw.write(state.confirmed_close_id);
+    try jw.objectField("balanceNoticeId");
+    try jw.write(state.balance_notice_id);
     try jw.objectField("serverVersion");
     try writeOptString(jw, state.server_version);
     try jw.objectField("controlApiRevision");

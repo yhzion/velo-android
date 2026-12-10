@@ -9,17 +9,43 @@
 //!
 //! Pure: the core sends one `session.resize_pane` per border `uneven` lists. Each ratio is
 //! the split's own share, so the commands give the same layout in any order.
+//!
+//! A split can come with a ratio of its own, as `rex split --ratio` makes one (#859): one
+//! that is neither the server's half, which a split has that asked for none, nor the even
+//! one. `ofItsOwn` says of a layout whether its split is at such a ratio.
 
 const std = @import("std");
 const model = @import("model.zig");
 
 /// A border whose split should move to `ratio`, named as the server names it: `before` is the
 /// first side's last pane and `after` the second side's first pane. `column` is a split
-/// between top and bottom (the server's "vertical").
-pub const Border = struct { before: model.Id, after: model.Id, column: bool, ratio: f64 };
+/// between top and bottom (the server's "vertical"). `id` is the split's own id as the server
+/// gave it, "" where it gave none.
+pub const Border = struct { before: model.Id, after: model.Id, column: bool, ratio: f64, id: model.Id = "" };
 
 /// A split this close to its target is left alone.
 pub const tolerance: f64 = 0.001;
+
+/// The ratio that gives every pane under `first` and `second` the same area: `first` gets
+/// `leaves(first) / (leaves(first) + leaves(second))` of the space.
+pub fn evenRatio(first: *const model.Layout, second: *const model.Layout) f64 {
+    const a: f64 = @floatFromInt(leaves(first));
+    const b: f64 = @floatFromInt(leaves(second));
+    return a / (a + b);
+}
+
+/// Whether the split of `layout` is at a ratio of its own (#859), as far as a view can say:
+/// more than `tolerance` from the server's half, which a split has that asked for none, and
+/// from `evenRatio`. A split first seen at such a ratio came with it; at the half or the even
+/// one it is not known to have. False for a pane.
+pub fn ofItsOwn(layout: *const model.Layout) bool {
+    const s = switch (layout.*) {
+        .block => return false,
+        .split => |s| s,
+    };
+    const ratio: f64 = s.ratio;
+    return @abs(ratio - 0.5) > tolerance and @abs(ratio - evenRatio(s.first, s.second)) > tolerance;
+}
 
 /// Every split of `layout` whose ratio is more than `tolerance` from its equal-area one,
 /// each parent before its children, first side before second. The caller owns the slice;
@@ -36,11 +62,9 @@ fn collect(gpa: std.mem.Allocator, out: *std.ArrayList(Border), layout: *const m
         .block => return,
         .split => |s| s,
     };
-    const first: f64 = @floatFromInt(leaves(s.first));
-    const second: f64 = @floatFromInt(leaves(s.second));
-    const target = first / (first + second);
+    const target = evenRatio(s.first, s.second);
     if (@abs(@as(f64, s.ratio) - target) > tolerance) {
-        try out.append(gpa, .{ .before = lastLeaf(s.first), .after = firstLeaf(s.second), .column = s.column, .ratio = target });
+        try out.append(gpa, .{ .before = lastLeaf(s.first), .after = firstLeaf(s.second), .column = s.column, .ratio = target, .id = s.id });
     }
     try collect(gpa, out, s.first);
     try collect(gpa, out, s.second);
@@ -134,4 +158,38 @@ test "uneven: (A / B) | (C / D) names each border by its side's last and first p
     try expectBorder(.{ .before = "B", .after = "C", .column = false, .ratio = 0.5 }, borders[0]);
     try expectBorder(.{ .before = "A", .after = "B", .column = true, .ratio = 0.5 }, borders[1]);
     try expectBorder(.{ .before = "C", .after = "D", .column = true, .ratio = 0.5 }, borders[2]);
+}
+
+test "uneven: a border names its split by the id the server gave it" {
+    var a: model.Layout = .{ .block = "A" };
+    var b: model.Layout = .{ .block = "B" };
+    const root: model.Layout = .{ .split = .{ .column = false, .ratio = 0.3, .first = &a, .second = &b, .id = "split:s" } };
+
+    const borders = try uneven(testing.allocator, &root);
+    defer testing.allocator.free(borders);
+    try testing.expectEqual(@as(usize, 1), borders.len);
+    try testing.expectEqualStrings("split:s", borders[0].id);
+}
+
+test "ofItsOwn: a split at the half or at its even ratio has no ratio of its own, nor has a pane" {
+    var a: model.Layout = .{ .block = "A" };
+    var b: model.Layout = .{ .block = "B" };
+    var half = split(false, 0.5, &a, &b);
+    try testing.expect(!ofItsOwn(&half));
+    try testing.expect(!ofItsOwn(&a));
+    // The half with a pane more under its second side: the third that balances it.
+    var c: model.Layout = .{ .block = "C" };
+    var bc = split(true, 0.5, &b, &c);
+    var third = split(false, 0.3333333, &a, &bc);
+    try testing.expect(!ofItsOwn(&third));
+}
+
+test "ofItsOwn: a split away from both the half and its even ratio has a ratio of its own" {
+    var a: model.Layout = .{ .block = "A" };
+    var b: model.Layout = .{ .block = "B" };
+    var asked = split(false, 0.3, &a, &b);
+    try testing.expect(ofItsOwn(&asked));
+    // Moved since, to another ratio of its own.
+    asked.split.ratio = 0.6;
+    try testing.expect(ofItsOwn(&asked));
 }

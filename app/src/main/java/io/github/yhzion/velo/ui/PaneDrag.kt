@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -1006,21 +1007,24 @@ internal fun UndoNotice(conn: HostConnection, notice: MoveNotice?, onDone: () ->
 
 /**
  * A notice in a glass capsule over the panes: its [text], and a [button] that runs [onClick] where it has one. The
- * notice of a pane move ([UndoNotice]) and of a close ([UndoCloseNotice]) share it. Its text is a polite live region
- * while [live]: not where it only moved, and was read where it first showed ([liveNotice]). Where it has an
- * [onDismiss], a close button after the button runs it: the close's notice has one, for a person who means the close
- * (#845); a move's notice leaves by itself.
+ * notice of a pane move ([UndoNotice]), of a close ([UndoCloseNotice]) and of a balance ([BalanceNotice]) share it.
+ * Its text is a polite live region while [live]: not where it only moved, and was read where it first showed
+ * ([liveNotice]). Where it has an [onDismiss], a close button after the button runs it: the close's notice has one,
+ * for a person who means the close (#845); a move's notice leaves by itself.
+ *
+ * The text shows [lines] lines at most and ends in an ellipsis beyond. One line is the capsule's own height; a notice
+ * that says more in two makes the capsule as tall as it needs.
  */
 @Composable
 internal fun NoticeRow(
-    modifier: Modifier, text: String, button: String?, live: Boolean = true, onDismiss: (() -> Unit)? = null, onClick: () -> Unit,
+    modifier: Modifier, text: String, button: String?, live: Boolean = true, onDismiss: (() -> Unit)? = null, lines: Int = 1, onClick: () -> Unit,
 ) {
     val sizes = VeloTheme.sizes
-    Row(modifier.height(sizes.capsule).glass(), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.then(if (lines > 1) Modifier.heightIn(min = sizes.capsule) else Modifier.height(sizes.capsule)).glass(), verticalAlignment = Alignment.CenterVertically) {
         // Beside a close button the words keep only the inset after them, so a name still fits where the capsule is narrow (#845).
         Text(text, Modifier.weight(1f, fill = false).padding(start = sizes.rowPadding, end = if (onDismiss != null) sizes.cellInset else sizes.rowPadding)
             .semantics { if (live) liveRegion = LiveRegionMode.Polite },
-            color = VeloTheme.surface.onGlass, style = VeloTheme.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            color = VeloTheme.surface.onGlass, style = VeloTheme.type.body, maxLines = lines, overflow = TextOverflow.Ellipsis)
         if (button != null) VeloButton(button, onClick, Modifier.padding(end = sizes.cellInset))
         if (onDismiss != null) CloseButton(onDismiss, Modifier.padding(end = sizes.cellInset), contentDescription = DismissNotice, small = true)
     }

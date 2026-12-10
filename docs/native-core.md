@@ -1158,6 +1158,16 @@ Behaviour:
     either order), the tab leaving the view, another session shown, a dropped link
     or the setting turned off drops the note. A layout change it did not ask for is left as
     it is.
+    A split can come with a ratio of its own, as another device's `rex split --ratio` makes
+    one (#859). The core remembers each split of the held view by the server's `split_id`
+    from the first view that shows it, and whether it came at such a ratio: one that is
+    neither the server's half, which a split has that asked for none, nor the even one
+    (`Balance.ofItsOwn`). A split this phone made itself comes at the half, so it is not one
+    of them. When the balance after this phone's own split or close moves such a split, the
+    state's `balanceNoticeId` counts it, once per split, and the app shows a notice that
+    says what happened and how to keep a ratio. Balance Splits itself tells nothing. A split
+    left at the half or the even one, by Balance Splits or another device, is no longer one
+    of its own, and the memory ends with the link.
 - paste → terminal write of the bytes of `protocol.pasteInput`. The terminal has bracketed paste
   when its pane has mode 2004 set and its stream shows a live snapshot (the test the
   composer uses); a terminal the core does not mirror has not. With bracketed paste the
