@@ -1020,7 +1020,7 @@ class AppController(
         val before = activeRemote
         remotes.activate(url)
         // Another remote became the one drawn: the person went to it, and the place it shows is a visit when it shows (#634).
-        if (activeRemote != before) places.visits.wentToRemote(hostKey(url))
+        if (activeRemote != before) places.visits.wentToRemote(hostKey(activeRemote?.url ?: url))
     }
 
     /** Move the saved remote [id] just before the row [before], or to the end for null (#317). No server is told. */
@@ -1257,7 +1257,7 @@ class AppController(
      * own retries are, not as the answer to a tap ([HostConnection.reconnect], #292). Main thread.
      */
     private fun reconnectKeyRefused() {
-        val conns = saved.mapNotNull(::connectionOf)
+        val conns = saved.mapNotNull(::ownConnection).distinct()
         val urls = reconnectsAfterKeysChange(conns.map { SshDialState(it.url, it.state.status, it.stoppedOn) }, sshKeys.waiting).toSet()
         for (conn in conns) if (conn.url in urls) conn.reconnect(byUser = false)
     }
@@ -1326,8 +1326,10 @@ class AppController(
 
     private fun sshPollMs(): Long? = if (!sshReady) null else questionPollMs(
         saved.mapNotNull { remote ->
-            connectionOf(remote)?.let { SshDialState(remote.url, it.state.status, it.stoppedOn, it.waitingToDial, sshReconnectingSince[remote.url]) }
-        },
+            ownConnection(remote)?.let { conn ->
+                SshDialState(conn.url, conn.state.status, conn.stoppedOn, conn.waitingToDial, sshReconnectingSince[conn.url])
+            }
+        }.distinct(),
         sshQuestions.asking,
         SystemClock.elapsedRealtime(),
     )

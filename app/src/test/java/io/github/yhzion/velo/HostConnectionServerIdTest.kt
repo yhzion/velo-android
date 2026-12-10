@@ -56,4 +56,37 @@ class HostConnectionServerIdTest {
             conn.destroy()
         }
     }
+
+    @Test fun aParkedConnectionTellsTheListWhenTheServerIdentityChanges() {
+        val prefs = context.getSharedPreferences("fake-core-parked", Context.MODE_PRIVATE)
+        val env = CoreEnv(emptyArray(), 1f, context.resources.displayMetrics.density, GlyphRasterizer(context.assets), Settings(prefs), HostStore(prefs))
+        var changes = 0
+        val conn = HostConnection("https://studio.tailnet.example", env, initiallyParked = true, onConnectivityChanged = { changes++ })
+        try {
+            conn.publish(UiState(status = "connected", server = "studio"))
+            idle()
+            val onConnect = changes
+
+            conn.publish(UiState(status = "connected", server = "studio", serverHostId = "host-1"))
+            idle()
+            assertEquals("host-1", conn.serverId)
+            assertEquals(onConnect + 1, changes)
+
+            conn.publish(UiState(status = "connected", server = "studio", serverHostId = "host-1"))
+            idle()
+            assertEquals(onConnect + 1, changes)
+
+            conn.publish(UiState(status = "connected", server = "studio", serverHostId = "host-2"))
+            idle()
+            assertEquals("host-2", conn.serverId)
+            assertEquals(onConnect + 2, changes)
+
+            conn.publish(UiState(status = "connected", server = "studio", serverHostId = null))
+            idle()
+            assertNull(conn.serverId)
+            assertEquals(onConnect + 3, changes)
+        } finally {
+            conn.destroy()
+        }
+    }
 }

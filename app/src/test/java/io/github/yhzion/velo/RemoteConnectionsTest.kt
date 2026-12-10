@@ -882,6 +882,36 @@ class RemoteConnectionsTest {
     }
 
     @Test
+    fun disconnectingAnExtraAddressPointsSavedActiveAtTheRemoteThatConnectsItsServer() {
+        val prefs = FakePrefs()
+        val f = learned(prefs)
+        val kept = saved(f, workstation)
+        val extra = saved(f, mac)
+        f.remotes.activate(extra.url)
+        assertEquals(extra.url, f.store.activeUrl)
+
+        f.remotes.disconnect(extra.id)
+
+        assertEquals(kept.url, f.store.activeUrl)
+        assertSame(f.link(kept.url), f.remotes.active)
+    }
+
+    @Test
+    fun removingAnExtraAddressPointsSavedActiveAtTheRemoteThatConnectsItsServer() {
+        val prefs = FakePrefs()
+        val f = learned(prefs)
+        val kept = saved(f, workstation)
+        val extra = saved(f, mac)
+        f.remotes.activate(extra.url)
+        assertEquals(extra.url, f.store.activeUrl)
+
+        f.remotes.remove(extra.id)
+
+        assertEquals(kept.url, f.store.activeUrl)
+        assertSame(f.link(kept.url), f.remotes.active)
+    }
+
+    @Test
     fun aDisconnectedRemoteHasNoConnectionThoughItReachedTheServerAnotherRemoteConnects() {
         val f = learned()
         val extra = saved(f, mac)

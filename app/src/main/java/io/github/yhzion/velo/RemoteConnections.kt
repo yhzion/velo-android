@@ -164,7 +164,7 @@ class RemoteConnections<C : RemoteLink>(
         val key = hostKey(remote.url)
         store.setRemoteDisconnected(id, true)
         // Out of [links] first, so nothing reaches the link while it is destroyed.
-        val wasActive = key == activeKey
+        val wasActive = key == activeKey || store.activeUrl?.let(::hostKey) == key
         links.remove(key)?.destroy()
         saved = store.remotes()
         recency.remove(key)
@@ -216,6 +216,7 @@ class RemoteConnections<C : RemoteLink>(
         if (at < 0) return
         val remote = saved[at]
         val key = hostKey(remote.url)
+        val wasStoredActive = store.activeUrl?.let(::hostKey) == key
         val before = saved.take(at).map { it.id }.toSet()
         // Destroyed first: a token or session it still reports is not saved again.
         val link = links.remove(key)
@@ -224,7 +225,7 @@ class RemoteConnections<C : RemoteLink>(
         saved = store.remotes()
         recency.remove(key)
         connectOnce()
-        if (key == activeKey) store.saveActive(null)
+        if (key == activeKey || wasStoredActive) store.saveActive(null)
         if (links.isEmpty()) {
             activeKey = null
             removed = null
@@ -234,6 +235,12 @@ class RemoteConnections<C : RemoteLink>(
             removedBefore = before
             removedLink = link
         }
+        if (links.isNotEmpty() && key != activeKey && wasStoredActive) {
+            val current = activeKey?.let { active -> saved.firstOrNull { !it.disconnected && hostKey(it.url) == active } }
+            val target = current ?: saved.firstOrNull { !it.disconnected && hostKey(it.url) in links }
+            if (target != null) store.saveActive(target.url) else store.saveActive(null)
+        }
+        if (links.isEmpty()) store.saveActive(null)
         applyParking()
     }
 

@@ -1124,7 +1124,11 @@ open class HostConnection(
             onConnectivityChanged()
         }
         if (next.status != wasStatus) onStatusChanged(this)
-        if (parked) return
+        if (parked) {
+            // Parked panes stop streaming, but a changed server identity still rewires one connection per server.
+            if (connected && state.serverHostId != wasHostId) onConnectivityChanged()
+            return
+        }
         if (connected && waitingForSessions) {
             resumeSessionIfAvailable()
         } else if (connected && !wasConnected && !wasParked) {
