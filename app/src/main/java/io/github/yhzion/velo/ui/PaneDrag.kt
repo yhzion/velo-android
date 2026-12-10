@@ -94,6 +94,7 @@ import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.core.BlockInfo
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
+import io.github.yhzion.velo.ui.theme.Capsule
 import io.github.yhzion.velo.ui.theme.CloseButton
 import io.github.yhzion.velo.ui.theme.VeloButton
 import io.github.yhzion.velo.ui.theme.VeloTheme
@@ -1012,15 +1013,20 @@ internal fun UndoNotice(conn: HostConnection, notice: MoveNotice?, onDone: () ->
  * ([liveNotice]). Where it has an [onDismiss], a close button after the button runs it: the close's notice has one,
  * for a person who means the close (#845); a move's notice leaves by itself.
  *
- * The text shows [lines] lines at most and ends in an ellipsis beyond. One line is the capsule's own height; a notice
- * that says more in two makes the capsule as tall as it needs.
+ * The text shows [lines] lines at most and ends in an ellipsis beyond. One line is the capsule's own height. More
+ * lines make the notice as tall as they need, with room above and below them, in a rounded rectangle: a capsule is
+ * half as round as it is tall, and over several lines at a large text size its ends cut into the first letter of the
+ * first line and the last of the last (#859).
  */
 @Composable
 internal fun NoticeRow(
     modifier: Modifier, text: String, button: String?, live: Boolean = true, onDismiss: (() -> Unit)? = null, lines: Int = 1, onClick: () -> Unit,
 ) {
     val sizes = VeloTheme.sizes
-    Row(modifier.then(if (lines > 1) Modifier.heightIn(min = sizes.capsule) else Modifier.height(sizes.capsule)).glass(), verticalAlignment = Alignment.CenterVertically) {
+    val more = lines > 1
+    val row = modifier.then(if (more) Modifier.heightIn(min = sizes.capsule) else Modifier.height(sizes.capsule))
+        .glass(if (more) rounded(VeloTheme.radii.pill) else Capsule)
+    Row(if (more) row.padding(vertical = VeloTheme.space.s12) else row, verticalAlignment = Alignment.CenterVertically) {
         // Beside a close button the words keep only the inset after them, so a name still fits where the capsule is narrow (#845).
         Text(text, Modifier.weight(1f, fill = false).padding(start = sizes.rowPadding, end = if (onDismiss != null) sizes.cellInset else sizes.rowPadding)
             .semantics { if (live) liveRegion = LiveRegionMode.Polite },

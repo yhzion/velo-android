@@ -8,26 +8,29 @@ import io.github.yhzion.velo.HostConnection
 
 /**
  * What the notice of auto-balance says (#859): Balance splits after opening or closing evened out a split that came
- * with a ratio of its own, and how to keep one. The setting is named as its switch in Settings → Appearance begins.
+ * with a ratio of its own, and how to keep such a ratio from now on. The ratio that was evened out does not come
+ * back when the setting is turned off, so the words do not offer to keep it. The setting is named as its switch in
+ * Settings → Appearance begins.
  */
-internal const val BalanceNoticeText = "Evened out a split's own ratio. Keep it: turn off Balance splits in Settings → Appearance."
+internal const val BalanceNoticeText = "Evened out a split's own ratio. To keep such ratios, turn off Balance splits in Settings → Appearance."
 
 /** One showing of the balance notice ([HeardNotices]): the core's count of it. */
 private data class BalanceNoticeKey(val count: Long)
 
 /**
  * The notice that auto-balance evened out a split that came with a ratio of its own (#859): [BalanceNoticeText] in a
- * [NoticeRow] of as many as three lines, which holds it whole on a phone. It shows while
- * [HostConnection.balanceNotice] counts one, and [BalanceNoticeTimer] ends it. As the upload toast and the error
- * notice, it has no control, so it waits behind newer notices where they do not fit ([NoticeWait]), and a screen
- * reader reads it once, where it first shows ([liveNotice]).
+ * [NoticeRow] that shows it whole, in as many lines as it takes. Three lines held it on a phone at the usual text
+ * size and ended in an ellipsis at a large one, which took the words that say where to turn the setting off.
+ * It shows while [HostConnection.balanceNotice] counts one, and [BalanceNoticeTimer] ends it. As the upload toast and
+ * the error notice, it has no control, so it waits behind newer notices where they do not fit ([NoticeWait]), and a
+ * screen reader reads it once, where it first shows ([liveNotice]).
  */
 @Composable
 internal fun BalanceNotice(conn: HostConnection, heard: HeardNotices? = null, waits: Boolean = false, modifier: Modifier = Modifier) {
     val count = conn.balanceNotice ?: return
     val key = BalanceNoticeKey(count)
     val wait = if (waits) rememberNoticeWait(heard, key) else null
-    NoticeRow(modifier.waitsIn(wait), BalanceNoticeText, null, live = liveNotice(heard, key, wait), lines = 3) {}
+    NoticeRow(modifier.waitsIn(wait), BalanceNoticeText, null, live = liveNotice(heard, key, wait), lines = Int.MAX_VALUE) {}
 }
 
 /**

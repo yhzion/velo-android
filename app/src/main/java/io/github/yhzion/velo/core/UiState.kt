@@ -39,7 +39,12 @@ data class UiState(
     val undoCloseId: Long = 0,
     val settledCloseId: Long = 0,
     val confirmedCloseId: Long = 0,
-    /** How many times the core's auto-balance evened out a split that came with a ratio of its own (#859): the workspace shows a notice when it changes. */
+    /**
+     * How many balances of the core's auto-balance evened out a split that came with a ratio of its own (#859): the
+     * count rises once per balance, though it moves several such splits, and each of them is told of once. The core
+     * remembers such splits by session and over a link loss, and never tells of a split this phone made itself,
+     * which it knows by the ids the server's answers name. The workspace shows a notice when it changes.
+     */
     val balanceNoticeId: Long = 0,
     val serverVersion: String? = null,
     val controlApiRevision: Long? = null,

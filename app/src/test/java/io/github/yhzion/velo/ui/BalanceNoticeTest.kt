@@ -2,28 +2,43 @@ package io.github.yhzion.velo.ui
 
 import android.app.Application
 import android.os.Looper
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.FakeKeySoundCore
@@ -71,9 +86,21 @@ class BalanceNoticeTest {
     private var conn: HostConnection? = null
     private var app: AppController? = null
 
+    /** The text size the workspace is drawn at, as a phone's font scale sets it. */
+    private val fontScale = mutableStateOf(1f)
+    /** The width of the box that draws the notice's words whole beside the workspace ([wholeWords]); null draws none. */
+    private var whole by mutableStateOf<Dp?>(null)
+    /** What the theme gives a notice, read where the workspace is drawn: the room above and under the words of one of more lines. */
+    private var room = 0.dp
+    /** The inset before the words of any notice. */
+    private var inset = 0.dp
+
     @After fun destroy() { conn?.destroy(); app?.destroy() }
 
-    /** The workspace over a remote whose core's state is [initial]: its connection, once that state is in. */
+    /**
+     * The workspace over a remote whose core's state is [initial], at the text size [fontScale] names: its connection,
+     * once that state is in.
+     */
     private fun workspace(initial: UiState): HostConnection {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val a = AppController(context, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), FakeGlobalTabRules())
@@ -84,12 +111,18 @@ class BalanceNoticeTest {
         shadowOf(Looper.getMainLooper()).idle()
         compose.setContent {
             val ctx = LocalContext.current
+            val density = LocalDensity.current
             CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
                 LocalReorderRules provides FakeReorderRules(), LocalRemoteTapRules provides FakeRemoteTapRules(),
-                LocalKeyLayoutRules provides UneditedKeyLayoutRules()) {
+                LocalKeyLayoutRules provides UneditedKeyLayoutRules(),
+                LocalDensity provides Density(density.density, fontScale.value)) {
                 VeloTheme(UiSize.Medium) {
+                    room = VeloTheme.space.s12
+                    inset = VeloTheme.sizes.rowPadding
                     Workspace(a, c, remember { TerminalInputView(ctx) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
                         settingsOpen = false, onSettings = {}, onTailscale = {})
+                    // Over the header, where nothing of the notice is.
+                    whole?.let { wholeWords(it) }
                 }
             }
         }
@@ -109,11 +142,26 @@ class BalanceNoticeTest {
         compose.waitForIdle()
     }
 
-    /** The notice's words as they are laid out. */
-    private fun laid(): TextLayoutResult {
+    /** The text of [node], a notice's words, as they are laid out. */
+    private fun laid(node: SemanticsNodeInteraction = compose.onNodeWithText(BalanceNoticeText, useUnmergedTree = true)): TextLayoutResult {
         val results = mutableListOf<TextLayoutResult>()
-        compose.onNodeWithText(BalanceNoticeText, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(results)
+        node.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(results)
         return results.single()
+    }
+
+    /** The notice's words in the workspace: of the nodes that say them, the first, as it is composed before [wholeWords]. */
+    private fun words() = compose.onAllNodesWithText(BalanceNoticeText, useUnmergedTree = true)[0]
+
+    /**
+     * The notice's words drawn whole in a box [width] wide: on the notice's glass and with nothing over them. The
+     * notice is compared with this pixel for pixel.
+     */
+    @Composable private fun wholeWords(width: Dp) {
+        val sizes = VeloTheme.sizes
+        Box(Modifier.width(width).background(VeloTheme.surface.glass)) {
+            Text(BalanceNoticeText, Modifier.padding(start = sizes.rowPadding, end = sizes.rowPadding),
+                color = VeloTheme.surface.onGlass, style = VeloTheme.type.body, maxLines = Int.MAX_VALUE)
+        }
     }
 
     @Test fun theWorkspaceShowsTheNoticeForACountAndItLeavesAfterItsTimeOnScreen() {
@@ -160,6 +208,51 @@ class BalanceNoticeTest {
         val text = laid()
         assertFalse("cut with an ellipsis: ${text.layoutInput.text}", text.isLineEllipsized(text.lineCount - 1))
         assertTrue("${text.lineCount} lines for ${text.layoutInput.text}", text.lineCount <= 3)
+    }
+
+    /**
+     * The notice is whole on the bar phone at a large text size too (#859): in as many lines as it takes, so its last
+     * words, which say where to turn the setting off, are on screen and not in an ellipsis; drawn as its words are
+     * drawn whole, so its shape cuts none of them; and no taller than half a pane.
+     */
+    @Test fun theWordsAreWholeOnTheBarPhoneAtLargeTextSizes() {
+        val c = workspace(state)
+        var count = 0L
+        for (scale in listOf(1f, 1.5f, 2f)) {
+            fontScale.value = scale
+            c.publish(state.copy(balanceNoticeId = ++count))
+            settled()
+            val at = "at text x$scale"
+            val text = laid(words())
+            assertFalse("$at: cut with an ellipsis", text.hasVisualOverflow)
+            for (line in 0 until text.lineCount) assertFalse("$at: line $line cut with an ellipsis", text.isLineEllipsized(line))
+            // The words on screen end with the sentence that says where to turn the setting off.
+            val shownWords = BalanceNoticeText.substring(0, text.getLineEnd(text.lineCount - 1, visibleEnd = true))
+            assertEquals("$at: the words on screen", BalanceNoticeText, shownWords)
+            val shown = words().getBoundsInRoot()
+            val root = compose.onRoot().getBoundsInRoot()
+            assertTrue("$at: the words $shown are whole on screen $root",
+                shown.top >= 0.dp && shown.bottom <= root.bottom && shown.left >= 0.dp && shown.right <= root.right)
+            val pane = compose.onNodeWithTag("pane-1").getBoundsInRoot()
+            val notice = DpRect(shown.left, shown.top - room, shown.right, shown.bottom + room)
+            assertTrue("$at: the notice $notice leaves half of the pane $pane free", notice.height <= pane.height / 2)
+            // The words drawn whole, as wide as the notice's words are laid out.
+            val node = words().fetchSemanticsNode()
+            whole = with(compose.density) { (node.size.width + 2 * inset.roundToPx()).toDp() }
+            settled()
+            val drawn = words().captureToImage().toPixelMap()
+            val wholePixels = compose.onAllNodesWithText(BalanceNoticeText, useUnmergedTree = true)[1].captureToImage().toPixelMap()
+            assertEquals("$at: drawn ${drawn.width}x${drawn.height}, whole ${wholePixels.width}x${wholePixels.height}",
+                wholePixels.width to wholePixels.height, drawn.width to drawn.height)
+            var cut = 0
+            var first: String? = null
+            for (y in 0 until wholePixels.height) for (x in 0 until wholePixels.width) {
+                if (wholePixels[x, y] == drawn[x, y]) continue
+                cut++
+                if (first == null) first = "($x, $y): ${drawn[x, y]} in the notice, ${wholePixels[x, y]} drawn whole"
+            }
+            assertNull("$at: $cut pixels of the notice's words are not as drawn whole, the first at", first)
+        }
     }
 
     /** Whether the notice tagged [tag] is on screen: a waiting one is not placed. */
