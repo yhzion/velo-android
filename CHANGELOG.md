@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- Bold and italic text keeps its style in the characters your terminal font lacks: they come from a fallback face of that weight and slant, or are emboldened or slanted when no face has it.
+
 ## 2.33.0 - 2026-12-10
 
 ### Changed
