@@ -23228,6 +23228,26 @@ const other_ratio_layout =
     \\{"split":{"split_id":"split:other","direction":"horizontal","ratio":0.3,"before":{"block_id":"block:a"},"after":{"block_id":"block:b"}}}
 ;
 
+/// Tab one after another device split its C at a ratio of its own, as `rex split --ratio`
+/// makes one: `C | O`, seen in the first view before this phone's `split:back`.
+const other_split_o_layout =
+    \\{"split":{"split_id":"split:o","direction":"horizontal","ratio":0.4,"before":{"block_id":"block:c"},"after":{"block_id":"block:o"}}}
+;
+
+/// C split on this phone after that: `(C | N) | O`, C's border at the ratio another device
+/// asked for still.
+const split_o_again_layout =
+    \\{"split":{"split_id":"split:o","direction":"horizontal","ratio":0.4,"before":
+    \\{"split":{"split_id":"split:cn","direction":"horizontal","ratio":0.5,"before":{"block_id":"block:c"},"after":{"block_id":"block:n"}}},"after":{"block_id":"block:o"}}}
+;
+
+/// B split on this phone in another device's `A | B` at a ratio of its own:
+/// `A | (B | N)`, A's border at that ratio still.
+const other_split_again_layout =
+    \\{"split":{"split_id":"split:other","direction":"horizontal","ratio":0.3,"before":{"block_id":"block:a"},"after":
+    \\{"split":{"split_id":"split:n","direction":"horizontal","ratio":0.5,"before":{"block_id":"block:b"},"after":{"block_id":"block:n"}}}}}
+;
+
 test "Core: a split with a made entry takes no ask, and the one Undo put back takes it, when one first view shows both (#872)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
@@ -23320,14 +23340,20 @@ test "Core: a view the connection before read that shows only another device's s
     // made takes no ask, and the ask waits for the view read after it.
     core.selectSession("session:a");
 
-    // That view is this link's word: it shows the split this phone asked for, at a ratio
-    // another device left it at, and it takes the ask.
-    try answer(core, (try pendingId(core, .view)) orelse return error.NoViewRequest, try tabView(a, 2, asked_left_layout, ""));
+    // That view is this link's word, one revision after the one taken over: it shows the
+    // split this phone asked for, at a ratio another device left it at, and it is this
+    // phone's own.
+    try answer(core, (try pendingId(core, .view)) orelse return error.NoViewRequest, try tabView(a, 3, asked_left_layout, ""));
     try testing.expectEqual(@as(usize, 0), core.unanswered_splits.items.len);
 
     // N is split on this phone: the balance moves the border, and tells nothing — the split
     // it moves is this phone's own.
-    try splitTheAskedPane(core, a, 1);
+    core.command("{\"op\":\"split\",\"block\":\"block:n\",\"dir\":\"right\"}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:n\""),
+        "{\"anchor_id\":\"block:n\",\"block_ids\":[\"block:m\"],\"split_ids\":[\"split:m\"],\"revision\":4}");
+    try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":4}");
+    try answer(core, (try pendingId(core, .view)) orelse return error.NoViewRequest, try tabView(a, 4, asked_split_again_layout, ""));
+    try expectBalanceResize(core, a, 1, "block:a", "block:n", 1.0 / 3.0);
     try testing.expectEqual(@as(i64, 0), try balanceNotices(&recorder, a));
 }
 
@@ -23347,6 +23373,115 @@ test "Core: a pane swap whose answer the link took leaves no ask: a swap makes n
     try testing.expectEqual(@as(usize, 0), core.unanswered_splits.items.len);
     try testing.expectEqual(@as(usize, 0), core.made_splits.items.len);
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: while an ask stands every split a first view shows is this phone's own, another device's among them (#872)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    const initial = "{\"view\":" ++ comptime moveView("1", twoTabs(tabs_c_layout, tabs_c_blocks, tabs_halves_ab_layout, panes_ab)) ++ "}}";
+    try answer(core, try shownAttachId(core), initial);
+    core.command(auto_balance_on);
+
+    // Tab two's A is dragged to the right of B, and Undo asks it back to the left at 0.3; the
+    // link ends before the Undo's answer comes: one ask of the session. The move's answer did
+    // come, so its made entry stays until the view that drops the split comes.
+    core.command("{\"op\":\"movePane\",\"block\":\"block:a\",\"anchor\":\"block:b\",\"dir\":\"right\"}");
+    try answer(core, try requestId(core, protocol.methods.moveBlock, "\"block:a\""), "{\"created_split_id\":\"split:dragged\",\"revision\":3}");
+    try answer(core, try requestId(core, protocol.methods.focusBlock, "\"block:a\""), "{\"revision\":3}");
+    core.command("{\"op\":\"undoMove\",\"kind\":\"beside\",\"block\":\"block:a\",\"anchor\":\"block:b\",\"dir\":\"left\",\"ratio\":0.3}");
+    _ = try requestId(core, protocol.methods.moveBlock, "\"block:a\"");
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try testing.expectEqual(@as(usize, 1), core.made_splits.items.len);
+    try testing.expectEqual(@as(usize, 1), core.unanswered_splits.items.len);
+
+    // Before the first view comes, another device splits tab one's C at a ratio of its own.
+    // The first view shows `split:o` (tab one) before `split:back` (tab two): the ask does
+    // not say which split this phone's request made, so both are taken as this phone's own,
+    // and the ask goes with the view.
+    try relinkTwoTabs(core, a, 4, other_split_o_layout, undo_back_layout);
+    try testing.expectEqual(@as(usize, 0), core.made_splits.items.len);
+    try testing.expectEqual(@as(usize, 0), core.unanswered_splits.items.len);
+
+    // B is split on this phone in tab two: the balance moves the Undo's border to a third,
+    // and tells nothing — the split it moves is taken as this phone's own, not one the ask
+    // named.
+    core.command("{\"op\":\"split\",\"block\":\"block:b\",\"dir\":\"right\"}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:b\""),
+        "{\"anchor_id\":\"block:b\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":5}");
+    try answerTwoTabView(core, a, 5, other_split_o_layout, undo_split_again_layout);
+    try expectBalanceResize(core, a, 1, "block:a", "block:b", 1.0 / 3.0);
+    try testing.expectEqual(@as(i64, 0), try balanceNotices(&recorder, a));
+
+    // C is split on this phone in tab one: the balance moves the border another device asked
+    // for, and tells nothing either — `split:o` is this phone's own in this window, which is
+    // the price of the rule: a notice for it is never told.
+    core.command("{\"op\":\"split\",\"block\":\"block:c\",\"dir\":\"right\"}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:c\""),
+        "{\"anchor_id\":\"block:c\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:cn\"],\"revision\":6}");
+    try answerTwoTabView(core, a, 6, split_o_again_layout, undo_split_again_layout);
+    try expectBalanceResize(core, a, 2, "block:n", "block:o", 2.0 / 3.0);
+    try testing.expectEqual(@as(i64, 0), try balanceNotices(&recorder, a));
+}
+
+test "Core: a split request on its way is dropped with the server it was sent to, and no ask of it survives (#872)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var gate: Gate = .{};
+    const core = try Core.create(testing.allocator, recorder.host(), gate.net(), 1);
+    defer core.destroy();
+    defer gate.set(false);
+    // The first server, whose model the test seeds as a bootstrap answer does.
+    core.connect("https://one.example.ts.net", null);
+    try gate.waitEntered(1, 5000);
+    const first = registerBootstrap(core);
+    try receiveFmt(core,
+        \\{{"type":"response","id":"{d}","payload":{{"attach_all":{{"sessions":[
+        \\{{"session_id":"session:a","label":"a"}},{{"session_id":"session:b","label":"b"}}]}},
+        \\"selected_session":null,"data_tickets":[]}}}}
+    , .{first});
+    try answer(core, try shownAttachId(core), "{\"view\":" ++ comptime moveView("1", listedTab("{\"block_id\":\"block:a\"}", "{\"block_id\":\"block:a\"}")) ++ "}}");
+    core.command(auto_balance_on);
+
+    // A is split on this phone, and the answer never comes.
+    core.command("{\"op\":\"split\",\"block\":\"block:a\",\"dir\":\"right\"}");
+    _ = try requestId(core, protocol.methods.newSplit, "\"block:a\"");
+    try testing.expectEqual(@as(usize, 0), core.unanswered_splits.items.len);
+
+    // The app connects another server: the model is dropped, and the link's end follows it.
+    // The request on its way must not leave an ask of the server left behind: no view of
+    // that server can answer it.
+    core.connect("https://two.example.ts.net", null);
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try testing.expectEqual(@as(usize, 0), core.unanswered_splits.items.len);
+    try testing.expectEqual(@as(usize, 0), core.made_splits.items.len);
+
+    // The new server shows a session of the same name, holding a split another device made
+    // at a ratio of its own: no ask of the old one stands, so the split is judged by its
+    // ratio, and a later balance tells of it once.
+    const second = registerBootstrap(core);
+    try receiveFmt(core,
+        \\{{"type":"response","id":"{d}","payload":{{"attach_all":{{"sessions":[
+        \\{{"session_id":"session:a","label":"a"}}]}},"selected_session":null,"data_tickets":[]}}}}
+    , .{second});
+    try answer(core, try shownAttachId(core), "{\"view\":" ++ comptime moveView("1", listedTab(other_ratio_layout, panes_ab)) ++ "}}");
+    core.command("{\"op\":\"split\",\"block\":\"block:b\",\"dir\":\"right\"}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:b\""),
+        "{\"anchor_id\":\"block:b\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":2}");
+    try answerChangedView(core, 2, "window:w", other_split_again_layout);
+    try expectBalanceResize(core, a, 1, "block:a", "block:b", 1.0 / 3.0);
+    try testing.expectEqual(@as(i64, 1), try balanceNotices(&recorder, a));
 }
 
 // ---------------------------------------------------------- close the others (#663)

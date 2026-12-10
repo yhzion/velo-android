@@ -1204,21 +1204,26 @@ Behaviour:
     answer named, no longer has the split: one closed elsewhere before any view showed it
     is not kept past that view. A request that may have made a split and lost its answer
     with the link leaves, by its session, an ask that no view has shown yet: the next view
-    of that session read on the new link takes each split it shows for the first time as
-    this phone's own, one ask each, and the asks of the session go with that view, taken or
-    not. A split this phone made whose answer was lost is so never told of, and a split
-    another device made in that window is taken as this phone's own, which tells nothing:
-    a wrong notice is the worse fault. One ask serves one split, and a split a made entry
-    names already serves none: another device's split that the same first view shows before
-    this phone's own unanswered one can take the ask, and then that split's ratio of its own
-    is told of once while this phone's own is not told of. A notice missing that way is
-    allowed; the wrongful notice, for a split of this phone's own, is the one this change
-    removed. While an ask of that session stands, a view taken over from a follow that the
-    connection before read may be older than it: that view
-    decides nothing of the ask, and tells of nothing it shows for the first time. A session
-    that is never shown again keeps its made entries and its asks until the core ends, at
-    most one of each per split and request: connecting a different server drops them
-    (`clearModel`), for none of its splits comes back. When the
+    of that session read on the new link takes every split it shows for the first time as
+    this phone's own, and the asks of the session go with that view, taken or not. A split
+    this phone made whose answer was lost is so never told of. The rule takes every split
+    the window's first view shows, for the ask does not say which split this phone's
+    request made: a split another device made and first seen in that window is taken as
+    this phone's own too, and is never told of, whatever ratio it first shows. That price
+    is accepted; a missing notice is the lesser fault, and a wrongful notice, for a split
+    of this phone's own, is what must not happen. A made entry keeps precedence: the split
+    it names is this phone's own without an ask, and every other split the same view shows
+    for the first time is still taken as this phone's own. While an ask of that session
+    stands, a view taken over from a follow that the connection before read may be older
+    than the ask: that view decides nothing of it, and tells of nothing it shows for the
+    first time; the asks wait for the view read after it. A session that is never shown
+    again keeps its made entries and its asks until the core ends, at most one of each per
+    split and request: connecting a different server drops them, with the requests that
+    were still on its way (`clearModel`), for none of its splits comes back. One server can
+    be saved under two addresses (`Endpoint.same` compares them as text): moving to another
+    saved address of the same server drops the records too, although the server's splits
+    come back, and a split whose answer came but that no view has shown yet is then judged
+    by its ratio alone, which may tell of it once. When the
     balance after this phone's own split or close moves a split that came with a ratio of
     its own, the state's `balanceNoticeId` counts it, once per balance even where one
     balance moves several such splits, and each of them is told of once; the app shows a

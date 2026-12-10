@@ -3316,11 +3316,12 @@ pub const Core = struct {
         }
         const copy = gpa.dupe(u8, s.id) catch return;
         const owner = gpa.dupe(u8, session) catch return gpa.free(copy);
-        // Seen for the first time: while an ask of its session stands, it is taken as the split
-        // a request of this phone made whose answer was lost (#872) — unless a made entry
-        // names it already: that one is this phone's own without an ask, and must not take
-        // the one another split waits for. Of a view that may have been read before the ask
-        // nothing is known: that one is told of never too.
+        // Seen for the first time: while an ask of its session stands, every split the view
+        // shows for the first time is taken as the one a request of this phone made whose
+        // answer was lost (#872) — the ask does not say which split the request made, and a
+        // wrongful notice is the worse fault, so one is not told from the other. A made
+        // entry names its split already and keeps precedence. Of a view that may have been
+        // read before the ask nothing is known: that one is told of never too.
         const asked = !made and !undecided and self.unansweredHere(session);
         self.seen_splits.append(gpa, .{ .session = owner, .id = copy, .own = !(made or asked or undecided) and balance.ofItsOwn(layout), .held = true }) catch {
             gpa.free(copy);
@@ -3340,15 +3341,15 @@ pub const Core = struct {
         return false;
     }
 
-    /// Whether a split this phone asked for is still waited for in `session`
-    /// (`keepUnansweredSplits`): the split is seen for the first time now, so it is taken as
-    /// the one that request made, and its ask goes.
+    /// Whether an ask of `session` stands (`keepUnansweredSplits`): a request that may have
+    /// made a split lost its answer, and no view of the session has been read since. While
+    /// one stands, every split a view of the session shows for the first time is taken as
+    /// this phone's own (#872); the ask does not say which split the request made, so it is
+    /// not spent on the first one that shows — `seeSplits` drops the asks of the session
+    /// with its view.
     fn unansweredHere(self: *Core, session: []const u8) bool {
-        for (self.unanswered_splits.items, 0..) |kept, i| {
-            if (!std.mem.eql(u8, kept, session)) continue;
-            _ = self.unanswered_splits.orderedRemove(i);
-            self.gpa.free(kept);
-            return true;
+        for (self.unanswered_splits.items) |kept| {
+            if (std.mem.eql(u8, kept, session)) return true;
         }
         return false;
     }
@@ -3385,11 +3386,21 @@ pub const Core = struct {
     /// the unanswered splits until the next view of that session that is this connection's
     /// word (`seeSplits`), where a split seen for the first time is taken as this phone's own
     /// (#872). Called before `keepCreatesAgain`, which takes the creates' entries out of the
-    /// requests on their way.
+    /// requests on their way. A request of a session the model was dropped for (`clearModel`)
+    /// leaves none: the server it was sent to is gone with the model, and no view of it can
+    /// answer the ask (#872).
     fn keepUnansweredSplits(self: *Core) void {
         var it = self.pending.iterator();
         while (it.next()) |kv| {
             const session = splitSession(kv.value_ptr.*) orelse continue;
+            var known = false;
+            for (self.sessions.items) |s| {
+                if (std.mem.eql(u8, s.id, session)) {
+                    known = true;
+                    break;
+                }
+            }
+            if (!known) continue;
             const copy = self.gpa.dupe(u8, session) catch continue;
             self.unanswered_splits.append(self.gpa, copy) catch self.gpa.free(copy);
         }
