@@ -1468,8 +1468,8 @@ fn buildRow(r: *R, row: *Row, y: i32, screen_y: i64, colors: c.GhosttyRenderStat
 /// Longest grid-plus-composition glyph followed by one atlas flags byte.
 pub const GlyphKeyBuffer = [PaneMod.preedit_glyph_cap + 1]u8;
 
-/// Atlas lookup; rasterizes on miss (procedural for U+2500–U+259F, GlyphSource otherwise),
-/// at the size of the atlas glyphs.
+/// Atlas lookup; rasterizes on miss (procedural for U+2500–U+259F, U+1CD00–U+1CDE5 and
+/// U+1FB00–U+1FB3B, GlyphSource otherwise), at the size of the atlas glyphs.
 fn glyphSlot(r: *R, utf8: []const u8, flags: c.GhosttyStyleFlags, columns: u32) !?AtlasMod.Slot {
     const glyph_w = columns * r.glyph_w;
     if (utf8.len == 1 and utf8[0] == ' ') return null;
@@ -2298,6 +2298,43 @@ test "missing glyphs are drawn after the build, once each, without the pane lock
     p.write("\xea\xb0\x80");
     try t.build();
     try std.testing.expectEqual(@as(usize, 4), source.calls);
+}
+
+test "a sextant or an octant is drawn as geometry, in the colour of its text, without asking the glyph source" {
+    var source: CountingSource = .{};
+    const p = try Pane.create(std.testing.allocator, .{ .ctx = &source, .rasterize = CountingSource.raster });
+    defer p.destroy();
+    p.setTextContrast(false);
+    p.setFontSizePx(10);
+    // BLOCK SEXTANT-1 in red; BLOCK OCTANT-3 in inverse video; and under them U+1FB3C, which is
+    // no sextant and comes from the font as every other glyph does.
+    p.write("\x1b[38;2;255;0;0m\u{1FB00}\x1b[38;2;0;255;0m\x1b[48;2;0;0;255m\x1b[7m\u{1CD00}\x1b[0m\r\n\u{1FB3C}");
+    var t = try TestRenderer.init(p);
+    defer t.deinit();
+    try t.build();
+
+    // Only U+1FB3C was asked of the source, once, after the build.
+    try std.testing.expectEqual(@as(usize, 1), source.calls);
+    try std.testing.expectEqual(@as(usize, 0), t.r.missing.items.len);
+    const row = rowAt(&t.r, 0).?;
+    try std.testing.expectEqual(@as(usize, 2), row.fg.items.len);
+    try std.testing.expectEqual(@as(usize, 1), rowAt(&t.r, 1).?.fg.items.len);
+
+    // Each is a mask one cell in size, in the colour of its text: the red that was set, and in
+    // the inverse cell the blue that is its background.
+    const cw: f32 = @floatFromInt(t.r.cell_w);
+    const ch: f32 = @floatFromInt(t.r.cell_h);
+    const first = t.glyph(0);
+    try std.testing.expectEqual(@as(f32, 1), first.mode);
+    try std.testing.expectEqual([4]f32{ 0, 0, cw, ch }, first.rect);
+    try std.testing.expectEqual([4]f32{ first.uv[0], first.uv[1], @floatFromInt(t.r.glyph_w), @floatFromInt(t.r.glyph_h) }, first.uv);
+    try std.testing.expectEqual([4]u8{ 255, 0, 0, 255 }, first.color);
+    const second = t.glyph(1);
+    try std.testing.expectEqual([4]f32{ cw, 0, cw, ch }, second.rect);
+    try std.testing.expectEqual([4]u8{ 0, 0, 255, 255 }, second.color);
+    // The inverse cell's own background is the green that was its text colour.
+    try std.testing.expectEqual(@as(usize, 1), row.bg.items.len);
+    try std.testing.expectEqual([4]u8{ 0, 255, 0, 255 }, row.bg.items[0].color);
 }
 
 /// A glyph source whose call `give_up_at` gives the thread up (`waitEnd(0)`: the thread is outside

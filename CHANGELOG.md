@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- Sextant and octant block characters now draw on every font; on the default font their cells were blank.
+
 ## 2.33.0 - 2026-12-10
 
 ### Changed

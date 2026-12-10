@@ -137,8 +137,8 @@ pub const Pane = struct {
 All methods are thread-safe with respect to each other (Pane holds its own mutex).
 Rendering: OpenGL ES 3, instanced cells from libghostty-vt render state (dirty rows),
 A8/RGBA glyph atlas (kept through a live pinch, its glyphs stretched to the cells and
-sampled LINEAR, and drawn again once the scale settles), box drawing U+2500–U+259F as
-geometry spanning the full cell,
+sampled LINEAR, and drawn again once the scale settles), box drawing U+2500–U+259F and the
+sextants and octants (U+1FB00–U+1FB3B, U+1CD00–U+1CDE5) as geometry spanning the full cell,
 cursor, selection, Kitty images from the render state image iterator. A cell's text is drawn
 in its own color, or, with setting `textContrast`, in the nearest color that contrasts with
 the cell's background by 4.5 to 1 (`term/Contrast.zig`): lightened or darkened, whichever

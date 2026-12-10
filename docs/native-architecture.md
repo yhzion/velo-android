@@ -149,8 +149,8 @@ caption use one glyph mapping. An unrecognized hint displays `▸` and an omitte
 hint displays `>_`. The process-based result reflects the reported executable
 name, which may identify an interpreter shared by several tools.
 
-Box-drawing and block elements (U+2500–U+259F) are drawn by the core as geometry,
-edge to edge, never from fonts.
+Box-drawing and block elements (U+2500–U+259F) and the sextants (U+1FB00–U+1FB3B) and octants
+(U+1CD00–U+1CDE5) are drawn by the core as geometry, edge to edge, never from fonts.
 
 ## The phone and its remotes
 
