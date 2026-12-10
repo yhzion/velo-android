@@ -875,10 +875,11 @@ const BalanceNote = struct {
     }
 };
 
-/// A split of the held view, by the id the server gave it, that this device has seen (#859).
+/// A split of a session's views, by the id the server gave it, that this device has seen (#859).
 /// `own`: it came with a ratio of its own (`Balance.ofItsOwn`), which auto-balance tells the
-/// person of when it evens the ratio out. Owned.
-const SeenSplit = struct { id: []u8, own: bool, held: bool = false };
+/// person of when it evens the ratio out. A split this phone made itself is never its own.
+/// Owned.
+const SeenSplit = struct { session: []u8, id: []u8, own: bool, held: bool = false };
 
 const Pending = union(enum) {
     bootstrap,
@@ -1841,11 +1842,16 @@ pub const Core = struct {
     undo_close_secs: u16 = 60,
     /// The splits and closes of this device that wait to be balanced (`settleBalance`).
     balance_notes: std.ArrayList(BalanceNote) = .empty,
-    /// The splits of the held view this device has seen, and which came with a ratio of their
-    /// own (#859): auto-balance tells of those it evens out (`seeSplits`).
+    /// The splits this device has seen, by session, and which came with a ratio of their own
+    /// (#859): auto-balance tells of those it evens out (`seeSplits`). Kept over a session
+    /// change and a lost link: a split keeps its id while it exists.
     seen_splits: std.ArrayList(SeenSplit) = .empty,
-    /// How many times auto-balance evened out a split that came with a ratio of its own: the
-    /// state's `balanceNoticeId`, which the app shows a notice for each of (#859).
+    /// The splits this phone's own requests made, by the id the answer gave, until a view shows
+    /// each (#859): told of never. Owned.
+    made_splits: std.ArrayList([]u8) = .empty,
+    /// How many balances after this phone's own split or close moved a split that came with a
+    /// ratio of its own: the state's `balanceNoticeId`, which the app shows a notice for each
+    /// of (#859). A balance counts once, however many such splits it moved.
     balance_notice: u64 = 0,
     /// This connection declared the client's actions (`declareActions`).
     actions_declared: bool = false,
@@ -1985,6 +1991,7 @@ pub const Core = struct {
         self.balance_notes.deinit(gpa);
         self.forgetOwnRatios();
         self.seen_splits.deinit(gpa);
+        self.made_splits.deinit(gpa);
         self.forgetAllFloating();
         self.floating.deinit(gpa);
         self.follows.deinit(gpa);
@@ -3054,8 +3061,9 @@ pub const Core = struct {
     ///
     /// `auto` is the balance after this phone's own split or close (#666). Where it moves a
     /// split that came with a ratio of its own away from it, the person is told of that split
-    /// once (`evensOwnRatio`), and the state's `balanceNoticeId` counts it (#859). Balance
-    /// Splits is the person's own doing, and tells nothing.
+    /// once (`evensOwnRatio`), and the state's `balanceNoticeId` counts the balance once,
+    /// however many such splits it moved (#859). Balance Splits is the person's own doing, and
+    /// tells nothing.
     fn balanceSplits(self: *Core, session: []const u8, window: []const u8, auto: bool) void {
         const gpa = self.gpa;
         const view = self.view orelse return;
@@ -3067,7 +3075,7 @@ pub const Core = struct {
             defer gpa.free(borders);
             var told = false;
             for (borders) |b| {
-                if (auto and self.evensOwnRatio(b.id)) told = true;
+                if (auto and self.evensOwnRatio(session, b.id)) told = true;
                 self.sendCommand(protocol.methods.resizePane, protocol.resizePane(gpa, session, .{
                     .before = b.before,
                     .after = b.after,
@@ -3181,51 +3189,94 @@ pub const Core = struct {
         self.balance_notes.clearRetainingCapacity();
     }
 
-    /// A new view is held: note its splits (#859), before anything is balanced in it. A split
-    /// not seen before is remembered with whether it came with a ratio of its own; one that is
-    /// no longer at such a ratio, as Balance Splits or another device leaves it, is not one of
-    /// its own any more. A split that left the view is forgotten.
+    /// A new view of its session is held: note its splits (#859), before anything is balanced
+    /// in it. A split not seen before is remembered with whether it came with a ratio of its
+    /// own, unless this phone made it (`splitMade`); one that is no longer at such a ratio, as
+    /// Balance Splits or another device leaves it, is not one of its own any more. A split that
+    /// left the view is forgotten. The other sessions' splits stay as they were remembered,
+    /// until a view of theirs is held.
     fn seeSplits(self: *Core, view: *const model.View) void {
         const gpa = self.gpa;
         for (self.seen_splits.items) |*s| s.held = false;
-        for (view.windows) |w| if (w.layout) |layout| self.seeSplit(layout);
+        for (view.windows) |w| if (w.layout) |layout| self.seeSplit(view.session, layout);
         var i: usize = 0;
         while (i < self.seen_splits.items.len) {
             const s = self.seen_splits.items[i];
-            if (s.held) {
+            if (s.held or !std.mem.eql(u8, s.session, view.session)) {
                 i += 1;
                 continue;
             }
             _ = self.seen_splits.orderedRemove(i);
             gpa.free(s.id);
+            gpa.free(s.session);
         }
     }
 
-    fn seeSplit(self: *Core, layout: *const model.Layout) void {
+    fn seeSplit(self: *Core, session: []const u8, layout: *const model.Layout) void {
         const s = switch (layout.*) {
             .block => return,
             .split => |s| s,
         };
-        self.seeSplit(s.first);
-        self.seeSplit(s.second);
+        self.seeSplit(session, s.first);
+        self.seeSplit(session, s.second);
         // A split the server gave no id cannot be told from another across views.
         if (s.id.len == 0) return;
         const gpa = self.gpa;
+        // This phone's own split, at whatever ratio the view first shows it.
+        const made = self.madeHere(s.id);
         for (self.seen_splits.items) |*seen| {
-            if (!std.mem.eql(u8, seen.id, s.id)) continue;
+            if (!std.mem.eql(u8, seen.id, s.id) or !std.mem.eql(u8, seen.session, session)) continue;
             seen.held = true;
-            if (seen.own and !balance.ofItsOwn(layout)) seen.own = false;
+            if (made or (seen.own and !balance.ofItsOwn(layout))) seen.own = false;
             return;
         }
         const copy = gpa.dupe(u8, s.id) catch return;
-        self.seen_splits.append(gpa, .{ .id = copy, .own = balance.ofItsOwn(layout), .held = true }) catch gpa.free(copy);
+        const owner = gpa.dupe(u8, session) catch return gpa.free(copy);
+        self.seen_splits.append(gpa, .{ .session = owner, .id = copy, .own = !made and balance.ofItsOwn(layout), .held = true }) catch {
+            gpa.free(copy);
+            gpa.free(owner);
+        };
     }
 
-    /// Auto-balance is about to move the split `id`: true when that split came with a ratio of
-    /// its own (#859). From here it is not one of its own, so a split is told of once.
-    fn evensOwnRatio(self: *Core, id: []const u8) bool {
+    /// Whether `id` is a split this phone made that no view has shown yet (`splitMade`): this
+    /// view shows it now, so it is taken from those.
+    fn madeHere(self: *Core, id: []const u8) bool {
+        for (self.made_splits.items, 0..) |kept, i| {
+            if (!std.mem.eql(u8, kept, id)) continue;
+            _ = self.made_splits.orderedRemove(i);
+            self.gpa.free(kept);
+            return true;
+        }
+        return false;
+    }
+
+    /// The answer to a request of this phone names the splits it made: `split_ids` of
+    /// `session.new_split`, `created_split_id` of `session.move_block`. They are this phone's
+    /// own, told of never (#859), at whatever ratio a view first shows them: kept by id until
+    /// one does, as the answer does not say which session they are in.
+    fn splitMade(self: *Core, payload: ?json.Value) void {
+        const value = payload orelse return;
+        for (model.items(model.get(value, "split_ids"))) |id| {
+            if (model.str(id)) |named| self.keepMadeSplit(named);
+        }
+        if (model.str(model.get(value, "created_split_id"))) |id| self.keepMadeSplit(id);
+    }
+
+    fn keepMadeSplit(self: *Core, id: []const u8) void {
+        if (id.len == 0) return;
+        for (self.made_splits.items) |kept| {
+            if (std.mem.eql(u8, kept, id)) return;
+        }
+        const copy = self.gpa.dupe(u8, id) catch return;
+        self.made_splits.append(self.gpa, copy) catch self.gpa.free(copy);
+    }
+
+    /// Auto-balance is about to move the split `id` of `session`: true when that split came
+    /// with a ratio of its own (#859). From here it is not one of its own, so a split is told
+    /// of once.
+    fn evensOwnRatio(self: *Core, session: []const u8, id: []const u8) bool {
         for (self.seen_splits.items) |*s| {
-            if (!std.mem.eql(u8, s.id, id)) continue;
+            if (!std.mem.eql(u8, s.session, session) or !std.mem.eql(u8, s.id, id)) continue;
             const own = s.own;
             s.own = false;
             return own;
@@ -3233,9 +3284,16 @@ pub const Core = struct {
         return false;
     }
 
+    /// All that was remembered of ratios of its own, with the core: a session change and a
+    /// lost link keep it (#859), as a split keeps its id while it exists.
     fn forgetOwnRatios(self: *Core) void {
-        for (self.seen_splits.items) |s| self.gpa.free(s.id);
+        for (self.seen_splits.items) |s| {
+            self.gpa.free(s.id);
+            self.gpa.free(s.session);
+        }
         self.seen_splits.clearRetainingCapacity();
+        for (self.made_splits.items) |kept| self.gpa.free(kept);
+        self.made_splits.clearRetainingCapacity();
     }
 
     /// Intent `minimizeFloating`: one request per floating layer of tab `window` (`minimize`),
@@ -5536,8 +5594,6 @@ pub const Core = struct {
         self.forgetAllAsked();
         // Whether the server ran the splits and closes on their way is not known.
         self.forgetBalance();
-        // The next connection sees every split for the first time again (#859).
-        self.forgetOwnRatios();
         self.awaited.clearRetainingCapacity();
         self.terminal_alerts.reset(gpa);
         if (self.pane_watches) |watches| for (watches.items) |*w| w.reset(gpa);
@@ -6160,6 +6216,10 @@ pub const Core = struct {
     fn handleResponse(self: *Core, request_id: u64, pending: Pending, payload: ?json.Value, err: ?protocol.ResponseError) void {
         const gpa = self.gpa;
         defer freePending(gpa, pending);
+        // A request of this phone made splits: they are its own, at whatever ratio they come
+        // (#859). Not the temporary split of a tab a pane is moved to (`moveIntoDockTab`):
+        // its anchor closes at once, and no view shows it.
+        if (err == null and pending != .dock_tab_moved) self.splitMade(payload);
         switch (pending) {
             .pane_write_check => |op| self.paneWriteChecked(op, payload, err),
             .pane_write_owner => |op| self.paneWriteOwned(op, payload, err),

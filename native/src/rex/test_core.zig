@@ -21813,14 +21813,19 @@ const auto_balance_off = "{\"op\":\"setting\",\"key\":\"autoBalanceSplits\",\"va
 /// The server says `session:a` changed, and answers the view request that follows with tab
 /// `window` alone, holding `layout`.
 fn answerChangedView(core: *Core, revision: i64, window: []const u8, layout: []const u8) !void {
+    try answerChangedViewLayers(core, revision, window, layout, "");
+}
+
+/// The same, with `layers_extra` after the tab's tiled layer (`,{"kind":"floating",…}`).
+fn answerChangedViewLayers(core: *Core, revision: i64, window: []const u8, layout: []const u8, layers_extra: []const u8) !void {
     var buf: [32]u8 = undefined;
     try sessionEvent(core, "session:a", "session_view_changed", try std.fmt.bufPrint(&buf, "{{\"revision\":{d}}}", .{revision}));
     const id = (try pendingId(core, .view)) orelse return error.NoViewRequest;
     try receiveFmt(core,
         \\{{"type":"response","id":"{d}","payload":{{"session_id":"session:a","label":"a","revision":{d},
         \\"active_window_id":"{s}","windows":[{{"window_id":"{s}","label":"w","layers":[{{"layer_id":"layer:l","kind":"tiled",
-        \\"bounds":[0,0,1,1],"layout":{s},"blocks":[]}}]}}]}}}}
-    , .{ id, revision, window, window, layout });
+        \\"bounds":[0,0,1,1],"layout":{s},"blocks":[]}}{s}]}}]}}}}
+    , .{ id, revision, window, window, layout, layers_extra });
 }
 
 test "Core: autoBalanceSplits on: closing the middle of three panes leaves two equal panes" {
@@ -22166,6 +22171,215 @@ test "Core: Balance Splits evens out a split that came with a ratio of its own w
     core.command("{\"op\":\"balanceSplits\",\"window\":\"window:w\"}");
     try testing.expectEqual(@as(usize, 1), queued(core, protocol.methods.resizePane));
     try testing.expectEqual(@as(i64, 0), try balanceNotices(&recorder, a));
+}
+
+/// `A | N` at the third, where the balance left the first of two splits this phone made, M
+/// floating: no balance follows a float.
+const made_third_kept_layout =
+    \\{"split":{"split_id":"split:n","direction":"horizontal","ratio":0.3333333,"before":{"block_id":"block:a"},"after":{"block_id":"block:n"}}}
+;
+
+/// The floating layer of M, after a tab's tiled layer.
+const floated_m = ",{\"kind\":\"floating\",\"layer_id\":\"layer:f\",\"bounds\":[0.15,0.15,0.7,0.7],\"layout\":{\"block_id\":\"block:m\"},\"blocks\":[{\"block_id\":\"block:m\"}]}";
+
+/// A split on A again in `A | N`: `(A | K) | N`, the first split at its third still.
+const made_split_again_layout =
+    \\{"split":{"split_id":"split:n","direction":"horizontal","ratio":0.3333333,"before":
+    \\{"split":{"split_id":"split:k","direction":"horizontal","ratio":0.5,"before":{"block_id":"block:a"},"after":{"block_id":"block:k"}}},"after":{"block_id":"block:n"}}}
+;
+
+/// `A | B` at the ratio another device asked for, as an Undo of a move puts it back: a new
+/// split at the old ratio.
+const undo_back_layout =
+    \\{"split":{"split_id":"split:back","direction":"horizontal","ratio":0.3,"before":{"block_id":"block:a"},"after":{"block_id":"block:b"}}}
+;
+
+/// B split on this phone after that: `A | (B | N)`, A's border at the old ratio still.
+const undo_split_again_layout =
+    \\{"split":{"split_id":"split:back","direction":"horizontal","ratio":0.3,"before":{"block_id":"block:a"},"after":
+    \\{"split":{"split_id":"split:n","direction":"horizontal","ratio":0.5,"before":{"block_id":"block:b"},"after":{"block_id":"block:n"}}}}}
+;
+
+/// A view of `session:a` at `revision`: its one tab `window:w` holds `layout` in its tiled
+/// layer, then `layers_extra` (`,{"kind":"floating",…}`).
+fn tabView(a: std.mem.Allocator, revision: i64, layout: []const u8, layers_extra: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(a,
+        \\{{"session_id":"session:a","label":"a","revision":{d},"active_window_id":"window:w","windows":[{{"window_id":"window:w","label":"w","layers":[{{"layer_id":"layer:l","kind":"tiled",
+        \\"bounds":[0,0,1,1],"layout":{s},"blocks":[]}}{s}]}}]}}
+    , .{ revision, layout, layers_extra });
+}
+
+/// Another session is shown and `session:a` again, whose view request is answered with `view`.
+fn awayAndBack(core: *Core, view: []const u8) !void {
+    core.selectSession("session:b");
+    try answerAttach(core, "{\"session_id\":\"session:b\",\"label\":\"b\",\"revision\":1,\"windows\":[]}");
+    core.selectSession("session:a");
+    try answer(core, (try pendingId(core, .view)) orelse return error.NoViewRequest, view);
+}
+
+/// `count` resizes are queued, and the newest moves the border `before` | `after` to `ratio`.
+fn expectBalanceResize(core: *Core, a: std.mem.Allocator, count: usize, before: []const u8, after: []const u8, ratio: f64) !void {
+    const resizes = try sentResizes(core, a);
+    try testing.expectEqual(count, resizes.len);
+    const last = resizes[resizes.len - 1];
+    try testing.expectEqualStrings(before, last.before);
+    try testing.expectEqualStrings(after, last.after);
+    try testing.expectApproxEqAbs(ratio, last.ratio, 1e-9);
+}
+
+/// A core with auto-balance on whose tab is `A | N` at the third and M floating (`floated_m`).
+/// This phone split A and then N before a view showed either; the one view showed both at the
+/// half, so the first split is not known to have a ratio, and the balance moved it to a third.
+/// M was floated, which no balance follows: the first split stays at the third with a pane on
+/// each side, where a first look takes it for a ratio of its own.
+fn splitTwiceAndFloatM(recorder: *Recorder) !*Core {
+    const core = try withBalanceView(recorder, "{\"block_id\":\"block:a\"}", "", "");
+    errdefer core.destroy();
+    core.command(auto_balance_on);
+    core.command("{\"op\":\"split\",\"block\":\"block:a\",\"dir\":\"right\"}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:a\""),
+        "{\"anchor_id\":\"block:a\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":2}");
+    core.command("{\"op\":\"split\",\"block\":\"block:n\",\"dir\":\"right\"}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:n\""),
+        "{\"anchor_id\":\"block:n\",\"block_ids\":[\"block:m\"],\"split_ids\":[\"split:m\"],\"revision\":3}");
+    try answerChangedView(core, 3, "window:w", made_thirds_layout);
+    core.command("{\"op\":\"float\",\"block\":\"block:m\"}");
+    try answer(core, try requestId(core, protocol.methods.floatBlock, "\"block:m\""), "{\"layer_id\":\"layer:f\",\"revision\":4}");
+    try answerChangedViewLayers(core, 4, "window:w", made_third_kept_layout, floated_m);
+    return core;
+}
+
+test "Core: autoBalanceSplits on: a split this phone made is not told of after another session is shown and this one again" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try splitTwiceAndFloatM(&recorder);
+    defer core.destroy();
+
+    // Another session is shown and this one again: its view shows the first split at the third as before.
+    try awayAndBack(core, try tabView(a, 4, made_third_kept_layout, floated_m));
+
+    // A is split again: the balance moves the first split off the third. It is this phone's own, remembered over the switch, and nothing is told.
+    core.command("{\"op\":\"split\",\"block\":\"block:a\",\"dir\":\"right\"}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:a\""),
+        "{\"anchor_id\":\"block:a\",\"block_ids\":[\"block:k\"],\"split_ids\":[\"split:k\"],\"revision\":5}");
+    try answerChangedViewLayers(core, 5, "window:w", made_split_again_layout, floated_m);
+    try expectBalanceResize(core, a, 2, "block:k", "block:n", 2.0 / 3.0);
+    try testing.expectEqual(@as(i64, 0), try balanceNotices(&recorder, a));
+}
+
+test "Core: autoBalanceSplits on: a split this phone made is not told of after the link is lost and made again" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try splitTwiceAndFloatM(&recorder);
+    defer core.destroy();
+
+    // The link is lost and made again: the new connection's first view shows the first split at the third.
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try receiveFmt(core,
+        \\{{"type":"response","id":"{d}","payload":{{"attach_all":{{"sessions":[
+        \\{{"session_id":"session:a","label":"a"}},{{"session_id":"session:b","label":"b"}}]}},
+        \\"attached_sessions":[{{"session":{{"session_id":"session:a","label":"a"}},"view":{s}}}],"data_tickets":[]}}}}
+    , .{ registerBootstrap(core), try tabView(a, 4, made_third_kept_layout, floated_m) });
+
+    // A is split again: the balance moves the first split off the third. It is this phone's own, remembered over the lost link, and nothing is told.
+    core.command("{\"op\":\"split\",\"block\":\"block:a\",\"dir\":\"right\"}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:a\""),
+        "{\"anchor_id\":\"block:a\",\"block_ids\":[\"block:k\"],\"split_ids\":[\"split:k\"],\"revision\":5}");
+    try answerChangedViewLayers(core, 5, "window:w", made_split_again_layout, floated_m);
+    try expectBalanceResize(core, a, 1, "block:k", "block:n", 2.0 / 3.0);
+    try testing.expectEqual(@as(i64, 0), try balanceNotices(&recorder, a));
+}
+
+/// The one tab of `session:a`, `layout` tiled and `panes` listed: a drag of a pane is checked
+/// against the tab's list of panes.
+fn listedTab(comptime layout: []const u8, comptime panes: []const u8) []const u8 {
+    return "\"windows\":[{\"window_id\":\"window:w\",\"label\":\"w\",\"layers\":[{\"layer_id\":\"layer:l\",\"kind\":\"tiled\",\"layout\":" ++
+        layout ++ ",\"blocks\":[" ++ panes ++ "]}]}]";
+}
+
+const panes_ab = "{\"block_id\":\"block:a\"},{\"block_id\":\"block:b\"}";
+const panes_abn = "{\"block_id\":\"block:a\"},{\"block_id\":\"block:b\"},{\"block_id\":\"block:n\"}";
+
+test "Core: autoBalanceSplits on: a split that Undo puts back at its old ratio is this phone's own, and is not told of" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    try answer(core, try shownAttachId(core), "{\"view\":" ++ comptime moveView("1", listedTab(own_ratio_kept_layout, panes_ab)) ++ "}}");
+    core.command(auto_balance_on);
+
+    // This phone drags A to the right of B: the server makes a split for it, at the revision an Undo works from.
+    core.command("{\"op\":\"movePane\",\"block\":\"block:a\",\"anchor\":\"block:b\",\"dir\":\"right\"}");
+    try answer(core, try requestId(core, protocol.methods.moveBlock, "\"block:a\""), "{\"created_split_id\":\"split:dragged\",\"revision\":2}");
+    try answer(core, try requestId(core, protocol.methods.focusBlock, "\"block:a\""), "{\"revision\":2}");
+
+    // Undo puts A back to the left of B at the old ratio, 0.3: a new split, whose first view shows it at a ratio of its own.
+    // No view comes between the move's answer and the Undo: a newer one refuses the Undo.
+    core.command("{\"op\":\"undoMove\",\"kind\":\"beside\",\"block\":\"block:a\",\"anchor\":\"block:b\",\"dir\":\"left\",\"ratio\":0.3}");
+    try answer(core, try requestId(core, protocol.methods.moveBlock, "\"block:a\""), "{\"created_split_id\":\"split:back\",\"revision\":3}");
+    try answer(core, try requestId(core, protocol.methods.focusBlock, "\"block:a\""), "{\"revision\":3}");
+    try answerChangedView(core, 3, "window:w", undo_back_layout);
+
+    // B is split on this phone: the balance moves the border off the old ratio, and tells nothing.
+    core.command("{\"op\":\"split\",\"block\":\"block:b\",\"dir\":\"right\"}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:b\""),
+        "{\"anchor_id\":\"block:b\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":4}");
+    try answerChangedView(core, 4, "window:w", undo_split_again_layout);
+    try expectBalanceResize(core, a, 1, "block:a", "block:b", 1.0 / 3.0);
+    try testing.expectEqual(@as(i64, 0), try balanceNotices(&recorder, a));
+}
+
+test "Core: autoBalanceSplits on: a split another device made with a ratio of its own is told of once over a session switch" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    {
+        // Another session is shown and this one again before anything here moves the border: the split is remembered with its ratio.
+        const core = try withBalanceView(&recorder, own_ratio_layout, "", "");
+        defer core.destroy();
+        core.command(auto_balance_on);
+        try awayAndBack(core, try tabView(a, 1, own_ratio_layout, ""));
+
+        core.command("{\"op\":\"close\",\"block\":\"block:c\"}");
+        try answer(core, try requestId(core, protocol.methods.closeBlock, "\"block:c\""), "{\"block_id\":\"block:c\",\"revision\":2}");
+        try answerChangedView(core, 2, "window:w", own_ratio_kept_layout);
+        try expectBalanceResize(core, a, 1, "block:a", "block:b", 0.5);
+        try testing.expectEqual(@as(i64, 1), try balanceNotices(&recorder, a));
+    }
+    {
+        const core = try withBalanceView(&recorder, own_ratio_layout, "", "");
+        defer core.destroy();
+        core.command(auto_balance_on);
+        // Told of once: a close on this phone moves the border off the ratio another device asked for.
+        core.command("{\"op\":\"close\",\"block\":\"block:c\"}");
+        try answer(core, try requestId(core, protocol.methods.closeBlock, "\"block:c\""), "{\"block_id\":\"block:c\",\"revision\":2}");
+        try answerChangedView(core, 2, "window:w", own_ratio_kept_layout);
+        try expectBalanceResize(core, a, 1, "block:a", "block:b", 0.5);
+        try testing.expectEqual(@as(i64, 1), try balanceNotices(&recorder, a));
+
+        // Another session is shown and this one again, and the server has not shown the border moved: a split on this phone moves
+        // it again, and the split is told of no more.
+        try awayAndBack(core, try tabView(a, 2, own_ratio_kept_layout, ""));
+        core.command("{\"op\":\"split\",\"block\":\"block:b\",\"dir\":\"right\"}");
+        try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:b\""),
+            "{\"anchor_id\":\"block:b\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:new\"],\"revision\":3}");
+        try answerChangedView(core, 3, "window:w", split_again_layout);
+        try expectBalanceResize(core, a, 2, "block:a", "block:b", 1.0 / 3.0);
+        try testing.expectEqual(@as(i64, 1), try balanceNotices(&recorder, a));
+    }
 }
 
 // ---------------------------------------------------------- close the others (#663)
