@@ -4,7 +4,6 @@ import android.app.Application
 import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -80,8 +79,15 @@ class RexLinkGateTest {
         VeloTheme(size = UiSize.Medium) { rexTabGate(app, window, rules, leave = { left++ }).notice?.invoke() }
     }
 
-    /** Waits until the opening ended in [leave], as a shortcut's does when its target shows. */
-    private fun awaitLeft() = compose.waitUntil(5_000) { left > 0 }
+    /**
+     * Lets the opening end in [leave], as a shortcut's does once its target shows: the test's clock goes on by a
+     * second and compose runs to idle. No wall-clock time is waited on, so a slow host spends the same frames (#860).
+     */
+    private fun awaitLeft() {
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        assertEquals("the opening did not end in leave", 1, left)
+    }
 
     @Test fun aTabAConnectedRemoteListsOpensAsAShortcutsTabDoes() {
         compose.runOnIdle { conn.publish(listTheTabs()) }
@@ -111,8 +117,9 @@ class RexLinkGateTest {
         compose.waitForIdle()
         compose.onNodeWithText("Opening the tab…").assertIsDisplayed()
         assertEquals(emptyList<ShortcutInput>(), rules.inputs)
+        // As a shortcut's opening takes a state that comes mid-way (HomeShortcutGateTest): compose's own sync brings it.
         compose.runOnIdle { conn.publish(listTheTabs()) }
-        shadowOf(Looper.getMainLooper()).idle()
+        compose.waitForIdle()
         awaitLeft()
         assertEquals(listOf("velo-shortcut://open/${remote.id}/session:a/$a2"), rules.parsed)
     }
@@ -121,7 +128,10 @@ class RexLinkGateTest {
         compose.runOnIdle { conn.publish(listTheTabs()) }
         val rules = AddressRules(1_000L) { ShortcutOpening(ShortcutStep.Ready) }
         show("window:00000000-0000-7000-8000-0000000000ff", rules)
-        compose.waitUntil(10_000) { compose.onAllNodesWithText(REX_TAB_NOT_FOUND).fetchSemanticsNodes().isNotEmpty() }
+        // The test's clock goes past the opening's deadline.
+        compose.mainClock.advanceTimeBy(rules.lateMs + 1_000)
+        compose.waitForIdle()
+        compose.onNodeWithText(REX_TAB_NOT_FOUND).assertIsDisplayed()
         // No shortcut was made of it, so the shortcut's rule was never asked.
         assertEquals(emptyList<String>(), rules.parsed)
         assertEquals(emptyList<ShortcutInput>(), rules.inputs)
@@ -136,7 +146,9 @@ class RexLinkGateTest {
         compose.runOnIdle { conn.publish(listTheTabs().copy(status = "offline")) }
         val rules = AddressRules(1_000L) { ShortcutOpening(ShortcutStep.Ready) }
         show(a2, rules)
-        compose.waitUntil(10_000) { compose.onAllNodesWithText(REX_TAB_NOT_FOUND).fetchSemanticsNodes().isNotEmpty() }
+        compose.mainClock.advanceTimeBy(rules.lateMs + 1_000)
+        compose.waitForIdle()
+        compose.onNodeWithText(REX_TAB_NOT_FOUND).assertIsDisplayed()
         assertEquals(emptyList<String>(), rules.parsed)
         assertEquals(0, left)
     }
