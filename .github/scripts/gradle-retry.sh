@@ -5,6 +5,8 @@
 # or a new version. Between 2026-11-27 and 2026-11-28 the Compose plugin did not resolve and
 # Maven Central answered 429 more than six times, and a manual rerun passed each time. A compile error, a failing test, a missing library or any other failure
 # ends the run at once; the one exception is a plugin version that does not exist (see below).
+# stall-retry.sh wraps this script for the unit tests and runs a class once more when its test failed by a stall
+# of the shared host (#852): the one case in which a failing test runs again.
 #
 # Robolectric's android-all jar is resolved by Gradle too (app/build.gradle.kts, #214), so a 429
 # on it is retried like any other download; Robolectric itself runs offline inside the tests.

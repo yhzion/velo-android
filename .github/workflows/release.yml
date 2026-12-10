@@ -109,10 +109,13 @@ jobs:
 
       # gradle-retry.sh runs the step again only when a repository could not be reached, as in
       # pr-check-android.yml (#269: the v2.16.1 run's first attempt failed to resolve the Compose
-      # plugin). A compile error or a failing test still ends the release at once. The signing
-      # step below is offline and needs no retry.
+      # plugin). A compile error or a failing test still ends the release at once, with one
+      # exception: stall-retry.sh, around it, runs a class once more when its test failed after
+      # running 60 s or more, a stall of the shared host and not a failure of the code (#849, #852).
+      # The signing step below is offline and needs no retry.
       - name: Run Android unit tests and resolve release dependencies before signing
         run: >-
+          bash .github/scripts/stall-retry.sh
           bash .github/scripts/gradle-retry.sh gradle --no-daemon --no-scan
           --init-script .github/gradle/release-repositories.gradle :app:testDebugUnitTest :app:assembleRelease
 
