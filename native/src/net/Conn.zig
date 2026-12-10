@@ -22,10 +22,22 @@ const Endpoint = endpoint_mod.Endpoint;
 /// When a connection's time is up: a time on the boot clock, in milliseconds (`afterMs`).
 pub const Deadline = lookup_mod.Deadline;
 
-/// A bound on one connection, for one address of a locator that names no port
-/// (`Reach.zig`): the dial and every read and write fail with error.Timeout at `until`.
+/// A bound on one connection: for one address of a locator that names no port (`Reach.zig`),
+/// or a data stream's connection until the server answered it (`rex/DataStream.zig`). The
+/// dial and every read and write fail with error.Timeout at `until`.
 pub const Limits = struct {
     until: Deadline,
+};
+
+/// An owner told of its connection while it is made (`Conn.openExplained`), so that it can
+/// end the making from another thread: `connected` once the socket is connected, before the
+/// TLS handshake, and `released` right before the connection's memory goes, on every path.
+/// Between the two the owner may call `Conn.shutdown` from another thread, which ends a
+/// handshake that waits for a silent server at once.
+pub const Watch = struct {
+    ctx: ?*anyopaque = null,
+    connected: *const fn (ctx: ?*anyopaque, conn: *Conn) void,
+    released: *const fn (ctx: ?*anyopaque, conn: *Conn) void,
 };
 
 /// How far a connection got when it failed (`openExplained` tells it, for the sentence the
@@ -62,8 +74,15 @@ pub const Net = struct {
     /// Opens every `ssh` connection; without it they fail with error.SshUnavailable.
     ssh: ?SshDialer = null,
     /// Bound the connection in time (`Limits`): for one address of a locator that names
-    /// no port (`Reach.zig`). Null, as for every other connection.
+    /// no port (`Reach.zig`), and for a data stream's connection until the server answered
+    /// it (`rex/DataStream.zig`). Null, as for every other connection.
     limits: ?Limits = null,
+    /// Told of the connection while it is made, until it is freed (`Watch`). Null: nobody is.
+    watch: ?Watch = null,
+    /// How long a data stream's connection may take to be answered — its dial, the TLS
+    /// handshake, the WebSocket upgrade and the WELCOME or REJECT that answers its HELLO or
+    /// RESUME —, all together (`rex/DataStream.zig`).
+    stream_timeout_ms: u32 = 10_000,
     /// How long a locator that names no port may take to reach one of its addresses, all
     /// tries together (`Reach.zig`).
     reach_timeout_ms: u32 = ports_mod.timeout_ms,
@@ -263,6 +282,9 @@ pub const Conn = struct {
     shut: std.atomic.Value(bool),
     /// Set while `Net.limits` bound the connection, until `unlimit`.
     bound: ?Bound = null,
+    /// The owner told of this connection (`Net.watch`) when it was made. `forget` is its
+    /// last call, before the memory goes.
+    watched: ?Watch = null,
 
     const buffer_len = TlsClient.min_buffer_len;
     /// Unconsumed bytes a caller may keep buffered in `reader()` (peeked, not yet
@@ -350,6 +372,12 @@ pub const Conn = struct {
             self.stream_reader.interface.vtable = &self.bound.?.bounded_source;
             self.stream_writer.interface.vtable = &self.bound.?.bounded_sink;
         }
+        // From here the owner can shut the socket down while a handshake waits for the
+        // server. The connection is not freed through `deinit` when the TLS handshake fails
+        // below: its owner forgets it first.
+        self.watched = net.watch;
+        if (self.watched) |watch| watch.connected(watch.ctx, self);
+        errdefer self.forget();
         if (!secure) return self;
 
         // From here a failure is the TLS handshake's.
@@ -455,9 +483,15 @@ pub const Conn = struct {
 
     pub fn deinit(self: *Conn) void {
         const gpa = self.gpa;
+        self.forget();
         self.stream.close(self.io);
         gpa.free(self.buffers);
         gpa.destroy(self);
+    }
+
+    /// `Watch.released`, when an owner was told of this connection.
+    fn forget(self: *Conn) void {
+        if (self.watched) |watch| watch.released(watch.ctx, self);
     }
 };
 

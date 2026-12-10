@@ -99,6 +99,8 @@ internal interface SettingsHost {
     @Composable fun RemoteDetails(remote: Remote, onDismiss: () -> Unit)
     /** The Rex server of [remote] against the latest Stable (#620), as it is now or as last seen; null when it never said. */
     fun remoteServer(remote: Remote): RemoteServer? = null
+    /** Whether [remote] is another address of a server another saved remote connects (#855), so its row says so. */
+    fun sameServerAs(remote: Remote): Boolean = false
     fun reportRemotes(): List<ReportRemote> = saved.map { ReportRemote(remoteServer(it)?.seen?.version, null, null) }
     /** Velo checks its own update automatically, and reads the latest Rex Stable with it (#620). */
     val checksUpdates: Boolean get() = true
@@ -188,6 +190,7 @@ internal class AppSettingsHost(private val app: AppController, context: Context)
     override val typingSounds: TypingSounds = AppTypingSounds(app.keySounds)
     @Composable override fun RemoteDetails(remote: Remote, onDismiss: () -> Unit) = RemoteDetailsPanel(app, remote, onDismiss)
     override fun remoteServer(remote: Remote) = app.rexServers.server(remote.id, app.connectionOf(remote)?.steady)
+    override fun sameServerAs(remote: Remote) = app.sameServerAs(remote) != null
     override fun reportRemotes() = saved.map { remote ->
         val conn = app.connectionOf(remote)
         val end = ConnectionEnds[remote.url]

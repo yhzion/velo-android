@@ -35,6 +35,14 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- rex:// links (#860): to a tab of a remote Velo is connected to, or to a page of Settings. From a link Velo only
+                 navigates: it connects to no host, pairs with nothing, types nothing and runs nothing. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="rex" />
+            </intent-filter>
         </activity>
         <service android:name=".updates.UpdateCheckJobService"
             android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />

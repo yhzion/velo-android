@@ -193,6 +193,11 @@ open class HostConnection(
         private set
     private var connectedNow by mutableStateOf(liveState.status == "connected")
     override val connected: Boolean get() = connectedNow
+    /**
+     * The `host_id` the server reports of itself in `server.status` ([UiState.serverHostId]), once the link is up:
+     * what tells two addresses of one server from two servers (#855).
+     */
+    override val serverId: String? get() = if (connected) state.serverHostId else null
     // The local dial that established this link. Automatic retries inside the core do not change it.
     private var connectedDial = 0L
     private val errorNote = ErrorNote()
@@ -1094,6 +1099,7 @@ open class HostConnection(
         val wasConnected = connected
         val wasParked = parked
         val wasStatus = state.status
+        val wasHostId = state.serverHostId
         val previousForwards = state.forwards.size
         val serverSaid = next.serverVersion != null && (next.serverVersion != state.serverVersion ||
             next.serverCommit != state.serverCommit || next.serverApiRevision != state.serverApiRevision || next.serverPlatform != state.serverPlatform)
@@ -1128,7 +1134,11 @@ open class HostConnection(
             onConnectivityChanged()
         }
         if (next.status != wasStatus) onStatusChanged(this)
-        if (parked) return
+        if (parked) {
+            // Parked panes stop streaming, but a changed server identity still rewires one connection per server.
+            if (connected && state.serverHostId != wasHostId) onConnectivityChanged()
+            return
+        }
         if (connected && waitingForSessions) {
             resumeSessionIfAvailable()
         } else if (connected && !wasConnected && !wasParked) {
@@ -1141,6 +1151,8 @@ open class HostConnection(
         if (session != null && restoring == null && session != env.store.lastSession(url)) {
             env.store.saveLastSession(url, session)
         }
+        // Last, as the remote list may close this connection for it: the server said which machine it is (#855).
+        if (connected && state.serverHostId != wasHostId) onConnectivityChanged()
     }
 
     private fun postStateRequest() {

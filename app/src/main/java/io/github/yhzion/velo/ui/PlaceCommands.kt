@@ -87,7 +87,7 @@ internal fun placeInState(place: Place, state: UiState): PlaceBeing {
  */
 internal fun placeBeing(app: AppController): (Place) -> PlaceBeing {
     val states = HashMap<String, UiState>()
-    for (remote in app.saved) app.connectionOf(remote)?.let { states[hostKey(remote.url)] = it.steady }
+    for (remote in app.saved) app.ownConnection(remote)?.let { states[hostKey(remote.url)] = it.steady }
     return { place -> states[place.remote]?.let { placeInState(place, it) } ?: PlaceBeing.Gone }
 }
 

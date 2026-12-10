@@ -16,9 +16,13 @@ import kotlinx.serialization.Serializable
  * [disconnected] is true once the user disconnects the remote (#630): Velo opens no connection to it until the user
  * connects it again. The row, its reconnect token and its last session stay. A list saved before Disconnect existed
  * reads with false.
+ *
+ * [hostId] is what the server at [url] said of itself when it was last reached, the `host_id` of its `server.status`:
+ * the machine and account it runs as, the same through every address that reaches it (#855). "" until a server said
+ * it, and once the user connects the remote again after a Disconnect. A list saved before this existed reads with "".
  */
 @Serializable
-data class Remote(val id: String, val label: String, val url: String, val icon: String = "", val disconnected: Boolean = false)
+data class Remote(val id: String, val label: String, val url: String, val icon: String = "", val disconnected: Boolean = false, val hostId: String = "")
 
 /**
  * An endpoint as a grouping key: lower-case, `https://` added to a bare host, the port an

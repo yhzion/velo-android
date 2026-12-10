@@ -28,6 +28,7 @@ import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.groupBleed
 import io.github.yhzion.velo.ui.theme.groupInset
 import io.github.yhzion.velo.ui.theme.saidElsewhere
+import io.github.yhzion.velo.ui.theme.shownSetting
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -158,7 +159,7 @@ private fun FontSizeSetting(host: SettingsHost) {
     val space = VeloTheme.space
     val value = fontSizeValue(s.fontSize)
     Row(
-        Modifier.groupBleed().testTag("appearance-font-size-row").fillMaxWidth().groupInset().padding(end = space.s4, top = VeloTheme.medium(14.dp)),
+        Modifier.groupBleed().shownSetting("appearance-font-size").testTag("appearance-font-size-row").fillMaxWidth().groupInset().padding(end = space.s4, top = VeloTheme.medium(14.dp)),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(FontSizeName, Modifier.testTag("appearance-font-size-label").saidElsewhere(FontSizeName), style = VeloTheme.type.body, color = VeloTheme.surface.text)

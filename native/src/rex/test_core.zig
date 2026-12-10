@@ -930,6 +930,17 @@ const SshFake = struct {
     /// Send `data` as two frames, its envelope first and the rest after, as a snapshot that comes
     /// in several messages (#801).
     split_data: bool = false,
+    /// Where the data modes' server stops short of a stream (#854): `DataServer.stall`.
+    stall: Stall = .none,
+    /// How long the data modes' server waits before it answers the upgrade (#854).
+    upgrade_delay_ms: u32 = 0,
+    /// The data modes' server waits this long after `data`, then sends `late_data` and waits
+    /// for the stream to hang up instead of closing it (#854): `DataServer`.
+    idle_ms: u32 = 0,
+    late_data: ?[]const u8 = null,
+    /// Streams a stalling server has read the request or the HELLO of (#854): each is waiting
+    /// for an answer from then on.
+    stalled: std.atomic.Value(u32) = .init(0),
     /// The `serveOneConnection` thread of `serve_first`; joined by `finish`.
     server: ?std.Thread = null,
     /// Calls of `dial` so far, including those held.
@@ -968,7 +979,7 @@ const SshFake = struct {
         }
         if (self.mode == .serve_data_always or (self.mode == .serve_data and self.entered == self.served)) {
             const fds = try socketPair();
-            const thread = std.Thread.spawn(.{}, serveDataWelcome, .{ fds[1], self.close_code, self.data, self.split_data }) catch |err| {
+            const thread = std.Thread.spawn(.{}, serveDataWelcome, .{ fds[1], self.dataServer() }) catch |err| {
                 _ = std.c.close(fds[0]);
                 _ = std.c.close(fds[1]);
                 return err;
@@ -1039,6 +1050,29 @@ const SshFake = struct {
             const have = self.entered;
             self.lock.unlock();
             if (have >= n) return self.locator[0..self.locator_len];
+            if (waited >= ms) return error.Timeout;
+            try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
+        }
+    }
+
+    /// What the server of a data mode plays for one stream (`serveDataWelcome`).
+    fn dataServer(self: *SshFake) DataServer {
+        return .{
+            .close_code = self.close_code,
+            .data = self.data,
+            .split = self.split_data,
+            .stall = self.stall,
+            .upgrade_delay_ms = self.upgrade_delay_ms,
+            .idle_ms = self.idle_ms,
+            .late_data = self.late_data,
+            .stalled = &self.stalled,
+        };
+    }
+
+    /// Wait up to `ms` for `n` stalling servers to have read what their streams wait for.
+    fn waitStalled(self: *SshFake, n: usize, ms: u32) !void {
+        var waited: u32 = 0;
+        while (self.stalled.load(.acquire) < n) : (waited += 5) {
             if (waited >= ms) return error.Timeout;
             try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
         }
@@ -1146,12 +1180,95 @@ fn serveOneConnection(fd: std.posix.fd_t) void {
     serveBootstrap(fd) catch {};
 }
 
-/// Plays a Rex server's data endpoint for one stream on `fd`: the upgrade, a WELCOME to the
-/// stream's HELLO, `data` when set (the stream's first data, in two messages when [split]), then a
-/// close with `close_code` (the server wants a new stream).
-fn serveDataWelcome(fd: std.posix.fd_t, close_code: u16, data: ?[]const u8, split: bool) void {
+/// Where the server of a data stream stops short of it (#854).
+const Stall = enum {
+    none,
+    /// Takes the connection and never answers the upgrade.
+    upgrade,
+    /// Answers the upgrade and never sends the WELCOME.
+    welcome,
+};
+
+/// What the server of a data mode plays for one stream (`serveDataWelcome`).
+const DataServer = struct {
+    /// How the stream is closed once its data was sent: the server wants a new stream.
+    close_code: u16 = 1011,
+    /// The stream's first data (`markedSnapshot`), after the WELCOME.
+    data: ?[]const u8 = null,
+    /// `data` as two frames, its envelope first and the rest after: a snapshot that comes in
+    /// several messages (#801).
+    split: bool = false,
+    /// Where the server stops short of the stream (#854). A stalling server ends when the
+    /// stream hangs up, or on its own after `stall_ms`.
+    stall: Stall = .none,
+    /// How long the server waits before it answers the upgrade (#854).
+    upgrade_delay_ms: u32 = 0,
+    /// The server waits this long after `data`, sends `late_data` when set, then waits for the
+    /// stream to hang up instead of closing it (#854).
+    idle_ms: u32 = 0,
+    late_data: ?[]const u8 = null,
+    /// Counted up to once the server read what the stream waits for an answer to (#854).
+    stalled: ?*std.atomic.Value(u32) = null,
+
+    /// How long a stalling server, or one that sent its `late_data`, waits for the stream to
+    /// hang up before it gives up on its own: `finish` joins it.
+    const stall_ms: i32 = 15_000;
+};
+
+/// Sleeps `ms` milliseconds.
+fn pauseMs(ms: u32) void {
+    var fds = [_]std.posix.pollfd{.{ .fd = -1, .events = 0, .revents = 0 }};
+    _ = std.posix.poll(&fds, @intCast(ms)) catch {};
+}
+
+/// Waits up to `ms` for the stream at the other end of `fd` to hang up, dropping what it sends
+/// meanwhile. True when it hung up: a server that is to wait gives up then.
+fn hangsUp(fd: std.posix.fd_t, ms: i32) bool {
+    const end = ds.nowMs(testing.io) + ms;
+    while (true) {
+        const left = end - ds.nowMs(testing.io);
+        if (left <= 0) return false;
+        var fds = [_]std.posix.pollfd{.{ .fd = fd, .events = std.posix.POLL.IN, .revents = 0 }};
+        const ready = std.posix.poll(&fds, @intCast(@min(left, std.math.maxInt(i32)))) catch return true;
+        if (ready == 0) return false;
+        // Readable: the end of the stream, or something it sent.
+        var scratch: [512]u8 = undefined;
+        if (std.c.recv(fd, &scratch, scratch.len, 0) <= 0) return true;
+    }
+}
+
+/// Reads the stream's upgrade request from `fd` without answering it.
+fn swallowUpgradeRequest(fd: std.posix.fd_t) !void {
+    var buf: [2048]u8 = undefined;
+    var len: usize = 0;
+    while (std.mem.find(u8, buf[0..len], "\r\n\r\n") == null) {
+        if (len == buf.len) return error.TooLong;
+        const n = std.c.read(fd, buf[len..].ptr, buf.len - len);
+        if (n <= 0) return error.EndOfStream;
+        len += @intCast(n);
+    }
+}
+
+/// Counts a stalling server's stream: it waits for an answer from now on.
+fn countStalled(server: *const DataServer) void {
+    if (server.stalled) |count| _ = count.fetchAdd(1, .release);
+}
+
+/// Plays a Rex server's data endpoint for one stream on `fd` (`DataServer`): the upgrade, a
+/// WELCOME to the stream's HELLO, `data` when set (the stream's first data, in two messages when
+/// `split`), then a close with `close_code` (the server wants a new stream) — unless it answers
+/// the upgrade late, stops short of the stream (`stall`), or keeps the stream open after
+/// `idle_ms` (#854).
+fn serveDataWelcome(fd: std.posix.fd_t, server: DataServer) void {
     defer _ = std.c.close(fd);
     var wire: RexWire = .{ .fd = fd, .subprotocol = protocol.terminal_subprotocol };
+    if (server.upgrade_delay_ms != 0) pauseMs(server.upgrade_delay_ms);
+    if (server.stall == .upgrade) {
+        swallowUpgradeRequest(fd) catch return;
+        countStalled(&server);
+        _ = hangsUp(fd, DataServer.stall_ms);
+        return;
+    }
     wire.upgrade() catch return;
     var message: [64]u8 = undefined;
     const hello = wire.frame(&message) catch return;
@@ -1159,6 +1276,11 @@ fn serveDataWelcome(fd: std.posix.fd_t, close_code: u16, data: ?[]const u8, spli
     // connect and its HELLO, the only frame the core sends is its answer to the stop, a CLOSE
     // whose payload is the 2-byte status: a stream stopped so early is not welcomed.
     if (hello.len < 17) return;
+    if (server.stall == .welcome) {
+        countStalled(&server);
+        _ = hangsUp(fd, DataServer.stall_ms);
+        return;
+    }
     // WELCOME: 0x81, the token, 3 zero bytes, the resume window (u32 LE), a nonzero nonce.
     var welcome: [32]u8 = @splat(0);
     welcome[0] = protocol.data_welcome;
@@ -1166,14 +1288,21 @@ fn serveDataWelcome(fd: std.posix.fd_t, close_code: u16, data: ?[]const u8, spli
     std.mem.writeInt(u32, welcome[20..24], 60_000, .little);
     std.mem.writeInt(u64, welcome[24..32], 7, .little);
     wire.sendBinary(&welcome) catch return;
-    if (data) |bytes| {
+    if (server.data) |bytes| {
         // The envelope first, the rest after: a snapshot that comes in several messages (#801).
-        const cut = if (split) @min(10, bytes.len) else bytes.len;
+        const cut = if (server.split) @min(10, bytes.len) else bytes.len;
         wire.sendBinary(bytes[0..cut]) catch return;
         if (bytes.len > cut) wire.sendBinary(bytes[cut..]) catch return;
     }
+    if (server.idle_ms != 0) {
+        // The stream idles for longer than its bound, and is sent more on the same connection (#854).
+        pauseMs(server.idle_ms);
+        if (server.late_data) |late| wire.sendBinary(late) catch return;
+        _ = hangsUp(fd, DataServer.stall_ms);
+        return;
+    }
     var close: [4]u8 = .{ 0x88, 0x02, 0, 0 };
-    std.mem.writeInt(u16, close[2..4], close_code, .big);
+    std.mem.writeInt(u16, close[2..4], server.close_code, .big);
     wire.writeAll(&close) catch return;
 }
 
@@ -1776,6 +1905,226 @@ test "DataStream: a restart dials at once in a long gap, and the next failure wa
     stream.stop();
     try owner.waitExited(5000);
     stream.destroy();
+}
+
+// #854: a server that takes the connection and never answers the WebSocket upgrade was waited
+// for forever. A connection is bound from its dial to the server's first answer, and one that
+// is given up is a failed try: the next dial comes after the gap of the ladder.
+test "DataStream: a server that takes the connection and never answers the upgrade is given up at the bound and tried again on the ladder" {
+    var fake: SshFake = .{ .mode = .serve_data_always, .stall = .upgrade };
+    defer fake.finish();
+    var net = fake.net();
+    // A phone gives ten seconds; a short bound keeps the test quick.
+    net.stream_timeout_ms = 400;
+    var owner: TicketOwner = .{};
+    const p = try pane.Pane.create(testing.allocator, no_glyphs);
+    defer p.destroy();
+    const stream = try ds.DataStream.start(testing.allocator, testing.io, "ssh://me@h", net, p, own_ticket, owner.owner());
+
+    // Every try is given up 400 ms after its dial. The second dial comes after the first gap
+    // of the ladder (1 s), the third after the second (2 s): a stream that ended at the bound
+    // would not dial again, one that tried again at once would come 250 ms after it, and one
+    // under a phone's ten seconds would not get this far.
+    const entered = fake.waitEntered(3, 10_000);
+    const first = fake.enteredAt(2) - fake.enteredAt(1);
+    const second = fake.enteredAt(3) - fake.enteredAt(2);
+    try endStream(stream, &owner);
+    _ = try entered;
+    try testing.expect(first >= 1300);
+    try testing.expect(second >= 2300);
+}
+
+// #854: the WELCOME is waited for under the same bound. A server that answers the upgrade and
+// then says nothing wedged the pane the same way.
+test "DataStream: a server that answers the upgrade and never sends its WELCOME is given up at the bound too" {
+    var fake: SshFake = .{ .mode = .serve_data_always, .stall = .welcome };
+    defer fake.finish();
+    var net = fake.net();
+    net.stream_timeout_ms = 400;
+    var owner: TicketOwner = .{};
+    const p = try pane.Pane.create(testing.allocator, no_glyphs);
+    defer p.destroy();
+    const stream = try ds.DataStream.start(testing.allocator, testing.io, "ssh://me@h", net, p, own_ticket, owner.owner());
+
+    // The stream is in its wait for the WELCOME; it is given up 400 ms after its dial and
+    // dials again after the first gap (1 s).
+    const stalled = fake.waitStalled(1, 5000);
+    const entered = fake.waitEntered(2, 5000);
+    const gap = fake.enteredAt(2) - fake.enteredAt(1);
+    try endStream(stream, &owner);
+    try stalled;
+    _ = try entered;
+    try testing.expect(gap >= 1300);
+}
+
+// #854: an answer that comes late, within the bound, is an answer: the stream connects on its
+// first dial, and nothing is given up.
+test "DataStream: a server that answers the upgrade late, within the bound, connects" {
+    const snapshot = try markedSnapshot(1, "welcome");
+    defer testing.allocator.free(snapshot);
+    var fake: SshFake = .{ .mode = .serve_data_always, .upgrade_delay_ms = 900, .data = snapshot, .idle_ms = 6000 };
+    defer fake.finish();
+    var net = fake.net();
+    net.stream_timeout_ms = 1500;
+    var owner: TicketOwner = .{};
+    const p = try pane.Pane.create(testing.allocator, no_glyphs);
+    defer p.destroy();
+    const stream = try ds.DataStream.start(testing.allocator, testing.io, "ssh://me@h", net, p, own_ticket, owner.owner());
+
+    var missing: ?[]const u8 = null;
+    waitRestored(stream, 6000) catch {
+        missing = "the snapshot did not come";
+    };
+    // Past the time a try given up at the bound would be dialed again (1500 ms and the first
+    // gap): there was the one dial.
+    if (missing == null) try sleepUntil(fake.enteredAt(1) + 3500);
+    const dials = fake.dials();
+    try endStream(stream, &owner);
+    if (missing) |what| {
+        std.debug.print("{s}\n", .{what});
+        return error.TestUnexpectedResult;
+    }
+    try testing.expectEqual(@as(usize, 1), dials);
+}
+
+// #854: the bound ends at the server's first answer. A stream that was answered is not cut
+// when its bound passes: its idle connection stays, and what the server sends later arrives.
+test "DataStream: a stream that was answered is not cut at the bound" {
+    const snapshot = try markedSnapshot(1, "welcome");
+    defer testing.allocator.free(snapshot);
+    var fake: SshFake = .{ .mode = .serve_data_always, .data = snapshot, .idle_ms = 1500, .late_data = "late bytes\r" };
+    defer fake.finish();
+    var net = fake.net();
+    net.stream_timeout_ms = 400;
+    var owner: TicketOwner = .{};
+    const p = try pane.Pane.create(testing.allocator, no_glyphs);
+    defer p.destroy();
+    const stream = try ds.DataStream.start(testing.allocator, testing.io, "ssh://me@h", net, p, own_ticket, owner.owner());
+
+    var missing: ?[]const u8 = null;
+    waitRestored(stream, 5000) catch {
+        missing = "the snapshot did not come";
+    };
+    // Sent 1500 ms after the answer, well past the bound, and it still arrives: the stream
+    // was not given up and dialed again.
+    if (missing == null) waitPaneText(p, "late bytes", 6000) catch {
+        missing = "the late bytes did not come";
+    };
+    const dials = fake.dials();
+    try endStream(stream, &owner);
+    if (missing) |what| {
+        std.debug.print("{s}\n", .{what});
+        return error.TestUnexpectedResult;
+    }
+    try testing.expectEqual(@as(usize, 1), dials);
+}
+
+// #854: `stop` ends a stream whose upgrade read waits. Its connection is noted from the moment
+// it is connected and shut down, so the thread ends at once: the bound of a phone is ten seconds.
+test "DataStream: a stop while the upgrade read waits ends the stream at once, not at the bound" {
+    var fake: SshFake = .{ .mode = .serve_data_always, .stall = .upgrade };
+    defer fake.finish();
+    var owner: TicketOwner = .{};
+    const p = try pane.Pane.create(testing.allocator, no_glyphs);
+    defer p.destroy();
+    const stream = try ds.DataStream.start(testing.allocator, testing.io, "ssh://me@h", fake.net(), p, own_ticket, owner.owner());
+
+    const stalled = waitStalledUpgrade(&fake);
+    stream.stop();
+    const ended = waitEnded(&owner, 1000);
+    stream.destroy();
+    try stalled;
+    try ended;
+}
+
+// #854: a `restart` while the upgrade read waits drops that connection too: the stream dials
+// again at once, not at the bound.
+test "DataStream: a restart while the upgrade read waits dials again at once" {
+    var fake: SshFake = .{ .mode = .serve_data_always, .stall = .upgrade };
+    defer fake.finish();
+    var owner: TicketOwner = .{};
+    const p = try pane.Pane.create(testing.allocator, no_glyphs);
+    defer p.destroy();
+    const stream = try ds.DataStream.start(testing.allocator, testing.io, "ssh://me@h", fake.net(), p, own_ticket, owner.owner());
+
+    const stalled = waitStalledUpgrade(&fake);
+    stream.restart();
+    const again = fake.waitEntered(2, 1500);
+    try endStream(stream, &owner);
+    try stalled;
+    _ = try again;
+}
+
+// #854: a stop that comes while the dial is in progress has no connection to shut down yet. It
+// is obeyed as soon as there is one, not at the bound.
+test "DataStream: a stop while the dial is in progress is obeyed as soon as the connection is made" {
+    var fake: SshFake = .{ .mode = .serve_data_always, .stall = .upgrade, .hold = true };
+    defer fake.finish();
+    var owner: TicketOwner = .{};
+    const p = try pane.Pane.create(testing.allocator, no_glyphs);
+    defer p.destroy();
+    defer fake.release();
+    const stream = try ds.DataStream.start(testing.allocator, testing.io, "ssh://me@h", fake.net(), p, own_ticket, owner.owner());
+
+    // The dial is held, the stop comes, and only then is the socket handed over.
+    const entered = fake.waitEntered(1, 5000);
+    stream.stop();
+    fake.release();
+    const ended = waitEnded(&owner, 1000);
+    stream.destroy();
+    _ = try entered;
+    try ended;
+}
+
+/// Stop the stream and wait up to 5 s for its thread, then free it: a test ends its stream
+/// before its pane and its fake go, whatever it found.
+fn endStream(stream: *ds.DataStream, owner: *TicketOwner) !void {
+    stream.stop();
+    try owner.waitExited(5000);
+    stream.destroy();
+}
+
+/// Waits for the first dial, and for its stalling server to have read the upgrade request:
+/// the stream waits for the answer from then on.
+fn waitStalledUpgrade(fake: *SshFake) !void {
+    _ = try fake.waitEntered(1, 5000);
+    try fake.waitStalled(1, 5000);
+}
+
+/// Waits `ms` for the stream's thread to end. When it did not, waits for the bound of a phone
+/// first (12 s), so that a test that found the stream still running does not free its pane
+/// under it, then says what the first wait found.
+fn waitEnded(owner: *TicketOwner, ms: u32) !void {
+    owner.waitExited(ms) catch |err| {
+        owner.waitExited(12_000) catch {};
+        return err;
+    };
+}
+
+/// Wait up to `ms` for the stream's snapshot to be in its pane.
+fn waitRestored(stream: *ds.DataStream, ms: u32) !void {
+    var waited: u32 = 0;
+    while (!stream.isRestored()) : (waited += 5) {
+        if (waited >= ms) return error.Timeout;
+        try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
+    }
+}
+
+/// Wait up to `ms` for `text` to be on the pane's screen.
+fn waitPaneText(p: *pane.Pane, text: []const u8, ms: u32) !void {
+    var waited: u32 = 0;
+    while (true) : (waited += 5) {
+        const shown = try p.copyText(testing.allocator);
+        defer testing.allocator.free(shown);
+        if (std.mem.find(u8, shown, text) != null) return;
+        if (waited >= ms) return error.Timeout;
+        try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
+    }
+}
+
+/// Sleep until the boot clock is at `ms`.
+fn sleepUntil(ms: i64) !void {
+    while (ds.nowMs(testing.io) < ms) try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
 }
 
 /// A bootstrap answer that attaches `session:a` with the terminal `term_block` and a data
@@ -3289,6 +3638,47 @@ test "server diagnostics follow the current welcome and never require a version 
     try testing.expect(try recorder.lastValue(a, "controlApiRevision") == .null);
     try testing.expectEqualStrings("connected", try recorder.lastString(a, "status"));
     try testing.expectEqualStrings("session:a", try recorder.lastString(a, "session"));
+    try testing.expectEqual(@as(usize, 0), recorder.errorCount());
+}
+
+test "server.status names the machine and account the server runs as, and a server without the method names none" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try Core.create(testing.allocator, recorder.host(), .{}, 1);
+    defer core.destroy();
+
+    const bootstrap = "{\"attach_all\":{\"sessions\":[{\"session_id\":\"session:a\",\"label\":\"a\"}]}}";
+    core.receive(
+        \\{"type":"welcome","protocol":"rex.control.v1","client":{"id":"client:me"},"api_revision":22,"api_server_revision":31}
+    );
+    try answer(core, registerBootstrap(core), bootstrap);
+    try testing.expectEqualStrings("connected", try recorder.lastString(a, "status"));
+    try testing.expect(try recorder.lastValue(a, "serverHostId") == .null);
+    // Every address that reaches one server is told the same host_id (#855).
+    try answer(core, try requestId(core, protocol.methods.serverStatus, ""),
+        \\{"pid":7,"instance_id":"ac705565-ddde-40d5-9d92-1e8948174895","host_id":" d1543791-b94e-492b-af28-8a0f542aa542 ","started_at":"2026-12-10T00:00:00Z","exit_empty":false,"session_count":1}
+    );
+    try testing.expectEqualStrings("d1543791-b94e-492b-af28-8a0f542aa542", try recorder.lastString(a, "serverHostId"));
+    try testing.expectEqualStrings("connected", try recorder.lastString(a, "status"));
+    try testing.expectEqual(@as(usize, 0), recorder.errorCount());
+
+    // The link down, the state says none of it, as it does of the version.
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    core.receive(
+        \\{"type":"welcome","protocol":"rex.control.v1","client":{"id":"client:me"},"api_server_revision":18}
+    );
+    try answer(core, registerBootstrap(core), bootstrap);
+    try answerError(core, try requestId(core, protocol.methods.serverStatus, ""), "method_not_found");
+    try testing.expectEqualStrings("connected", try recorder.lastString(a, "status"));
+    try testing.expect(try recorder.lastValue(a, "serverHostId") == .null);
+    // A reply that names none, as one of a server without a state directory does, names none.
+    const none = try std.json.parseFromSliceLeaky(std.json.Value, a, "{\"pid\":7,\"instance_id\":\"ac705565\"}", .{});
+    try testing.expectEqualStrings("", protocol.serverHostId(none));
     try testing.expectEqual(@as(usize, 0), recorder.errorCount());
 }
 

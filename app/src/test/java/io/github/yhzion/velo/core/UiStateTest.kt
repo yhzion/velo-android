@@ -7,7 +7,7 @@ import org.junit.Test
 class UiStateTest {
     /** A state as the core writes it (#506): `session:o` is not shown, so its tab says how it places its panes. */
     private val text = """
-        {"status":"connected","server":"rex","account":"me","canTransferWindow":false,"canNewFloating":false,"canClearTerminal":false,"canResetTerminal":false,"undoCloseAvailable":false,"undoCloseId":0,"settledCloseId":0,"confirmedCloseId":0,"balanceNoticeId":0,"serverVersion":null,"controlApiRevision":null,"serverCommit":null,"serverApiRevision":null,"serverPlatform":null,"session":"session:me","window":"window:m",
+        {"status":"connected","server":"rex","account":"me","canTransferWindow":false,"canNewFloating":false,"canClearTerminal":false,"canResetTerminal":false,"undoCloseAvailable":false,"undoCloseId":0,"settledCloseId":0,"confirmedCloseId":0,"balanceNoticeId":0,"serverVersion":null,"controlApiRevision":null,"serverCommit":null,"serverApiRevision":null,"serverPlatform":null,"serverHostId":null,"session":"session:me","window":"window:m",
          "focused":"block:m","forwards":[],
          "sessions":[
           {"id":"session:me","label":"me","tabs":[{"id":"window:m","label":"m","panes":1,"terminalBlocks":["block:m"],"active":true,

@@ -14,7 +14,7 @@ class StatePatchTest {
         assertEquals(1, requests)
     }
 
-    private val scalars = """"status":"connected","server":"rex","account":"me","canTransferWindow":false,"canNewFloating":false,"canClearTerminal":false,"canResetTerminal":false,"undoCloseAvailable":false,"undoCloseId":0,"settledCloseId":0,"confirmedCloseId":0,"balanceNoticeId":0,"serverVersion":null,"controlApiRevision":null,"serverCommit":null,"serverApiRevision":null,"serverPlatform":null,"session":"s","window":"w","focused":"b","forwards":[]"""
+    private val scalars = """"status":"connected","server":"rex","account":"me","canTransferWindow":false,"canNewFloating":false,"canClearTerminal":false,"canResetTerminal":false,"undoCloseAvailable":false,"undoCloseId":0,"settledCloseId":0,"confirmedCloseId":0,"balanceNoticeId":0,"serverVersion":null,"controlApiRevision":null,"serverCommit":null,"serverApiRevision":null,"serverPlatform":null,"serverHostId":null,"session":"s","window":"w","focused":"b","forwards":[]"""
     private val collections = """"sessions":[{"id":"s","tabs":[{"id":"w"}]}],"windows":[{"id":"w"}],"blocks":{"b":{"title":"old"}}"""
     private val full = "{$scalars,$collections}"
 
@@ -148,5 +148,15 @@ class StatePatchTest {
         assertNull(gone.serverCommit)
         assertNull(gone.serverApiRevision)
         assertNull(gone.serverPlatform)
+    }
+
+    @Test fun theMachineTheServerRunsOnTravelsWithTheScalarsAndReplacesWhatWasKnown() {
+        val stream = StateAccumulator { error("unexpected resync") }
+        assertNull(checkNotNull(stream.accept(1, true, full)).state.serverHostId)
+        val named = scalars.replace(""""serverHostId":null""", """"serverHostId":"host-1"""")
+        assertEquals("host-1", checkNotNull(stream.accept(2, false, "{$named}")).state.serverHostId)
+        // Another delivery that says nothing new of it changes nothing; the group with none says none.
+        assertEquals("host-1", checkNotNull(stream.accept(3, false, """{"blocks":{}}""")).state.serverHostId)
+        assertNull(checkNotNull(stream.accept(4, false, "{$scalars}")).state.serverHostId)
     }
 }

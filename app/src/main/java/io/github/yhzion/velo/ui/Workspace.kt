@@ -2,6 +2,7 @@ package io.github.yhzion.velo.ui
 
 import io.github.yhzion.velo.PaneNotificationGate
 import io.github.yhzion.velo.PaneNotificationLaunches
+import io.github.yhzion.velo.LaunchKind
 import io.github.yhzion.velo.PaneNotificationNotice
 import io.github.yhzion.velo.Tailnet
 import io.github.yhzion.velo.newTabWithArgs
@@ -130,14 +131,15 @@ internal fun ResetTerminalDialog(onDismiss: () -> Unit, onReset: () -> Unit) {
 
 /**
  * The active remote's session: [conn] is the connection the panes, key bar and palette act on.
- * [onSettings] opens the app's settings (the sidebar's gear, the palette) and [onTailscale]
+ * [onSettings] opens the app's settings (the sidebar's gear, the palette) at the page a `rex://settings/…` link names
+ * when it has one ([RexLink.Settings]), and else at its start, and [onTailscale]
  * This Device's own screen (its row).
  */
 @OptIn(ExperimentalLayoutApi::class, kotlinx.coroutines.FlowPreview::class)
 @Composable
 internal fun Workspace(
     app: AppController, conn: HostConnection, input: TerminalInputView, fold: FoldInfo, notification: PaneNotificationGate?,
-    launches: PaneNotificationLaunches, settingsOpen: Boolean, onSettings: () -> Unit, onTailscale: () -> Unit,
+    launches: PaneNotificationLaunches, settingsOpen: Boolean, onSettings: (RexLink.Settings?) -> Unit, onTailscale: () -> Unit,
 ) {
     // The state without the titles, which an agent changes many times a second: the workspace is not composed
     // again for each. What draws a title reads [HostConnection.state] itself: the caption, the rail's wheel, the
@@ -160,7 +162,7 @@ internal fun Workspace(
     // states without their titles: it is worked out again only when a remote, a session or a tab comes or goes, and
     // only while something reads it (the open row).
     val globalOrder = remember(app) {
-        derivedStateOf { app.globalTabs.order(globalInput(app.rows, { app.connectionOf(it)?.steady }, app.activeRemote?.id, newTabs = true)) }
+        derivedStateOf { app.globalTabs.order(globalInput(app.rows, { app.ownConnection(it)?.steady }, app.activeRemote?.id, newTabs = true)) }
     }
     // The rail's window wheel walks the same order, without New Tab cards (#510).
     val wheelOrder = remember(app) {
@@ -569,7 +571,7 @@ internal fun Workspace(
     fun stripRemote(remote: StripRemote): Remote? = app.rows.firstOrNull { it.id == remote.id }
     val stripRemotesNow by rememberUpdatedState({
         stripRemotes(chosen = overview.chosen, remotes = app.rows.mapNotNull { r ->
-            app.connectionOf(r)?.let { c ->
+            app.ownConnection(r)?.let { c ->
                 val online = c.connected
                 StripRemote(r.id, r.label.ifEmpty { "Remote" }, active = c === conn, connected = online, icon = r.icon,
                     chips = sessionChips(c.state) { row -> wantsAttention(c.activityReadState.activity(row, online)) })
@@ -1095,15 +1097,16 @@ internal fun Workspace(
                 app.connectionOf(remote)?.let(f)
             }
             val hosts = app.rows.map { remote ->
-                app.connectionOf(remote)?.let {
+                app.ownConnection(remote)?.let {
                     SidebarHost(remote, it, active = remote == activeRemote, removed = remote == app.removed, needsAnswer = remote.url in needsAnswer, noNetwork = noNetwork)
-                }
+                // An extra address of a server another row connects (#855) lists nothing of its own, and says so.
+                } ?: app.sameServerAs(remote)?.let { other -> SidebarHost(remote, app.ownConnection(other), active = false) }
                     ?: SidebarHost(remote, active = remote == activeRemote)
             }
             val device = deviceRow(Tailnet.state, Tailnet.paused, s.tailnetName, s.deviceIcon)
             Sidebar(device, hosts, sidebarSlot(fit.place), SidebarActions(
                 toggleSidebar = { sidebar = false },
-                openSettings = onSettings,
+                openSettings = { onSettings(null) },
                 openPalette = ::openPalette,
                 openDevice = onTailscale,
                 selectRemote = { remote -> showing { on(remote) {} }() },
@@ -1293,6 +1296,8 @@ internal fun Workspace(
                                                 openTerminalLink(linkContext, c, tap.uri)
                                             }
                                             is LinkTap.File -> files.open(c, block, tap.target, notAFile)
+                                            // A `rex://` link: Velo opens it, or says that it does not; no other app is asked for it (#860).
+                                            is RexTap -> openRexTap(c, tap, settings = { onSettings(it) }) { launches.open(it, LaunchKind.RexTab) }
                                             is LinkTap.Forward -> forward(tap.link, hidden = false)
                                             // The terminal did not show where it goes: the question does, and Open goes on as for a shown link.
                                             is LinkTap.Hidden -> when (val then = tap.then) {
@@ -1676,12 +1681,12 @@ internal fun Workspace(
     if (palette) {
         var paletteQuery by remember { mutableStateOf("") }
         val connectedPaletteRemotes = app.saved.mapNotNull { remote ->
-            val c = app.connectionOf(remote)?.takeIf { it.connected } ?: return@mapNotNull null
+            val c = app.ownConnection(remote)?.takeIf { it.connected } ?: return@mapNotNull null
             PaletteRemote(remote, UiState(status = "connected"), active = c === conn, connected = true)
         }
         val acrossRemotes = if (paletteQuery.isNotBlank()) {
             val snapshot = app.saved.mapNotNull { remote ->
-                val c = app.connectionOf(remote)?.takeIf { it.connected } ?: return@mapNotNull null
+                val c = app.ownConnection(remote)?.takeIf { it.connected } ?: return@mapNotNull null
                 PaletteRemote(remote, c.state, active = c === conn, connected = c.connected)
             }
             acrossRemoteCommands(snapshot, paletteQuery)
@@ -1803,7 +1808,7 @@ internal fun Workspace(
                     // is no editor the keyboard comes back to when the main window has the focus
                     // again, on a screen that draws no pane.
                     input.clearFocus()
-                    onSettings()
+                    onSettings(null)
                 }
                 PaletteAction.PreviousPlace -> stepPlace(forward = false)
                 PaletteAction.NextPlace -> stepPlace(forward = true)
@@ -2374,7 +2379,7 @@ fun closingSidebarAfter(commands: List<PaletteCommand>, close: () -> Unit): List
  * titles, without New Tab cards. A title an agent changes is no part of it.
  */
 internal fun wheelOrderOf(app: AppController): GlobalOrder =
-    app.globalTabs.order(globalInput(app.rows, { app.connectionOf(it)?.steady }, app.activeRemote?.id, newTabs = false))
+    app.globalTabs.order(globalInput(app.rows, { app.ownConnection(it)?.steady }, app.activeRemote?.id, newTabs = false))
 
 /**
  * The wheel's windows while the wheel is closed (#525): the tabs of the shown session named as their rows are

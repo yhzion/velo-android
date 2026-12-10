@@ -66,7 +66,19 @@ internal sealed interface LinkTap {
     }
 }
 
-/** The schemes that open without a question. Every other scheme launches some other app. */
+/** The taps on a `rex://` link, which Velo takes itself: it opens the link, or it says that it does not ([rexTap]). */
+internal sealed interface RexTap : LinkTap {
+    /** A link Velo opens: a tab, or a page of Settings ([RexLink]). */
+    data class Rex(val link: RexLink) : RexTap
+
+    /** A link Velo opens nowhere, such as a pairing link's: [notice] says so where the workspace shows its notices. */
+    data class Refused(val notice: String) : RexTap
+}
+
+/**
+ * The schemes that open without a question. Every other scheme launches some other app, but `rex`, which Velo opens
+ * itself ([rexTap]).
+ */
 private val directSchemes = setOf("http", "https", "mailto")
 
 /** What the app does with a tap on [link]; null leaves the tap to the pane (focus, keyboard). */
@@ -84,7 +96,32 @@ private fun shownLinkTap(link: TerminalLink): LinkTap? {
     val colon = link.target.indexOf(':')
     if (colon <= 0) return null
     val scheme = link.target.substring(0, colon).lowercase()
+    if (scheme == "rex") return rexTap(link.target)
     return if (scheme in directSchemes) LinkTap.Open(link.target) else LinkTap.Ask(link.target, scheme)
+}
+
+/** The notice for a `rex://` link Velo does not open, such as a pairing link's: it says what Velo does open. */
+internal const val REX_LINK_REFUSED = "Velo opens a rex link only to a tab or to a Settings page."
+
+/**
+ * What a tap on a `rex://` link does ([RexLink]): Velo opens the link itself, as Rex's clients do, and asks no app
+ * for it. A link of a form Velo does not open, a pairing link's or an unknown path's, opens nowhere.
+ */
+internal fun rexTap(uri: String): RexTap = rexLink(uri)?.let(RexTap::Rex) ?: RexTap.Refused(REX_LINK_REFUSED)
+
+/**
+ * Where the workspace sends a tap on a `rex://` link: one Velo opens goes to [settings], or to [tab] with the window
+ * id the link names, which opens as a home-screen shortcut's tab does (#860). One Velo does not open says so on the
+ * connection's notice, and nothing is launched.
+ */
+internal fun openRexTap(conn: HostConnection, tap: RexTap, settings: (RexLink.Settings) -> Unit, tab: (String) -> Unit) {
+    when (tap) {
+        is RexTap.Rex -> when (val link = tap.link) {
+            is RexLink.Settings -> settings(link)
+            is RexLink.Tab -> tab(link.window)
+        }
+        is RexTap.Refused -> conn.error = tap.notice
+    }
 }
 
 /**

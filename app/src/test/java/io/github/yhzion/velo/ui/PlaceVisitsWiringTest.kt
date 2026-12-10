@@ -258,6 +258,37 @@ class PlaceVisitsWiringTest {
         return c1 to c2
     }
 
+    @Test fun anExtraAddressOfTheSameServerKeepsPlaceHistoryOnTheRemoteThatConnectsIt() {
+        val kUrl = "https://studio.example.ts.net"
+        val eUrl = "http://192.168.1.20:7297"
+        val pcUrl = "https://pc.example.ts.net"
+        startApp("Studio" to kUrl, "Studio LAN" to eUrl, "PC" to pcUrl)
+        val kRemote = app.saved[0]
+        val eRemote = app.saved[1]
+        val kConn = checkNotNull(app.ownConnection(kRemote))
+        val eConn = checkNotNull(app.ownConnection(eRemote))
+        val state = showing("w1").copy(serverHostId = "host-1")
+        compose.runOnIdle {
+            eConn.publish(state)
+            kConn.publish(state)
+        }
+        compose.waitForIdle()
+        val kKey = hostKey(kRemote.url)
+        val eKey = hostKey(eRemote.url)
+        assertTrue(eKey != kKey)
+        assertNull(app.ownConnection(eRemote))
+
+        compose.runOnIdle {
+            app.activate(pcUrl)
+            app.activate(eRemote.url)
+            val shown = checkNotNull(shownPlace(app))
+            assertEquals(kKey, shown.remote)
+            assertEquals(kKey, checkNotNull(app.activeRemote).let { hostKey(it.url) })
+            visits.shown(shown)
+            assertFalse(visits.waiting)
+        }
+    }
+
     @Test fun theWorkspaceFeedsTheHistoryTheConnectionsTellItAndTheChordsFollowTheWays() {
         startApp("velo" to "https://velo.example.ts.net")
         theRemotePublishes(conn, showing("w1"))

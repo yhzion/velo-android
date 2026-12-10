@@ -115,6 +115,8 @@ pub const methods = struct {
     pub const whoami = "server.whoami";
     /// Takes no payload. The reply names the running server's version.
     pub const serverVersion = "server.version";
+    /// Takes no payload. Its `host_id` names the machine and account the server runs as (#855).
+    pub const serverStatus = "server.status";
     /// Takes no payload. The creators the server makes blocks with, and the methods each gives
     /// its blocks: read before a terminal action is offered (#647).
     pub const listCreators = "block_creator.list";
@@ -315,6 +317,13 @@ pub fn serverBuild(payload: json.Value) ServerBuild {
         .platform = trim.text(payload, "platform"),
         .api_revision = if (revision > 0) revision else null,
     };
+}
+
+/// The `host_id` of a `server.status` reply: the machine and account the server runs as, which
+/// every address that reaches it is told; "" when it names none (#855).
+pub fn serverHostId(payload: json.Value) []const u8 {
+    const raw = model.str(model.get(payload, "host_id")) orelse return "";
+    return std.mem.trim(u8, raw, " \t\r\n");
 }
 
 // --- payload builders (JSON object text; caller frees) --------------------------------

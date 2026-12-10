@@ -120,48 +120,58 @@ internal suspend fun openPane(
         }.let { (staying, step) -> step.takeIf { staying } }
     }
 
+/** What [PaneNotificationLaunches.token] names ([MainActivity]'s `launchTarget`), decided where the intent was read and kept with it. */
+internal enum class LaunchKind {
+    /** A pane notification's token. */
+    Pane,
+    /** A home-screen shortcut's address (#545). */
+    Shortcut,
+    /** The window id a `rex://tab/<window id>` link names (#860). */
+    RexTab,
+}
+
 /**
  * Keep the current workspace (including its document picker) until the composer closes. A home-screen shortcut's
- * address (#545) waits the same way; whether [token] is one ([shortcut]) is decided where the intent was read and
- * kept with it, so a token is never taken for an address later.
+ * address (#545) and the window id of a `rex://tab` link (#860) wait the same way; which of them [token] is
+ * ([kind]) is decided where the intent was read and kept with it, so a token is never taken for an address later.
  */
 internal class PaneNotificationLaunches {
     var token by mutableStateOf<String?>(null)
         private set
-    /** [token] is a home-screen shortcut's address, not a pane notification's token. */
-    var shortcut by mutableStateOf(false)
+    /** What [token] is; [LaunchKind.Pane] while there is none. */
+    var kind by mutableStateOf(LaunchKind.Pane)
         private set
     var generation by mutableIntStateOf(0)
         private set
     var pending by mutableStateOf<String?>(null)
         private set
-    /** [pending] is a home-screen shortcut's address. */
-    var pendingShortcut = false
+    /** What [pending] is. */
+    var pendingKind = LaunchKind.Pane
         private set
     private var composing = false
 
     /**
-     * Shows [token] (a shortcut's address when [shortcut]) at once, as a restored activity does: no new workspace.
+     * Shows [token], of its [kind], at once, as a restored activity does: no new workspace.
      * A recreated activity gives the [generation] it saved too: the gate's saved state is found under it (#555).
      */
-    fun restore(token: String?, shortcut: Boolean, generation: Int = this.generation) {
+    fun restore(token: String?, kind: LaunchKind, generation: Int = this.generation) {
         this.token = token
-        this.shortcut = token != null && shortcut
+        this.kind = if (token != null) kind else LaunchKind.Pane
         this.generation = generation
     }
 
     /** The opening is over: nothing to show. */
     fun clear() {
         token = null
-        shortcut = false
+        kind = LaunchKind.Pane
     }
 
-    fun open(token: String, shortcut: Boolean = false) {
+    fun open(token: String, kind: LaunchKind = LaunchKind.Pane) {
         if (composing) {
             pending = token
-            pendingShortcut = shortcut
+            pendingKind = kind
         } else {
-            restore(token, shortcut, generation + 1)
+            restore(token, kind, generation + 1)
         }
     }
 
@@ -169,9 +179,9 @@ internal class PaneNotificationLaunches {
 
     fun draftClosed() {
         composing = false
-        pending?.let { open(it, pendingShortcut) }
+        pending?.let { open(it, pendingKind) }
         pending = null
-        pendingShortcut = false
+        pendingKind = LaunchKind.Pane
     }
 
     /**
@@ -181,27 +191,31 @@ internal class PaneNotificationLaunches {
     fun saveTo(out: Bundle, received: String?) {
         val waiting = pending
         out.putString(TOKEN, waiting ?: token)
-        out.putBoolean(SHORTCUT, if (waiting != null) pendingShortcut else shortcut)
+        out.putString(KIND, (if (waiting != null) pendingKind else kind).name)
         out.putInt(GENERATION, generation)
         out.putString(RECEIVED, received)
     }
 
     /**
-     * What the activity's `onCreate` shows: the launch its intent brings ([received], a shortcut's address when
-     * [receivedShortcut]), over what the activity before it kept ([saved], [saveTo]). A restored task may be launched
+     * What the activity's `onCreate` shows: the launch its intent brings ([received], of its [receivedKind]), over what
+     * the activity before it kept ([saved], [saveTo]). A restored task may be launched
      * by a new notification or shortcut, which opens; an intent the previous activity already took is not opened again,
      * and what it left shows as it was. The generation is restored too: the screens are keyed by it, and a gate's saved
      * state with them (#555).
      */
-    fun restoreFrom(saved: Bundle?, received: String?, receivedShortcut: Boolean) {
+    fun restoreFrom(saved: Bundle?, received: String?, receivedKind: LaunchKind) {
         val generation = saved?.getInt(GENERATION) ?: 0
-        if (received != null && received != saved?.getString(RECEIVED)) restore(received, receivedShortcut, generation + 1)
-        else restore(saved?.getString(TOKEN), saved?.getBoolean(SHORTCUT) == true, generation)
+        if (received != null && received != saved?.getString(RECEIVED)) restore(received, receivedKind, generation + 1)
+        else restore(saved?.getString(TOKEN), savedKind(saved), generation)
     }
+
+    /** The kind a restored state kept; none kept (a launch that ended) is a pane notification's. */
+    private fun savedKind(saved: Bundle?): LaunchKind =
+        saved?.getString(KIND)?.let { name -> LaunchKind.entries.firstOrNull { it.name == name } } ?: LaunchKind.Pane
 
     private companion object {
         const val TOKEN = "paneNotification"
-        const val SHORTCUT = "paneNotificationShortcut"
+        const val KIND = "paneNotificationKind"
         const val GENERATION = "paneNotificationGeneration"
         const val RECEIVED = "receivedPaneNotification"
     }

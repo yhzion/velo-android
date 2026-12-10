@@ -166,7 +166,7 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
         GroupCard(Modifier.testTag("remotes-saved-group")) {
             for (remote in host.saved) {
                 key(remote.id) {
-                    SavedRemoteRow(remote, menuOpen = opened.remoteMenu == remote.id, server = host.remoteServer(remote), ago = host::ago,
+                    SavedRemoteRow(remote, menuOpen = opened.remoteMenu == remote.id, server = host.remoteServer(remote), sameServer = host.sameServerAs(remote), ago = host::ago,
                         // The sidebar's order (#317): its menu asks the rules only while it is open.
                         steps = { up -> remoteStep(host.reorderRules, host.saved.map { it.id }, remote.id, up) },
                         onMove = { move -> host.moveRemote(move.remote, move.before) }) { action ->
@@ -268,10 +268,12 @@ private fun PageRow(
  * A line under it parts it from the next. Its Move Up and Move Down (#317) go where [steps] says, by [onMove].
  * One the user disconnected (#630) is greyed out until it is connected again, and its menu offers Connect in place
  * of Disconnect.
+ * One that is another address of a server another saved remote connects ([sameServer], #855) says so under its
+ * address, as its sidebar row does.
  */
 @Composable
 private fun SavedRemoteRow(
-    remote: Remote, menuOpen: Boolean, server: RemoteServer? = null, ago: (Long) -> String = { agoText(it) }, steps: (up: Boolean) -> RemoteMove? = { null }, onMove: (RemoteMove) -> Unit = {},
+    remote: Remote, menuOpen: Boolean, server: RemoteServer? = null, sameServer: Boolean = false, ago: (Long) -> String = { agoText(it) }, steps: (up: Boolean) -> RemoteMove? = { null }, onMove: (RemoteMove) -> Unit = {},
     onAction: (RemoteAction) -> Unit,
 ) {
     val c = VeloTheme.surface
@@ -293,6 +295,8 @@ private fun SavedRemoteRow(
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(remote.url, Modifier.fillMaxWidth().testTag("saved-remote-address-$name"), style = VeloTheme.type.caption, color = if (remote.disconnected) c.disabled else c.secondary,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sameServer) Text(SAME_SERVER_NOTE, Modifier.fillMaxWidth().testTag("saved-remote-same-server-$name"), style = VeloTheme.type.caption,
+                color = if (remote.disconnected) c.disabled else c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (server != null) OlderServerLine(name, server, ago)
         }
         Box {

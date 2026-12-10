@@ -61,6 +61,8 @@ import io.github.yhzion.velo.ui.theme.Capsule
 import io.github.yhzion.velo.ui.theme.CategoryIcon
 import io.github.yhzion.velo.ui.theme.CategoryTints
 import io.github.yhzion.velo.ui.theme.MinKey
+import io.github.yhzion.velo.ui.theme.LocalShownSetting
+import io.github.yhzion.velo.ui.theme.ShownSetting
 import io.github.yhzion.velo.ui.theme.rounded
 
 // Settings is a modal over the originating screen (OverlayHost). On a phone and the folded
@@ -132,6 +134,11 @@ internal data class SettingsRoute(
     val license: String? = null,
     /** What the page opens with besides its place. */
     val open: SettingsOpen = SettingsOpen(),
+    /**
+     * The setting the page opens at, by its row's tag: the page scrolls to the row and marks it
+     * ([Modifier.shownSetting]), as a `rex://settings/…` link asks ([rexSettingsRoute]).
+     */
+    val setting: String? = null,
 )
 
 /**
@@ -151,18 +158,18 @@ internal data class RemoteDraft(val label: String = "", val address: String = ""
 internal val LocalSettingsOpen = staticCompositionLocalOf { SettingsOpen() }
 
 /**
- * The settings, as a modal over the screen ([SettingsPanel]). Back goes up one level; the close
+ * The settings, as a modal over the screen ([SettingsPanel]), opened at [start]. Back goes up one level; the close
  * button, a tap beside the sheet on the unfolded screen and Back at the top close it ([onClose]).
  */
 @Composable
-fun SettingsSheet(app: AppController, onClose: () -> Unit) {
+internal fun SettingsSheet(app: AppController, onClose: () -> Unit, start: SettingsRoute = SettingsRoute()) {
     val context = LocalContext.current.applicationContext
-    SettingsSheet(remember(app) { AppSettingsHost(app, context) }, onClose)
+    SettingsSheet(remember(app) { AppSettingsHost(app, context) }, onClose, start)
 }
 
 @Composable
-internal fun SettingsSheet(host: SettingsHost, onClose: () -> Unit) {
-    OverlayHost(onDismissRequest = onClose) { SettingsPanel(host, onClose) }
+internal fun SettingsSheet(host: SettingsHost, onClose: () -> Unit, start: SettingsRoute = SettingsRoute()) {
+    OverlayHost(onDismissRequest = onClose) { SettingsPanel(host, onClose, start) }
 }
 
 /**
@@ -181,6 +188,8 @@ internal fun SettingsPanel(host: SettingsHost, onClose: () -> Unit, start: Setti
     val catalog = host.licenses
     val licensed = license?.takeIf { level == SettingsLevel.License }?.let { findLicense(it, catalog) }
     val scrollStates = rememberSaveableStateHolder()
+    // The setting the page opens at ([start.setting]), until its row has shown it.
+    val shownSetting = remember { ShownSetting(start.setting) }
 
     val window = LocalConfiguration.current
     val expanded = !isCompact(window.screenWidthDp.toFloat(), window.screenHeightDp.toFloat())
@@ -216,7 +225,7 @@ internal fun SettingsPanel(host: SettingsHost, onClose: () -> Unit, start: Setti
         dot = status.unseen(installed), onSelect = { category = it; level = null },
     )
     BackHandler(enabled = back != null) { back?.invoke() }
-    CompositionLocalProvider(LocalSettingsOpen provides start.open) { SettingsLayout(onClose, nav, expanded, home, title, above, back, scrollStates) { top, modifier, scrolls ->
+    CompositionLocalProvider(LocalSettingsOpen provides start.open, LocalShownSetting provides shownSetting) { SettingsLayout(onClose, nav, expanded, home, title, above, back, scrollStates) { top, modifier, scrolls ->
         // Each page keeps its own place; each license page keeps its own place in its text.
         scrollStates.SaveableStateProvider(licensed?.let { "License:${it.id}" } ?: level?.name ?: shown.name) {
             SettingsPageContent(host, shown, level, licensed, top, modifier, scrolls,

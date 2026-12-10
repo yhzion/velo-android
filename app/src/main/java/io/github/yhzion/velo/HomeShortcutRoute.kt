@@ -45,6 +45,8 @@ internal fun homeShortcutGate(
     app: AppController, address: String, rules: ShortcutRules, leave: () -> Unit,
     /** Try Again's dial: the app's, as the workspace's Reconnect ([AppController.reconnect]); a test records it. */
     reconnect: (HostConnection) -> Unit = app::reconnect,
+    /** What the notice calls the target's owner: a shortcut's, or a `rex://tab` link's (#860, [rexTabGate]). */
+    whose: String = "shortcut",
 ): PaneNotificationGate {
     val first = { ShortcutProgress.start(rules.parse(address), SystemClock.elapsedRealtime(), ShortcutProcess.id) }
     var progress by rememberSaveable(address, stateSaver = remember(address) { shortcutProgressSaver(first) }) {
@@ -97,7 +99,7 @@ internal fun homeShortcutGate(
     }
     return PaneNotificationGate(opened = false, opening = step.opening, targetIsOpen = { false }, leave = leave) {
         // Named with their titles, as the sidebar names them.
-        HomeShortcutNotice(shown, opening, remote, conn?.state, conn?.failure?.text, leave = leave,
+        HomeShortcutNotice(shown, opening, remote, conn?.state, conn?.failure?.text, leave = leave, whose = whose,
             onRetry = {
                 val dialing = conn?.takeIf { !it.connected }
                 // The attempt's start is set before the dial is asked for: a refusal that comes at once is its answer.
@@ -127,7 +129,7 @@ internal fun shortcutProgressSaver(first: () -> ShortcutProgress) = Saver<Shortc
  * The words the notice says for [opening] of [target], naming it by what [state] calls it. A new tab's (#671) says where
  * it opens: in its session once one is known (the shortcut's, or the one its rule names), else on its remote.
  */
-internal fun shortcutNoticeText(target: ShortcutTarget?, opening: ShortcutOpening, remote: Remote?, state: UiState?): String {
+internal fun shortcutNoticeText(target: ShortcutTarget?, opening: ShortcutOpening, remote: Remote?, state: UiState?, whose: String = "shortcut"): String {
     val remoteName = remote?.label?.ifEmpty { "Remote" } ?: "Remote"
     val session = target?.let { t -> (t.session ?: opening.session)?.let { id -> state?.sessions?.firstOrNull { it.id == id } } }
     val sessionName = session?.label?.ifEmpty { "Session" }
@@ -140,13 +142,13 @@ internal fun shortcutNoticeText(target: ShortcutTarget?, opening: ShortcutOpenin
         ShortcutStep.Ready -> "Opening $name…"
         ShortcutStep.Offline -> "$remoteName is not reachable."
         ShortcutStep.Stalled -> "${newTab?.let { "The $it" } ?: name} did not open."
-        ShortcutStep.RemoteGone -> "This shortcut's remote is no longer on this phone."
+        ShortcutStep.RemoteGone -> "This $whose's remote is no longer on this phone."
         ShortcutStep.SessionGone ->
-            if (opening.choices.isEmpty()) "This shortcut's session is closed." else "This shortcut's session is closed. Choose another session on $remoteName."
+            if (opening.choices.isEmpty()) "This $whose's session is closed." else "This $whose's session is closed. Choose another session on $remoteName."
         ShortcutStep.TabGone ->
             // A session with no tab left offers itself, not another tab.
-            if (opening.choices.all { it.tab == null }) "This shortcut's tab is closed, and ${sessionName ?: "its session"} has no other tab. Open the session instead."
-            else "This shortcut's tab is closed. Choose another tab of ${sessionName ?: "its session"}."
+            if (opening.choices.all { it.tab == null }) "This $whose's tab is closed, and ${sessionName ?: "its session"} has no other tab. Open the session instead."
+            else "This $whose's tab is closed. Choose another tab of ${sessionName ?: "its session"}."
     }
 }
 
@@ -158,21 +160,29 @@ internal fun shortcutChoiceLabel(choice: ShortcutChoice, state: UiState?): Strin
     return session.tabs?.firstOrNull { it.id == tab }?.let { tabName(state, session.id, it) } ?: "Tab"
 }
 
+/**
+ * The column a launch's notice is ([HomeShortcutNotice], [rexTabGate]): what it says centred, its buttons under it,
+ * and a long list of choices scrolling. Spaced as the pane notification's notice is ([PaneNotificationNotice]).
+ */
+@Composable
+internal fun LaunchNotice(tag: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxSize().testTag(tag).windowInsetsPadding(WindowInsets.screenSafeDrawing)
+        .verticalScroll(rememberScrollState()).padding(VeloTheme.sizes.overlayPadding),
+        verticalArrangement = Arrangement.spacedBy(VeloTheme.sizes.overlayPadding, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally, content = content)
+}
+
 @Composable
 private fun HomeShortcutNotice(
     target: ShortcutTarget?, opening: ShortcutOpening, remote: Remote?, state: UiState?, failure: String?,
-    leave: () -> Unit, onRetry: () -> Unit, onChoose: (ShortcutChoice) -> Unit,
+    leave: () -> Unit, onRetry: () -> Unit, onChoose: (ShortcutChoice) -> Unit, whose: String,
 ) {
     BackHandler(onBack = leave)
     val step = opening.step
     val c = VeloTheme.surface
-    // Spaced as the pane notification's notice is ([PaneNotificationNotice]); a long list of choices scrolls.
-    Column(Modifier.fillMaxSize().testTag("shortcut-notice").windowInsetsPadding(WindowInsets.screenSafeDrawing)
-        .verticalScroll(rememberScrollState()).padding(VeloTheme.sizes.overlayPadding),
-        verticalArrangement = Arrangement.spacedBy(VeloTheme.sizes.overlayPadding, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally) {
+    LaunchNotice("shortcut-notice") {
         // A screen reader hears each change of step: the opening's words, then why it stopped.
-        Text(shortcutNoticeText(target, opening, remote, state), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        Text(shortcutNoticeText(target, opening, remote, state, whose), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             color = c.text, textAlign = TextAlign.Center)
         if (step == ShortcutStep.Offline && failure != null) Text(failure, color = c.secondary, style = VeloTheme.type.caption, textAlign = TextAlign.Center)
         if (step == ShortcutStep.Offline || step == ShortcutStep.Stalled) VeloButton("Try Again", onRetry, kind = ButtonKind.Primary, tag = "shortcut-retry")

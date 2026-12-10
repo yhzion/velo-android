@@ -808,7 +808,7 @@ class AppController(
     private val sshClosing = HashMap<String, MutableList<() -> Unit>>()
 
     // A node that never ran (no login yet) is not waited for: the system network is the only way.
-    private val remotes = RemoteConnections(store) { url, initiallyParked, onConnectivityChanged ->
+    private val remotes = RemoteConnections(store, extraClosed = { url -> if (isSshLocator(url)) sshLoginClosed(url) }) { url, initiallyParked, onConnectivityChanged ->
         val remote = store.remotes().first { it.url == url }
         val activityTargets = PaneAlertTargets(remote.id, paneAlerts)
         // An ssh login's first dial waits for the pool, whose setup runs on its own thread;
@@ -995,8 +995,14 @@ class AppController(
 
     private fun startTailnet() = Tailnet.start(tailnetDir, settings.tailnetName, settings.tailnetControlUrl, settings.tailnetSendLogs)
 
-    /** The connection of the row [remote]: a saved remote's, or the removed active one's. */
+    /** The connection of the row [remote]: a saved remote's, the removed active one's, or that of the saved remote through which the same server is connected (#855). */
     fun connectionOf(remote: Remote): HostConnection? = remotes.connectionOf(remote)
+
+    /** The connection [remote] has of its own, not the one another saved remote keeps for the same server (#855): for a list with each connection once. */
+    fun ownConnection(remote: Remote): HostConnection? = remotes.ownConnection(remote)
+
+    /** The saved remote whose connection reaches the server [remote]'s address reaches, when [remote] is the extra one of the two (#855); else null. */
+    fun sameServerAs(remote: Remote): Remote? = remotes.sameServerAs(remote)
 
     /** The connection of the saved remote [id], for an answer from a notification ([PaneReplyService]); null when it is not saved, or is disconnected (#630). */
     internal fun savedConnection(id: String): HostConnection? = saved.firstOrNull { it.id == id }?.let(::connectionOf)
@@ -1014,7 +1020,7 @@ class AppController(
         val before = activeRemote
         remotes.activate(url)
         // Another remote became the one drawn: the person went to it, and the place it shows is a visit when it shows (#634).
-        if (activeRemote != before) places.visits.wentToRemote(hostKey(url))
+        if (activeRemote != before) places.visits.wentToRemote(hostKey(activeRemote?.url ?: url))
     }
 
     /** Move the saved remote [id] just before the row [before], or to the end for null (#317). No server is told. */
@@ -1251,7 +1257,7 @@ class AppController(
      * own retries are, not as the answer to a tap ([HostConnection.reconnect], #292). Main thread.
      */
     private fun reconnectKeyRefused() {
-        val conns = saved.mapNotNull(::connectionOf)
+        val conns = saved.mapNotNull(::ownConnection).distinct()
         val urls = reconnectsAfterKeysChange(conns.map { SshDialState(it.url, it.state.status, it.stoppedOn) }, sshKeys.waiting).toSet()
         for (conn in conns) if (conn.url in urls) conn.reconnect(byUser = false)
     }
@@ -1320,8 +1326,10 @@ class AppController(
 
     private fun sshPollMs(): Long? = if (!sshReady) null else questionPollMs(
         saved.mapNotNull { remote ->
-            connectionOf(remote)?.let { SshDialState(remote.url, it.state.status, it.stoppedOn, it.waitingToDial, sshReconnectingSince[remote.url]) }
-        },
+            ownConnection(remote)?.let { conn ->
+                SshDialState(conn.url, conn.state.status, conn.stoppedOn, conn.waitingToDial, sshReconnectingSince[conn.url])
+            }
+        }.distinct(),
         sshQuestions.asking,
         SystemClock.elapsedRealtime(),
     )
