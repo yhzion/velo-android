@@ -6,11 +6,17 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Fixed
 
+- Remotes: two saved addresses of one server, such as its tailnet address and its name, connect once; the other row says Same server as the other host.
+
+## 2.33.1 - 2026-12-10
+
+### Fixed
+
 - Terminal: a long session that shows many different glyphs, as CJK text and emoji do, no longer takes more and more memory for them; a pane draws its glyphs again when their store is full.
 - Bold and italic text keeps its style in the characters your terminal font lacks: they come from a fallback face of that weight and slant, or are emboldened or slanted when no face has it.
 - A terminal is not left blank for good when its server takes the connection and never answers: the stream is tried again on the gaps of a server that is down.
 - Sextant and octant block characters now draw on every font; on the default font their cells could be blank.
-- Remotes: two saved addresses of one server, such as its tailnet address and its name, connect once; the other row says Same server as the other host.
+- A rex:// link tapped in the terminal, or opened from the browser, no longer dead-ends: one to a tab selects it and one to a settings page opens Settings there; Velo does not open a pairing link.
 
 ## 2.33.0 - 2026-12-10
 

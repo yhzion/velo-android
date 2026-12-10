@@ -81,6 +81,16 @@ import kotlin.math.max
 import kotlin.math.floor
 import androidx.compose.ui.platform.LocalDensity
 import kotlin.math.roundToInt
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onGloballyPositioned
+import kotlinx.coroutines.delay
 
 // The controls of a settings sheet, as the redesign's Controls board draws them: a group and its
 // rows, a switch, a slider, a segmented control, a menu button and a key that is chosen or not.
@@ -200,6 +210,42 @@ internal fun hairline(): Dp {
 /** The test tag `<tag>-<part>` of a row's part, as the redesign's boards name them: `-row`, `-label`, `-switch`. */
 internal fun tagged(tag: String?, part: String): Modifier = if (tag != null) Modifier.testTag("$tag-$part") else Modifier
 
+/** The setting a settings page was opened at ([SettingsRoute.setting]): the tag of its row, until the row showed it. */
+@Stable
+internal class ShownSetting(initial: String?) {
+    var tag by mutableStateOf(initial)
+        private set
+
+    /** The row is in view and was marked: coming back to the page scrolls nowhere. */
+    fun shown() { tag = null }
+}
+
+/** The setting its page was opened at, for the rows drawn under it ([Modifier.shownSetting]); null on a page opened at no setting. */
+internal val LocalShownSetting = staticCompositionLocalOf<ShownSetting?> { null }
+
+/**
+ * The row [tag] names on a page opened at that setting ([SettingsRoute.setting]: a `rex://settings/…` link named a
+ * setting Velo has): as the page is drawn it scrolls the row into view, and the row is marked for a moment, as a
+ * search result's is. Any other row, and every row of a page opened elsewhere, keeps the modifier it was given.
+ */
+@Composable
+internal fun Modifier.shownSetting(tag: String?): Modifier {
+    val shown = LocalShownSetting.current?.takeIf { it.tag == tag } ?: return this
+    val requester = remember { BringIntoViewRequester() }
+    val mark = remember { Animatable(1f) }
+    // Asked once the row has its place: a request before the first layout has no rectangle to bring into view.
+    var placed by remember { mutableStateOf(false) }
+    LaunchedEffect(placed) {
+        if (!placed) return@LaunchedEffect
+        requester.bringIntoView()
+        delay(2_000)
+        mark.animateTo(0f, tween(1_000))
+        shown.shown()
+    }
+    return this.onGloballyPositioned { if (!placed) placed = true }
+        .bringIntoViewRequester(requester).background(VeloTheme.surface.selected.copy(alpha = mark.value))
+}
+
 /**
  * A row of a [GroupCard]: [label], and its control at the end. [tag] names its parts for tests
  * (`<tag>-row`, `<tag>-label`). The label takes the room the control leaves, as Appearance's
@@ -223,7 +269,7 @@ fun SettingRow(
                 color = if (enabled) VeloTheme.surface.text else VeloTheme.surface.disabled)
             Box { control() }
         },
-        modifier = modifier.groupBleed().then(tagged(tag, "row")).fillMaxWidth().heightIn(min = s.row).groupInset().padding(vertical = VeloTheme.medium(6.dp)),
+        modifier.groupBleed().shownSetting(tag).then(tagged(tag, "row")).fillMaxWidth().heightIn(min = s.row).groupInset().padding(vertical = VeloTheme.medium(6.dp)),
     ) { measurables, constraints ->
         val gap = gapDp.roundToPx()
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
@@ -271,7 +317,7 @@ fun SwitchRow(
         else -> 10.dp
     }
     Row(
-        modifier.groupBleed().then(tagged(tag, "row")).fillMaxWidth().heightIn(min = if (subtitle != null && !paragraph) VeloTheme.medium(64.dp) else VeloTheme.sizes.row)
+        modifier.groupBleed().shownSetting(tag).then(tagged(tag, "row")).fillMaxWidth().heightIn(min = if (subtitle != null && !paragraph) VeloTheme.medium(64.dp) else VeloTheme.sizes.row)
             .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange).groupInset()
             // A switch keeps 16 from the group's border, 4 more than the group's other rows.
             .padding(vertical = VeloTheme.medium(padding)).padding(end = VeloTheme.space.s4),
@@ -312,7 +358,7 @@ fun NavigationRow(
     val c = VeloTheme.surface
     val type = VeloTheme.type
     Row(
-        modifier.groupBleed().then(tagged(tag, "row")).fillMaxWidth().heightIn(min = VeloTheme.sizes.row).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        modifier.groupBleed().shownSetting(tag).then(tagged(tag, "row")).fillMaxWidth().heightIn(min = VeloTheme.sizes.row).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .then(if (contentDescription != null) Modifier.semantics { this.contentDescription = contentDescription } else Modifier)
             .groupInset().padding(vertical = VeloTheme.medium(6.dp)),
         verticalAlignment = Alignment.CenterVertically,
