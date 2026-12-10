@@ -582,6 +582,59 @@ test "a dialer carries the connection: TLS goes out on the socket it returns" {
     try testing.expectEqual(@as(u8, 0x03), record[1]);
 }
 
+/// What a `Watch` is told of a connection: whether it was told of it, and how often it was
+/// told that the connection is freed.
+const WatchLog = struct {
+    noted: ?*Conn = null,
+    forgotten: usize = 0,
+
+    fn watch(self: *WatchLog) conn_mod.Watch {
+        return .{ .ctx = self, .connected = connected, .released = released };
+    }
+
+    fn connected(ctx: ?*anyopaque, conn: *Conn) void {
+        const self: *WatchLog = @ptrCast(@alignCast(ctx.?));
+        self.noted = conn;
+    }
+
+    fn released(ctx: ?*anyopaque, conn: *Conn) void {
+        const self: *WatchLog = @ptrCast(@alignCast(ctx.?));
+        if (self.noted == conn) self.forgotten += 1;
+    }
+};
+
+test "a connection's owner is told of it once it is made, and it is forgotten before it is freed" {
+    // A TLS handshake that fails: the connection is freed without `deinit`.
+    {
+        var scratch: ScratchDir = .{};
+        const ca_dir = try oneRootDir(&scratch);
+        defer scratch.deinit();
+        var pair: PairDialer = .{};
+        var log: WatchLog = .{};
+        var record: [5]u8 = undefined;
+        var got: usize = 0;
+        var stage: conn_mod.Stage = .none;
+        const watcher = try std.Thread.spawn(.{}, watchPeer, .{ &pair, &record, &got });
+        const result = Conn.openExplained(gpa, testing.io, "rex.example.ts.net", .{ .ca_dirs = &.{ca_dir}, .dialer = pair.dialer(), .watch = log.watch() }, null, &stage);
+        watcher.join();
+        try testing.expect(std.meta.isError(result));
+        try testing.expectEqual(conn_mod.Stage.tls, stage);
+        try testing.expect(log.noted != null);
+        try testing.expectEqual(@as(usize, 1), log.forgotten);
+    }
+    // A connection that is kept: it is forgotten when it is freed.
+    {
+        var pair: PairDialer = .{};
+        var log: WatchLog = .{};
+        const conn = try Conn.openExplained(gpa, testing.io, "http://rex.example:7297", .{ .dialer = pair.dialer(), .watch = log.watch() }, null, null);
+        defer _ = std.c.close(pair.peer);
+        try testing.expect(log.noted == conn);
+        try testing.expectEqual(@as(usize, 0), log.forgotten);
+        conn.deinit();
+        try testing.expectEqual(@as(usize, 1), log.forgotten);
+    }
+}
+
 test "a dialer error fails the connection without falling back to the system network" {
     var scratch: ScratchDir = .{};
     const ca_dir = try oneRootDir(&scratch);

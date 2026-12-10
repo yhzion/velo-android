@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- A terminal is not left blank for good when its server takes the connection and never answers: the stream is tried again on the gaps of a server that is down.
+
 ## 2.33.0 - 2026-12-10
 
 ### Changed
