@@ -45,6 +45,7 @@ on:
       - 'NOTICE'
       - 'licenses/**'
       - '.github/scripts/gradle-retry.sh'
+      - '.github/scripts/stall-retry.sh'
       - '.github/workflows/pr-check-android.yml'
   pull_request:
     branches: [main]
@@ -73,6 +74,7 @@ jobs:
     runs-on: [self-hosted, linux]
     # A run takes 3 to 4 minutes. gradle-retry.sh may run the tests five times and wait 12
     # minutes between them, up to 15 when a server asks for longer with Retry-After (#221).
+    # stall-retry.sh may then run the classes of a stall once more, which takes a few minutes (#852).
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -115,11 +117,15 @@ jobs:
       # the build time; the release workflow still builds both. gradle-retry.sh runs the tests
       # again only when a repository could not be reached (a plugin that did not resolve, HTTP
       # 429, a timeout), never after a compile error or a failing test (#212).
+      # stall-retry.sh, around it, runs a class once more when its test failed after running 60 s
+      # or more: a stall of the shared host, which the eight runners and the release runner share
+      # with other work (#849, #852). A test that failed sooner still ends the run.
       # The build JVM heap is capped at 2g for this job only: with gradle.properties' 4g the
       # unit tests' Gradle JVM measured 1.4 GiB used on 2026-12-07, and eight busy jobs pushed
       # the host into swap. release.yml keeps 4g because it also runs assembleRelease.
       - name: Run Android unit tests
         run: >-
+          bash .github/scripts/stall-retry.sh
           bash .github/scripts/gradle-retry.sh
           gradle --no-daemon --no-scan
           '-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8'

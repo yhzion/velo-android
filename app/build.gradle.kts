@@ -144,7 +144,7 @@ val fidelityOut = providers.gradleProperty("velo.fidelity.out").orNull
 // pr-check-android.yml beyond app/ and the Gradle files, as written there (a folder as `dir/**`, every other entry one
 // file). The tests get the list as a system property, and UnitTestReadsOnPathsTest fails when it differs from the paths (#590).
 val readOutsideApp = listOf(
-    ".github/scripts/changelog.sh", ".github/scripts/gradle-retry.sh", ".github/workflows/pr-check-android.yml",
+    ".github/scripts/changelog.sh", ".github/scripts/gradle-retry.sh", ".github/scripts/stall-retry.sh", ".github/workflows/pr-check-android.yml",
     "native/build.zig", "native/src/jni.zig", "native/src/jni_rail.zig", "native/src/input/**",
     "native/src/net/QrCode.zig",
     "native/src/rex/FloatMove.zig", "native/src/rex/FloatResize.zig", "native/src/rex/PaneOpen.zig", "native/src/rex/Shortcut.zig", "native/src/rex/ServerVersion.zig", "native/src/rex/SshQuestionPoll.zig",

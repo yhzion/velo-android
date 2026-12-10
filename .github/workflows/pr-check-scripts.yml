@@ -43,6 +43,9 @@ jobs:
       - name: Test gradle-retry.sh
         run: bash .github/scripts/test-gradle-retry.sh
 
+      - name: Test stall-retry.sh
+        run: bash .github/scripts/test-stall-retry.sh
+
       - name: Test zig-retry.sh
         run: bash .github/scripts/test-zig-retry.sh
 
