@@ -2,9 +2,12 @@
 //! one `pane.Pane`. Runs on its own detached thread: HELLO/RESUME handshake, Ghostty
 //! snapshot restore, then program bytes and Rex messages through `StreamFilter`.
 //! Reconnects by RESUME inside the server's resume window, else with a new ticket.
+//! A connection is bounded from its dial to the server's first answer: one that says
+//! nothing is given up and tried again on the ladder (#854).
 const std = @import("std");
 const pane = @import("pane");
 const ws_mod = @import("../net/WebSocket.zig");
+const conn_mod = @import("../net/Conn.zig");
 const protocol = @import("protocol.zig");
 const sf = @import("StreamFilter.zig");
 
@@ -254,6 +257,10 @@ pub const DataStream = struct {
     lock: pane.Lock = .{},
     /// The open connection, published so `stop` can close it (protected by `lock`).
     ws: ?*WebSocket = null,
+    /// The connection being made, from the moment its socket is connected until its upgrade
+    /// is answered (`Conn.Watch`): `stop` and `restart` shut it down, as `ws` is closed after.
+    /// Protected by `lock`.
+    dialing: ?*conn_mod.Conn = null,
     stopping: std.atomic.Value(bool) = .init(false),
     /// Ends the current reconnect delay early (protected by `lock`).
     woken: bool = false,
@@ -293,12 +300,14 @@ pub const DataStream = struct {
     }
 
     /// Ask the thread to end; never waits for it. Closing with status 1000 ends the
-    /// server-side stream. The thread reports through `owner.exited`.
+    /// server-side stream; a connection still being made is shut down, which ends the
+    /// handshake it waits in at once. The thread reports through `owner.exited`.
     pub fn stop(self: *DataStream) void {
         self.lock.lock();
         self.stopping.store(true, .release);
         self.live_snapshot.store(false, .release);
         if (self.ws) |w| w.close();
+        if (self.dialing) |conn| conn.shutdown();
         self.lock.signal();
         self.lock.unlock();
     }
@@ -310,6 +319,7 @@ pub const DataStream = struct {
         self.lock.lock();
         if (@import("builtin").is_test) _ = self.restarts.fetchAdd(1, .monotonic);
         if (self.ws) |w| if (w.conn) |conn| conn.shutdown();
+        if (self.dialing) |conn| conn.shutdown();
         self.woken = true;
         self.live_snapshot.store(false, .release);
         self.lock.signal();
@@ -458,9 +468,18 @@ pub const DataStream = struct {
             protocol.dataHello(ticket, handshake[0..17]) catch return .retry_backoff;
         }
 
-        const ws = WebSocket.connectWithOptions(self.gpa, self.io, self.locator, "/api/data", protocol.terminal_subprotocol, self.net, .{ .offer_deflate = true }) catch
+        // The connection is bound from its dial to the server's first answer, and `stop` and
+        // `restart` reach it once its socket is connected (#854). A server that takes the
+        // connection and says nothing — through the TLS handshake, the upgrade or the
+        // WELCOME — was waited for forever: the pane stayed empty and no retry came.
+        var net = self.net;
+        net.limits = .{ .until = conn_mod.afterMs(self.io, net.stream_timeout_ms) };
+        net.watch = .{ .ctx = self, .connected = noteDialing, .released = forgetDialing };
+        const ws = WebSocket.connectWithOptions(self.gpa, self.io, self.locator, "/api/data", protocol.terminal_subprotocol, net, .{ .offer_deflate = true }) catch
             return .retry_backoff;
         self.lock.lock();
+        // The WebSocket keeps the connection: from now on `ws` is what `stop` closes.
+        self.dialing = null;
         if (self.stopping.load(.acquire)) {
             self.lock.unlock();
             ws.close();
@@ -480,6 +499,8 @@ pub const DataStream = struct {
         ws.sendBinary(handshake[0..handshake_len]) catch return .retry_backoff;
         const first = (ws.recv() catch return .retry_backoff) orelse
             return if (ws.close_code == 4000) .finished else .retry_backoff;
+        // The server answered: from here the connection waits for it as long as it takes.
+        if (ws.conn) |conn| conn.unlimit();
         if (first.opcode != .binary) return .retry_backoff;
         switch (protocol.parseDataHandshake(first.data)) {
             .welcome => |w| {
@@ -540,6 +561,25 @@ pub const DataStream = struct {
                 self.pollTitle(st);
             }
         }
+    }
+
+    /// `Conn.Watch.connected`: the connection being made is noted, so that `stop` and
+    /// `restart` reach it. A stop that came while it was dialed is obeyed at once.
+    fn noteDialing(ctx: ?*anyopaque, conn: *conn_mod.Conn) void {
+        const self: *DataStream = @ptrCast(@alignCast(ctx.?));
+        self.lock.lock();
+        defer self.lock.unlock();
+        self.dialing = conn;
+        if (self.stopping.load(.acquire)) conn.shutdown();
+    }
+
+    /// `Conn.Watch.released`: the connection is about to be freed, so `stop` and `restart`
+    /// must not reach it any more.
+    fn forgetDialing(ctx: ?*anyopaque, conn: *conn_mod.Conn) void {
+        const self: *DataStream = @ptrCast(@alignCast(ctx.?));
+        self.lock.lock();
+        defer self.lock.unlock();
+        if (self.dialing == conn) self.dialing = null;
     }
 
     fn pollTitle(self: *DataStream, st: *State) void {
