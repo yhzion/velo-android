@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.core
 
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
@@ -37,8 +38,12 @@ class SteadyStateTest {
         assertNotEquals(state("x", activity = "working").steady(), state("x", activity = "idle").steady())
     }
 
-    private val scalars = """"status":"connected","server":"rex","url":"wss://rex","account":"me","hosts":[],"hostsHash":"","canTransferWindow":false,"canNewFloating":false,"canClearTerminal":false,"canResetTerminal":false,"undoCloseAvailable":false,"undoCloseId":0,"settledCloseId":0,"confirmedCloseId":0,"balanceNoticeId":0,"serverVersion":null,"controlApiRevision":null,"serverCommit":null,"serverApiRevision":null,"serverPlatform":null,"serverHostId":null,"session":"s","window":"w","focused":"b","forwards":[]"""
-    private fun delivery(title: String) = """{$scalars,"sessions":[{"id":"s","tabs":[{"id":"w","title":"$title"}]}],"windows":[{"id":"w"}],"blocks":{"b":{"title":"$title"}}}"""
+    private fun delivery(title: String) = ScalarFixtures.state(mapOf(
+        "status" to "connected", "server" to "rex", "account" to "me", "session" to "s", "window" to "w", "focused" to "b",
+        "sessions" to Json.parseToJsonElement("""[{"id":"s","tabs":[{"id":"w","title":"$title"}]}]"""),
+        "windows" to Json.parseToJsonElement("""[{"id":"w"}]"""),
+        "blocks" to Json.parseToJsonElement("""{"b":{"title":"$title"}}"""),
+    ))
 
     @Test fun aDeliveryCarriesTheSteadyCopyOfItsState() {
         val stream = StateAccumulator { error("unexpected resync") }

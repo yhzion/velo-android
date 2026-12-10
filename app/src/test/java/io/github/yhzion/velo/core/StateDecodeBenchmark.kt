@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.core
 
+import kotlinx.serialization.json.Json
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
@@ -15,18 +16,22 @@ class StateDecodeBenchmark {
         }
         val windows = (0 until 6).joinToString { """{"id":"w$it","layout":{"block":"b$it"}}""" }
         val blocks = (0 until 60).joinToString { """"b$it":{"title":"terminal $it","cwd":"/home/alice","program":"sh"}""" }
-        val groups = """"sessions":[$sessions],"windows":[$windows],"blocks":{$blocks}"""
-        val scalars = Array(2) { i ->
-            """"status":"connected","server":"rex","account":"rex","canTransferWindow":false,"canNewFloating":false,"canClearTerminal":false,"canResetTerminal":false,"undoCloseAvailable":false,"undoCloseId":0,"settledCloseId":0,"confirmedCloseId":0,"balanceNoticeId":0,"serverVersion":null,"controlApiRevision":null,"serverCommit":null,"serverApiRevision":null,"serverPlatform":null,"serverHostId":null,"session":"s0","window":"w$i","focused":"b$i","forwards":[]""""
+        val groups = mapOf(
+            "sessions" to Json.parseToJsonElement("[$sessions]"),
+            "windows" to Json.parseToJsonElement("[$windows]"),
+            "blocks" to Json.parseToJsonElement("{$blocks}"),
+        )
+        val values = Array(2) { i ->
+            mapOf("status" to "connected", "server" to "rex", "account" to "rex", "session" to "s0", "window" to "w$i", "focused" to "b$i")
         }
-        val full = Array(2) { "{${scalars[it]},$groups}" }
-        val patch = Array(2) { "{${scalars[it]}}" }
+        val scalars = Array(2) { ScalarFixtures.scalars(values[it]) }
+        val full = Array(2) { ScalarFixtures.state(values[it] + groups) }
         val iterations = 1_000
 
         fun batch(isFull: Boolean, count: Int): Long {
             val stream = StateAccumulator { error("fixture rejected") }
             checkNotNull(stream.accept(1, true, full[1])).state
-            val payload = if (isFull) full else patch
+            val payload = if (isFull) full else scalars
             var checksum = 0
             val start = System.nanoTime()
             repeat(count) { i ->

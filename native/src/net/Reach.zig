@@ -3,8 +3,9 @@
 //! and the first whose handshake completes is kept. All tries share one time: an address
 //! that fails gives way to the next at once, and one that says nothing gives way at its
 //! share of the time at the latest, so that a server on the next is still reached.
-//! A locator that names its port, an `ssh` login and a socket path have one address, and
-//! are connected as they always were.
+//! A locator with one address (one that names its port, a socket path) has the whole time
+//! for its own connection (#870). An `ssh` login is the exception, and is not bound: its
+//! login waits for the user (#786).
 //!
 //! Only the control connection of the core chooses (`rex/Core.zig`): the connections that
 //! follow dial the address it reached, which names a port.
@@ -206,6 +207,12 @@ pub const Result = union(enum) { reached: Reached, failed: Failure };
 /// reached although the first one took the connection and kept silent, and a host that
 /// is off is reported after the one time, not one per address.
 ///
+/// A locator with one address has the whole time for its own connection too (#870): a
+/// server there that takes the connection and never answers is given up at it, where it
+/// was waited for forever. An `ssh` login is not bound: the login waits for the user as
+/// long as a question's dialog is up, and for the host for minutes after it (#786), and a
+/// bound taken before the login would be up when the stream came.
+///
 /// When no address answers, the failure is the last one's, unless it only says that nothing
 /// listens there (`ConnectionRefused`) and an earlier address said more: then that one.
 /// Whichever it is says how far its address got, and every address that was tried
@@ -216,6 +223,8 @@ pub fn dial(gpa: std.mem.Allocator, io: std.Io, locator: []const u8, net: Net, h
     // The last address ends when the whole time is up; an earlier one at its share at the latest.
     const until = conn_mod.afterMs(io, net.reach_timeout_ms);
 
+    // An `ssh` login has the one address of its locator (`addresses`).
+    const login = if (endpoint_mod.parse(locator)) |endpoint| endpoint.kind == .ssh else |_| false;
     var said: ?Failure = null;
     for (list, 0..) |address, i| {
         if (givenUp(handshake)) return .{ .failed = .{ .err = error.Canceled } };
@@ -223,7 +232,9 @@ pub fn dial(gpa: std.mem.Allocator, io: std.Io, locator: []const u8, net: Net, h
         const only = list.len == 1;
         var try_net = net;
         const share = net.reach_timeout_ms / @as(u32, @intCast(list.len)) * @as(u32, @intCast(i + 1));
-        try_net.limits = if (only) null else .{ .until = if (last) until else @min(until, conn_mod.afterMs(io, share)) };
+        // An `ssh` login is made without a bound: the login is the pool's own wait for the host
+        // and for the user (#786), and is no measure of the server behind the stream.
+        try_net.limits = if (login) null else .{ .until = if (last) until else @min(until, conn_mod.afterMs(io, share)) };
         var status: u16 = 0;
         var refusal: ws_mod.Refusal = .{};
         var scratch: SshProblem = .{};
