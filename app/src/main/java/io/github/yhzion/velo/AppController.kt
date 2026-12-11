@@ -1036,8 +1036,8 @@ class AppController(
      * it keeps included), else null. No server is told.
      */
     fun addRemote(label: String, url: String, route: SshRouteDraft = SshRouteDraft()): String? {
-        // Kept first, and only for an address no saved remote has: the connection opens inside the add, and is
-        // given the kept route as it is made.
+        // Kept first, and only for an address no saved remote has: the connection opens inside the add, with the pool
+        // already given the kept route.
         if (remoteWithUrl(saved, url) == null) saveSshRoute(url, route)
         val taken = remotes.add(label, url)
         // It became the active remote: the person is at its place (#634).
@@ -1347,9 +1347,9 @@ class AppController(
     /**
      * Hand the pool the route kept for the ssh login [locator], as the store keeps it ([HostStore.sshRouteJson]; ""
      * where nothing is kept: the login by its own address). The pool keeps routes in memory only, and dials a login by
-     * the route it was last given (#887): so a connection is given its login's as it is made, a route kept, changed or
-     * gone is given at once ([saveSshRoute], [removeRemote]), and the pool is given every saved remote's as it is made
-     * ([startSsh]), which covers all that was kept while there was no pool. Nothing is written; any thread.
+     * the route it was last given (#887): so a route kept, changed or gone is given at once ([saveSshRoute],
+     * [removeRemote]), and the pool is given every saved remote's as it is made ([startSsh]), which covers all that
+     * was kept while there was no pool. Nothing is written; any thread.
      */
     private fun pushSshRoute(locator: String) {
         if (!sshInitDone) return
