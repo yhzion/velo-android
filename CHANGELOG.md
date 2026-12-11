@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.34.1 - 2026-12-11
+
 ### Changed
 
 - The Undo in a notice is the accent's words alone, no longer a rimmed button inside the notice's capsule.
