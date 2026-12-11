@@ -322,10 +322,12 @@ class NoticeSlotTest {
         assertTrue("one line $text", text.bottom - text.top < 30.dp)
     }
 
-    // Robolectric draws text about 1.43 times as wide as the Velvet: Undo 254 dp (177 on the Velvet), the upload toast
-    // 509 (355), the error notice's text 266 (190). A column of 1088 dp cuts the toast to 96 % of its own width, as the
-    // Velvet's 786 dp does (976 px to 934).
+    // Robolectric draws text about 1.43 times as wide as the Velvet: Undo 223 dp (the accent's words alone, 156 on the
+    // Velvet), the upload toast 509 (355), the error notice's text 266 (190). A column of 1088 dp holds two of them side
+    // by side; three need 1057 dp to cut the toast to 96 % of its own width, as the Velvet's 786 dp did before the Undo
+    // lost its rim (976 px to 934). Since then the Velvet's column holds all three whole.
     private val velvetColumn = 1088
+    private val cutColumn = 1057
 
     @Config(qualifiers = "w1200dp-h393dp-land-420dpi")
     @Test fun twoNoticesUnderAOneLinePaneLieSideBySideAtTheirOwnWidths() {
@@ -337,13 +339,13 @@ class NoticeSlotTest {
 
     @Config(qualifiers = "w1200dp-h393dp-land-420dpi")
     @Test fun threeNoticesUnderAOneLinePaneCutOnlyTheToastAndKeepItsNameWhole() {
-        val c = realNotices(velvetColumn, upload = false, error = false)
+        val c = realNotices(cutColumn, upload = false, error = false)
         val ownUndo = bounds("undo")
         c.uploading = "Uploading $uploadName…"
         c.error = errorText
         compose.waitForIdle()
         val undo = bounds("undo")
-        assertOneRowAboveTheKeyBar(velvetColumn, listOf(undo, bounds("upload"), bounds("error")))
+        assertOneRowAboveTheKeyBar(cutColumn, listOf(undo, bounds("upload"), bounds("error")))
         assertEquals("Undo $undo keeps its own width $ownUndo", (ownUndo.right - ownUndo.left).value, (undo.right - undo.left).value, 0.5f)
         assertTheErrorKeepsItsOwnWidth()
         assertEquals(2, toastText().lineCount)
