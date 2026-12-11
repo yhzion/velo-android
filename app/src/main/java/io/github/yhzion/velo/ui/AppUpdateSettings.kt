@@ -265,25 +265,42 @@ private fun ChannelRelease(host: SettingsHost, channel: UpdateChannel, installed
     }
 }
 
+/** The items "What's new" shows before anyone asks for the rest (#892). */
+internal const val WHATS_NEW_COLLAPSED_ITEMS = 4
+
 /**
  * "What's new": each release's sections and items, under its version when several are newer,
  * then a note that every version since the installed one is here. Nothing without notes.
+ *
+ * A release can list a dozen items, and the card's buttons come after this list: drawn whole,
+ * a long changelog pushes Download update below the fold at phone sizes (#892). So only the
+ * first [WHATS_NEW_COLLAPSED_ITEMS] items are drawn until someone asks for the rest, and the
+ * control that asks sits where the list ends, just above the buttons. The expanded state lasts
+ * for the visit, not the app's memory: it resets when the page is left.
  */
 @Composable
-private fun WhatsNew(changes: List<ReleaseChanges>) {
+internal fun WhatsNew(changes: List<ReleaseChanges>) {
     if (changes.isEmpty()) return
     val colors = VeloTheme.surface
     val type = VeloTheme.type
+    val total = changes.sumOf { release -> release.sections.sumOf { it.items.size } }
+    val collapsible = total > WHATS_NEW_COLLAPSED_ITEMS
+    var expanded by remember { mutableStateOf(false) }
     Text("What’s new", Modifier.fillMaxWidth().testTag("whats-new-title").semantics { heading() }, style = type.body, fontWeight = FontWeight.SemiBold, color = colors.text)
     var n = 0
+    var left = if (expanded) total else WHATS_NEW_COLLAPSED_ITEMS
     for (release in changes) {
+        if (left == 0) break
         release.heading?.let {
             Text(it, Modifier.semantics { heading() }, style = type.header, color = colors.text)
         }
         for (section in release.sections) {
+            if (left == 0) break
             Column(Modifier.fillMaxWidth().testTag("whats-new-section-${section.kind.title.lowercase()}"), verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(6.dp))) {
                 Eyebrow(section.kind.title.uppercase(), Modifier.fillMaxWidth().testTag("whats-new-section-${section.kind.title.lowercase()}-title"), color = colors.secondary)
                 for (item in section.items) {
+                    if (left == 0) break
+                    left--
                     n++
                     Row(Modifier.fillMaxWidth().testTag("whats-new-item-$n"), horizontalArrangement = Arrangement.spacedBy(VeloTheme.medium(10.dp))) {
                         Box(Modifier.padding(top = VeloTheme.medium(9.dp)).size(VeloTheme.medium(5.dp)).clip(Capsule).background(colors.accent).clearAndSetSemantics { })
@@ -293,6 +310,19 @@ private fun WhatsNew(changes: List<ReleaseChanges>) {
             }
         }
     }
-    Text("Skipped a few versions? Each one since yours is listed here, newest first.", Modifier.fillMaxWidth().testTag("whats-new-skipped-note"),
-        style = type.caption.paragraph(1.5.em), color = colors.secondary)
+    if (collapsible) {
+        VeloButton(
+            if (expanded) "Show less" else "Show all $total changes",
+            { expanded = !expanded },
+            Modifier.fillMaxWidth(),
+            kind = ButtonKind.Text,
+            tag = if (expanded) "whats-new-show-less" else "whats-new-show-all",
+        )
+    }
+    // "Skipped a few versions?" is only true of a list that holds every version; collapsed, the
+    // note would claim what the four drawn items do not show (#892).
+    if (expanded || !collapsible) {
+        Text("Skipped a few versions? Each one since yours is listed here, newest first.", Modifier.fillMaxWidth().testTag("whats-new-skipped-note"),
+            style = type.caption.paragraph(1.5.em), color = colors.secondary)
+    }
 }

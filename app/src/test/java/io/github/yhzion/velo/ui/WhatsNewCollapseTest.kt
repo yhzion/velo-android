@@ -1,0 +1,71 @@
+package io.github.yhzion.velo.ui
+
+import android.app.Application
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import io.github.yhzion.velo.fidelity.HostActivityRule
+import io.github.yhzion.velo.ui.theme.VeloTheme
+import io.github.yhzion.velo.updates.ChangeKind
+import io.github.yhzion.velo.updates.ChangeSection
+import io.github.yhzion.velo.updates.ReleaseChanges
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * Updates › What's new (#892): a long list is drawn as [WHATS_NEW_COLLAPSED_ITEMS] items with a control that
+ * reveals the rest in place, so the card's Download update button is not pushed below a whole changelog; a list
+ * that fits is drawn whole, with no control.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], application = Application::class, qualifiers = "w393dp-h894dp-420dpi")
+class WhatsNewCollapseTest {
+    private val compose = createComposeRule()
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
+
+    /** [sizes] items per release, newest first: two releases make nine items the day's test needs. */
+    private fun changes(vararg sizes: Int): List<ReleaseChanges> = sizes.mapIndexed { release, size ->
+        ReleaseChanges(
+            if (sizes.size > 1) "v${2 + release}.0.0" else null,
+            listOf(ChangeSection(ChangeKind.Added, (1..size).map { "item ${release + 1}.$it" })),
+        )
+    }
+
+    private fun draw(changes: List<ReleaseChanges>) {
+        compose.setContent { VeloTheme { WhatsNew(changes) } }
+    }
+
+    @Test fun aLongListShowsFourItemsAndAControlThatRevealsTheRest() {
+        draw(changes(5, 4))
+        compose.onNodeWithTag("whats-new-item-4").assertExists()
+        compose.onNodeWithTag("whats-new-item-5").assertDoesNotExist()
+        compose.onNodeWithTag("whats-new-show-all").assertExists()
+        compose.onNodeWithText("Show all 9 changes").assertExists()
+        compose.onNodeWithTag("whats-new-skipped-note").assertDoesNotExist()
+
+        compose.onNodeWithTag("whats-new-show-all").performClick()
+        compose.onNodeWithTag("whats-new-item-9").assertExists()
+        compose.onNodeWithTag("whats-new-show-all").assertDoesNotExist()
+        compose.onNodeWithTag("whats-new-show-less").assertExists()
+        compose.onNodeWithTag("whats-new-skipped-note").assertExists()
+
+        compose.onNodeWithTag("whats-new-show-less").performClick()
+        compose.onNodeWithTag("whats-new-item-5").assertDoesNotExist()
+        compose.onNodeWithTag("whats-new-show-all").assertExists()
+    }
+
+    @Test fun aListThatFitsIsDrawnWholeWithoutAControl() {
+        draw(changes(2, 2))
+        compose.onNodeWithTag("whats-new-item-4").assertExists()
+        compose.onNodeWithTag("whats-new-show-all").assertDoesNotExist()
+        compose.onNodeWithTag("whats-new-show-less").assertDoesNotExist()
+        compose.onNodeWithTag("whats-new-skipped-note").assertExists()
+    }
+}
