@@ -108,7 +108,7 @@ internal fun UndoCloseNotice(
     // as the hold runs out. It adds the row nothing, which the narrow sidebar has no width to spare, and the spoken
     // words name the hold once — a live region that moved every second would be read each second. The state, not the
     // ring, ends the notice ([UndoCloseNoticeTimer]); a setting changed after the close may leave them disagreeing.
-    var nowMillis by remember(notice) { mutableLongStateOf(notice.sentAtMillis) }
+    var nowMillis by remember(notice) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(notice, holdSecs) {
         if (holdSecs <= 0 || notice.sentAtMillis == 0L) return@LaunchedEffect
         while (true) {

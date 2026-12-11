@@ -7,6 +7,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Changed
 
 - The notice after a close shows its Undo's remaining hold as a ring around its close button, and the notices ease in where they appear.
+- The hold's ring no longer refills when the notice moves between the pane column and the sidebar.
 
 ## 2.33.3 - 2026-12-11
 
