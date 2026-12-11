@@ -65,6 +65,18 @@ class WhatsNewCollapseTest {
         compose.onNodeWithTag("whats-new-show-all").assertExists()
     }
 
+    @Test fun fourLongItemsGetAPreviewAndAControl() {
+        val long = "A change that fills a line or more on a narrow phone, long enough that four of these would push the button off the screen."
+        draw(listOf(ReleaseChanges(null, listOf(ChangeSection(ChangeKind.Added, (1..4).map { "$long $it" })))))
+        compose.onNodeWithTag("whats-new-item-1").assertExists()
+        compose.onNodeWithTag("whats-new-item-4").assertDoesNotExist()
+        compose.onNodeWithTag("whats-new-show-all").assertExists()
+        compose.onNodeWithText("Show all 4 changes").assertExists()
+        compose.onNodeWithTag("whats-new-show-all").performClick()
+        compose.onNodeWithTag("whats-new-item-4").assertExists()
+        compose.onNodeWithText("$long 4").assertExists()
+    }
+
     @Test fun aSectionWhoseItemsAreAllHiddenDrawsNoTitle() {
         draw(listOf(ReleaseChanges(null, listOf(
             ChangeSection(ChangeKind.Added, listOf("one", "two", "three", "four")),

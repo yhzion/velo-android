@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -34,7 +34,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import io.github.yhzion.velo.ui.theme.*
@@ -275,6 +274,13 @@ private fun ChannelRelease(host: SettingsHost, channel: UpdateChannel, installed
 internal const val WHATS_NEW_COLLAPSED_ITEMS = 4
 
 /**
+ * The characters the collapsed items may hold in all (#892). Four short items fit; four 150-character
+ * entries do not, and at the largest text size they would push Download update below the screen. The
+ * first item is always drawn, so the preview is never empty.
+ */
+internal const val WHATS_NEW_PREVIEW_CHARS = 400
+
+/**
  * The "Show all N changes" / "Show less" control: a left-aligned row with a triangle that turns
  * over when open, as the approved mockup draws it (#892). It keeps a touch target's height even
  * though its words are one line.
@@ -289,7 +295,7 @@ private fun ShowAllChanges(expanded: Boolean, total: Int, onToggle: () -> Unit) 
             .testTag("whats-new-$kind").padding(horizontal = VeloTheme.space.s4),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(VeloTheme.medium(20.dp)).rotate(if (expanded) 180f else 0f), tint = accent)
+        Icon(Icons.Default.ArrowDropDown, null, Modifier.size(VeloTheme.medium(20.dp)).rotate(if (expanded) 180f else 0f), tint = accent)
         Text(
             if (expanded) "Show less" else "Show all $total changes",
             Modifier.padding(start = VeloTheme.medium(4.dp)),
@@ -305,7 +311,8 @@ private fun ShowAllChanges(expanded: Boolean, total: Int, onToggle: () -> Unit) 
  *
  * A release can list a dozen items, and the card's buttons come after this list: drawn whole,
  * a long changelog pushes Download update below the fold at phone sizes (#892). So only the
- * first [WHATS_NEW_COLLAPSED_ITEMS] items are drawn until someone asks for the rest. The control
+ * first [WHATS_NEW_COLLAPSED_ITEMS] items, within [WHATS_NEW_PREVIEW_CHARS] characters, are
+ * drawn until someone asks for the rest. The control
  * that asks is drawn where the drawn items end; the progress message and the buttons follow it
  * in both states, and the note follows it when the list is whole. Leaving the page, checking
  * again or switching channel draws the list collapsed again.
@@ -316,11 +323,11 @@ internal fun WhatsNew(changes: List<ReleaseChanges>) {
     val colors = VeloTheme.surface
     val type = VeloTheme.type
     val total = changes.sumOf { release -> release.sections.sumOf { it.items.size } }
-    val collapsible = total > WHATS_NEW_COLLAPSED_ITEMS
     var expanded by remember { mutableStateOf(false) }
     Text("What’s new", Modifier.fillMaxWidth().testTag("whats-new-title").semantics { heading() }, style = type.body, fontWeight = FontWeight.SemiBold, color = colors.text)
     var n = 0
     var left = if (expanded) total else WHATS_NEW_COLLAPSED_ITEMS
+    var chars = if (expanded) Int.MAX_VALUE else WHATS_NEW_PREVIEW_CHARS
     for (release in changes) {
         if (left == 0) break
         release.heading?.let {
@@ -332,23 +339,25 @@ internal fun WhatsNew(changes: List<ReleaseChanges>) {
                 Eyebrow(section.kind.title.uppercase(), Modifier.fillMaxWidth().testTag("whats-new-section-${section.kind.title.lowercase()}-title"), color = colors.secondary)
                 for (item in section.items) {
                     if (left == 0) break
+                    // A long entry ends the preview even with items left: the collapsed card must keep
+                    // Download update on screen at the largest text size (#892).
+                    if (n > 0 && item.length > chars) break
+                    chars -= item.length
                     left--
                     n++
                     Row(Modifier.fillMaxWidth().testTag("whats-new-item-$n"), horizontalArrangement = Arrangement.spacedBy(VeloTheme.medium(10.dp))) {
                         Box(Modifier.padding(top = VeloTheme.medium(9.dp)).size(VeloTheme.medium(5.dp)).clip(Capsule).background(colors.accent).clearAndSetSemantics { })
-                        // Collapsed, an item is a two-line preview: a 150-character entry would otherwise
-                        // make four items taller than the screen at the largest text size (#892).
-                        Text(item, style = type.value.paragraph(1.45.em), color = colors.text,
-                            maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+                        Text(item, style = type.value.paragraph(1.45.em), color = colors.text)
                     }
                 }
             }
         }
     }
-    if (collapsible) ShowAllChanges(expanded, total) { expanded = !expanded }
+    // A preview can be shorter than the list even when the list has four items or fewer (#892).
+    if (expanded || n < total) ShowAllChanges(expanded, total) { expanded = !expanded }
     // "Skipped a few versions?" is only true of a list that holds every version; collapsed, the
     // note would claim what the four drawn items do not show (#892).
-    if (expanded || !collapsible) {
+    if (expanded || n >= total) {
         Text("Skipped a few versions? Each one since yours is listed here, newest first.", Modifier.fillMaxWidth().testTag("whats-new-skipped-note"),
             style = type.caption.paragraph(1.5.em), color = colors.secondary)
     }
