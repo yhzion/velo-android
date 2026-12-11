@@ -3264,6 +3264,15 @@ test "pointer select: two clicks select the word and drag by words, three the li
     try std.testing.expect(p.pointerSelect(.release, delta[0], delta[1], 3, false).selected);
 }
 
+test "pointer select: a triple click keeps a line's indentation and drops its trailing spaces" {
+    const p = try pointerPane(12, 3, "  gamma  \r\ndelta");
+    defer p.destroy();
+    const gamma = cellAt(4, 0);
+    try std.testing.expect(p.pointerSelect(.press, gamma[0], gamma[1], 3, false).selected);
+    try expectSelected(p, "  gamma");
+    _ = p.pointerSelect(.release, gamma[0], gamma[1], 3, false);
+}
+
 test "pointer select: Shift moves the selection's end on the clicked side to the cell, and its drag moves it on" {
     const p = try pointerPane(12, 4, "alpha one\r\nbeta two\r\ngamma\r\ndelta");
     defer p.destroy();

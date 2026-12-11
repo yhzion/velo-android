@@ -6,11 +6,11 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Changed
 
-- A triple click on a line selects the whole line, indentation included.
+- A triple click on a line keeps its indentation, and a copy no longer carries the trailing spaces a program left on it.
 
 ### Fixed
 
-- Terminal: resizing a pane full of CJK text, emoji or links no longer crashes.
+- Terminal: resizing a pane full of emoji, combined characters or links no longer crashes or hangs.
 
 ## 2.34.1 - 2026-12-11
 

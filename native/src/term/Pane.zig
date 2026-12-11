@@ -674,6 +674,9 @@ pub const Pane = struct {
     gesture: c.GhosttySelectionGesture = null,
     /// The pointer now down made or extended the selection: its release is no click.
     pointer_selected: bool = false,
+    /// The pointer's current selection came from a line gesture (a triple click): copying it trims
+    /// the trailing spaces a program wrote, which libghostty-vt 1.1.0's line selection keeps (#891).
+    line_selected: bool = false,
     /// The pointer now down went down with Shift on a selection: its drag moves that selection's end.
     pointer_extends: bool = false,
     /// The link a finger is on, underlined while it is down (screen coordinates).
@@ -1625,6 +1628,7 @@ pub const Pane = struct {
     }
 
     fn setSelectionLocked(self: *Pane, sel: ?*const c.GhosttySelection) void {
+        self.line_selected = false;
         _ = c.ghostty_terminal_set(self.term, c.GHOSTTY_TERMINAL_OPT_SELECTION, sel);
         self.wake = true;
         self.lock.signal();
@@ -1921,6 +1925,7 @@ pub const Pane = struct {
                 // The app counts the clicks: whatever Ghostty would count, each count takes this unit.
                 const units: c.GhosttySelectionGestureBehaviors = .{ .single_click = unit, .double_click = unit, .triple_click = unit };
                 _ = self.gestureStepLocked(c.GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_PRESS, ref, x, y, &units, null);
+                self.line_selected = clicks >= 3 and self.pointer_selected;
             },
             .drag => if (self.pointer_extends) {
                 _ = self.extendSelectionLocked(x, y, false);
@@ -1996,7 +2001,10 @@ pub const Pane = struct {
         }
         var sel: c.GhosttySelection = .{};
         if (c.ghostty_selection_gesture_event(self.gesture, self.term, event, &sel) != c.GHOSTTY_SUCCESS) return false;
+        // setSelectionLocked ends a line gesture's flag; this step continues the gesture it belongs to.
+        const line = self.line_selected;
         self.setSelectionLocked(&sel);
+        self.line_selected = line;
         self.pointer_selected = true;
         return true;
     }
@@ -2167,7 +2175,10 @@ pub const Pane = struct {
         defer self.lock.unlock();
         var sel: c.GhosttySelection = .{};
         if (c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_SELECTION, &sel) != c.GHOSTTY_SUCCESS) return gpa.alloc(u8, 0);
-        return self.formatTextLocked(gpa, &sel, false);
+        // A line gesture's selection keeps the trailing spaces a program wrote in 1.1.0; upstream
+        // trims them in its clipboard by default. Trim only that case: a drag that ends on a blank
+        // cell must keep the blank the person dragged over (#891).
+        return self.formatTextLocked(gpa, &sel, self.line_selected);
     }
 
     /// Selected text, or the visible screen text when nothing is selected. Caller frees.
