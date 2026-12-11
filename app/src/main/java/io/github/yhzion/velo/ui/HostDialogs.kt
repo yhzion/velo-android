@@ -36,7 +36,8 @@ import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.remoteLabel
 import io.github.yhzion.velo.core.SshRouteDraft
 import io.github.yhzion.velo.core.isSshLocator
-import io.github.yhzion.velo.core.problem
+import io.github.yhzion.velo.core.readyToConfirm
+import io.github.yhzion.velo.core.route
 import io.github.yhzion.velo.core.withTypedHopAdded
 import io.github.yhzion.velo.ui.screenSafeDrawing
 
@@ -55,8 +56,9 @@ import io.github.yhzion.velo.ui.theme.rounded
  * remote needs, has the keys first. [label] and [address] fill it as it opens.
  *
  * For an address the core takes as an ssh login, an Advanced row under the address holds the login's jump hosts and proxy (#886,
- * [SshRouteRows]); there is none for any other address. What it holds goes to [add] with the label and the URL, and Add stays
- * disabled while a hop or a proxy field in it is refused; a hop typed and not yet added is added then. [saved] are the remotes it
+ * [SshRouteRows]); there is none for any other address, which judges nothing of what the rows hold. What they hold goes to [add] with
+ * the label and the URL, and Add stays disabled while a hop or a proxy field in it is refused; a hop typed and not yet added is added
+ * then. An address a saved remote already has keeps the rows that remote has, and the dialog says so. [saved] are the remotes it
  * offers as a jump host.
  */
 @Composable
@@ -77,13 +79,15 @@ fun AddRemoteDialog(
     val fieldFocus = remember { FocusRequester() }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { scanning = it; cameraDenied = !it }
     val accepted = typed.acceptedUrl
-    val ssh = accepted?.let(::isSshLocator) == true
-    val ready = accepted != null && route.problem() == null
+    val sshLogin = accepted?.takeIf(::isSshLocator)
+    // Only an ssh login's rows are on screen to be judged: another address saves none of what they hold.
+    val refused = sshLogin?.let { !route.readyToConfirm(target = it) } ?: false
+    val ready = accepted != null && !refused
 
     VeloDialog("Add Remote", onDismiss, confirmText = "Add", modifier = Modifier.testTag("add-remote-dialog"), confirmEnabled = ready,
         fieldFocus = fieldFocus, tagPrefix = "add-remote", scrimTag = "dialog-scrim", onConfirm = {
             val url = typed.acceptedUrl
-            if (url != null && route.problem() == null) {
+            if (url != null && !refused) {
                 val have = add(name.trim(), url, route.withTypedHopAdded())
                 if (have != null) taken = have else onDismiss()
             }
@@ -111,7 +115,15 @@ fun AddRemoteDialog(
                 ) { Icon(Icons.Default.QrCodeScanner, "Scan QR code", Modifier.size(VeloTheme.medium(18.dp)), tint = glass.text) }
             })
         // Only for an address the core takes as an ssh login (#886).
-        if (ssh) SshRouteRows(advanced, { advanced = !advanced }, route, { route = it; taken = null }, saved, tagPrefix = "add-remote")
+        sshLogin?.let { login ->
+            SshRouteRows(advanced, { advanced = !advanced }, route, { route = it; taken = null }, saved, target = login, tagPrefix = "add-remote")
+            // An address a saved remote already has: nothing of these rows is kept, and that remote's are the ones to change.
+            val kept = route.withTypedHopAdded().route()
+            if (kept != null && !kept.isEmpty()) taken?.let { label ->
+                Text(notSavedNote(label), Modifier.fillMaxWidth().testTag("add-remote-route-not-saved"), style = VeloTheme.type.caption,
+                    color = VeloTheme.surface.secondary)
+            }
+        }
         if (cameraUnavailable) Text(CameraUnavailableMessage, color = VeloTheme.surface.secondary)
         if (cameraDenied) CameraDeniedNotice { cameraDenied = false }
         if (scanning) {
@@ -126,6 +138,9 @@ fun AddRemoteDialog(
         AddressExamples()
     }
 }
+
+/** What the dialog says under the Advanced rows once Add found the address saved already: nothing of them is kept. */
+internal fun notSavedNote(label: String): String = "Not saved: $label is already saved. Change its jump hosts and proxy in its details."
 
 /** What an address looks like: a Rex server's and an ssh login's, in a box under the fields. */
 @Composable

@@ -135,11 +135,14 @@ class HostStore(private val prefs: SharedPreferences) {
         if (next != saved) writeRemotes(next)
     }
 
-    /** Forget the remote [id]: it, its reconnect token, its last session and its shells and commands. Other remotes stay. */
+    /**
+     * Forget the remote [id]: it, its reconnect token, its last session, its shells and commands, and how its ssh login was reached.
+     * Other remotes stay, and so does a hop of theirs that names the removed remote's login: a hop is kept by its login, not by the remote.
+     */
     fun removeRemote(id: String) {
         val saved = remotes()
         val gone = saved.firstOrNull { it.id == id } ?: return
-        prefs.edit()
+        val edit = prefs.edit()
             .putString(REMOTES, json.encodeToString(remoteList, saved - gone))
             .remove(TOKEN + key(gone.url))
             .remove(SESSION + key(gone.url))
@@ -148,7 +151,9 @@ class HostStore(private val prefs: SharedPreferences) {
             .remove(MUTED_TABS + key(gone.url))
             .remove(OPEN_LINKS + gone.id)
             .remove(TAB_STARTS + gone.id)
-            .apply()
+        // Its login's record goes with it, as the host key trusted for that login does (#795): the person was told it is removed from this phone.
+        sshRouteKey(gone.url)?.let { edit.remove(SSH_ROUTE + it) }
+        edit.apply()
     }
 
     /**
@@ -196,8 +201,8 @@ class HostStore(private val prefs: SharedPreferences) {
     /**
      * How the ssh login [url] is reached, what its Advanced rows keep ([SshRoute], #886): null for an address that is not an ssh
      * login, and for a login nothing is kept for. Kept by the login's canonical form ([usableUrl]), as the SSH pool's own file
-     * names it: two spellings of one address read one record, through whichever saved remote the login was typed, and a remote
-     * renamed or removed leaves it.
+ * names it: two spellings of one address read one record, and a renamed remote leaves it; removing the remote takes it
+ * ([removeRemote]).
      */
     fun sshRoute(url: String): SshRoute? = sshRouteKey(url)?.let { key -> prefs.getString(SSH_ROUTE + key, null) }?.let { text ->
         runCatching { json.decodeFromString(SshRoute.serializer(), text) }.getOrNull()

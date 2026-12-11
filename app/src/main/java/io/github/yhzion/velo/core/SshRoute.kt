@@ -18,8 +18,8 @@ enum class ProxyScheme(val label: String) {
 
 /**
  * The proxy an ssh login is reached through (#886): its [scheme], the [host] and [port] it listens on, and the [username] it asks
- * for ("" for none), the host and the username as they were typed. It has no password: the one typed is never kept
- * ([SshRouteDraft]), so no saved form has a field for it.
+ * for ("" for none), the host and the username as they were typed. An IPv6 [host] is kept without the brackets an address writes
+ * around it. It has no password: the one typed is never kept ([SshRouteDraft]), so no saved form has a field for it.
  */
 @Serializable
 data class SshProxy(val scheme: ProxyScheme, val host: String, val port: Int, val username: String = "")
@@ -84,21 +84,57 @@ fun jumpSentence(check: LocatorCheck): String? = when (check.problem) {
     LocatorProblem.Whitespace -> "A jump host has no spaces in it."
     LocatorProblem.Password -> "Remove the password from the jump host."
     LocatorProblem.NoHost -> "Enter the hostname or IP address of the jump host."
+    // Not the address's sentence, which quotes a login the person did not type: the hop is typed as `user@host`, as the field shows.
+    LocatorProblem.NoUser -> "Enter the jump host as user@host."
     LocatorProblem.Malformed -> "Check the format of the jump host: user@host, or user@host:2222 with its port."
     else -> locatorSentence(check)
 }
 
-internal const val PROXY_ADDRESS_ERROR = "Check the proxy's host and port: a name or IP address, and a port from 1 to 65535."
+/**
+ * Why the sound hop [raw] cannot be added beside [jumps] to the login [target] (null: none, as before an address is taken): it names
+ * a hop that is already there, however that is spelled, or the login itself. Null when it can be added. The hop is called by its
+ * login in the sentence.
+ */
+fun hopTaken(raw: String, jumps: List<String>, target: String?): String? {
+    val login = checkJump(raw).url ?: return null
+    val said = login.substringAfter("://")
+    return when {
+        target != null && login == usableUrl(target) -> "$said is this remote's own address, so it cannot be its own jump host."
+        jumps.any { checkJump(it).url == login } -> "$said is already a jump host."
+        else -> null
+    }
+}
+
+internal const val PROXY_HOST_ERROR = "Check the proxy host: a name or an IP address, such as proxy.example or 2001:db8::1."
+internal const val PROXY_HOST_MISSING = "Enter the proxy's host."
+internal const val PROXY_PORT_ERROR = "Check the proxy's port: a number from 1 to 65535."
+internal const val PROXY_PORT_MISSING = "Enter the proxy's port."
 internal const val PROXY_USERNAME_ERROR = "Check the proxy's username: use only letters, digits, ., _ and -, and don't start it with -."
 
 /**
- * What is wrong with the [host] and the [port] given to a proxy, by the rules [checkLocator] applies to a login's host and port: the
- * parser reads the two in the login `ssh://user@HOST:PORT`, which stands in for the login the proxy leads to. So a host that starts
- * with `-`, one with a password or a path in it, and a port outside 1 to 65535 are refused, as they are for an address. A blank host
- * or port is refused too: a proxy needs both, where a jump host without a port means 22. Null when the two are sound.
+ * The proxy host [raw] keeps, as typed: an IPv6 address without the brackets an address writes around it. The host is a field of
+ * its own here, with the port in the next one, so the brackets are the address's syntax, not the host's.
  */
-internal fun proxyAddressProblem(host: String, port: String): String? =
-    if (checkLocator("ssh://user@${host.trim()}:${port.trim()}").problem == null) null else PROXY_ADDRESS_ERROR
+internal fun proxyHostText(raw: String): String = raw.trim().removeSurrounding("[", "]")
+
+/**
+ * What is wrong with the [host] given to a proxy, by the rules [checkLocator] applies to a login's host: the parser reads it in the
+ * login `ssh://user@HOST:22`, which stands in for the login the proxy leads to (an IPv6 address is put back in brackets for it). So a
+ * host that starts with `-`, one with a password or a path in it, and anything but a name or an IP address are refused, as they are for
+ * an address. A blank host is refused too: a proxy needs one. Null when the host is sound.
+ */
+internal fun proxyHostProblem(host: String): String? {
+    val text = proxyHostText(host)
+    return if (checkLocator("ssh://user@${if (text.contains(':')) "[$text]" else text}:22").problem == null) null else PROXY_HOST_ERROR
+}
+
+/**
+ * What is wrong with the [port] given to a proxy, by the rule [checkLocator] applies to a login's port (the parser reads it in
+ * `ssh://user@host:PORT`): a number from 1 to 65535. A blank port is refused too: a proxy needs one, where a jump host without a port
+ * means 22. Null when the port is sound.
+ */
+internal fun proxyPortProblem(port: String): String? =
+    if (checkLocator("ssh://user@host:${port.trim()}").problem == null) null else PROXY_PORT_ERROR
 
 /**
  * What is wrong with the [username] given to a proxy, by the rules [checkLocator] applies to a login's user (the parser reads
@@ -108,23 +144,48 @@ internal fun proxyAddressProblem(host: String, port: String): String? =
 internal fun proxyUsernameProblem(username: String): String? =
     if (username.isBlank() || checkLocator("ssh://${username.trim()}@host").problem == null) null else PROXY_USERNAME_ERROR
 
-/** What the Advanced rows show while a draft cannot be saved: the sentence of each field at fault, null for each that is sound. */
-data class SshRouteProblem(val jump: String? = null, val proxy: String? = null, val username: String? = null)
+/**
+ * What the Advanced rows show while a field of a draft is refused ([SshRouteDraft.problem]): the sentence of each field at fault,
+ * null for each that is sound, and for a proxy's blank host and port while nothing of the proxy is typed yet.
+ */
+data class SshRouteProblem(
+    val jump: String? = null,
+    val host: String? = null,
+    val port: String? = null,
+    val username: String? = null,
+) {
+    val any: Boolean get() = jump != null || host != null || port != null || username != null
+}
 
 /**
- * Why a field of this draft is refused, or null when each is sound: the hop being typed is no login ([checkJump]); the proxy, once
- * one is chosen, has no sound host and port ([proxyAddressProblem]), or its username is no login's ([proxyUsernameProblem]). Each
- * field is judged alone, so each shows what is wrong with it. The hop being typed is judged here only: it is not part of what is
- * saved until it is added ([withTypedHopAdded]).
+ * Why a field of this draft is refused, or null when each is sound ([target] is the login being edited; see [hopTaken]). The hop
+ * being typed is judged here only: it is not part of what is saved until it is added ([withTypedHopAdded]). The proxy, once one is
+ * chosen, has a sound host, port and username ([proxyHostProblem], [proxyPortProblem], [proxyUsernameProblem]); its host and port
+ * say nothing while both are blank, as a blank address says nothing, and the one left blank says so once the other has something.
+ * Each field is judged alone, so each shows what is wrong with it.
  */
-fun SshRouteDraft.problem(): SshRouteProblem? {
+fun SshRouteDraft.problem(target: String? = null): SshRouteProblem? {
     val hop = typed.trim()
+    val chosen = scheme != null
+    val hostTyped = host.isNotBlank()
+    val portTyped = port.isNotBlank()
     val problem = SshRouteProblem(
-        jump = if (hop.isEmpty()) null else jumpSentence(checkJump(hop)),
-        proxy = if (scheme != null) proxyAddressProblem(host, port) else null,
-        username = if (scheme != null) proxyUsernameProblem(username) else null,
+        jump = if (hop.isEmpty()) null else jumpSentence(checkJump(hop)) ?: hopTaken(hop, jumps, target),
+        host = when {
+            !chosen -> null
+            hostTyped -> proxyHostProblem(host)
+            portTyped -> PROXY_HOST_MISSING
+            else -> null
+        },
+        port = when {
+            !chosen -> null
+            portTyped -> proxyPortProblem(port)
+            hostTyped -> PROXY_PORT_MISSING
+            else -> null
+        },
+        username = if (chosen) proxyUsernameProblem(username) else null,
     )
-    return problem.takeIf { it.jump != null || it.proxy != null || it.username != null }
+    return problem.takeIf { it.any }
 }
 
 /**
@@ -137,20 +198,32 @@ fun SshRouteDraft.withTypedHopAdded(): SshRouteDraft {
 }
 
 /**
- * The saved form of this draft, or null while a field of it cannot be kept: an added jump host that is no login, or the proxy,
- * once one is chosen, without a sound host and port or with a username that is no login's. The hop being typed is not part of it:
- * it is added first. The proxy is saved without its password, which no saved form keeps.
- * TODO(#888): ask for the proxy's password when a connection through the proxy needs one.
+ * Whether the rows can be confirmed as they stand ([target] as in [problem]): no field is refused, and what they would keep, the hop
+ * being typed added, can be saved ([route]). False too while the proxy chosen has no host or port yet, which its blank fields do not say.
+ */
+fun SshRouteDraft.readyToConfirm(target: String? = null): Boolean = problem(target) == null && withTypedHopAdded().route() != null
+
+/**
+ * The saved form of this draft, or null while a field of it cannot be kept: an added jump host that is no login, or the proxy, once
+ * one is chosen, without a sound host and port or with a username that is no login's. The hop being typed is not part of it: it is
+ * added first. The proxy is saved without its password, which no saved form keeps; nothing asks for it until #888.
  */
 fun SshRouteDraft.route(): SshRoute? {
     if (jumps.any { checkJump(it).problem != null }) return null
-    problem()?.let { if (it.proxy != null || it.username != null) return null }
-    return SshRoute(jumps, scheme?.let { SshProxy(it, host.trim(), port.trim().toInt(), username.trim()) })
+    if (scheme != null && (proxyHostProblem(host) != null || proxyPortProblem(port) != null || proxyUsernameProblem(username) != null)) return null
+    return SshRoute(jumps, scheme?.let { SshProxy(it, proxyHostText(host), port.trim().toInt(), username.trim()) })
 }
 
 /** The saved remote a jump host names: one kept as a saved remote's `ssh://` locator ([SshRoute]). Null for a hop that was typed. */
 internal fun jumpRemote(jump: String, saved: List<Remote>): Remote? = jump.takeIf(::isSshLocator)?.let { remoteWithUrl(saved, it) }
 
-/** The saved ssh remotes the Advanced rows offer as a jump host: those no hop of [jumps] names, however the hop is spelled. */
-internal fun jumpPicks(saved: List<Remote>, jumps: List<String>): List<Remote> =
-    saved.filter { remote -> isSshLocator(remote.url) && jumps.none { hop -> checkJump(hop).url == remote.url } }
+/**
+ * The saved ssh remotes the Advanced rows offer as a jump host for the login [target]: those no hop of [jumps] names, however the
+ * hop is spelled, and not the remote of that login itself.
+ */
+internal fun jumpPicks(saved: List<Remote>, jumps: List<String>, target: String): List<Remote> {
+    val own = usableUrl(target)
+    return saved.filter { remote ->
+        isSshLocator(remote.url) && remote.url != own && jumps.none { hop -> checkJump(hop).url == remote.url }
+    }
+}
