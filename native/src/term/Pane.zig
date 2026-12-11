@@ -1853,6 +1853,7 @@ pub const Pane = struct {
         self.lock.lock();
         defer self.lock.unlock();
         var sel = self.orderedSelectionLocked() orelse return null;
+        const end_before = sel.end;
         const target = if (start) &sel.start else &sel.end;
         target.* = self.glyphEdge(self.hitLocked(x, y, true) orelse return self.selectionBoundsLocked(), start) orelse return self.selectionBoundsLocked();
         // Never swap the handle under the finger. At a crossing leave just the
@@ -1863,7 +1864,8 @@ pub const Pane = struct {
             target.* = self.glyphEdge(if (start) sel.end else sel.start, start) orelse return self.selectionBoundsLocked();
         const line = self.line_selected;
         self.setSelectionLocked(&sel);
-        self.line_selected = start and line;
+        // A handle that ends where it began leaves the line's back end in place (#891).
+        self.line_selected = line and (start or std.meta.eql(end_before, sel.end));
         return self.selectionBoundsLocked();
     }
 

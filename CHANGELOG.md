@@ -6,7 +6,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Changed
 
-- A triple click highlights a line to its last cell, and copying a line selection drops the spaces a program left at the line end.
+- A triple click selects the whole line, indentation included, and copying a line selection drops the spaces a program left at the line end.
 
 ### Fixed
 
