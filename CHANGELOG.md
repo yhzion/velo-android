@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- Terminal: resizing a pane full of links or large graphemes no longer crashes.
+
 ## 2.34.1 - 2026-12-11
 
 ### Changed
