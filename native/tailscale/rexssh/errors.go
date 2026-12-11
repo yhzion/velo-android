@@ -74,6 +74,10 @@ type Error struct {
 	Code     string `json:"code"`
 	Sentence string `json:"sentence"`
 	Fix      string `json:"fix"`
+	// Hop is the login of the jump host the failure was at, as ParseTarget writes it (#887): the one whose login
+	// failed, or the one that was to open the channel to the next. "" for a failure of the target's own. The app
+	// reads it where it acts on a failure of a hop, as forgetting the key of one that changed (Details).
+	Hop string `json:"hop,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Sentence }
@@ -450,7 +454,7 @@ func hopName(t Target) string {
 // that, a changed host key or a declined prompt would name no host, and a refused password
 // would be read as the target's.
 func errAtHop(hop Target, e *Error) *Error {
-	return &Error{Code: e.Code, Sentence: "Jump host " + hop.User + "@" + hopName(hop) + ": " + e.Sentence, Fix: e.Fix}
+	return &Error{Code: e.Code, Sentence: "Jump host " + hop.User + "@" + hopName(hop) + ": " + e.Sentence, Fix: e.Fix, Hop: hop.String()}
 }
 
 // errHopUnreachable is a jump host (through) that refused the channel to the next one (hop): as
@@ -462,19 +466,33 @@ func errHopUnreachable(hop, through Target, reason string) *Error {
 	if reason != "" {
 		sentence += " The jump host says: " + reason + "."
 	}
-	return &Error{Code: "unreachable", Sentence: sentence}
+	return &Error{Code: "unreachable", Sentence: sentence, Hop: through.String()}
 }
 
 // errHopSilent is a jump host that kept its connection alive but left the channel to the next
 // hop unanswered for channelTimeout. unreachable, as a channel of the target's own host that it
 // leaves unanswered is (errChannelTimeout).
 func errHopSilent(through Target) *Error {
-	return &Error{Code: "unreachable", Sentence: "The jump host " + hopName(through) + " didn't answer in time."}
+	return &Error{Code: "unreachable", Sentence: "The jump host " + hopName(through) + " didn't answer in time.", Hop: through.String()}
 }
 
 // errHopLost is a jump host whose connection ended while it opened the channel to the next hop.
 // closed_before_login, which the core tries again: the hop is logged in to afresh then.
 func errHopLost(hop, through Target) *Error {
 	return &Error{Code: "closed_before_login", Sentence: "The connection to the jump host " + hopName(through) + " ended before " +
-		hop.Host + " on port " + strconv.Itoa(hop.port()) + " was reached."}
+		hop.Host + " on port " + strconv.Itoa(hop.port()) + " was reached.", Hop: through.String()}
+}
+
+// errRouteRepeats is a route that names the jump host hop twice: a chain through it would go round in a ring of its
+// own. malformed, as a locator the pool cannot read is: the route is the app's to change, and trying again is not.
+func errRouteRepeats(t, hop Target) *Error {
+	return &Error{Code: "malformed", Sentence: "Velo can't reach " + t.User + "@" + hopName(t) + ": its route goes through the jump host " +
+		hop.User + "@" + hopName(hop) + " twice."}
+}
+
+// errHopBusy is a jump host whose login another remote's chain began, and which did not finish in the time a login
+// step gets (Pool.stepTimeout): it may be waiting for a person. unreachable, which the core tries again: by then the
+// login is done, and the next chain finds the connection.
+func errHopBusy(through Target) *Error {
+	return &Error{Code: "unreachable", Sentence: "The jump host " + hopName(through) + " is still being connected to for another remote.", Hop: through.String()}
 }

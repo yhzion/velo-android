@@ -105,7 +105,7 @@ const (
 func (p *Pool) under(tg *target, how approach, stream net.Conn, via *target) (raw net.Conn, hops []*target, err error) {
 	switch how {
 	case overStream:
-		p.ride(via) // held from now: by this login, then by its connection (Pool.letGo)
+		via.ride() // held from now: by this login, then by its connection (Pool.letGo)
 		return stream, []*target{via}, nil
 	case byRoute:
 		if jumps, ok := p.jumps(tg.key); ok {
@@ -126,10 +126,17 @@ func (p *Pool) under(tg *target, how approach, stream net.Conn, via *target) (ra
 	return raw, nil, nil
 }
 
-// chain reaches the target through its route's jump hosts, in order: the first is dialed by its own address and
-// logged in; each one after is logged in over a direct-tcpip channel from the one before, unless it has a connection
-// live already; and the stream returned is the channel from the last to the target's own address, for the target's
-// handshake. That last hop comes back held (hops), for the target's login to let go of, or its connection to keep.
+// chain reaches the target through its route's jump hosts, in order. The chain starts at the last hop that is
+// connected already: each one after it is logged in over a direct-tcpip channel from the one before, unless it has a
+// connection live already, and the stream returned is the channel from the last to the target's own address, for the
+// target's handshake. A hop before the one the chain starts at is reached for nothing: not dialed, not asked, so one
+// that is out of reach now does not stop a target whose later hops are connected. That last hop comes back held
+// (hops), for the target's login to let go of, or its connection to keep.
+//
+// Every hop is logged in to as a hop: by its own address, or over a channel this chain opened. Never over the hop's
+// own route, which may name this chain's target back (two saved remotes, each the other's jump host) and wait for it
+// for good. So a login under way is joined only when it was started as this chain's hop login is (Pool.loggedInAs),
+// and a route that names a hop twice, a ring of its own, is refused.
 //
 // A hop is a target of the pool like any other, so a connection to it is shared (with the hop's own remote too), its
 // login asks its questions under the hop's own name and offers the pool's identities, and a failure of it is the
@@ -145,39 +152,56 @@ func (p *Pool) chain(tg *target, jumps []Target) (stream net.Conn, hops []*targe
 	ctx := tg.ctx
 	var held []*target // the hops this chain holds, and no connection rides on yet
 	var c *sshConn     // the connection of the hop before, that the next stream goes through
+	var prev *target   // the hop c is the connection of, while the chain holds it
 	giveUp := func(cause error) (net.Conn, []*target, error) {
 		p.letGo(held)
 		return nil, nil, cause
 	}
-	for i, hop := range jumps {
-		htg := p.hop(hop)
-		p.ride(htg)
+	seen := make(map[string]bool, len(jumps))
+	for _, hop := range jumps {
+		if seen[hop.String()] {
+			return giveUp(errRouteRepeats(tg.t, hop))
+		}
+		seen[hop.String()] = true
+	}
+	// The chain starts at the last hop connected already (Pool.hopLive holds nothing): the ones before it are not
+	// in the way of the rest.
+	from := len(jumps) - 1
+	for from > 0 && p.hopLive(jumps[from]) == nil {
+		from--
+	}
+	for i := from; i < len(jumps); i++ {
+		hop := jumps[i]
+		htg := p.hop(hop) // held from now, as it is taken
 		held = append(held, htg)
+		if next := htg.live(); next != nil {
+			c, prev = next, htg // reached already: the hop before is not needed for it
+			continue
+		}
 		how, toHop, via := byAddress, net.Conn(nil), (*target)(nil)
-		if i > 0 {
-			if next := htg.live(); next != nil {
-				c = next
-				continue // reached already: the hop before is not needed for it
-			}
+		if c != nil {
 			if toHop, err = p.forward(ctx, c, hop, jumps[i-1]); err != nil {
 				return giveUp(err)
 			}
-			how, via = overStream, held[len(held)-2]
+			how, via = overStream, prev
 		}
 		if c, err = p.loggedInAs(ctx, htg, how, toHop, via); err != nil {
 			if ctx.Err() != nil {
 				return giveUp(ctx.Err())
 			}
 			var e *Error
-			if errors.As(err, &e) {
+			if errors.As(err, &e) && e.Hop == "" { // one that names a hop already names the right one
 				err = errAtHop(hop, e)
 			}
 			return giveUp(err)
 		}
 		if via != nil && slices.Contains(c.hops, via) { // the hop's connection rides on the one before: it holds it now
 			p.unride(via)
-			held = slices.Delete(held, len(held)-2, len(held)-1)
+			if at := slices.Index(held, via); at >= 0 {
+				held = slices.Delete(held, at, at+1)
+			}
 		}
+		prev = htg
 	}
 	last := held[len(held)-1]
 	if stream, err = p.forward(ctx, c, tg.t, jumps[len(jumps)-1]); err != nil {
@@ -213,7 +237,9 @@ func (p *Pool) forward(ctx context.Context, c *sshConn, to, through Target) (net
 	return nil, errHopLost(to, through)
 }
 
-// hop is the target of a jump host (#887): made as target makes one, but not as anybody's own target (target.own).
+// hop is the login hop as a target of the pool (#887), held once from now: made as target makes one, but not as
+// anybody's own target (target.own). The rider is counted with the lookup, under the pool's lock: between two steps a
+// chain could be given a hop that its last holder let go of meanwhile, a shut one (Pool.unride).
 func (p *Pool) hop(t Target) *target {
 	key := t.String()
 	p.mu.Lock()
@@ -224,12 +250,25 @@ func (p *Pool) hop(t Target) *target {
 		tg = &target{t: t, key: key, ctx: ctx, cancel: cancel}
 		p.targets[key] = tg
 	}
+	tg.ride()
 	return tg
 }
 
-// ride holds tg's connection for a login that rides on it, from before that login waits for it: a hop held is not
-// dropped meanwhile (Pool.unride).
-func (p *Pool) ride(tg *target) {
+// hopLive is the connection of the login hop while one is live already, else nil. Nothing is made and nothing held:
+// the chain looks for where it starts before it holds anything (Pool.chain).
+func (p *Pool) hopLive(t Target) *sshConn {
+	p.mu.Lock()
+	tg := p.targets[t.String()]
+	p.mu.Unlock()
+	if tg == nil {
+		return nil
+	}
+	return tg.live()
+}
+
+// ride counts one rider of tg: a login or a connection that reaches its own target through it, a jump host of theirs.
+// Called with the pool's lock held (Pool.hop), or for a hop the caller holds already (Pool.under).
+func (tg *target) ride() {
 	tg.mu.Lock()
 	tg.riders++
 	tg.mu.Unlock()
@@ -257,12 +296,15 @@ func (tg *target) live() *sshConn {
 // next chain through it logs in to it afresh. So the hops a chain opened are nobody's once what rode on them ended,
 // unless another target rides on them too, or the hop is a remote of its own. Own and riders are read together, under
 // the pool's lock, as target sets the one.
+//
+// Only the hop the pool still keeps under its key is dropped. One let go of earlier was shut and left under its key
+// by a later chain's own target: a release that comes in late for the old one takes nothing of the new one.
 func (p *Pool) unride(tg *target) {
 	drop := false
 	p.mu.Lock()
 	tg.mu.Lock()
 	tg.riders--
-	if drop = tg.riders == 0 && !tg.own; drop {
+	if drop = tg.riders == 0 && !tg.own && p.targets[tg.key] == tg; drop {
 		delete(p.targets, tg.key)
 	}
 	tg.mu.Unlock()

@@ -634,3 +634,334 @@ func TestTheTargetsHandshakeKeepsItsWholeTimeAfterASlowHop(t *testing.T) {
 	// banner's 500 ms.
 	roundTrip(t, mustOpen(t, p, c.target.locator()), c.target, "after a slow jump host")
 }
+
+// Two saved remotes, each the other's jump host, dial at once as the app's start dials its saved remotes: each chain
+// dials its hop by its own address itself and joins nothing the other remote started, so neither waits for the other.
+func TestTwoRemotesEachTheOthersJumpHostBothReachTheirs(t *testing.T) {
+	c := newChain(t)
+	p := newTestPool(t, t.TempDir(), trusting())
+	mustSetRoute(t, p, c.outer.locator(), record("null", hop(c.inner)))
+	mustSetRoute(t, p, c.inner.locator(), record("null", hop(c.outer)))
+
+	type opened struct {
+		s   *testServer
+		c   net.Conn
+		err error
+	}
+	results := make(chan opened, 2)
+	for _, s := range []*testServer{c.outer, c.inner} {
+		go func(s *testServer) {
+			c, err := p.Open(context.Background(), s.locator())
+			results <- opened{s, c, err}
+		}(s)
+	}
+	for range 2 {
+		select {
+		case got := <-results:
+			if got.err != nil {
+				t.Fatalf("Open(%s): %v", hostPort(got.s), got.err)
+			}
+			t.Cleanup(func() { got.c.Close() })
+			roundTrip(t, got.c, got.s, "each through the other")
+		case <-time.After(15 * time.Second):
+			t.Fatal("a remote is still waiting for the other: each is the other's jump host")
+		}
+	}
+	// However the two began (a remote whose hop is connected already by the other's chain uses that connection), each
+	// host was dialed by its own address at most once, by whichever chain got there first: no chain went round the ring
+	// and dialed it a second time.
+	other := map[*testServer]*testServer{c.outer: c.inner, c.inner: c.outer}
+	for s, via := range other {
+		if byAddress := s.Logins() - len(via.TcpForwards()); byAddress > 1 || s.Logins() > 2 {
+			t.Errorf("%s: %d connections, %d through %s; want at most one by its own address and two logins", hostPort(s), s.Logins(), len(via.TcpForwards()), hostPort(via))
+		}
+	}
+}
+
+// A chain joins a hop login another chain began, and waits for it no longer than a login step gets (stepTimeout). The
+// outer hop's first connection is slow here: the second remote's chain gives up on joining it in time, and the first
+// goes on to connect.
+func TestAChainWaitingForAnotherRemotesHopLoginGivesUpAfterAStep(t *testing.T) {
+	c := newChain(t)
+	second := newTestServer(t)
+	second.install("rex")
+	p := newTestPool(t, t.TempDir(), trusting())
+	p.connectTimeout, p.stepTimeout = 5*time.Second, 300*time.Millisecond
+	var mu sync.Mutex
+	slow := true
+	var d net.Dialer
+	p.dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		mu.Lock()
+		wait := slow && addr == hostPort(c.outer)
+		if wait {
+			slow = false
+		}
+		mu.Unlock()
+		if wait {
+			time.Sleep(1500 * time.Millisecond)
+		}
+		return d.DialContext(ctx, network, addr)
+	}
+	mustSetRoute(t, p, c.target.locator(), record("null", hop(c.outer)))
+	mustSetRoute(t, p, second.locator(), record("null", hop(c.outer)))
+
+	first := make(chan error, 1)
+	go func() {
+		c, err := p.Open(context.Background(), c.target.locator())
+		if err == nil {
+			c.Close()
+		}
+		first <- err
+	}()
+	// Its own login, then the one its chain began to the hop.
+	waitFor(t, 5*time.Second, "the first chain to begin the hop's login", func() bool { return goroutines("rexssh.(*Pool).runLogin") >= 2 })
+	began := time.Now()
+	_, err := p.Open(ctxFor(t, 10*time.Second), second.locator())
+	e := asError(t, err)
+	want := "The jump host " + hopName(targetOf(t, c.outer)) + " is still being connected to for another remote."
+	if e.Code != "unreachable" || e.Sentence != want || e.Hop != targetOf(t, c.outer).String() {
+		t.Fatalf("error = %+v, want unreachable %q at the hop", *e, want)
+	}
+	if took := time.Since(began); took >= 1200*time.Millisecond {
+		t.Errorf("the second chain waited %v for the hop's login; want less than a step", took)
+	}
+	select {
+	case err := <-first:
+		if err != nil {
+			t.Fatalf("the first remote: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first remote did not connect")
+	}
+}
+
+// The chain starts at the last hop connected already: a hop before it that is out of reach is not dialed, and is
+// asked for nothing.
+func TestAChainStartsAtTheLastJumpHostConnectedAlready(t *testing.T) {
+	c := newChain(t)
+	dead := deadServer(t)
+	deadHop := strings.TrimPrefix(dead, "ssh://")
+	questions := 0
+	a := &asker{fn: func(q Question) (string, bool) {
+		if q.Target == dead {
+			questions++ // asked of the hop out of reach
+		}
+		return "trust", q.Kind == "hostkey"
+	}}
+	dialed := map[string]bool{}
+	var mu sync.Mutex
+	var d net.Dialer
+	p := NewPool(t.TempDir(), func(ctx context.Context, network, addr string) (net.Conn, error) {
+		mu.Lock()
+		dialed[addr] = true
+		mu.Unlock()
+		return d.DialContext(ctx, network, addr)
+	}, a)
+	t.Cleanup(p.CloseAll)
+	roundTrip(t, mustOpen(t, p, c.inner.locator()), c.inner, "the inner hop as a remote")
+	mustSetRoute(t, p, c.target.locator(), record("null", deadHop, hop(c.inner)))
+
+	roundTrip(t, mustOpen(t, p, c.target.locator()), c.target, "from the hop connected already")
+	mu.Lock()
+	outOfReach := dialed[strings.TrimPrefix(dead, "rex@")]
+	mu.Unlock()
+	if outOfReach || questions != 0 {
+		t.Errorf("the hop out of reach: dialed %v, questions %d; want neither", outOfReach, questions)
+	}
+	if c.inner.Handshakes() != 1 {
+		t.Errorf("the inner hop took %d logins, want the one it had", c.inner.Handshakes())
+	}
+	if got, want := c.inner.TcpForwards(), []string{hostPort(c.target)}; !equalStrings(got, want) {
+		t.Errorf("the inner hop forwarded to %q, want %q", got, want)
+	}
+}
+
+// A hop is held as it is taken, and a release that comes in late for a hop let go of earlier takes nothing of the one
+// under its key now: a chain is never given a hop that is dropped under it, and never drops another chain's.
+func TestAHopIsHeldAsItIsTakenAndALateReleaseTakesOnlyItsOwn(t *testing.T) {
+	c := newChain(t)
+	p := newTestPool(t, t.TempDir(), trusting())
+	inner := targetOf(t, c.inner)
+
+	// Held as it is taken: the holder before lets go, and the hop stays for the one that took it.
+	before := p.hop(inner)
+	after := p.hop(inner)
+	if before != after {
+		t.Fatal("two targets for one hop")
+	}
+	p.unride(before)
+	if p.targets[inner.String()] != after || after.ctx.Err() != nil {
+		t.Fatal("the hop was dropped while a chain held it")
+	}
+
+	// The last holder lets go: the hop is dropped, and a later chain's is another one under the same key. A ride and
+	// release of the old one, in the order that used to be possible between two steps, take nothing of the new one.
+	p.unride(after)
+	if after.ctx.Err() == nil {
+		t.Fatal("the hop nobody holds was not dropped")
+	}
+	fresh := p.hop(inner)
+	if fresh == after || p.targets[inner.String()] != fresh {
+		t.Fatal("the later chain did not get a hop of its own")
+	}
+	before.ride()
+	p.unride(before)
+	if p.targets[inner.String()] != fresh || fresh.ctx.Err() != nil {
+		t.Error("a release in late for the old hop took the new one")
+	}
+	p.unride(fresh)
+}
+
+// Forgetting a remote that is a jump host of another leaves what rides on it: Disconnect closes that remote alone
+// (#630). With its remote gone the hop is nobody's own: the last rider to end takes it.
+func TestForgettingAJumpHostThatIsARemoteKeepsWhatRidesOnIt(t *testing.T) {
+	c := newChain(t)
+	p := newTestPool(t, t.TempDir(), trusting())
+	mustSetRoute(t, p, c.target.locator(), record("null", hop(c.outer)))
+	ride := mustOpen(t, p, c.target.locator())
+	roundTrip(t, mustOpen(t, p, c.outer.locator()), c.outer, "the hop as a remote")
+
+	p.Forget(c.outer.locator())
+	roundTrip(t, ride, c.target, "still through the hop")
+	if c.outer.Closed() != 0 {
+		t.Errorf("the hop's connection ended %d times, want none: a remote rides on it", c.outer.Closed())
+	}
+
+	p.Forget(c.target.locator())
+	waitFor(t, 5*time.Second, "the hop's connection to end once nothing rides on it", func() bool { return c.outer.Closed() == 1 })
+	noPoolGoroutineLeft(t)
+}
+
+// A failure at a jump host carries the hop's login in its own field, "hop" in the JSON the core reads: the app acts
+// on the hop with it, and reads no name out of the sentence. A failure of the target's own carries none.
+func TestAFailureAtAJumpHostCarriesTheHopsLogin(t *testing.T) {
+	c := newChain(t)
+	c.inner.set(func(s *testServer) { s.password = "seekrit" })
+	a := &asker{fn: func(q Question) (string, bool) {
+		if q.Kind == "hostkey" {
+			return "trust", true
+		}
+		return answerCancel, false
+	}}
+	p := newTestPool(t, t.TempDir(), a)
+	mustSetRoute(t, p, c.target.locator(), record("null", hop(c.inner)))
+	_, err := p.Open(ctxFor(t, 10*time.Second), c.target.locator())
+	e := asError(t, err)
+	inner := targetOf(t, c.inner).String()
+	js, _ := json.Marshal(e)
+	if e.Hop != inner || !strings.Contains(string(js), `"hop":"`+inner+`"`) {
+		t.Fatalf("error = %+v, JSON %s; want the hop %q", *e, js, inner)
+	}
+
+	// A channel a hop refused carries the hop that was to open it.
+	c.outer.set(func(s *testServer) { s.refuseTcp = true })
+	mustSetRoute(t, p, c.target.locator(), record("null", hop(c.outer), hop(c.inner)))
+	_, err = p.Open(ctxFor(t, 10*time.Second), c.target.locator())
+	if e = asError(t, err); e.Hop != targetOf(t, c.outer).String() {
+		t.Fatalf("error = %+v; want the hop that refused the channel", *e)
+	}
+
+	own := newTestServer(t)
+	own.install("rex")
+	own.set(func(s *testServer) { s.password = "seekrit" })
+	_, err = newTestPool(t, t.TempDir(), a).Open(ctxFor(t, 10*time.Second), own.locator())
+	if e = asError(t, err); e.Hop != "" {
+		t.Fatalf("error = %+v; want no hop for the target's own failure", *e)
+	}
+}
+
+// A route that names a jump host twice is a ring of its own: refused before anything is dialed, as malformed.
+func TestARouteNamingAJumpHostTwiceIsMalformed(t *testing.T) {
+	c := newChain(t)
+	p := newTestPool(t, t.TempDir(), trusting())
+	mustSetRoute(t, p, c.target.locator(), record("null", hop(c.outer), hop(c.inner), hop(c.outer)))
+
+	_, err := p.Open(ctxFor(t, 10*time.Second), c.target.locator())
+	e := asError(t, err)
+	want := "Velo can't reach rex@" + hopName(targetOf(t, c.target)) + ": its route goes through the jump host rex@" + hopName(targetOf(t, c.outer)) + " twice."
+	if e.Code != "malformed" || e.Sentence != want {
+		t.Fatalf("error = %+v, want malformed %q", *e, want)
+	}
+	for _, s := range []*testServer{c.target, c.inner, c.outer} {
+		if s.Logins() != 0 {
+			t.Errorf("%s took %d connections, want none", hostPort(s), s.Logins())
+		}
+	}
+}
+
+// A chain never joins the login the hop's own remote began, which goes by the hop's own route: that one may be on its
+// way through a slow host, and may name this chain's target back. The chain dials the hop by its own address itself.
+func TestAChainDoesNotJoinTheHopOwnRemotesLogin(t *testing.T) {
+	c := newChain(t)
+	slow := newTestServer(t)
+	slow.install("rex")
+	slow.set(func(s *testServer) { s.bannerDelay = 3 * time.Second })
+	p := newTestPool(t, t.TempDir(), trusting())
+	p.connectTimeout, p.handshakeFloor = 10*time.Second, 6*time.Second
+	mustSetRoute(t, p, c.inner.locator(), record("null", hop(slow)))
+	mustSetRoute(t, p, c.target.locator(), record("null", hop(c.inner)))
+	hopRemote := make(chan error, 1)
+	go func() {
+		c, err := p.Open(context.Background(), c.inner.locator())
+		if err == nil {
+			c.Close()
+		}
+		hopRemote <- err
+	}()
+	waitFor(t, 5*time.Second, "the hop's own remote to be under way through the slow host", func() bool { return slow.Logins() > 0 })
+
+	began := time.Now()
+	roundTrip(t, mustOpen(t, p, c.target.locator()), c.target, "while the hop's own remote waits elsewhere")
+	if took := time.Since(began); took > 1500*time.Millisecond {
+		t.Errorf("the chain took %v: it waited for the hop's own remote's login", took)
+	}
+	// The hop was dialed by this chain alone so far: its own remote's login is still on its way through the slow host.
+	if got := c.inner.Logins(); got != 1 {
+		t.Errorf("the inner hop took %d connections, want the one this chain made", got)
+	}
+	select {
+	case err := <-hopRemote:
+		if err != nil {
+			t.Fatalf("the hop's own remote: %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("the hop's own remote did not connect")
+	}
+}
+
+// A hop's login that waits out a turn-away pause is ended by the target being forgotten meanwhile: the channel the
+// chain opened to that hop from the one before is closed with it, not left open on that hop's connection until the
+// hop's sshd gives up on it.
+func TestAStreamToAHopIsClosedWhenItsTargetIsForgottenInALoginsWait(t *testing.T) {
+	c := newChain(t)
+	p := newTestPool(t, t.TempDir(), trusting())
+	p.turnAwayPause = 3 * time.Second
+	// The outer hop is a remote of its own, so its connection outlives the chain: a channel left open on it would stay.
+	roundTrip(t, mustOpen(t, p, c.outer.locator()), c.outer, "the outer hop as a remote")
+	mustSetRoute(t, p, c.target.locator(), record("null", hop(c.outer), hop(c.inner)))
+	// The inner hop turned a login away after a right password, and nobody holds it now: its next login, the chain's,
+	// waits out the pause before it goes on, and ends when the chain lets go of the hop.
+	hopT := targetOf(t, c.inner)
+	inner := &target{t: hopT, key: hopT.String(), turnAways: turnAwayCount{n: 1, at: p.now()}}
+	inner.ctx, inner.cancel = context.WithCancel(context.Background())
+	p.mu.Lock()
+	p.targets[inner.key] = inner
+	p.mu.Unlock()
+
+	stream := make(chan error, 1)
+	go func() {
+		c, err := p.Open(context.Background(), c.target.locator())
+		if err == nil {
+			c.Close()
+		}
+		stream <- err
+	}()
+	waitFor(t, 5*time.Second, "the channel to the inner hop", func() bool { return len(c.outer.TcpForwards()) == 1 })
+
+	p.Forget(c.target.locator())
+	if err := <-stream; err == nil {
+		t.Fatal("the forgotten target connected")
+	}
+	// Closed from the hop before, the inner hop's connection to it ends before any handshake.
+	waitFor(t, 2*time.Second, "the channel to the inner hop to close", func() bool { return c.inner.Abandoned() == 1 })
+}

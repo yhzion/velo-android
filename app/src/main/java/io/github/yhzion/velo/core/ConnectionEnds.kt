@@ -71,10 +71,23 @@ internal fun nodeAtEnd(url: String, state: TailnetState, paused: Boolean): Strin
 internal object ConnectionEnds {
     private val ends = mutableStateMapOf<String, ConnectionEnd>()
     private val errors = mutableMapOf<String, FailureReason>()
+    /** By remote URL, the login of the jump host its last reported SSH failure was at (#887); none for the remote's own. */
+    private val hops = mutableStateMapOf<String, String>()
     fun lastError(url: String) = errors[url]
-    fun recordError(url: String, reason: FailureReason) { errors[url] = reason }
+    /** [hop] is the login of the jump host the failure was at, "" for the remote's own (#887). */
+    fun recordError(url: String, reason: FailureReason, hop: String = "") {
+        errors[url] = reason
+        if (hop.isEmpty()) hops -= url else hops[url] = hop
+    }
+    /** The remote [url] connected again: what stopped it before is not what its Details act on. */
+    fun reached(url: String) { hops -= url }
+    /**
+     * The jump host whose changed key was the remote [url]'s last reported failure (#887), or null: then the remote's
+     * own key is the one its Details show and forget.
+     */
+    fun changedKeyHost(url: String): String? = hops[url]?.takeIf { errors[url] == FailureReason.KeyChanged }
     operator fun get(url: String) = ends[url]
-    fun forget(url: String) { ends.remove(url); errors.remove(url) }
+    fun forget(url: String) { ends.remove(url); errors.remove(url); hops.remove(url) }
     fun record(url: String, status: String, reason: EndReason?, revision: Long?, node: String?) {
         ends[url] = ConnectionEnd(System.currentTimeMillis(), connectionPhase(status, removed = false), reason, node, revision)
     }

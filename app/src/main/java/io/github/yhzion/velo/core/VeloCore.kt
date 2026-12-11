@@ -203,8 +203,9 @@ interface CoreListener {
     fun onPrompt(json: String): Boolean
     /** The token the Rex server at [address] issued for this phone (its welcome): it is kept for that address. */
     fun onReconnectToken(address: String, token: String)
-    /** [fix]: a one-line command that fixes the failure, for "Copy command" (from the SSH pool); "" when none. */
-    fun onError(code: String, message: String, fix: String)
+    /** [fix]: a one-line command that fixes the failure, for "Copy command" (from the SSH pool); "" when none.
+     *  [hop]: the login of the jump host the failure was at (#887); "" when it was the remote's own. */
+    fun onError(code: String, message: String, fix: String, hop: String = "")
     /**
      * Runs on a render thread, also after `VeloCore.destroy`: a render thread the core gave up may
      * still call it (#178). Use only app-wide state, never the core or this connection's state.

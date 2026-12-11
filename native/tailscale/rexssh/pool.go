@@ -396,6 +396,11 @@ func installKey(ctx context.Context, client *ssh.Client, line string) error {
 // Forget drops the target's connection (and a login in progress), its remembered socket and
 // refusal, and what its logins carry over to the next (the stall mark, the refusal to tell
 // of, the closes counted).
+//
+// A jump host that other targets' logins ride on (#887) keeps its connection for them: the
+// target is nobody's own from now (target.own), and the last of them to let go drops it. The
+// remote forgotten is the hop's own, and Disconnect closes that remote alone (#630): the
+// remotes reached through it stay connected.
 func (p *Pool) Forget(locator string) {
 	t, err := ParseTarget(locator)
 	if err != nil {
@@ -404,7 +409,18 @@ func (p *Pool) Forget(locator string) {
 	key := t.String()
 	p.mu.Lock()
 	tg := p.targets[key]
-	delete(p.targets, key)
+	if tg != nil {
+		tg.mu.Lock()
+		if tg.riders > 0 {
+			tg.own = false
+			tg.mu.Unlock()
+			p.mu.Unlock()
+			p.store.forget(key)
+			return
+		}
+		tg.mu.Unlock()
+		delete(p.targets, key)
+	}
 	p.mu.Unlock()
 	if tg != nil {
 		tg.shut()
@@ -450,6 +466,7 @@ type target struct {
 	mu        sync.Mutex
 	conn      *sshConn
 	login     *flight[*sshConn]
+	loginHow  approach // how the login under way reaches the hop: a chain joins it only when it reaches its own the same way (loggedInAs)
 	probe     *flight[route]
 	candidate string // the rex that answered the probe, while this process runs
 	// riders: the connections and logins under way that reach their own target through this one, a jump host of
@@ -590,8 +607,13 @@ func (p *Pool) loggedIn(ctx context.Context, tg *target) (*sshConn, error) {
 
 // loggedInAs is loggedIn for a jump host of another target's login (#887, Pool.chain): the hop's live connection, or
 // its login started now, reaching the hop as how says (approach). A login over a stream (overStream) rides on via,
-// the hop that opened the stream, and its connection holds it. A connection live already, or a login under way,
-// reached the hop its own way: the stream given with it is closed then, unused.
+// the hop that opened the stream, and its connection holds it.
+//
+// A login under way is joined only when it was started as this chain's hop login would be, by the same approach. One
+// the hop's own remote started (byRoute, over the hop's own route) is left to itself, and the chain makes its own:
+// that route may name this chain's target back (two saved remotes, each the other's jump host), and the two would
+// wait for each other for good. A join waits no longer than a login step gets (stepTimeout), for the login joined
+// may be waiting for a person. The stream given is closed, unused, when the connection found was reached another way.
 func (p *Pool) loggedInAs(ctx context.Context, tg *target, how approach, stream net.Conn, via *target) (*sshConn, error) {
 	tg.mu.Lock()
 	if c := tg.conn; c != nil && c.alive() {
@@ -601,16 +623,25 @@ func (p *Pool) loggedInAs(ctx context.Context, tg *target, how approach, stream 
 		}
 		return c, nil
 	}
-	f := tg.login
-	if f == nil {
+	f, joined := tg.login, tg.login != nil && tg.loginHow == how
+	if !joined {
 		f = &flight[*sshConn]{done: make(chan struct{})}
-		tg.login = f
+		tg.login, tg.loginHow = f, how
 		go p.runLogin(tg, f, how, stream, via)
 	} else if stream != nil {
 		stream.Close()
 	}
 	tg.mu.Unlock()
-	return f.wait(ctx)
+	if !joined {
+		return f.wait(ctx)
+	}
+	bctx, cancel := context.WithTimeout(ctx, p.stepTimeout)
+	defer cancel()
+	c, err := f.wait(bctx)
+	if err != nil && bctx.Err() != nil && ctx.Err() == nil {
+		return nil, errHopBusy(tg.t)
+	}
+	return c, err
 }
 
 func (p *Pool) runLogin(tg *target, f *flight[*sshConn], how approach, stream net.Conn, via *target) {
@@ -623,7 +654,9 @@ func (p *Pool) runLogin(tg *target, f *flight[*sshConn], how approach, stream ne
 	if err == nil {
 		tg.conn = c
 	}
-	tg.login = nil
+	if tg.login == f { // another's may have taken its place meanwhile (loggedInAs)
+		tg.login = nil
+	}
 	tg.mu.Unlock()
 	if c != nil {
 		go p.keepalive(c)
@@ -971,6 +1004,9 @@ func (p *Pool) login(tg *target, how approach, stream net.Conn, via *target) (*s
 		case <-timer.C:
 		case <-tg.ctx.Done():
 			timer.Stop()
+			if stream != nil {
+				stream.Close() // a channel a hop opened: not left open on it until its sshd gives up
+			}
 			return nil, errClosedBeforeLogin(t)
 		}
 	}

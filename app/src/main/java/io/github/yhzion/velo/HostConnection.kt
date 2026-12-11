@@ -1221,7 +1221,7 @@ open class HostConnection(
         main.post { if (!destroyed) env.store.saveToken(url, address, token) }
     }
 
-    override fun onError(code: String, message: String, fix: String) {
+    override fun onError(code: String, message: String, fix: String, hop: String) {
         // Read on the core's thread, when the core hands the failure over: the dial it answers.
         val dial = dials
         main.post {
@@ -1236,7 +1236,7 @@ open class HostConnection(
                     else -> message
                 }
                 failure = ConnectionFailure(code, reason)
-                ConnectionEnds.recordError(url, FailureReason.from(code, message))
+                ConnectionEnds.recordError(url, FailureReason.from(code, message), hop)
                 failureDial = dial
                 return@post
             }
@@ -1248,7 +1248,7 @@ open class HostConnection(
             failure = keptFailure(failure, state.status, reported)
             if (reported != null && failure === reported) {
                 failureDial = dial
-                ConnectionEnds.recordError(url, FailureReason.from(code, message))
+                ConnectionEnds.recordError(url, FailureReason.from(code, message), hop)
             }
             stoppedOn = stoppedAfter(stoppedOn, DialEvent.Failed(code))
             onStatusChanged(this)

@@ -22,7 +22,7 @@ const Fixture = struct {
         f.reports.append(t.allocator, t.allocator.dupe(u8, r) catch unreachable) catch unreachable;
     }
     fn state(_: *anyopaque, _: u64, _: []const u8, _: ?[]const u8) void {}
-    fn err(_: *anyopaque, _: []const u8, _: []const u8, _: []const u8) void {}
+    fn err(_: *anyopaque, _: []const u8, _: []const u8, _: []const u8, _: []const u8) void {}
     fn token(_: *anyopaque, _: []const u8, _: []const u8) void {}
     fn glyph(_: *anyopaque, _: []const u8, _: bool, _: bool, _: u32, _: u32, _: u32) ?pane.GlyphBitmap {
         return null;

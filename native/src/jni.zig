@@ -101,7 +101,7 @@ const Handle = struct {
             .on_prompt = try jni.methodId(env, global, "onPrompt", "(Ljava/lang/String;)Z"),
             .on_state = try jni.methodId(env, global, "onState", "(JZLjava/lang/String;)V"),
             .on_reconnect_token = try jni.methodId(env, global, "onReconnectToken", "(Ljava/lang/String;Ljava/lang/String;)V"),
-            .on_error = try jni.methodId(env, global, "onError", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
+            .on_error = try jni.methodId(env, global, "onError", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
             .glyphs = source,
             .ca_dirs = ca_dirs,
         };
@@ -227,11 +227,11 @@ fn onReconnectToken(ctx: *anyopaque, address: []const u8, token: []const u8) voi
     self.notify(self.on_reconnect_token, &.{ address, token });
 }
 
-fn onError(ctx: *anyopaque, code: []const u8, message: []const u8, fix: []const u8) void {
+fn onError(ctx: *anyopaque, code: []const u8, message: []const u8, fix: []const u8, hop: []const u8) void {
     const self: *Handle = @ptrCast(@alignCast(ctx));
     // Also to logcat: the UI shows only the latest error.
     jni.log(.warn, "{s}: {s}", .{ code, message });
-    self.notify(self.on_error, &.{ code, message, fix });
+    self.notify(self.on_error, &.{ code, message, fix, hop });
 }
 
 fn readStringArray(env: Env, array: c.jobjectArray) ![][]u8 {

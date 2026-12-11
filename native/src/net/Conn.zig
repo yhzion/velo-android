@@ -110,14 +110,16 @@ pub const SshDialer = struct {
 
 /// Why the SSH pool could not open a stream, in its words: a code, the desktop's
 /// sentence, and a one-line command that fixes it ("" when none). Empty `code`: no
-/// explanation. Fixed storage, so a dialer can fill it without an allocator.
+/// explanation. Fixed storage, so a dialer can fill it without an allocator. With the
+/// login of the jump host the failure was at (#887; "" when it was the target's own).
 pub const SshProblem = struct {
     buffer: [capacity]u8 = undefined,
     code_len: usize = 0,
     sentence_len: usize = 0,
     fix_len: usize = 0,
+    hop_len: usize = 0,
 
-    /// Bytes for code, sentence and fix together.
+    /// Bytes for code, sentence, fix and hop together.
     pub const capacity = 4096;
 
     pub fn code(self: *const SshProblem) []const u8 {
@@ -132,8 +134,22 @@ pub const SshProblem = struct {
         return self.buffer[self.code_len + self.sentence_len ..][0..self.fix_len];
     }
 
+    /// The login of the jump host the failure was at (#887); "" when it was the target's own.
+    pub fn hop(self: *const SshProblem) []const u8 {
+        return self.buffer[self.code_len + self.sentence_len + self.fix_len ..][0..self.hop_len];
+    }
+
+    /// Keep a copy of the jump host, when it fits whole: a cut login would name another
+    /// host, or none.
+    pub fn setHop(self: *SshProblem, hop_text: []const u8) void {
+        const used = self.code_len + self.sentence_len + self.fix_len;
+        self.hop_len = if (hop_text.len <= capacity - used) hop_text.len else 0;
+        @memcpy(self.buffer[used..][0..self.hop_len], hop_text[0..self.hop_len]);
+    }
+
     /// Keep copies. A fix that does not fit is left out whole (a cut command would do
-    /// something else); a sentence that does not fit is cut at a character boundary.
+    /// something else); a sentence that does not fit is cut at a character boundary. The
+    /// hop, if one was kept, is dropped: this is another problem (setHop keeps one).
     pub fn set(self: *SshProblem, code_text: []const u8, sentence_text: []const u8, fix_text: []const u8) void {
         const code_part = code_text[0..@min(code_text.len, 64)];
         const room = capacity - code_part.len;
@@ -150,13 +166,14 @@ pub const SshProblem = struct {
         self.code_len = code_part.len;
         self.sentence_len = sentence_part.len;
         self.fix_len = fix_part.len;
+        self.hop_len = 0;
     }
 
-    /// From the pool's error JSON, `{"code","sentence","fix"}`. error.BadProblem (and
+    /// From the pool's error JSON, `{"code","sentence","fix","hop"}`. error.BadProblem (and
     /// an empty problem) when it is not that JSON or names no code.
     pub fn setJson(self: *SshProblem, gpa: std.mem.Allocator, text: []const u8) !void {
         self.* = .{};
-        const Fields = struct { code: []const u8 = "", sentence: []const u8 = "", fix: []const u8 = "" };
+        const Fields = struct { code: []const u8 = "", sentence: []const u8 = "", fix: []const u8 = "", hop: []const u8 = "" };
         const parsed = std.json.parseFromSlice(Fields, gpa, text, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
             error.OutOfMemory => |e| return e,
             else => return error.BadProblem,
@@ -164,6 +181,7 @@ pub const SshProblem = struct {
         defer parsed.deinit();
         if (parsed.value.code.len == 0) return error.BadProblem;
         self.set(parsed.value.code, parsed.value.sentence, parsed.value.fix);
+        self.setHop(parsed.value.hop);
     }
 };
 

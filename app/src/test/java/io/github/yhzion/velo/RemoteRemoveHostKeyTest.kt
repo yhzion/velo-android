@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.core.SshRouteDraft
 import io.github.yhzion.velo.fidelity.CorePackage
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.ui.FakeRailRules
@@ -11,7 +12,9 @@ import io.github.yhzion.velo.ui.FakeRailShake
 import io.github.yhzion.velo.ui.FakeRailTapJudges
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -113,5 +116,31 @@ class RemoteRemoveHostKeyTest {
         assertEquals("another computer is another key", studioHostPort, forgottenHostPort(studio, listOf(Remote("remote:d", "D", "ssh://alice@mac.example:2222"))))
         assertNull("an https remote forgets no host key", forgottenHostPort("https://web.example.com", emptyList()))
         assertNull("a socket path is not an ssh login", forgottenHostPort("/tmp/rex.sock", emptyList()))
+        // A remaining remote whose route reaches it as a jump host keeps it too (#887): the chain through it goes on
+        // using the key and the password saved for that login. Named as typed, without the scheme, it counts the same.
+        val lab = Remote("remote:lab", "Lab", "ssh://alice@lab.example")
+        val viaStudio = { url: String -> if (url == lab.url) listOf("alice@" + studioHostPort) else emptyList() }
+        assertNull("a remaining remote's route names it", forgottenHostPort(studio, listOf(lab), viaStudio))
+        assertEquals("a route that names another host of it does not", "studio.example:2223", forgottenHostPort(studioOtherPort, listOf(lab), viaStudio))
+        assertEquals("one no remaining route names is forgotten", studioHostPort, forgottenHostPort(studio, listOf(lab)) { emptyList() })
+        // With the key kept, the password saved for that login is kept too; with no route naming it, both are forgotten.
+        assertFalse(forgetsSavedPassword(studio, forgottenHostPort(studio, listOf(lab), viaStudio)))
+        assertTrue(forgetsSavedPassword(studio, forgottenHostPort(studio, listOf(lab)) { emptyList() }))
+        assertTrue("a login whose host:port cannot be computed", forgetsSavedPassword("/tmp/rex.sock", forgottenHostPort("/tmp/rex.sock", emptyList())))
+    }
+
+    @Test fun removingAJumpHostsOwnRemoteKeepsItsKeyWhileAnotherRemotesRouteNamesIt() {
+        app.addRemote("Studio", studio)
+        app.addRemote("Lab", "ssh://alice@lab.example", SshRouteDraft(jumps = listOf(studio)))
+        app.sshSecrets.trustHostKey(studioHostPort, trusted)
+
+        app.removeRemote(app.saved.first { it.url == studio }.id)
+
+        assertNull("only its own remote is gone", app.saved.firstOrNull { it.url == studio })
+        assertEquals("the jump host's key stays for the route that names it", trusted, app.sshSecrets.hostKey(studioHostPort))
+
+        // The last remote reached through it gone, the key goes.
+        app.removeRemote(app.saved.single().id)
+        assertNull(app.sshSecrets.hostKey(studioHostPort))
     }
 }

@@ -756,6 +756,7 @@ class AppController(
         },
         reconnect = { target -> (sshConnection(target) ?: routedConnection(target))?.reconnect() },
         through = ::needing,
+        remoteOf = { target -> sshRemoteFor(target)?.url },
     )
 
     /** Reads the pool's questions, one at a time ([SshQuestionReader]); [destroy] shuts it. */
@@ -817,7 +818,7 @@ class AppController(
         // its first status may be the one it starts with, so the poll is not left to a change.
         if (isSshLocator(url)) {
             startSsh()
-            sshQuestions.opened(url)
+            sshQuestions.opened(url, sshHops(url))
             main.post { pollSshQuestions() }
         }
         HostConnection(
@@ -1101,6 +1102,9 @@ class AppController(
         for (token in paneAlerts.postedTokens(id)) for (kind in PaneAlertKind.entries) notifications.cancel(token, kind)
         paneAlerts.removeRemote(id)
         rexServers.forget(id)
+        // The remote left [saved] already, so a key kept there keeps this one's too: another remote's to the same
+        // computer, and the jump host of another remote's route (#887), which goes on being logged in to for it.
+        val forgotten = url?.let { forgottenHostPort(it, saved, ::sshHops) }
         if (url != null) ConnectionEnds.forget(url)
         if (url != null && isSshLocator(url)) {
             // After the connection: its core no longer dials. This frees a dial waiting on a
@@ -1108,11 +1112,15 @@ class AppController(
             // host-endpoints.json (fsync) is disk and network work. Its route goes with the
             // remote, so the pool is told that too (#887).
             if (sshInitDone) Thread({ pushSshRoute(url); SshNative.forget(url) }, "ssh-forget").start()
-            sshQuestions.removed(url, hops)
+            // Its saved password stays while another remote's route still reaches it: that chain is asked for nothing
+            // the person answered for it already.
+            sshQuestions.removed(url, hops, forgetPassword = forgetsSavedPassword(url, forgotten))
             sshReconnectingSince.remove(url)
         }
-        // The remote left [saved] already, so a key kept there keeps this one's too.
-        if (url != null) forgottenHostPort(url, saved)?.let(sshSecrets::forgetHostKey)
+        forgotten?.let(sshSecrets::forgetHostKey)
+        // The jump hosts of its route that no saved remote reaches any more, by address or by a route of its own, go
+        // with it as a remote of their own would (#887, R74.11): the key of each, with the passwords kept under it.
+        for (hop in hops) forgottenHostPort(hop, saved, ::sshHops)?.let(sshSecrets::forgetHostKey)
     }
 
     /**
@@ -1323,8 +1331,8 @@ class AppController(
     /** The connection of the first saved remote not disconnected that is reached through the jump host [target] (#887). */
     private fun routedConnection(target: String): HostConnection? = routedThrough(target).firstNotNullOfOrNull(::connectionOf)
 
-    /** The saved remote a login's question is for ([remoteOfLogin]): its own, or for a jump host, the first remote reached through it (#887). */
-    private fun sshRemoteFor(target: String): Remote? = remoteOfLogin(target, saved, ::sshHops)
+    /** The saved remote a login's question is for ([remoteOfLogin]): its own, or for a jump host, one reached through it, a remote with a connection open first (#887). */
+    private fun sshRemoteFor(target: String): Remote? = remoteOfLogin(target, saved, ::sshHops) { ownConnection(it) != null }
 
     private fun postSshNotice(target: String) {
         sshRemoteFor(target)?.let { sshNotices.post(target, it.label) }
@@ -1363,8 +1371,11 @@ class AppController(
         sshKeys.tryIfDue()
         val since = reconnectingSince(sshReconnectingSince[conn.url], conn.state.status, SystemClock.elapsedRealtime())
         if (since == null) sshReconnectingSince.remove(conn.url) else sshReconnectingSince[conn.url] = since
-        // Through its jump hosts, it logged in to each on the way (#887).
-        if (conn.connected) sshQuestions.connected(conn.url, sshHops(conn.url))
+        // Through its jump hosts, it logged in to each on the way (#887): a failure at one is no longer what stopped it.
+        if (conn.connected) {
+            ConnectionEnds.reached(conn.url)
+            sshQuestions.connected(conn.url, sshHops(conn.url))
+        }
         pollSshQuestions()
     }
 
@@ -1556,14 +1567,26 @@ internal fun reconnectsAfterKeysChange(remotes: List<SshDialState>, waiting: Set
  * The `host:port` whose trusted host key the removal of the ssh remote [url] forgets (#795), or null
  * when the key stays. The key is kept by `host:port` and shared by every login to that computer, so
  * it goes only with the last saved remote that would land there (Rex R74.11): while [saved] holds
- * another remote to it, the next login must not ask to trust the key again. [url] is no ssh login,
- * or one whose `host:port` no question names ([sshHostPort]), nothing is forgotten either: no key
- * is kept under a name the app cannot compute.
+ * another remote to it, the next login must not ask to trust the key again. A remote reached
+ * through it lands there too: while another saved remote's route names it as a jump host ([hopsOf]
+ * names a remote's jump hosts as the pool names a login; #887), the chains through it go on using
+ * the key, and the password saved for that login. [url] is no ssh login, or one whose `host:port`
+ * no question names ([sshHostPort]), nothing is forgotten either: no key is kept under a name the
+ * app cannot compute.
  */
-internal fun forgottenHostPort(url: String, saved: List<Remote>): String? {
+internal fun forgottenHostPort(url: String, saved: List<Remote>, hopsOf: (url: String) -> List<String> = { emptyList() }): String? {
     val hostPort = sshHostPort(url) ?: return null
-    return hostPort.takeIf { saved.none { remote -> sshHostPort(remote.url) == hostPort } }
+    fun reaches(login: String): Boolean = sshHostPort(if (login.startsWith("ssh://", ignoreCase = true)) login else "ssh://$login") == hostPort
+    return hostPort.takeIf { saved.none { remote -> reaches(remote.url) || hopsOf(remote.url).any(::reaches) } }
 }
+
+/**
+ * Whether removing the ssh remote [url] forgets the password saved for its login: unless the key of its computer stays
+ * for another saved remote's route ([forgottenKeyHost] is what [forgottenHostPort] names then; #887), whose chains
+ * through it go on using the password. A login whose `host:port` cannot be computed keeps none that could be told
+ * from another's.
+ */
+internal fun forgetsSavedPassword(url: String, forgottenKeyHost: String?): Boolean = forgottenKeyHost != null || sshHostPort(url) == null
 
 /** The main thread's queue as [SshKeyGiver] uses it ([Handler] in the app; the JVM tests run their own). */
 internal interface MainQueue {

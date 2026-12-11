@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import io.github.yhzion.velo.core.ConnectionEnds
+import io.github.yhzion.velo.core.FailureReason
 import io.github.yhzion.velo.core.ProxyScheme
 import io.github.yhzion.velo.core.SshRoute
 import io.github.yhzion.velo.core.SshRouteDraft
@@ -173,6 +175,21 @@ class SshRoutePushTest {
         checkNotNull(app.connectionOf(app.saved.single())).publish(UiState(status = "connected"))
         idle()
         assertFalse(app.sshQuestions.needsAnswer.value.toString(), BASTION in app.sshQuestions.needsAnswer.value)
+    }
+
+    @Test fun aRemoteThatConnectedLeavesNoChangedJumpHostKeyForItsDetailsToActOn() {
+        phone(SshRouteDraft(jumps = listOf("ops@bastion.example")))
+        startApp()
+        await("the pool's setup and the dial") { at("connect $LAB") >= 0 }
+        // Its last failure was the bastion's changed key, as the core reports it (#887).
+        ConnectionEnds.recordError(LAB, FailureReason.KeyChanged, BASTION)
+        assertEquals(BASTION, ConnectionEnds.changedKeyHost(LAB))
+
+        // Connected, that is no longer what stopped it: its Details show its own key again.
+        checkNotNull(app.connectionOf(app.saved.single())).publish(UiState(status = "connected"))
+        idle()
+        assertNull(ConnectionEnds.changedKeyHost(LAB))
+        ConnectionEnds.forget(LAB)
     }
 
     @Test fun aJumpHostsQuestionIsAskedWhileARemoteUnderWayIsReachedThroughItThoughItsOwnRemoteWasDisconnected() {
