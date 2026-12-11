@@ -27,6 +27,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
@@ -41,6 +43,7 @@ import io.github.yhzion.velo.core.isSshLocator
 import io.github.yhzion.velo.core.jumpPicks
 import io.github.yhzion.velo.core.jumpRemote
 import io.github.yhzion.velo.core.problem
+import io.github.yhzion.velo.core.readyToConfirm
 import io.github.yhzion.velo.core.route
 import io.github.yhzion.velo.core.withTypedHopAdded
 import io.github.yhzion.velo.ui.theme.NavigationRow
@@ -53,8 +56,12 @@ import io.github.yhzion.velo.ui.theme.VeloTheme
 /** The row that opens an ssh login's jump hosts and proxy (#886), named as the Tailscale sign-in card's Advanced row is. */
 internal const val ADVANCED_ROW = "Advanced"
 
+/** What the Advanced row says while it is closed on what keeps the rows from being confirmed, a refused field or a proxy without its host or port: the reason is under the row. */
+internal const val NEEDS_ATTENTION = "Needs attention"
+
 /** What the Advanced rows hold, under their row. */
-internal const val ROUTE_NOTE = "SSH hosts to connect through first, in order, and a proxy for the connection. Kept on this phone."
+internal const val ROUTE_NOTE =
+    "SSH hosts to connect through first, in order, and a proxy for the connection. Kept on this phone. Velo does not connect through them yet."
 
 /** The saved ssh remotes offered as a jump host, over their rows. */
 internal const val JUMP_PICKS_TITLE = "Saved SSH remotes"
@@ -63,7 +70,7 @@ internal const val JUMP_PICKS_TITLE = "Saved SSH remotes"
 internal const val JUMP_REMOVED_NOTE = "Not saved on this phone any more"
 
 /** What the proxy's password field says under itself. */
-internal const val PROXY_PASSWORD_NOTE = "Never kept on this phone."
+internal const val PROXY_PASSWORD_NOTE = "Velo does not use it yet, and never keeps it on this phone."
 
 /** What a jump host's row shows: its [name], the [login] under it (a saved remote's), and a [note] when no saved remote has it any more. */
 internal data class JumpRow(val name: String, val login: String? = null, val note: String? = null)
@@ -85,33 +92,45 @@ internal fun jumpRow(jump: String, saved: List<Remote>): JumpRow {
 /** The proxy choices of the Advanced rows: none, then the two kinds a proxy can be. */
 private val proxyChoices: List<ProxyScheme?> = listOf(null, ProxyScheme.Socks5, ProxyScheme.Http)
 
+/** A caption that is a heading too, as a settings group's is: a screen reader can jump to what it names. */
+@Composable
+private fun Caption(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier.fillMaxWidth().semantics { heading() }, style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
+}
+
 /**
  * The Advanced rows of an ssh login (#886): the [Advanced row][ADVANCED_ROW], which [onToggle] opens and closes ([expanded]), and
  * while it is open the jump hosts and the proxy of [draft]. The rows keep nothing: every change is [onChange]'s, so "Add Remote…"
  * holds the draft until its confirm, and a remote's details keep each change as it is made ([SshRouteSetting]). A hop is typed as
- * `user@host` and added with Add jump host, or picked from the [saved] ssh remotes; each can be moved up or down or removed. The hop being
- * typed is refused under its field while it is no login, and so is the proxy while its host and port or its username is refused
- * ([SshRouteDraft.problem]); the proxy's password has a hidden field of its own, which no saved form keeps.
+ * `user@host` and added with Add jump host, or picked from the [saved] ssh remotes, for the login [target] (which is not offered as
+ * its own jump host); each can be moved up or down and removed. The hop being typed is refused under its field while it is no login,
+ * and so is the proxy while its host and port or its username is refused ([SshRouteDraft.problem]); while the row is closed, it says
+ * that something needs attention instead. The proxy's password has a hidden field of its own, which no saved form keeps.
  *
- * [tagPrefix] names the parts for tests: `-advanced-row`, `-jump-N` (the Nth hop), `-jump-host` (the field), `-jump-add`,
- * `-jump-pick-N`, `-proxy-none`, `-proxy-socks5`, `-proxy-http`, `-proxy-host`, `-proxy-port`, `-proxy-username` and `-proxy-password`.
+ * [tagPrefix] names the parts for tests: `-advanced-row` and `-advanced-value`, `-jump-N` (the Nth hop), `-jump-host` (the field),
+ * `-jump-add`, `-jump-pick-N`, `-proxy-none`, `-proxy-socks5`, `-proxy-http`, `-proxy-host`, `-proxy-port`, `-proxy-username` and
+ * `-proxy-password`.
  */
 @Composable
 internal fun SshRouteRows(
-    expanded: Boolean, onToggle: () -> Unit, draft: SshRouteDraft, onChange: (SshRouteDraft) -> Unit, saved: List<Remote>, tagPrefix: String,
+    expanded: Boolean, onToggle: () -> Unit, draft: SshRouteDraft, onChange: (SshRouteDraft) -> Unit, saved: List<Remote>, target: String,
+    tagPrefix: String,
 ) {
     val s = VeloTheme.sizes
     val c = VeloTheme.surface
     val mono = VeloTheme.type.caption.copy(fontFamily = FontFamily.Monospace)
-    val problem = draft.problem()
-    fun pick(remote: Remote) = onChange(draft.copy(jumps = draft.jumps + remote.url, typed = ""))
+    val problem = draft.problem(target)
+    // Picking keeps a hop being typed where it is, to be added after: it is not thrown away for the one picked.
+    fun pick(remote: Remote) = onChange(draft.copy(jumps = draft.jumps + remote.url))
     fun move(index: Int, to: Int) = onChange(draft.copy(jumps = draft.jumps.toMutableList().apply { add(to, removeAt(index)) }))
     fun remove(index: Int) = onChange(draft.copy(jumps = draft.jumps.filterIndexed { at, _ -> at != index }))
     NavigationRow(ADVANCED_ROW, onToggle, tag = "$tagPrefix-advanced",
+        // Closed on something that keeps the rows from being confirmed, it says so: the reason itself is under it.
+        value = if (expanded || draft.readyToConfirm(target)) null else NEEDS_ATTENTION,
         modifier = Modifier.semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
         icon = if (expanded) Icons.Default.ExpandMore else Icons.AutoMirrored.Filled.KeyboardArrowRight)
     if (expanded) {
-        Text(ROUTE_NOTE, style = VeloTheme.type.caption, color = c.secondary)
+        Text(ROUTE_NOTE, Modifier.testTag("$tagPrefix-note"), style = VeloTheme.type.caption, color = c.secondary)
         draft.jumps.forEachIndexed { index, jump ->
             val row = jumpRow(jump, saved)
             Row(Modifier.fillMaxWidth().heightIn(min = s.row).testTag("$tagPrefix-jump-$index"), verticalAlignment = Alignment.CenterVertically,
@@ -130,8 +149,8 @@ internal fun SshRouteRows(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), error = problem?.jump, tagPrefix = "$tagPrefix-jump-host")
         VeloButton("Add jump host", { onChange(draft.withTypedHopAdded()) }, enabled = draft.typed.isNotBlank() && problem?.jump == null,
             tag = "$tagPrefix-jump-add")
-        val picks = jumpPicks(saved, draft.jumps)
-        if (picks.isNotEmpty()) Text(JUMP_PICKS_TITLE, Modifier.padding(top = VeloTheme.space.s8), style = VeloTheme.type.caption, color = c.secondary)
+        val picks = jumpPicks(saved, draft.jumps, target)
+        if (picks.isNotEmpty()) Caption(JUMP_PICKS_TITLE, Modifier.padding(top = VeloTheme.space.s8).testTag("$tagPrefix-jump-picks-title"))
         picks.forEachIndexed { index, remote ->
             Row(
                 Modifier.fillMaxWidth().heightIn(min = s.row).testTag("$tagPrefix-jump-pick-$index")
@@ -145,14 +164,15 @@ internal fun SshRouteRows(
                 Icon(Icons.Default.Add, null, Modifier.size(s.iconSmall), tint = c.secondary)
             }
         }
-        Text("Proxy", Modifier.padding(top = VeloTheme.space.s8), style = VeloTheme.type.caption, color = c.secondary)
-        VeloSegmented(proxyChoices, draft.scheme, { it?.label ?: "None" }, Modifier.testTag("$tagPrefix-proxy"),
+        Caption("Proxy", Modifier.padding(top = VeloTheme.space.s8).testTag("$tagPrefix-proxy-title"))
+        // The choice says what it chooses to a screen reader, as the icon grid's does (`RemoteIcons.kt`).
+        VeloSegmented(proxyChoices, draft.scheme, { it?.label ?: "None" }, Modifier.testTag("$tagPrefix-proxy").semantics { contentDescription = "Proxy" },
             optionTag = { "$tagPrefix-proxy-${it?.name?.lowercase() ?: "none"}" }) { onChange(draft.copy(scheme = it)) }
         if (draft.scheme != null) {
             VeloTextField(draft.host, { onChange(draft.copy(host = it)) }, Modifier.fillMaxWidth(), label = "Proxy host", placeholder = "proxy.example.com",
-                mono = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), error = problem?.proxy, tagPrefix = "$tagPrefix-proxy-host")
+                mono = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), error = problem?.host, tagPrefix = "$tagPrefix-proxy-host")
             VeloTextField(draft.port, { onChange(draft.copy(port = it)) }, Modifier.fillMaxWidth(), label = "Proxy port", placeholder = "1080", mono = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), tagPrefix = "$tagPrefix-proxy-port")
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), error = problem?.port, tagPrefix = "$tagPrefix-proxy-port")
             VeloTextField(draft.username, { onChange(draft.copy(username = it)) }, Modifier.fillMaxWidth(), label = "Proxy username", placeholder = "Optional",
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false), error = problem?.username,
                 tagPrefix = "$tagPrefix-proxy-username")
@@ -168,7 +188,7 @@ internal fun SshRouteRows(
  * The Advanced rows in an ssh remote's details (#886): what the phone keeps for its login, kept at once, as New Tab with's are: a
  * change is kept when it changes what the rows would keep. A change that cannot be kept (a refused hop or proxy field, a proxy
  * without its host or port) shows what is wrong with it and leaves what was kept before. The draft is remembered, not saved with the
- * screen's state: it holds the proxy's password for as long as the panel is open. The remote itself is not offered as its own jump host.
+ * screen's state: it holds the proxy's password for as long as the panel is open.
  */
 @Composable
 internal fun SshRouteSetting(app: AppController, remote: Remote) {
@@ -180,5 +200,5 @@ internal fun SshRouteSetting(app: AppController, remote: Remote) {
         draft = next
         // Kept once what the rows would keep changes: typing the password, which they never keep, saves nothing.
         if (next.route() != before) app.store.saveSshRoute(remote.url, next)
-    }, saved = app.saved.filter { it.id != remote.id }, tagPrefix = "remote-details")
+    }, saved = app.saved, target = remote.url, tagPrefix = "remote-details")
 }

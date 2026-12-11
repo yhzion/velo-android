@@ -7,6 +7,7 @@ import io.github.yhzion.velo.core.SshRouteDraft
 import io.github.yhzion.velo.core.route
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -98,22 +99,27 @@ class SshRouteStoreTest {
         val kept = SshRouteDraft(jumps = listOf("me@gate"))
         assertTrue(store.saveSshRoute(lab, kept))
         val before = prefs.all
+        // Each proxy draft with its port as a number comes before the one without, so that a store which kept a refused proxy would
+        // fail an assertion and not crash on reading a blank port.
         val refused = listOf(
             SshRouteDraft(jumps = listOf("-oProxyCommand=x@edge")),
             SshRouteDraft(jumps = listOf("me:pw@edge")),
-            SshRouteDraft(scheme = ProxyScheme.Socks5),
             SshRouteDraft(scheme = ProxyScheme.Socks5, host = "-proxy", port = "1080"),
             SshRouteDraft(scheme = ProxyScheme.Http, host = "proxy", port = "99999", username = "alice"),
             SshRouteDraft(scheme = ProxyScheme.Http, host = "proxy", port = "1080", username = "-alice"),
+            SshRouteDraft(scheme = ProxyScheme.Socks5),
         )
         for (draft in refused) {
             assertFalse(draft.toString(), store.saveSshRoute(lab, draft))
             assertEquals(draft.toString(), before, prefs.all)
         }
         assertEquals(kept.route(), HostStore(prefs).sshRoute(lab))
+        // A hop that is the login itself is no route to it, however it is spelled.
+        assertFalse(store.saveSshRoute("ssh://me@gate", SshRouteDraft(jumps = listOf("me@Gate:22"))))
+        assertTrue(text(prefs), prefs.all.keys.none { it.startsWith("sshRoute:ssh://me@gate") })
     }
 
-    @Test fun theRouteIsTheLoginsAndStaysThroughARenameAndARemoval() {
+    @Test fun theRouteIsTheLoginsThroughARenameAndAJumpHostsRemovalAndGoesWithItsOwnRemotesRemoval() {
         val prefs = FakePrefs()
         val store = HostStore(prefs)
         val edge = store.saveRemote("edge", "ssh://ops@edge.example")!!
@@ -127,11 +133,31 @@ class SshRouteStoreTest {
         // The jump host's remote removed: the chain still names its login.
         store.removeRemote(edge.id)
         assertEquals(draft.route(), store.sshRoute(lab))
-        // The remote the route was typed for renamed or removed: the record is the login's, and is read by any spelling of it.
+        // The remote the route was typed for renamed: the record is the login's, and is read by any spelling of it.
         store.renameRemote(labRemote.id, "the lab")
-        assertEquals(draft.route(), store.sshRoute(lab))
+        assertEquals(draft.route(), store.sshRoute("ssh://me@lab.example:22"))
+
+        // Removed, it goes with the remote, as the host key trusted for its login does: nothing of it is left on the phone.
         store.removeRemote(labRemote.id)
-        assertEquals(draft.route(), HostStore(prefs).sshRoute(lab))
-        assertEquals(draft.route(), HostStore(prefs).sshRoute("ssh://me@lab.example:22"))
+        assertNull(HostStore(prefs).sshRoute(lab))
+        assertFalse(prefs.all.keys.any { it.startsWith("sshRoute:") })
+        // The login saved again finds nothing stale, so the blank draft of an Add Remote… that touched no row clears nothing.
+        assertNotNull(store.saveRemote("lab", lab))
+        assertTrue(store.saveSshRoute(lab, SshRouteDraft()))
+        assertNull(store.sshRoute(lab))
+    }
+
+    @Test fun removingARemoteThatIsNoSshLoginLeavesEveryRoute() {
+        val prefs = FakePrefs()
+        val store = HostStore(prefs)
+        val web = store.saveRemote("web", "https://web.example")!!
+        assertTrue(store.saveSshRoute(lab, SshRouteDraft(jumps = listOf("me@gate"))))
+        val kept = prefs.all["sshRoute:$lab"]
+
+        store.removeRemote(web.id)
+
+        assertNull(store.sshRoute("https://web.example"))
+        assertEquals(SshRoute(jumps = listOf("me@gate")), store.sshRoute(lab))
+        assertEquals(kept, prefs.all["sshRoute:$lab"])
     }
 }

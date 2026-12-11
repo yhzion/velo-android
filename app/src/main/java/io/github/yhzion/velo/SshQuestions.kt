@@ -130,6 +130,8 @@ fun autoAnswer(q: SshQuestion, hostKeys: Map<String, String>, passwords: Map<Str
         ?.takeIf { passwordUse(it.hostKey, sshHostPort(q.target)?.let(hostKeys::get)).let { use -> use == PasswordUse.Answer || use == PasswordUse.Bind } }
         ?.let { AutoAnswer.Answer(it.text) } ?: AutoAnswer.AskUser
     "prompt" -> AutoAnswer.AskUser
+    // A kind this app does not know is declined.
+    // TODO(#888): the proxy's password, which the Advanced rows never keep (#886), is the user's to answer here once the dialer asks for it.
     else -> AutoAnswer.Decline
 }
 

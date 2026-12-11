@@ -6,7 +6,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Added
 
-- Remotes: an SSH address has Advanced rows in Add Remote and in its details, for jump hosts in order and a SOCKS5 or HTTP proxy. They are kept on the phone; a proxy's password is never kept.
+- Remotes: an SSH address has Advanced rows for jump hosts in order and a SOCKS5 or HTTP proxy, in Add Remote and in its details. Not used for connections yet; a proxy's password is never kept.
 
 ### Changed
 

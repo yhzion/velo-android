@@ -2,19 +2,22 @@ package io.github.yhzion.velo.ui
 
 import android.app.Application
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.FakeKeySoundCore
 import io.github.yhzion.velo.FakePrefs
 import io.github.yhzion.velo.HostStore
+import io.github.yhzion.velo.SshSecrets
+import io.github.yhzion.velo.core.PROXY_USERNAME_ERROR
 import io.github.yhzion.velo.core.ProxyScheme
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.SshProxy
 import io.github.yhzion.velo.core.SshRoute
 import io.github.yhzion.velo.core.SshRouteDraft
+import io.github.yhzion.velo.core.remoteWithUrl
 import io.github.yhzion.velo.core.route
 import io.github.yhzion.velo.fidelity.CorePackage
 import io.github.yhzion.velo.fidelity.HostActivityRule
@@ -39,9 +42,9 @@ private const val lab = "ssh://me@lab.example"
 private const val edge = "ssh://ops@edge.example"
 
 /**
- * The Advanced rows of an ssh login (#886): in "Add Remote…" they are there only for an address the core takes as an ssh login,
- * and what they hold is saved with the remote, never with the proxy's password; in an ssh remote's details they are open on what is
- * kept and keep each change at once.
+ * The Advanced rows of an ssh login (#886): in "Add Remote…" they are there only for an address the core takes as an ssh login and
+ * only what is on screen is judged, and what they hold is saved with the remote, never with the proxy's password; in an ssh remote's
+ * details they are open on what is kept and keep each change at once.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -72,7 +75,7 @@ class SshRouteEditorTest {
                 AddRemoteDialog(add = { label, url, route ->
                     confirmed += Triple(label, url, route)
                     val remote = store.saveRemote(label, url)
-                    if (remote == null) "Taken" else { store.saveSshRoute(url, route); null }
+                    if (remote == null) remoteWithUrl(store.remotes(), url)?.label else { store.saveSshRoute(url, route); null }
                 }, onDismiss = { dismissed++ }, address = address, saved = listOf(bastion, studio))
             }
         }
@@ -86,8 +89,10 @@ class SshRouteEditorTest {
         compose.setContent { VeloTheme(UiSize.Medium) { RemoteDetailsPanel(app, remote) {} } }
     }
 
-    /** Every value the app's preferences hold, as one text. */
-    private fun phoneText() = context.getSharedPreferences("velo", Application.MODE_PRIVATE).all.entries.joinToString("\n") { (k, v) -> "$k=$v" }
+    /** Every value each of the app's preferences files holds, as one text. */
+    private fun phoneText() = listOf("velo", SshSecrets.PREFS, "rex_servers").flatMap { name ->
+        context.getSharedPreferences(name, Application.MODE_PRIVATE).all.entries.map { (k, v) -> "$name:$k=$v" }
+    }.joinToString("\n")
 
     private fun field(label: String) = compose.onNode(hasSetTextAction() and hasContentDescription(label))
     private fun click(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).performScrollTo().performClick()
@@ -95,6 +100,11 @@ class SshRouteEditorTest {
     private fun addHop(hop: String) {
         field("Jump host").performTextInput(hop)
         click("add-remote-jump-add")
+    }
+    private fun isAHeading(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+    private fun addOpen() {
+        open(lab)
+        click("add-remote-advanced-row")
     }
 
     @Test fun advancedIsShownOnlyForAnAddressTheCoreTakesAsAnSshLogin() {
@@ -112,8 +122,7 @@ class SshRouteEditorTest {
     }
 
     @Test fun aTypedHopIsAddedInItsOrderAndSavedWithTheRemote() {
-        open(lab)
-        click("add-remote-advanced-row")
+        addOpen()
         // An `ssh://` typed before a hop, as one pastes an address, is left out: it is the same login.
         addHop(" ssh://me@gate ")
         addHop("me@hop:2222")
@@ -126,8 +135,7 @@ class SshRouteEditorTest {
     }
 
     @Test fun aRemovedHopIsNotSaved() {
-        open(lab)
-        click("add-remote-advanced-row")
+        addOpen()
         addHop("me@gate")
         addHop("me@hop")
         compose.onNodeWithContentDescription("Remove me@gate").performScrollTo().performClick()
@@ -139,8 +147,7 @@ class SshRouteEditorTest {
     }
 
     @Test fun aRefusedHopShowsItsErrorAndKeepsAddDisabled() {
-        open(lab)
-        click("add-remote-advanced-row")
+        addOpen()
         field("Jump host").performTextInput("me:pw@gate")
         compose.onNodeWithTag("add-remote-jump-host-error").assertTextEquals("Remove the password from the jump host.")
         compose.onNodeWithTag("add-remote-jump-add").assertIsNotEnabled()
@@ -158,17 +165,29 @@ class SshRouteEditorTest {
         assertEquals(SshRouteDraft(jumps = listOf("me@gate")), confirmed.single().third)
     }
 
+    @Test fun aHopTypedWithoutAUserIsAskedForAsUserAtHostNotToldAUsernameIsMissing() {
+        addOpen()
+        // While the user is being typed, the sentence shows the form the field asks for, and no login nobody typed.
+        field("Jump host").performTextInput("al")
+        compose.onNodeWithTag("add-remote-jump-host-error").assertTextEquals("Enter the jump host as user@host.")
+        compose.onNodeWithTag("add-remote-jump-add").assertIsNotEnabled()
+        confirm().assertIsNotEnabled()
+        field("Jump host").performTextInput("ice@gate")
+        compose.onNodeWithTag("add-remote-jump-host-error").assertDoesNotExist()
+        compose.onNodeWithTag("add-remote-jump-add").assertIsEnabled()
+        confirm().assertIsEnabled()
+    }
+
     @Test fun aSavedSshRemoteIsPickedAsAJumpHostByItsLoginAndAMovedHopKeepsItsNewPlace() {
-        open(lab)
-        click("add-remote-advanced-row")
+        addOpen()
         compose.onNodeWithText(JUMP_PICKS_TITLE, useUnmergedTree = true).assertExists()
         compose.onNodeWithText("bastion", useUnmergedTree = true).assertExists()
         // Only an ssh remote is offered: not the https one.
-        compose.onNodeWithTag("add-remote-jump-pick-1").assertDoesNotExist()
+        compose.onNodeWithTag("add-remote-jump-pick-1", useUnmergedTree = true).assertDoesNotExist()
         click("add-remote-jump-pick-0")
         compose.onNodeWithText("ops@edge.example", useUnmergedTree = true).assertExists()
         // Not one a hop names already.
-        compose.onNodeWithTag("add-remote-jump-pick-0").assertDoesNotExist()
+        compose.onNodeWithTag("add-remote-jump-pick-0", useUnmergedTree = true).assertDoesNotExist()
         addHop("me@gate")
         compose.onNodeWithContentDescription("Move me@gate Up").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Move me@gate Up").assertIsNotEnabled()
@@ -177,32 +196,153 @@ class SshRouteEditorTest {
         assertEquals(SshRoute(listOf("me@gate", edge)), HostStore(prefs).sshRoute(lab))
     }
 
+    @Test fun pickingASavedRemoteKeepsAHopBeingTypedToBeAddedAfterIt() {
+        addOpen()
+        field("Jump host").performTextInput("me@gate")
+        click("add-remote-jump-pick-0")
+        // The hop being typed is still in its field: the confirm adds it after the one picked.
+        field("Jump host").assertTextEquals("me@gate")
+        compose.onNodeWithText("bastion", useUnmergedTree = true).assertExists()
+        confirm().assertIsEnabled().performClick()
+        assertEquals(listOf(edge, "me@gate"), confirmed.single().third.jumps)
+        assertEquals(SshRoute(listOf(edge, "me@gate")), HostStore(prefs).sshRoute(lab))
+    }
+
     @Test fun aProxyIsSavedWithoutItsPasswordWhichNeverReachesThePreferences() {
-        open(lab)
-        click("add-remote-advanced-row")
+        addOpen()
         compose.onNodeWithTag("add-remote-proxy-host-field").assertDoesNotExist()
         click("add-remote-proxy-socks5")
-        // A proxy needs its host and port before anything can be saved.
-        compose.onNodeWithTag("add-remote-proxy-host-error").assertExists()
+        // Blank, its fields say nothing, as a blank address does; the proxy still keeps Add disabled.
+        compose.onNodeWithTag("add-remote-proxy-host-error").assertDoesNotExist()
         confirm().assertIsNotEnabled()
         field("Proxy host").performTextInput("proxy.example")
+        compose.onNodeWithTag("add-remote-proxy-port-error").assertTextEquals("Enter the proxy's port.")
         field("Proxy port").performTextInput("1080")
+        compose.onNodeWithTag("add-remote-proxy-port-error").assertDoesNotExist()
         field("Proxy username").performTextInput("alice")
-        compose.onNodeWithTag("add-remote-proxy-host-error").assertDoesNotExist()
         confirm().assertIsEnabled()
         field("Proxy password").performTextInput("hunter2")
-        compose.onNodeWithText(PROXY_PASSWORD_NOTE, useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Velo does not use it yet, and never keeps it on this phone.", useUnmergedTree = true).assertExists()
         field("Proxy password").assertTextEquals("•••••••")
         confirm().assertIsEnabled().performClick()
+        // First what no store may hold, then the rest: the password is in no preference, and the address carries none.
+        assertFalse(prefs.all.entries.joinToString("\n") { (k, v) -> "$k=$v" }.contains("hunter2"))
+        assertEquals(lab, confirmed.single().second)
         assertEquals(
             SshRouteDraft(scheme = ProxyScheme.Socks5, host = "proxy.example", port = "1080", username = "alice", password = "hunter2"),
             confirmed.single().third,
         )
-        // The address the remote is saved with carries no password.
-        assertEquals(lab, confirmed.single().second)
         assertEquals(SshRoute(proxy = SshProxy(ProxyScheme.Socks5, "proxy.example", 1080, "alice")), HostStore(prefs).sshRoute(lab))
-        val text = prefs.all.entries.joinToString("\n") { (k, v) -> "$k=$v" }
-        assertFalse(text, text.contains("hunter2"))
+    }
+
+    @Test fun aProxyFieldsProblemSitsUnderItsOwnFieldAndAnIpv6HostIsTakenWithoutBrackets() {
+        addOpen()
+        click("add-remote-proxy-http")
+        field("Proxy port").performTextInput("99999")
+        compose.onNodeWithTag("add-remote-proxy-host-error").assertTextEquals("Enter the proxy's host.")
+        compose.onNodeWithTag("add-remote-proxy-port-error").assertTextEquals("Check the proxy's port: a number from 1 to 65535.")
+        field("Proxy host").performTextInput("-proxy")
+        compose.onNodeWithTag("add-remote-proxy-host-error").assertTextEquals("Check the proxy host: a name or an IP address, such as proxy.example or 2001:db8::1.")
+        field("Proxy port").performTextReplacement("1080")
+        compose.onNodeWithTag("add-remote-proxy-port-error").assertDoesNotExist()
+        compose.onNodeWithTag("add-remote-proxy-host-error").assertExists()
+        field("Proxy host").performTextReplacement("::1")
+        compose.onNodeWithTag("add-remote-proxy-host-error").assertDoesNotExist()
+        confirm().assertIsEnabled()
+        field("Proxy username").performTextInput("-alice")
+        confirm().assertIsNotEnabled()
+        compose.onNodeWithTag("add-remote-proxy-username-error").assertTextEquals(PROXY_USERNAME_ERROR)
+        field("Proxy username").performTextReplacement("alice")
+        compose.onNodeWithTag("add-remote-proxy-username-error").assertDoesNotExist()
+        confirm().assertIsEnabled().performClick()
+        assertEquals(SshProxy(ProxyScheme.Http, "::1", 1080, "alice"), HostStore(prefs).sshRoute(lab)!!.proxy)
+    }
+
+    @Test fun aHopThatIsAlreadyThereOrTheAddressItselfIsNotAdded() {
+        addOpen()
+        addHop("me@gate")
+        // However it is spelled.
+        field("Jump host").performTextInput("me@Gate:22")
+        compose.onNodeWithTag("add-remote-jump-host-error").assertTextEquals("me@gate is already a jump host.")
+        compose.onNodeWithTag("add-remote-jump-add").assertIsNotEnabled()
+        confirm().assertIsNotEnabled()
+        field("Jump host").performTextReplacement("me@lab.example")
+        compose.onNodeWithTag("add-remote-jump-host-error").assertTextEquals("me@lab.example is this remote's own address, so it cannot be its own jump host.")
+        compose.onNodeWithTag("add-remote-jump-add").assertIsNotEnabled()
+        confirm().assertIsNotEnabled()
+        field("Jump host").performTextReplacement("me@hop")
+        compose.onNodeWithTag("add-remote-jump-host-error").assertDoesNotExist()
+        confirm().assertIsEnabled()
+        // A hop added first, then the address changed to its login: the hop added says so, under the field.
+        field("Address").performTextReplacement("ssh://me@Gate:22")
+        compose.onNodeWithTag("add-remote-jump-host-error").assertTextEquals("me@gate is this remote's own address, so it cannot be its own jump host.")
+        compose.onNodeWithTag("add-remote-jump-add").assertIsNotEnabled()
+        confirm().assertIsNotEnabled()
+        field("Address").performTextReplacement(lab)
+        compose.onNodeWithTag("add-remote-jump-host-error").assertDoesNotExist()
+        confirm().assertIsEnabled()
+    }
+
+    @Test fun anErrorInTheRowsKeepsAddDisabledOnlyWhileTheRowsAreOnScreen() {
+        addOpen()
+        click("add-remote-proxy-socks5")
+        field("Proxy host").performTextInput("-proxy")
+        compose.onNodeWithTag("add-remote-proxy-host-error").assertExists()
+        confirm().assertIsNotEnabled()
+        // Another address has no rows, so nothing of them is judged for it: Add goes on, and nothing of them is kept for it.
+        field("Address").performTextReplacement("https://other.example")
+        compose.onNodeWithTag("add-remote-advanced-row").assertDoesNotExist()
+        confirm().assertIsEnabled().performClick()
+        assertEquals("https://other.example", confirmed.single().second)
+        assertEquals("-proxy", confirmed.single().third.host)
+        assertNull(store.sshRoute("https://other.example"))
+        assertEquals(1, dismissed)
+    }
+
+    @Test fun aClosedAdvancedRowSaysThatSomethingNeedsAttention() {
+        addOpen()
+        field("Jump host").performTextInput("me:pw@gate")
+        compose.onNodeWithTag("add-remote-jump-host-error").assertExists()
+        compose.onNodeWithTag("add-remote-advanced-value", useUnmergedTree = true).assertDoesNotExist()
+        click("add-remote-advanced-row")
+        // Closed, the reason is out of sight: the row says it waits, and Add still waits for it.
+        compose.onNodeWithTag("add-remote-jump-host-error").assertDoesNotExist()
+        compose.onNodeWithTag("add-remote-advanced-value", useUnmergedTree = true).assertTextEquals(NEEDS_ATTENTION)
+        confirm().assertIsNotEnabled()
+        click("add-remote-advanced-row")
+        compose.onNodeWithTag("add-remote-jump-host-error").assertTextEquals("Remove the password from the jump host.")
+        compose.onNodeWithTag("add-remote-advanced-value", useUnmergedTree = true).assertDoesNotExist()
+        field("Jump host").performTextReplacement("me@gate")
+        click("add-remote-advanced-row")
+        compose.onNodeWithTag("add-remote-advanced-value", useUnmergedTree = true).assertDoesNotExist()
+        confirm().assertIsEnabled()
+    }
+
+    @Test fun anAddressAlreadySavedSaysThatNothingOfTheRowsIsKept() {
+        open(edge)
+        compose.onNodeWithTag("add-remote-route-not-saved").assertDoesNotExist()
+        click("add-remote-advanced-row")
+        addHop("me@gate")
+        compose.onNodeWithTag("add-remote-route-not-saved").assertDoesNotExist()
+        confirm().assertIsEnabled().performClick()
+        compose.onNodeWithTag("add-remote-address-error").assertTextEquals("Already added as bastion")
+        compose.onNodeWithTag("add-remote-route-not-saved").assertTextEquals(notSavedNote("bastion"))
+        assertEquals(0, dismissed)
+        assertNull(store.sshRoute(edge))
+    }
+
+    @Test fun theRowsSayTheyAreNotUsedForConnectionsYetAndTheirCaptionsAreHeadings() {
+        addOpen()
+        compose.onNodeWithText("Velo does not connect through them yet.", substring = true, useUnmergedTree = true).assertExists()
+        isAHeading("add-remote-jump-picks-title")
+        compose.onNodeWithText(JUMP_PICKS_TITLE, useUnmergedTree = true).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        isAHeading("add-remote-proxy-title")
+        compose.onNodeWithText("Proxy", useUnmergedTree = true).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+    }
+
+    @Test fun theProxyChoiceIsNamedForAScreenReader() {
+        addOpen()
+        compose.onNodeWithTag("add-remote-proxy", useUnmergedTree = true).assertContentDescriptionEquals("Proxy")
     }
 
     @Test fun aRemoteIsSavedWithItsRouteOnlyOnceItselfIsSaved() {
@@ -219,7 +359,8 @@ class SshRouteEditorTest {
         assertFalse(phoneText().contains("sshRoute:https"))
     }
 
-    @Test fun anEmptyRouteSavesNothingAndLeavesThePoolsOwnFileAlone() {
+    @Test fun anEmptyRouteSavesNothingAndAddingRemotesLeavesThePoolsOwnFileAsTheAppLeftIt() {
+        // Only the app's side runs here: the pool that owns the file is native, and does not run in this test.
         val dir = File(context.filesDir, "ssh").apply { mkdirs() }
         val file = File(dir, ENDPOINTS_FILE).apply { writeText("""{"version":1,"ssh_sockets":{"$lab":"/run/user/1000/rex.sock"}}""") }
         val endpoints = file.readBytes()
@@ -230,8 +371,24 @@ class SshRouteEditorTest {
         assertFalse(phoneText().contains("sshRoute:"))
         assertNull(app.pairRemote("gate", "ssh://me@gate", SshRouteDraft(jumps = listOf("me@hop"))))
         assertEquals(SshRoute(jumps = listOf("me@hop")), app.store.sshRoute("ssh://me@gate"))
-        // The pool's file is the pool's alone to write.
         assertTrue(endpoints.contentEquals(file.readBytes()))
+    }
+
+    @Test fun aRemovedRemotesRouteGoesWithItAndSavingTheLoginAgainFindsNothingStale() {
+        startApp()
+        assertNull(app.pairRemote("lab", lab, SshRouteDraft(jumps = listOf("me@gate"), scheme = ProxyScheme.Http, host = "proxy.example", port = "3128", username = "alice")))
+        assertEquals(SshRoute(listOf("me@gate"), SshProxy(ProxyScheme.Http, "proxy.example", 3128, "alice")), app.store.sshRoute(lab))
+
+        app.removeRemote(app.saved.single().id)
+        // Nothing of it stays on the phone after "It is removed from this phone only."
+        assertNull(app.store.sshRoute(lab))
+        assertFalse(phoneText().contains("sshRoute:"))
+
+        // Saved again by an Add Remote… that touched no row: there is nothing stale to find or to clear.
+        assertNull(app.pairRemote("lab", lab))
+        assertNull(app.store.sshRoute(lab))
+        showDetailsOf(app.saved.single())
+        compose.onNodeWithTag("remote-details-advanced-row").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
     }
 
     @Test fun theDetailsOfAnSshRemoteOpenOnWhatIsKeptAndKeepEachChangeAtOnce() {
@@ -244,7 +401,7 @@ class SshRouteEditorTest {
         compose.onNodeWithTag("remote-details-advanced-row").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
         compose.onNodeWithText("me@gate", useUnmergedTree = true).assertExists()
         // The remote itself is not offered as its own jump host.
-        compose.onNodeWithTag("remote-details-jump-pick-0").assertDoesNotExist()
+        compose.onNodeWithTag("remote-details-jump-pick-0", useUnmergedTree = true).assertDoesNotExist()
 
         compose.onNodeWithContentDescription("Remove me@gate").performScrollTo().performClick()
         assertEquals(SshRoute(proxy = kept.route()!!.proxy), app.store.sshRoute(lab))
@@ -262,12 +419,23 @@ class SshRouteEditorTest {
         compose.onNodeWithTag("remote-details-jump-host-error").assertTextEquals("Check the format of the jump host: user@host, or user@host:2222 with its port.")
         assertEquals(SshRoute(listOf("me@new"), SshProxy(ProxyScheme.Socks5, "proxy2.example", 1080, "alice")), app.store.sshRoute(lab))
         field("Proxy port").performTextReplacement("")
-        compose.onNodeWithTag("remote-details-proxy-host-error").assertExists()
+        compose.onNodeWithTag("remote-details-proxy-port-error").assertTextEquals("Enter the proxy's port.")
         assertEquals(SshProxy(ProxyScheme.Socks5, "proxy2.example", 1080, "alice"), app.store.sshRoute(lab)!!.proxy)
         assertEquals(listOf("me@new"), app.store.sshRoute(lab)!!.jumps)
+        // Closed, the row says that something needs attention; opened, the reasons are back.
+        click("remote-details-advanced-row")
+        compose.onNodeWithTag("remote-details-advanced-value", useUnmergedTree = true).assertTextEquals(NEEDS_ATTENTION)
+        click("remote-details-advanced-row")
+        compose.onNodeWithTag("remote-details-proxy-port-error").assertExists()
+        // The port again, so that the proxy can be kept once more.
+        field("Proxy port").performTextInput("1080")
+        compose.onNodeWithTag("remote-details-proxy-port-error").assertDoesNotExist()
 
-        // The password typed here is kept nowhere either.
+        // The password typed here does reach the store's save, as the host is changed after it, and is kept nowhere: in none of
+        // the app's preferences.
         field("Proxy password").performTextInput("s3cret-again")
+        field("Proxy host").performTextReplacement("proxy3.example")
+        assertEquals(SshProxy(ProxyScheme.Socks5, "proxy3.example", 1080, "alice"), app.store.sshRoute(lab)!!.proxy)
         assertFalse(phoneText().contains("s3cret-again"))
     }
 
@@ -289,7 +457,20 @@ class SshRouteEditorTest {
         compose.onNodeWithText("ops@edge.example", useUnmergedTree = true).assertExists()
         compose.onNodeWithText(JUMP_REMOVED_NOTE, useUnmergedTree = true).assertExists()
         compose.onNodeWithText("edge", useUnmergedTree = true).assertDoesNotExist()
-        compose.onNodeWithTag("remote-details-jump-pick-0").assertDoesNotExist()
+        compose.onNodeWithTag("remote-details-jump-pick-0", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun theDetailsRefuseAHopThatIsAlreadyThereOrTheRemoteItself() {
+        startApp()
+        assertNull(app.pairRemote("edge", edge))
+        assertNull(app.pairRemote("lab", lab, SshRouteDraft(jumps = listOf("me@gate"))))
+        showDetailsOf(app.saved.last())
+        field("Jump host").performTextInput("me@GATE")
+        compose.onNodeWithTag("remote-details-jump-host-error").assertTextEquals("me@gate is already a jump host.")
+        field("Jump host").performTextReplacement("me@lab.example")
+        compose.onNodeWithTag("remote-details-jump-host-error").assertTextEquals("me@lab.example is this remote's own address, so it cannot be its own jump host.")
+        compose.onNodeWithTag("remote-details-jump-add").assertIsNotEnabled()
+        assertEquals(SshRoute(jumps = listOf("me@gate")), app.store.sshRoute(lab))
     }
 
     @Test fun theDetailsOpenCollapsedWhileNothingIsKeptAndHaveNoAdvancedRowForAnotherRemote() {
