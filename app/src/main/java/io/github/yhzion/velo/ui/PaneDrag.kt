@@ -2,6 +2,8 @@ package io.github.yhzion.velo.ui
 
 import android.view.HapticFeedbackConstants
 import android.view.accessibility.AccessibilityManager
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -1010,8 +1012,15 @@ internal fun UndoNotice(conn: HostConnection, notice: MoveNotice?, onDone: () ->
  * A notice in a glass capsule over the panes: its [text], and a [button] that runs [onClick] where it has one. The
  * notice of a pane move ([UndoNotice]), of a close ([UndoCloseNotice]) and of a balance ([BalanceNotice]) share it.
  * Its text is a polite live region while [live]: not where it only moved, and was read where it first showed
- * ([liveNotice]). Where it has an [onDismiss], a close button after the button runs it: the close's notice has one,
- * for a person who means the close (#845); a move's notice leaves by itself.
+ * ([liveNotice]). A [spoken] names the words for a screen reader whole, where the visible words alone say too little;
+ * it is read in the live region's one pass, so it must not move with time. Where it has an [onDismiss], a close
+ * button after the button runs it: the close's notice has one, for a person who means the close (#845); a move's
+ * notice leaves by itself. A [ring] drains around that close button as what the notice stands for runs out (#879) —
+ * the close's hold — and adds nothing to the row's width, which the narrow sidebar has none of to spare.
+ *
+ * A notice eases in where it is drawn (#879): the close's notice moves between the pane column and the sidebar
+ * (#662), which remounts it, and the replay reads as the move instead of a jump. It draws only — the notices are
+ * measured and placed by their unanimated size.
  *
  * The text shows [lines] lines at most and ends in an ellipsis beyond. One line is the capsule's own height. More
  * lines make the notice as tall as they need, with room above and below them, in a rounded rectangle: a capsule is
@@ -1020,18 +1029,26 @@ internal fun UndoNotice(conn: HostConnection, notice: MoveNotice?, onDone: () ->
  */
 @Composable
 internal fun NoticeRow(
-    modifier: Modifier, text: String, button: String?, live: Boolean = true, onDismiss: (() -> Unit)? = null, lines: Int = 1, onClick: () -> Unit,
+    modifier: Modifier, text: String, button: String?, live: Boolean = true, onDismiss: (() -> Unit)? = null, lines: Int = 1,
+    ring: (() -> Float)? = null, spoken: String? = null, onClick: () -> Unit,
 ) {
     val sizes = VeloTheme.sizes
     val more = lines > 1
-    val row = modifier.then(if (more) Modifier.heightIn(min = sizes.capsule) else Modifier.height(sizes.capsule))
+    val eased = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { eased.animateTo(1f, tween(160)) }
+    val row = modifier.graphicsLayer {
+            alpha = eased.value
+            translationY = (1f - eased.value) * 8.dp.toPx()
+        }
+        .then(if (more) Modifier.heightIn(min = sizes.capsule) else Modifier.height(sizes.capsule))
         .glass(if (more) rounded(VeloTheme.radii.pill) else Capsule)
     Row(if (more) row.padding(vertical = VeloTheme.space.s12) else row, verticalAlignment = Alignment.CenterVertically) {
-        // Beside a close button the words keep only the inset after them, so a name still fits where the capsule is narrow (#845).
+        // Beside what follows it the words keep only the inset after them, so a name still fits where the capsule is narrow (#845).
         Text(text, Modifier.weight(1f, fill = false).padding(start = sizes.rowPadding, end = if (onDismiss != null) sizes.cellInset else sizes.rowPadding)
-            .semantics { if (live) liveRegion = LiveRegionMode.Polite },
+            .semantics { if (live) liveRegion = LiveRegionMode.Polite; if (spoken != null) contentDescription = spoken },
             color = VeloTheme.surface.onGlass, style = VeloTheme.type.body, maxLines = lines, overflow = TextOverflow.Ellipsis)
         if (button != null) VeloButton(button, onClick, Modifier.padding(end = sizes.cellInset))
-        if (onDismiss != null) CloseButton(onDismiss, Modifier.padding(end = sizes.cellInset), contentDescription = DismissNotice, small = true)
+        if (onDismiss != null) CloseButton(onDismiss, Modifier.padding(end = sizes.cellInset), contentDescription = DismissNotice,
+            small = true, rim = ring?.invoke())
     }
 }

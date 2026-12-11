@@ -51,6 +51,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -673,9 +675,12 @@ fun MenuButton(
  * The round button that closes a sheet: glass with a light line along its top (the redesign's
  * settings header, 48). [small] is the plain glass disc of a page's header, 44 (the settings
  * sheet's and a page's header); a touch still finds it 48 wide, as Compose widens a small target.
+ * A [rim] of 0–1 draws an arc of that share of the disc's rim, beside the light line: what the
+ * button's notice stands for draining (#879), which adds nothing to the row around it.
  */
 @Composable
-fun CloseButton(onClick: () -> Unit, modifier: Modifier = Modifier, contentDescription: String = "Close", small: Boolean = false) {
+fun CloseButton(onClick: () -> Unit, modifier: Modifier = Modifier, contentDescription: String = "Close", small: Boolean = false,
+    rim: Float? = null) {
     val c = VeloTheme.surface
     val s = VeloTheme.sizes
     Box(
@@ -684,6 +689,13 @@ fun CloseButton(onClick: () -> Unit, modifier: Modifier = Modifier, contentDescr
                 // A line along the top: the rim, with the fill drawn over it one line lower.
                 if (!small) drawCircle(c.glassEdge)
                 drawCircle(c.glass, center = if (small) center else center.copy(y = center.y + s.edge.toPx()))
+                if (rim != null) {
+                    val inset = 2.dp.toPx()
+                    drawArc(c.onGlass.copy(alpha = 0.6f), startAngle = -90f, sweepAngle = 360f * rim.coerceIn(0f, 1f),
+                        useCenter = false,
+                        topLeft = Offset(inset, inset), size = Size(size.width - inset * 2, size.height - inset * 2),
+                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
+                }
             }
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
