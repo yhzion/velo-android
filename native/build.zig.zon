@@ -3,8 +3,10 @@
     .version = "0.0.1",
     .dependencies = .{
         .ghostty = .{
-            .url = "https://release.files.ghostty.org/libghostty-vt/1.0.1/libghostty-vt-1.0.1.tar.gz",
-            .hash = "ghostty-1.4.1-dev-5UdBC7mPUgFIzAVXNJOixiryPYogwYwnmN0zZWud4iSr",
+            .url = "https://release.files.ghostty.org/libghostty-vt/1.1.0/libghostty-vt-1.1.0.tar.gz",
+            .hash = "ghostty-1.4.1-dev-5UdBC6pyWwE3CxH7xzVwS5nlqRIJPdlJDMjbbByB7orq",
+            // 1.1.0 fixed resizes with many graphemes or hyperlinks, held Kitty image chunks to the
+            // storage limit, and added win32-input-mode encoding, which Velo does not set (#891).
         },
     },
     .minimum_zig_version = "0.17.1",

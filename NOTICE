@@ -6,7 +6,7 @@ grant rights in third-party marks or imply endorsement.
 
 Native terminal core (licenses/native/)
 ---------------------------------------
-Velo links libghostty-vt 1.0.1 statically into libvelocore.so. The pinned
+Velo links libghostty-vt 1.1.0 statically into libvelocore.so. The pinned
 source archive is identified by native/build.zig.zon. Ghostty is MIT;
 Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors.
 

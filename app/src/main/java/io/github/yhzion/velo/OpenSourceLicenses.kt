@@ -122,7 +122,7 @@ object OpenSourceLicenses {
         LicenseComponent("notice", "Third-party notices", "", "", LicenseGroup.Velo, "https://github.com/yhzion/velo-android/blob/main/NOTICE",
             listOf(LicenseText("NOTICE", "notices/NOTICE"))),
 
-        LicenseComponent("ghostty", "Ghostty (libghostty-vt)", "1.0.1", "MIT", LicenseGroup.TerminalCore, "https://github.com/ghostty-org/ghostty",
+        LicenseComponent("ghostty", "Ghostty (libghostty-vt)", "1.1.0", "MIT", LicenseGroup.TerminalCore, "https://github.com/ghostty-org/ghostty",
             listOf(third("native/ghostty-MIT.txt"))),
         LicenseComponent("simdutf", "simdutf", "9.0.0", "Apache-2.0 OR MIT", LicenseGroup.TerminalCore, "https://github.com/simdutf/simdutf",
             listOf(third("native/simdutf-Apache-2.0.txt"), third("native/simdutf-MIT.txt"))),

@@ -157,7 +157,7 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
 private val SampleLicenses = listOf(
     LicenseComponent("velo", "Velo", "2.10.0", "MIT", LicenseGroup.Velo, null, emptyList()),
     LicenseComponent("notice", "NOTICE", "Full notice for this build", "Text", LicenseGroup.Velo, null, emptyList()),
-    LicenseComponent("ghostty", "Ghostty (libghostty-vt)", "1.0.1", "MIT", LicenseGroup.TerminalCore, null, emptyList()),
+    LicenseComponent("ghostty", "Ghostty (libghostty-vt)", "1.1.0", "MIT", LicenseGroup.TerminalCore, null, emptyList()),
     LicenseComponent("simdutf", "simdutf", "9.0.0", "Apache-2.0 / MIT", LicenseGroup.TerminalCore, null, emptyList()),
     LicenseComponent("highway", "Google Highway", "1.2.0", "Apache-2.0", LicenseGroup.TerminalCore, null, emptyList()),
     LicenseComponent("uucode", "uucode and Unicode data", "0.2.0", "MIT, Unicode", LicenseGroup.TerminalCore, null, emptyList()),
