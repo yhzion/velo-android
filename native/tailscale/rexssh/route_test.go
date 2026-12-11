@@ -1340,18 +1340,74 @@ func TestForgettingAnUnroutedJumpHostEndsItsOpenWhileTheChainFinishes(t *testing
 	allEnded(t, c.inner, c.target)
 }
 
-// CloseAll shuts even a forgotten hop's connection that stayed behind for a remote riding on it (#887's review).
-func TestCloseAllShutsAForgottenHopsRemainingConnection(t *testing.T) {
+// CloseAll shuts even a forgotten target in p.left that holds an orphaned login no chain waits on any more (#887's
+// review 3, P3): no target in p.targets points to it, so only p.left's sweep in CloseAll ends it.
+func TestCloseAllShutsAForgottenHopsOrphanedLogin(t *testing.T) {
 	c := newChain(t)
-	p := newTestPool(t, t.TempDir(), trusting())
+	second := newTestServer(t)
+	second.install("rex")
+	c.outer.set(func(s *testServer) { s.password = "seekrit" })
+	asked := make(chan struct{}, 2)
+	a := &ctxAsker{fn: func(ctx context.Context, q Question) (string, bool) {
+		switch q.Kind {
+		case "hostkey":
+			return "trust", true
+		case "password":
+			asked <- struct{}{}
+			<-ctx.Done()
+			return "", false
+		}
+		return "", false
+	}}
+	p := newTestPool(t, t.TempDir(), a)
+	p.stepTimeout = 200 * time.Millisecond
 	mustSetRoute(t, p, c.target.locator(), record("null", hop(c.outer)))
-	ride := mustOpen(t, p, c.target.locator())
-	roundTrip(t, mustOpen(t, p, c.outer.locator()), c.outer, "the hop as a remote")
-
+	mustSetRoute(t, p, second.locator(), record("null", hop(c.outer)))
+	// Lab1 starts outer's hop login (byAddress, ownLogin == nil); Lab2 joins it (chainWaiters == 2, stepTimeout).
+	lab1 := make(chan error, 1)
+	go func() {
+		conn, err := p.Open(context.Background(), c.target.locator())
+		if err == nil {
+			conn.Close()
+		}
+		lab1 <- err
+	}()
+	<-asked
+	lab2 := make(chan error, 1)
+	go func() {
+		conn, err := p.Open(context.Background(), second.locator())
+		if err == nil {
+			conn.Close()
+		}
+		lab2 <- err
+	}()
+	outerKey := targetOf(t, c.outer).String()
+	waitFor(t, 5*time.Second, "second chain to join outer's login", func() bool {
+		p.mu.Lock()
+		tg := p.targets[outerKey]
+		p.mu.Unlock()
+		if tg == nil {
+			return false
+		}
+		tg.mu.Lock()
+		defer tg.mu.Unlock()
+		return tg.login != nil && tg.login.chainWaiters == 2
+	})
+	// Forget Lab1 while Lab2 still waits -> outer's login stays (chainWaiters == 1). Then Lab2 hits stepTimeout ->
+	// outer's login is left running with chainWaiters == 0. Forget(outer) detaches outer into p.left.
+	p.Forget(c.target.locator())
+	<-lab1
+	if err := <-lab2; err == nil {
+		t.Fatal("Lab2 connected without an answer")
+	}
 	p.Forget(c.outer.locator())
+	if c.outer.Abandoned() != 0 {
+		t.Fatal("outer's orphaned login already ended before CloseAll")
+	}
+	// Nothing in p.targets rides on outer any more: only CloseAll's sweep of p.left ends it.
 	p.CloseAll()
-	ride.Close()
-	allEnded(t, c.outer, c.target)
+	waitFor(t, 5*time.Second, "CloseAll to shut the forgotten target in p.left", func() bool { return c.outer.Abandoned() == 1 })
+	noPoolGoroutineLeft(t)
 }
 
 // If the jump host a chain chose to start at ends before the chain takes it (#887's review, P3), the chain restarts
@@ -1436,4 +1492,179 @@ func TestForgettingARemoteEndsItsOwnLoginAfterItsDialTimedOut(t *testing.T) {
 	p.Forget(c.inner.locator())
 	waitFor(t, 5*time.Second, "slow's login to end on Forget", func() bool { return slow.Abandoned() == 1 })
 	noPoolGoroutineLeft(t)
+}
+
+// A forgotten unrouted jump host whose login still has a chain waiting stays in p.targets so that if the chain hits
+// stepTimeout, its retry rejoins the same login and asks the password once (#887's review 3, P2), and the connection
+// closes once nobody rides it.
+func TestARetryAfterStepTimeoutRejoinsAForgottenHopsSharedLogin(t *testing.T) {
+	t.Run("retry rejoins and connects with one login and one question", func(t *testing.T) {
+		c := newChain(t)
+		c.inner.set(func(s *testServer) { s.password = "seekrit" })
+		var askedCount atomic.Int32
+		asked := make(chan struct{}, 4)
+		release := make(chan struct{})
+		a := &ctxAsker{fn: func(ctx context.Context, q Question) (string, bool) {
+			switch q.Kind {
+			case "hostkey":
+				return "trust", true
+			case "password":
+				askedCount.Add(1)
+				asked <- struct{}{}
+				select {
+				case <-release:
+					return "seekrit", true
+				case <-ctx.Done():
+					return "", false
+				}
+			}
+			return "", false
+		}}
+		p := newTestPool(t, t.TempDir(), a)
+		p.stepTimeout = 250 * time.Millisecond
+		p.connectTimeout, p.handshakeFloor = 10*time.Second, 6*time.Second
+		mustSetRoute(t, p, c.target.locator(), record("null", hop(c.inner)))
+
+		// Bastion opens first; Lab joins its byAddress login.
+		bastionErr := make(chan error, 1)
+		go func() {
+			conn, err := p.Open(context.Background(), c.inner.locator())
+			if err == nil {
+				conn.Close()
+			}
+			bastionErr <- err
+		}()
+		<-asked
+		lab1Err := make(chan error, 1)
+		go func() {
+			conn, err := p.Open(context.Background(), c.target.locator())
+			if err == nil {
+				conn.Close()
+			}
+			lab1Err <- err
+		}()
+		innerKey := targetOf(t, c.inner).String()
+		waitFor(t, 5*time.Second, "Lab to join Bastion's login", func() bool {
+			p.mu.Lock()
+			tg := p.targets[innerKey]
+			p.mu.Unlock()
+			if tg == nil {
+				return false
+			}
+			tg.mu.Lock()
+			defer tg.mu.Unlock()
+			return tg.login != nil && tg.login.chainWaiters == 1
+		})
+
+		// Forget Bastion while Lab waits: Bastion's Open ends at once; Lab's first try hits stepTimeout.
+		p.Forget(c.inner.locator())
+		if err := <-bastionErr; err == nil {
+			t.Fatal("forgotten Bastion connected")
+		}
+		if e := asError(t, <-lab1Err); e.Code != "unreachable" || e.Hop != innerKey {
+			t.Fatalf("first Lab try = %+v, want unreachable at %s", *e, innerKey)
+		}
+
+		// Lab retries: must rejoin the same login on the same target, not open a second login or ask a second password.
+		lab2 := make(chan net.Conn, 1)
+		lab2Err := make(chan error, 1)
+		go func() {
+			conn, err := p.Open(context.Background(), c.target.locator())
+			if err != nil {
+				lab2Err <- err
+				return
+			}
+			lab2 <- conn
+		}()
+		waitFor(t, 5*time.Second, "Lab's retry to rejoin the same login", func() bool {
+			p.mu.Lock()
+			tg := p.targets[innerKey]
+			p.mu.Unlock()
+			if tg == nil {
+				return false
+			}
+			tg.mu.Lock()
+			defer tg.mu.Unlock()
+			return tg.login != nil && tg.login.chainWaiters == 1
+		})
+
+		// Answer after the first try's deadline: Lab connects through the single login, asked once.
+		close(release)
+		var conn net.Conn
+		select {
+		case err := <-lab2Err:
+			t.Fatalf("Lab retry failed: %v", err)
+		case conn = <-lab2:
+		case <-time.After(10 * time.Second):
+			t.Fatal("Lab retry did not connect")
+		}
+		roundTrip(t, conn, c.target, "through the rejoined shared login")
+		if got := c.inner.Logins(); got != 1 {
+			t.Errorf("Bastion took %d logins, want 1", got)
+		}
+		if got := askedCount.Load(); got != 1 {
+			t.Errorf("Bastion asked %d passwords, want 1", got)
+		}
+
+		// Once nobody rides it, the connection closes.
+		conn.Close()
+		p.Forget(c.target.locator())
+		allEnded(t, c.inner, c.target)
+	})
+
+	t.Run("answer after deadline with nobody riding closes the connection", func(t *testing.T) {
+		c := newChain(t)
+		c.inner.set(func(s *testServer) { s.password = "seekrit" })
+		asked := make(chan struct{}, 2)
+		release := make(chan struct{})
+		a := &ctxAsker{fn: func(ctx context.Context, q Question) (string, bool) {
+			switch q.Kind {
+			case "hostkey":
+				return "trust", true
+			case "password":
+				asked <- struct{}{}
+				<-release
+				return "seekrit", true
+			}
+			return "", false
+		}}
+		p := newTestPool(t, t.TempDir(), a)
+		p.stepTimeout = 200 * time.Millisecond
+		mustSetRoute(t, p, c.target.locator(), record("null", hop(c.inner)))
+
+		bastionErr := make(chan error, 1)
+		go func() {
+			conn, err := p.Open(context.Background(), c.inner.locator())
+			if err == nil {
+				conn.Close()
+			}
+			bastionErr <- err
+		}()
+		<-asked
+		labErr := make(chan error, 1)
+		go func() {
+			conn, err := p.Open(context.Background(), c.target.locator())
+			if err == nil {
+				conn.Close()
+			}
+			labErr <- err
+		}()
+		innerKey := targetOf(t, c.inner).String()
+		waitFor(t, 5*time.Second, "Lab to join", func() bool {
+			p.mu.Lock()
+			tg := p.targets[innerKey]
+			p.mu.Unlock()
+			if tg == nil {
+				return false
+			}
+			tg.mu.Lock()
+			defer tg.mu.Unlock()
+			return tg.login != nil && tg.login.chainWaiters == 1
+		})
+		p.Forget(c.inner.locator())
+		<-bastionErr
+		<-labErr // stepTimeout expired; nobody retries
+		close(release)
+		allEnded(t, c.inner)
+	})
 }

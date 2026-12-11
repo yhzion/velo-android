@@ -187,4 +187,35 @@ class RemoteRemoveHostKeyTest {
         val messages = ShadowLog.getLogsForTag("velo.ssh").map { it.msg }
         assertTrue("expected key-login log in velo.ssh, got $messages", messages.any { it.contains("saved password forgotten") })
     }
+
+    @Test fun removingARemoteForgetsItsHopLoginPasswordThoughAnotherUserKeepsTheHostKey() {
+        val prefs = context.getSharedPreferences(SshSecrets.PREFS, Context.MODE_PRIVATE)
+        val opsBastion = "ssh://ops@bastion.example"
+        val rootBastion = "ssh://root@bastion.example"
+        val bastionHostPort = "bastion.example:22"
+        val labUrl = "ssh://alice@lab.example"
+        val lab2Url = "ssh://alice@lab2.example"
+        fun saveHopPassword() = prefs.edit().putString("ssh:password:$opsBastion", "kept").commit()
+
+        // Review 3 P2 scenario: Lab (route [ops@bastion]) + Root (ssh://root@bastion). Removing Lab keeps bastion:22's
+        // host key for Root, but forgets ops@bastion's password because no remaining remote or route uses ops@bastion.
+        app.addRemote("Lab", labUrl, SshRouteDraft(jumps = listOf("ops@bastion.example")))
+        app.addRemote("Root", rootBastion)
+        app.sshSecrets.trustHostKey(bastionHostPort, trusted)
+        saveHopPassword()
+        app.removeRemote(app.saved.single { it.url == labUrl }.id)
+        assertEquals("Root still reaches bastion:22, so its host key stays", trusted, app.sshSecrets.hostKey(bastionHostPort))
+        assertFalse("no remaining remote or route uses ops@bastion", app.sshSecrets.hasPassword(opsBastion))
+
+        // While another saved remote's route still names ops@bastion, removing Lab keeps ops@bastion's password;
+        // removing that last remote forgets it even though Root still keeps bastion:22's host key.
+        app.addRemote("Lab", labUrl, SshRouteDraft(jumps = listOf("ops@bastion.example")))
+        app.addRemote("Lab2", lab2Url, SshRouteDraft(jumps = listOf("ops@bastion.example")))
+        saveHopPassword()
+        app.removeRemote(app.saved.single { it.url == labUrl }.id)
+        assertTrue("Lab2's route still names ops@bastion", app.sshSecrets.hasPassword(opsBastion))
+        app.removeRemote(app.saved.single { it.url == lab2Url }.id)
+        assertEquals("Root still keeps bastion:22's host key", trusted, app.sshSecrets.hostKey(bastionHostPort))
+        assertFalse("last route naming ops@bastion is gone", app.sshSecrets.hasPassword(opsBastion))
+    }
 }

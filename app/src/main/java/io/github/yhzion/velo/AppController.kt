@@ -1119,9 +1119,13 @@ class AppController(
             sshReconnectingSince.remove(url)
         }
         forgotten?.let(sshSecrets::forgetHostKey)
-        // The jump hosts of its route that no saved remote reaches any more, by address or by a route of its own, go
-        // with it as a remote of their own would (#887, R74.11): the key of each, with the passwords kept under it.
-        for (hop in hops) forgottenHostPort(hop, saved, ::sshHops)?.let(sshSecrets::forgetHostKey)
+        // The jump hosts of its route that no saved remote reaches any more go with it as a remote of their own would
+        // (#887, R74.11): the key of each computer nobody reaches any more, and the password of each hop login nobody
+        // uses any more, even when another user's remote to the same computer keeps the computer's key.
+        for (hop in hops) {
+            forgottenHostPort(hop, saved, ::sshHops)?.let(sshSecrets::forgetHostKey)
+            if (forgetsSavedPassword(hop, saved, ::sshHops)) sshQuestions.forgetPassword(hop)
+        }
     }
 
     /**

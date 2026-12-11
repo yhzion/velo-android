@@ -434,12 +434,8 @@ func (p *Pool) Forget(locator string) {
 	key := t.String()
 	p.mu.Lock()
 	tg := p.targets[key]
-	if tg != nil {
-		delete(p.targets, key)
-		p.left[tg] = struct{}{}
-	}
-	p.mu.Unlock()
 	if tg == nil {
+		p.mu.Unlock()
 		p.store.forget(key)
 		return
 	}
@@ -461,7 +457,21 @@ func (p *Pool) Forget(locator string) {
 	if tg.conn != nil && tg.conn.riders == 0 { // nobody rides on its own connection: closed, as a forgotten target's is
 		c, tg.conn = tg.conn, nil
 	}
+	// While a login under way still has chains waiting on it, keep tg in p.targets so a chain that hits stepTimeout
+	// rejoins the same login on retry instead of starting a second login and asking the password twice (#887 review 3,
+	// P2). Reset the forgotten remote's own carry-over state and give tg a fresh ownCtx in case its remote connects
+	// again while tg is still here. Once no chain waits on a login, detach tg to p.left.
+	if tg.login != nil && tg.login.chainWaiters > 0 {
+		tg.ownCtx, tg.ownCancel = context.WithCancel(tg.ctx)
+		tg.probe, tg.candidate = nil, ""
+		tg.afterStall, tg.keyCloses, tg.retryNext, tg.retryKeep, tg.cutAnswers = false, 0, false, false, 0
+		tg.turnAways, tg.keyTurnAways = turnAwayCount{}, turnAwayCount{}
+	} else {
+		delete(p.targets, key)
+		p.left[tg] = struct{}{}
+	}
 	tg.mu.Unlock()
+	p.mu.Unlock()
 	ownCancel()
 	if cancelOwn != nil {
 		cancelOwn()
@@ -958,10 +968,12 @@ func (p *Pool) runProbe(tg *target, c *sshConn, f *flight[route]) {
 		f.val = route{socket: socket, rex: rex, refused: p.store.refused(tg.key, p.now()), fresh: true}
 	}
 	tg.mu.Lock()
-	if err == nil {
-		tg.candidate = rex
+	if tg.probe == f {
+		if err == nil {
+			tg.candidate = rex
+		}
+		tg.probe = nil
 	}
-	tg.probe = nil
 	tg.mu.Unlock()
 	f.err = err
 	close(f.done)

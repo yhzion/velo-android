@@ -267,4 +267,42 @@ class SshJumpHostQuestionsTest {
         assertEquals(hopBastion, questions.pending.value?.target)
         assertTrue(hopBastion in questions.needsAnswer.value)
     }
+
+    @Test fun aWithdrawnQuestionOfADisconnectedJumpHostSettlesNeedsAnswerAndNotice() {
+        // Gate (a jump host of Lab) is asking its own password while Lab is open (e.g. already connected).
+        // Disconnecting Gate leaves the question alone because Lab rides through it; once the pool's Forget withdraws
+        // Gate's own question, the next poll settles needsAnswer and clears its notification (#887 review 3, P3).
+        val open = mutableListOf(hopBastion, hopRemote)
+        val questions = SshQuestions(pool, secrets, notices, background = { it.run() },
+            through = { login -> if (login == hopBastion) open.toList() else emptyList() })
+        val password = pool.ask(SshQuestion(0, "password", hopBastion, hopPasswordText, loginId = 3))
+        questions.poll()
+        assertEquals(setOf(hopBastion), questions.needsAnswer.value)
+        assertEquals(listOf(password), notices.asked)
+
+        open -= hopBastion
+        questions.disconnected(hopBastion)
+        assertEquals(setOf(hopBastion), questions.needsAnswer.value)
+        assertTrue("not settled yet while the question may be Lab's", notices.cleared.isEmpty())
+
+        // The pool's Forget withdraws Gate's own login's question (Lab did not ask it): next poll settles Gate.
+        pool.answer(password.id, "", false)
+        questions.poll()
+        assertNull(questions.pending.value)
+        assertTrue("needsAnswer must not linger on Gate after its question was withdrawn", questions.needsAnswer.value.isEmpty())
+        assertEquals(listOf(hopBastion), notices.cleared)
+
+        // Reconnecting Gate starts clean with no stale needsAnswer.
+        questions.opened(hopBastion)
+        open += hopBastion
+        assertTrue(questions.needsAnswer.value.isEmpty())
+
+        // By contrast, a non-disconnected remote whose question the pool withdraws (a Retry, #786) stays in needsAnswer.
+        val retry = pool.ask(SshQuestion(0, "password", hopBastion, hopPasswordText, retry = true, loginId = 4))
+        questions.poll()
+        assertEquals(setOf(hopBastion), questions.needsAnswer.value)
+        pool.answer(retry.id, "", false)
+        questions.poll()
+        assertEquals(setOf(hopBastion), questions.needsAnswer.value)
+    }
 }

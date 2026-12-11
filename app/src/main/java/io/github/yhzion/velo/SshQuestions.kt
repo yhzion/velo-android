@@ -240,7 +240,7 @@ internal fun dialsWhenSshReady(url: String, nodeStarting: Boolean): Boolean = Ve
  * Null for a login of no saved remote.
  */
 internal fun remoteOfLogin(target: String, saved: List<Remote>, hopsOf: (url: String) -> List<String>, open: (remote: Remote) -> Boolean = { true }): Remote? {
-    val candidates = saved.filter { hostKey(it.url) == hostKey(target) } + saved.filter { target in hopsOf(it.url) }
+    val candidates = saved.filter { hostKey(it.url) == hostKey(target) } + saved.filter { hopsOf(it.url).any { h -> hostKey(h) == hostKey(target) } }
     return candidates.firstOrNull(open) ?: candidates.firstOrNull()
 }
 
@@ -378,6 +378,12 @@ class SshQuestions(
     /** The ids already answered or asked; the pool's ids only grow, so one is never seen twice. */
     private val handled = HashSet<Long>()
     /**
+     * Jump hosts whose own remote was closed while other open remotes still rode through them and a question for the
+     * hop was in [asked]: we kept the question and deferred [settle], so if the pool withdraws it (it was the closed
+     * remote's own login's), the next poll settles [needsAnswer] and clears its notification (#887 review 3, P3).
+     */
+    private val deferredSettle = HashSet<String>()
+    /**
      * Passwords the user gave, saved once their login connects ("a password that logged in"),
      * each with the host key trusted when it was given: the host it went to (#29).
      */
@@ -416,8 +422,9 @@ class SshQuestions(
      */
     fun handle(live: List<SshQuestion>, atRead: Logins) {
         val ids = live.mapTo(HashSet()) { it.id }
+        val dropped = asked.values.filter { it.id !in ids }.mapTo(HashSet()) { it.target }
         // Withdrawn by the pool (a Retry whose connection ended): no dialog can answer it any more. Its login stays
-        // in needsAnswer.
+        // in needsAnswer, unless it was a closed jump host whose settle was deferred for riding remotes (#887).
         asked.keys.retainAll(ids)
         hostNotices.keys.retainAll(ids)
         handled.retainAll(ids)
@@ -436,12 +443,14 @@ class SshQuestions(
                 is AutoAnswer.Answer -> pool.answer(q.id, decision.text, true)
                 AutoAnswer.Decline -> pool.answer(q.id, "", false)
                 AutoAnswer.AskUser -> {
+                    deferredSettle -= q.target
                     asked[q.id] = q
                     needsAnswerFlow.value += q.target
                     notices.ask(q)
                 }
             }
         }
+        for (target in dropped) if (deferredSettle.remove(target) && asked.values.none { it.target == target }) settle(target)
         publish()
     }
 
@@ -689,7 +698,7 @@ class SshQuestions(
             closedLogins[target] = (closedLogins[target] ?: 0L) + 1
             closedTargets += target
         }
-        if (theirs.isEmpty()) settle(target)
+        if (theirs.isEmpty() || asked.values.none { it.target == target }) settle(target) else deferredSettle += target
         // A jump host of target's route that no remote under way needs the login of any more is closed with it (#887):
         // it waits for no answer, the pool drops the login that target's chain made to it and takes its question back,
         // and a question of it read before this is not of a login under way now, as a remote's is not (#630). A typed
@@ -723,6 +732,7 @@ class SshQuestions(
     }
 
     private fun settle(target: String) {
+        deferredSettle -= target
         needsAnswerFlow.value -= target
         notices.clear(target)
     }
