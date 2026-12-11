@@ -65,22 +65,20 @@ class SshRouteTest {
         assertEquals("me@lab.example is already a jump host.", hopTaken("me@lab.example", listOf("me@lab.example"), null))
         // A hop that is no login has nothing to be taken for.
         assertNull(hopTaken("-oProxyCommand=x@edge", emptyList(), lab.url))
-        // A hop added first, then the address becomes its login.
+        // A hop added first, then the address becomes its login: said on the hop's row, not under the one being typed, which is sound.
+        assertNull(ownHopSentence("me@gate", lab.url))
+        assertNull(ownHopSentence("me@lab.example", null))
+        assertEquals("me@lab.example:2222 is this remote's own address, so it cannot be its own jump host.", ownHopSentence("me@Lab.Example:2222", lab.url))
         assertNull(ownHopProblem(listOf("me@gate"), lab.url))
-        assertNull(ownHopProblem(listOf("me@lab.example"), null))
-        assertEquals("me@lab.example:2222 is this remote's own address, so it cannot be its own jump host.", ownHopProblem(listOf("me@Lab.Example:2222"), lab.url))
-        assertEquals(SshRouteProblem(jump = "me@lab.example:2222 is this remote's own address, so it cannot be its own jump host."),
-            SshRouteDraft(jumps = listOf("me@Lab.Example:2222")).problem(lab.url))
-        // Said under the hop being typed too, when that one is sound.
-        assertEquals("me@lab.example:2222 is this remote's own address, so it cannot be its own jump host.",
-            SshRouteDraft(jumps = listOf("me@gate", "me@lab.example:2222"), typed = "me@hop").problem(lab.url)!!.jump)
-        assertNull(SshRouteDraft(jumps = listOf("me@gate"), typed = "me@hop").problem(lab.url))
+        assertEquals("me@lab.example:2222 is this remote's own address, so it cannot be its own jump host.", ownHopProblem(listOf("me@gate", "me@Lab.Example:2222"), lab.url))
+        assertNull(SshRouteDraft(jumps = listOf("me@Lab.Example:2222")).problem(lab.url))
+        assertNull(SshRouteDraft(jumps = listOf("me@gate", "me@lab.example:2222"), typed = "me@hop").problem(lab.url))
     }
 
     @Test fun theRowsCanBeConfirmedOnceNothingIsRefusedAndWhatTheyWouldKeepCanBeSaved() {
         assertTrue(SshRouteDraft().readyToConfirm())
         assertTrue(SshRouteDraft(typed = "me@gate").readyToConfirm(lab.url))
-        // A hop being typed that is refused, already there or the login itself, and a refused proxy field.
+        // A hop being typed that is refused, already there or the login itself, a hop added that is the login itself, and a refused proxy field.
         for (draft in listOf(
             SshRouteDraft(typed = "me:pw@gate"),
             SshRouteDraft(jumps = listOf("me@gate"), typed = "me@gate"),
@@ -179,6 +177,11 @@ class SshRouteTest {
         assertEquals(SshProxy(ProxyScheme.Http, "2001:db8::1", 8080), chosen.copy(host = "2001:db8::1").route()!!.proxy)
         assertEquals(SshProxy(ProxyScheme.Http, "proxy.example", 8080), chosen.copy(host = "proxy.example").route()!!.proxy)
         for (bad in listOf("::gg", "[::1", "::1%eth0", "[::1]]")) assertEquals(bad, SshRouteProblem(host = PROXY_HOST_ERROR), chosen.copy(host = bad).problem())
+        // A host with one colon is an address with its port, which is no host: refused, and not kept with the port doubled.
+        for (bad in listOf("10.0.0.1:3128", "cafe:8080", "2001:db8")) {
+            assertEquals(bad, SshRouteProblem(host = PROXY_HOST_ERROR), chosen.copy(host = bad).problem())
+            assertNull(bad, chosen.copy(host = bad, port = "3128").route())
+        }
     }
 
     @Test fun aRefusedProxyFieldKeepsTheDraftFromBeingSavedAndASoundOneIsSavedTrimmed() {

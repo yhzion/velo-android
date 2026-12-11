@@ -102,6 +102,9 @@ class SshRouteStoreTest {
         // Each proxy draft with its port as a number comes before the one without, so that a store which kept a refused proxy would
         // fail an assertion and not crash on reading a blank port.
         val refused = listOf(
+            // A proxy host with one colon is an address with its port, which is no host: it is not kept with the port doubled.
+            SshRouteDraft(scheme = ProxyScheme.Http, host = "10.0.0.1:3128", port = "3128"),
+            SshRouteDraft(scheme = ProxyScheme.Http, host = "cafe:8080", port = "8080"),
             SshRouteDraft(jumps = listOf("-oProxyCommand=x@edge")),
             SshRouteDraft(jumps = listOf("me:pw@edge")),
             SshRouteDraft(scheme = ProxyScheme.Socks5, host = "-proxy", port = "1080"),

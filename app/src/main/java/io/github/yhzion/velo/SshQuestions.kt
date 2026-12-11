@@ -131,7 +131,9 @@ fun autoAnswer(q: SshQuestion, hostKeys: Map<String, String>, passwords: Map<Str
         ?.let { AutoAnswer.Answer(it.text) } ?: AutoAnswer.AskUser
     "prompt" -> AutoAnswer.AskUser
     // A kind this app does not know is declined.
-    // TODO(#888): the proxy's password, which the Advanced rows never keep (#886), is the user's to answer here once the dialer asks for it.
+    // TODO(#888): the proxy's password, which the Advanced rows never keep (#886), is the user's to answer here once the dialer asks
+    // for it. That takes a question kind of its own: asked as a "password" question of the login, the branch above would answer the
+    // proxy with the SSH password saved for that login.
     else -> AutoAnswer.Decline
 }
 
