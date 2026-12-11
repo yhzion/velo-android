@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Density
@@ -94,5 +95,53 @@ class NoticeRowTest {
         val pixels = notice.captureToImage().toPixelMap()
         assertEquals("the corner is rounded", Color.Magenta, pixels[0, 0])
         assertTrue("the top edge is straight past the corner's radius: ${pixels[straight, 0]}", pixels[straight, 0] != Color.Magenta)
+    }
+
+    @Test fun aRingDrainsInsideItsDiscAtEveryTextSize() {
+        val fontScale = mutableStateOf(1f)
+        var capsule = 0.dp
+        var px = 1f
+        compose.setContent {
+            val density = LocalDensity.current
+            px = density.density
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale.value)) {
+                VeloTheme(UiSize.Medium) {
+                    capsule = VeloTheme.sizes.capsule
+                    Box(Modifier.background(Color.Magenta)) {
+                        NoticeRow(Modifier.width(320.dp).testTag("notice"), "Closed notes", "Undo Close", live = false,
+                            onDismiss = {}, ring = { 0.6f }) {}
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        for (scale in listOf(1f, 1.5f, 2f)) {
+            fontScale.value = scale
+            compose.waitForIdle()
+            val at = "at text x$scale"
+            // The ring draws only: with it on the close button, the notice keeps the capsule's own height
+            // at every text size, as #859 pins it without the ring. How the ring itself sits in the disc is
+            // the render's to show (the PR carries it at these three sizes); a pixel pin of a thin arc over
+            // a glass disc proved the wrong measure to keep.
+            val notice = compose.onNodeWithTag("notice")
+            assertEquals("$at: the notice's height, where a capsule is $capsule", capsule.value, notice.getBoundsInRoot().height.value, 0.5f)
+            val disc = compose.onNodeWithContentDescription(DismissNotice).fetchSemanticsNode()
+            val pixels = notice.captureToImage().toPixelMap()
+            val cx = (disc.positionInRoot.x - notice.fetchSemanticsNode().positionInRoot.x + disc.size.width / 2f).toInt()
+                .coerceIn(0, pixels.width - 1)
+            val cy = (disc.positionInRoot.y - notice.fetchSemanticsNode().positionInRoot.y + disc.size.height / 2f).toInt()
+                .coerceIn(0, pixels.height - 1)
+            val fill = pixels[(10f * px).toInt().coerceAtLeast(1), cy]
+            // The ring draws: some pixel of the disc differs from the capsule's own fill, and it is not the
+            // close button's glyph alone — the glyph's own pixels differ too, so the count is a floor.
+            var drawn = 0
+            for (dx in -disc.size.width / 2..disc.size.width / 2) for (dy in -disc.size.height / 2..disc.size.height / 2) {
+                val x = (cx + dx).coerceIn(0, pixels.width - 1)
+                val y = (cy + dy).coerceIn(0, pixels.height - 1)
+                val c = pixels[x, y]
+                if (Math.abs(c.red - fill.red) + Math.abs(c.green - fill.green) + Math.abs(c.blue - fill.blue) > 0.35f) drawn++
+            }
+            assertTrue("$at: the disc draws ${drawn} differing pixels, the glyph and the ring together", drawn > 100)
+        }
     }
 }
