@@ -632,12 +632,10 @@ class SshQuestions(
     /**
      * A new login of [target] may start, the remote being connected or saved again: its questions are that login's.
      * Until then nothing of the target is answered, asked or noticed, whichever list of the pool a read brings. The
-     * logins to the jump hosts of its route ([hops], #887) may start again too: the next chain through them asks its own.
+     * jump hosts of its route (#887) are not opened by it: a remote under way through one makes that hop's questions
+     * current ([isCurrent]), typed or saved.
      */
-    fun opened(target: String, hops: List<String> = emptyList()) = synchronized(LoginLock) {
-        closedTargets -= target
-        closedTargets -= hops.toSet()
-    }
+    fun opened(target: String) = synchronized(LoginLock) { closedTargets -= target }
 
     /**
      * The logins under way as a read of the pool began: for each target how many of its logins the app closed by

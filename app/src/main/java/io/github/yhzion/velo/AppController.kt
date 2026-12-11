@@ -818,7 +818,7 @@ class AppController(
         // its first status may be the one it starts with, so the poll is not left to a change.
         if (isSshLocator(url)) {
             startSsh()
-            sshQuestions.opened(url, sshHops(url))
+            sshQuestions.opened(url)
             main.post { pollSshQuestions() }
         }
         HostConnection(

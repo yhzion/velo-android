@@ -190,7 +190,7 @@ class SshJumpHostQuestionsTest {
     @Test fun aJumpHostsQuestionReadBeforeItsRemoteWasDisconnectedIsAskedForNobody() {
         // The bastion is typed: it has no remote of its own whose closing would say that its login is no login under way.
         val questions = questions(hopRemote)
-        questions.opened(hopRemote, listOf(hopBastion))
+        questions.opened(hopRemote)
         val atRead = questions.loginsNow()
         val password = pool.ask(SshQuestion(0, "password", hopBastion, hopPasswordText, loginId = 3))
 
@@ -203,7 +203,7 @@ class SshJumpHostQuestionsTest {
         assertTrue(notices.asked.isEmpty())
 
         // Connected again, a chain through the bastion asks its own question.
-        questions.opened(hopRemote, listOf(hopBastion))
+        questions.opened(hopRemote)
         questions.handle(listOf(password.copy(id = 7)), questions.loginsNow())
         assertEquals(setOf(hopBastion), questions.needsAnswer.value)
     }
