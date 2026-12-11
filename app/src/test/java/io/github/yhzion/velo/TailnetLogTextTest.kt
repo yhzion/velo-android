@@ -23,6 +23,7 @@ class TailnetLogTextTest {
             TailnetState.Off to "Off",
             TailnetState.Starting to "Starting",
             TailnetState.LoggedOut to "LoggedOut",
+            TailnetState.LockedOut("nodekey:abc") to "LockedOut",
             TailnetState.Running("velo", listOf("192.0.2.9")) to "Running",
             TailnetState.Error("the node is stopped") to "Error",
         )

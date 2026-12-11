@@ -516,10 +516,15 @@ private fun SshDetails(app: AppController, remote: Remote) {
     // Of this remote: a panel given another remote starts from nothing, not from the last one's rows.
     var kept by remember(remote.url) { mutableStateOf<SshKept?>(null) }
 
-    /** What the phone keeps now, read off the main thread; [before] when it cannot be read (the rows stay as they were). */
+    /** The host whose key the **Host key** row shows and forgets: a jump host's while the remote's last reported failure was its changed key (#887), else the remote's own. */
+    val keyHost = ConnectionEnds.changedKeyHost(remote.url) ?: remote.url
+
+    /** What the phone keeps now, read off the main thread; [before] when it cannot be read (the rows stay as they were). The host key is [keyHost]'s; the rest the remote's own. */
     suspend fun readKept(before: SshKept?): SshKept? = withContext(Dispatchers.IO) {
         try {
-            app.sshKept(remote.url)
+            val own = app.sshKept(remote.url)
+            val key = if (keyHost == remote.url) own else app.sshKept(keyHost)
+            if (key === own) own else own?.copy(hostPort = key?.hostPort, hostKey = key?.hostKey)
         } catch (_: Exception) {
             before
         } catch (_: LinkageError) {
@@ -530,7 +535,7 @@ private fun SshDetails(app: AppController, remote: Remote) {
     // Read again once the pool runs (#292): the panel may open before it does, and until then
     // the server socket has no Forget ([SshKept.poolRuns]).
     val poolReady = app.sshPoolReady
-    LaunchedEffect(remote.url, poolReady) {
+    LaunchedEffect(remote.url, poolReady, keyHost) {
         kept = readKept(kept)
         loaded = true
     }
@@ -552,7 +557,7 @@ private fun SshDetails(app: AppController, remote: Remote) {
         scope.launch {
             forgetAndSay(detail, forget = {
                 when (detail) {
-                    SshDetail.HostKey -> withContext(Dispatchers.IO) { app.forgetHostKey(remote.url) }.let { 0 }
+                    SshDetail.HostKey -> withContext(Dispatchers.IO) { app.forgetHostKey(keyHost) }.let { 0 }
                     SshDetail.ServerSocket -> withContext(Dispatchers.IO) { app.forgetServerSocket(remote.url) }
                     SshDetail.Password -> app.forgetPassword(remote.url).let { 0 }
                 }

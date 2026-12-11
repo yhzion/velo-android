@@ -676,7 +676,7 @@ const Recorder = struct {
         self.token_notes.append(gpa, .{ .address = copy, .token = text }) catch @panic("out of memory");
     }
 
-    fn onError(ctx: *anyopaque, code: []const u8, message: []const u8, fix: []const u8) void {
+    fn onError(ctx: *anyopaque, code: []const u8, message: []const u8, fix: []const u8, _: []const u8) void {
         const self: *Recorder = @ptrCast(@alignCast(ctx));
         self.lock.lock();
         defer self.lock.unlock();
@@ -2187,7 +2187,7 @@ const DialsDuringNote = struct {
 
     fn onToken(_: *anyopaque, _: []const u8, _: []const u8) void {}
 
-    fn onError(ctx: *anyopaque, _: []const u8, _: []const u8, _: []const u8) void {
+    fn onError(ctx: *anyopaque, _: []const u8, _: []const u8, _: []const u8, _: []const u8) void {
         const self: *DialsDuringNote = @ptrCast(@alignCast(ctx));
         self.lock.lock();
         self.notes += 1;

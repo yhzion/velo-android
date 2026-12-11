@@ -56,7 +56,7 @@ const Probe = struct {
         self.write(1, &.{line});
     }
 
-    fn onError(ctx: *anyopaque, code: []const u8, message: []const u8, fix: []const u8) void {
+    fn onError(ctx: *anyopaque, code: []const u8, message: []const u8, fix: []const u8, _: []const u8) void {
         const self: *Probe = @ptrCast(@alignCast(ctx));
         if (fix.len == 0) return self.write(1, &.{ "ERROR<<", code, ": ", message, ">>\n" });
         self.write(1, &.{ "ERROR<<", code, ": ", message, " FIX: ", fix, ">>\n" });

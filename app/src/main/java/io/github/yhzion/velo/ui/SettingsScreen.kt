@@ -35,6 +35,7 @@ import io.github.yhzion.velo.R
 import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.Settings
 import io.github.yhzion.velo.TailnetState
+import io.github.yhzion.velo.TailnetLockedOutSummary
 import io.github.yhzion.velo.findLicense
 import io.github.yhzion.velo.licenseParent
 import io.github.yhzion.velo.ui.theme.CloseButton
@@ -521,6 +522,7 @@ fun tailnetStatusLine(state: TailnetState, paused: Boolean): String = when {
     state == TailnetState.Starting -> "Starting…"
     state is TailnetState.NeedsLogin -> "Needs login"
     state == TailnetState.LoggedOut -> "Logged out of Tailscale."
+    state is TailnetState.LockedOut -> TailnetLockedOutSummary
     state is TailnetState.Running -> "Connected as ${state.name}"
     state is TailnetState.Error -> "Error: ${state.message}"
     else -> ""

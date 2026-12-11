@@ -46,11 +46,47 @@ private fun loggingRequired(health: JsonArray?): Boolean = health?.any {
     it is JsonPrimitive && it.isString && "tailnet requires logging to be enabled" in it.content
 } == true
 
+/** What tailscale.com v1.104.4 writes to `Status.Health` when Tailnet Lock blocks this node (`health/healthmsg.LockedOut`). */
+internal const val TailnetLockedOutHealth =
+    "this node is locked out; it will not have connectivity until it is signed. For more info, see https://tailscale.com/s/locked-out"
+
+/** Heading of the Tailnet Lock lockout block (#889). */
+internal const val TailnetLockedOutTitle = "Tailnet Lock"
+
+/** One-line summary of a Tailnet Lock lockout, for the Remotes row and Add Remote warning (#889). */
+internal const val TailnetLockedOutSummary = "Locked out by Tailnet Lock"
+
+/** Why a node locked out by Tailnet Lock cannot connect, and what lets it in (#889). */
+internal const val TailnetLockedOutReason =
+    "This device is locked out by Tailnet Lock. Sign it from a trusted device on the tailnet."
+
+/** Shown in place of the sign command when the node's status has not reported its key yet (#889). */
+internal const val TailnetLockedOutKeyUnknown = "This device's node key is not known yet."
+
+/**
+ * The Tailscale CLI command to run on a trusted signing device so this node can join the tailnet
+ * (`cmd/tailscale/cli/tailnet-lock.go`, `tailscale lock sign <node-key> [<rotation-key>]`); null while
+ * [nodeKey] is blank (#889). Velo never runs this command.
+ */
+internal fun tailnetLockSignCommand(nodeKey: String): String? {
+    val key = nodeKey.trim()
+    return if (key.isEmpty()) null else "tailscale lock sign $key"
+}
+
+private fun lockedOutByTailnetLock(health: JsonArray?): Boolean = health?.any {
+    it is JsonPrimitive && it.isString && TailnetLockedOutHealth in it.content
+} == true
+
 /** What the app's Tailscale node is doing. */
 sealed interface TailnetState {
     data object Off : TailnetState
     data object Starting : TailnetState
     data object NeedsLogs : TailnetState
+    /**
+     * Tailnet Lock keeps this node off the tailnet until a trusted signing device signs its [nodeKey]
+     * (`Self.PublicKey`, "" when the status did not name one yet) (#889).
+     */
+    data class LockedOut(val nodeKey: String) : TailnetState
     /** The node needs its owner to log in at [url] (in a browser). */
     data class NeedsLogin(val url: String) : TailnetState {
         override fun toString() = "NeedsLogin" // A registration URL is a bearer secret, even in debug builds.
@@ -267,7 +303,9 @@ object Tailnet {
     private fun publish(next: TailnetState) {
         val was = state
         if (next == was) return
-        if (next is TailnetState.Running) control?.signedIn()
+        // A first login that comes back locked out still signed in to the tailnet (#889): keep Log out and the
+        // control-server lock rule working while persisting neither the lockout fact nor the node key.
+        if (next is TailnetState.Running || next is TailnetState.LockedOut) control?.signedIn()
         // A node that just came to run sweeps often for half a minute, until a server is found (#743).
         if (next is TailnetState.Running) {
             if (was !is TailnetState.Running) runningSinceMs = System.currentTimeMillis()
@@ -641,6 +679,14 @@ internal fun readTailnetStatus(text: String, loggedInBefore: Boolean = false, co
 
 private fun tailnetStateOf(status: JsonObject, loggedInBefore: Boolean, controlUrl: String): TailnetState {
     val backend = status.string("BackendState") ?: ""
+    val health = status["Health"] as? JsonArray
+    // A tailnet that requires logging stops the node before it stays on the netmap poll (#787, #889):
+    // NeedsLogs must take precedence over LockedOut while Stopped so Turn on stays reachable.
+    if (backend == "Stopped" && loggingRequired(health)) return TailnetState.NeedsLogs
+    if (lockedOutByTailnetLock(health)) {
+        val key = (status["Self"] as? JsonObject)?.string("PublicKey")?.trim().orEmpty()
+        return TailnetState.LockedOut(key)
+    }
     val authUrl = status.string("AuthURL") ?: ""
     return when (backend) {
         "Running" -> {
@@ -656,7 +702,7 @@ private fun tailnetStateOf(status: JsonObject, loggedInBefore: Boolean, controlU
             else -> TailnetState.Starting
         }
         "NeedsMachineAuth" -> TailnetState.Error("waiting for the tailnet admin to approve this device")
-        "Stopped" -> if (loggingRequired(status["Health"] as? JsonArray)) TailnetState.NeedsLogs else TailnetState.Error("the node is stopped")
+        "Stopped" -> TailnetState.Error("the node is stopped")
         else -> TailnetState.Starting
     }
 }
@@ -828,6 +874,7 @@ internal class ConnectWait(private val clock: () -> Long) {
  */
 fun cantConnectReason(connection: TailnetConnection, state: TailnetState): String = when {
     state == TailnetState.NeedsLogs -> NeedsLogsReason
+    state is TailnetState.LockedOut -> TailnetLockedOutReason
     connection.warnings.isNotEmpty() -> connection.warnings.first()
     state is TailnetState.Error -> state.message
     else -> connection.step.text.trimEnd('…')

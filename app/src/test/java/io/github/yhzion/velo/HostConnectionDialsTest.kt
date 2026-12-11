@@ -3,6 +3,8 @@ package io.github.yhzion.velo
 import android.app.Application
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import io.github.yhzion.velo.core.ConnectionEnds
+import io.github.yhzion.velo.core.FailureReason
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.fidelity.CorePackage
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
@@ -10,6 +12,7 @@ import io.github.yhzion.velo.fidelity.fakeConnection
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -75,5 +78,29 @@ class HostConnectionDialsTest {
         idle()
         assertEquals("link_interrupted", conn.failure?.code)
         assertEquals(2L, conn.failureDial)
+    }
+
+    @Test fun aChangedKeyAtAJumpHostIsTheOneTheRemoteDetailsActOn() {
+        // The core names the hop the failure was at (#887): the remote's own key is not the one to forget then.
+        val hop = "ssh://ops@bastion.example"
+        val conn = down()
+        ConnectionEnds.forget(conn.url)
+        conn.onError("host_key_changed", "Jump host ops@bastion.example: Velo blocked the connection.", "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub", hop)
+        idle()
+        assertEquals(FailureReason.KeyChanged, ConnectionEnds.lastError(conn.url))
+        assertEquals(hop, ConnectionEnds.changedKeyHost(conn.url))
+        // A failure of the remote's own ends that, and so does a connection made. One of another kind at the hop is no key to forget.
+        conn.onError("unreachable", "Velo couldn't reach the server.", "")
+        idle()
+        assertNull(ConnectionEnds.changedKeyHost(conn.url))
+        conn.onError("unreachable", "Velo couldn't reach lab on port 22 through the jump host bastion.example.", "", hop)
+        idle()
+        assertNull("a hop's failure of another kind", ConnectionEnds.changedKeyHost(conn.url))
+        conn.onError("host_key_changed", "Jump host ops@bastion.example: Velo blocked the connection.", "", hop)
+        idle()
+        assertEquals(hop, ConnectionEnds.changedKeyHost(conn.url))
+        ConnectionEnds.reached(conn.url)
+        assertNull(ConnectionEnds.changedKeyHost(conn.url))
+        ConnectionEnds.forget(conn.url)
     }
 }

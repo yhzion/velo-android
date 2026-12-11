@@ -7,12 +7,14 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Added
 
 - Remotes: an SSH address has Advanced rows for jump hosts in order and a SOCKS5 or HTTP proxy, in Add Remote and in its details. A proxy's password is never kept.
+- Tailscale: when Tailnet Lock keeps this device off the tailnet, Velo says so in Settings, sign-in and Add Remote and lets you copy the signing command.
 - Remotes: an SSH address saved with jump hosts is reached through them, in order. Each asks for its own sign-in, and a sign-in that fails names the jump host.
 - Remotes: an SSH address saved with a SOCKS5 or HTTP proxy is reached through it, asking for the proxy password when required and never storing it.
 
 ### Changed
 
 - A triple click selects the whole line, indentation included, and copying a line selection drops the spaces a program left at the line end.
+- Updates: What’s new shows the first few changes with a Show all control, so Download update stays in reach below a long changelog.
 
 ### Fixed
 

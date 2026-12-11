@@ -10,6 +10,9 @@ import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.FakeKeySoundCore
 import io.github.yhzion.velo.HostStore
 import io.github.yhzion.velo.PoolRecorder
+import io.github.yhzion.velo.core.ConnectionEnds
+import io.github.yhzion.velo.core.FailureReason
+import io.github.yhzion.velo.core.sshHostPort
 import io.github.yhzion.velo.fidelity.CorePackage
 import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
@@ -17,6 +20,7 @@ import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -78,5 +82,60 @@ class SshRouteDetailsPushTest {
         compose.onNodeWithContentDescription("Remove $BASTION").performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals("route $LAB ", PoolRecorder.events.last())
+    }
+
+    @Test fun theHostKeyForgetForgetsTheKeyOfTheJumpHostWhoseKeyChangedNotTheRemotesOwn() {
+        HostStore(context.getSharedPreferences("velo", Context.MODE_PRIVATE)).also { it.migrate() }.saveRemote("Lab", LAB)
+        PoolRecorder.events.clear()
+        ShadowVeloCore.onConnect = { }
+        app = AppController(context, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore())
+        val trusted = "ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
+        val hop = "ssh://$BASTION"
+        app.sshSecrets.trustHostKey(sshHostPort(LAB)!!, trusted)
+        app.sshSecrets.trustHostKey(sshHostPort(hop)!!, trusted)
+        // The core reported the remote's last failure as the jump host's changed key (#887).
+        ConnectionEnds.recordError(LAB, FailureReason.KeyChanged, hop)
+
+        compose.setContent { VeloTheme(UiSize.Medium) { RemoteDetailsPanel(app, app.saved.single()) {} } }
+        // The Host key row is the hop's while that is the remote's last failure, and its Forget forgets that key.
+        compose.onNodeWithContentDescription(SshDetail.HostKey.forgetDescription).performScrollTo().performClick()
+        val until = System.currentTimeMillis() + 5_000
+        while (app.sshSecrets.hostKey("bastion.example:22") != null) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (System.currentTimeMillis() > until) fail("the jump host's key was not forgotten")
+            Thread.sleep(10)
+        }
+        assertEquals("the remote's own key stays", trusted, app.sshSecrets.hostKey("studio.example:2222"))
+        ConnectionEnds.forget(LAB)
+    }
+
+    @Test fun theHostKeyRowSwitchesToTheJumpHostWhenTheSameHopsFailureTurnsIntoKeyChanged() {
+        HostStore(context.getSharedPreferences("velo", Context.MODE_PRIVATE)).also { it.migrate() }.saveRemote("Lab", LAB)
+        PoolRecorder.events.clear()
+        ShadowVeloCore.onConnect = { }
+        app = AppController(context, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore())
+        val trusted = "ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
+        val hop = "ssh://$BASTION"
+        app.sshSecrets.trustHostKey(sshHostPort(LAB)!!, trusted)
+        app.sshSecrets.trustHostKey(sshHostPort(hop)!!, trusted)
+        // First reported at the hop as Unreachable: the Host key row stays the remote's own.
+        ConnectionEnds.recordError(LAB, FailureReason.Unreachable, hop)
+        compose.setContent { VeloTheme(UiSize.Medium) { RemoteDetailsPanel(app, app.saved.single()) {} } }
+        compose.onNodeWithText("studio.example:2222 · ED25519", substring = true).assertExists()
+
+        // While Details stays open, the same hop's failure becomes KeyChanged: the row recomposes to the hop's key
+        // (ConnectionEnds.errors is snapshot state, #887's review P3), and Forget forgets the hop's key.
+        compose.runOnUiThread { ConnectionEnds.recordError(LAB, FailureReason.KeyChanged, hop) }
+        compose.waitForIdle()
+        compose.onNodeWithText("bastion.example:22 · ED25519", substring = true).assertExists()
+        compose.onNodeWithContentDescription(SshDetail.HostKey.forgetDescription).performScrollTo().performClick()
+        val until = System.currentTimeMillis() + 5_000
+        while (app.sshSecrets.hostKey("bastion.example:22") != null) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (System.currentTimeMillis() > until) fail("the jump host's key was not forgotten after error changed")
+            Thread.sleep(10)
+        }
+        assertEquals("the remote's own key stays", trusted, app.sshSecrets.hostKey("studio.example:2222"))
+        ConnectionEnds.forget(LAB)
     }
 }

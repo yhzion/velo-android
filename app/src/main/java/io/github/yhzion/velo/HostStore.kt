@@ -5,6 +5,7 @@ import io.github.yhzion.velo.core.MutedTabs
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.SshRoute
 import io.github.yhzion.velo.core.SshRouteDraft
+import io.github.yhzion.velo.core.checkJump
 import io.github.yhzion.velo.core.hostKey
 import io.github.yhzion.velo.core.isSshLocator
 import io.github.yhzion.velo.core.remoteLabel
@@ -201,8 +202,8 @@ class HostStore(private val prefs: SharedPreferences) {
     /**
      * How the ssh login [url] is reached, what its Advanced rows keep ([SshRoute], #886): null for an address that is not an ssh
      * login, and for a login nothing is kept for. Kept by the login's canonical form ([usableUrl]), as the SSH pool's own file
- * names it: two spellings of one address read one record, and a renamed remote leaves it; removing the remote takes it
- * ([removeRemote]).
+     * names it: two spellings of one address read one record, and a renamed remote leaves it; removing the remote takes it
+     * ([removeRemote]).
      */
     fun sshRoute(url: String): SshRoute? = sshRouteJson(url)?.let { text ->
         runCatching { json.decodeFromString(SshRoute.serializer(), text) }.getOrNull()
@@ -219,11 +220,13 @@ class HostStore(private val prefs: SharedPreferences) {
      * is one the locator rules take ([SshRouteDraft.route]). The proxy's password is never kept: no saved form has a field for it.
      * A route with no jump host and no proxy is forgotten, as a login reached by its own address needs no record, and forgetting one
      * that has none changes nothing. Returns whether the draft was kept as it stood: false for an address that is not an ssh login,
-     * or a hop or a proxy field that is refused, which keeps what was kept before.
+     * or a hop that is no login or is the login itself, or a proxy field that is refused, which keeps what was kept before.
      */
     fun saveSshRoute(url: String, draft: SshRouteDraft): Boolean {
         val key = sshRouteKey(url) ?: return false
         val route = draft.route() ?: return false
+        // A hop that is the login itself is no route to it: the rows refuse it, and so does the store.
+        if (route.jumps.any { checkJump(it).url == key }) return false
         if (route.isEmpty()) {
             if (!prefs.contains(SSH_ROUTE + key)) return true
             prefs.edit().remove(SSH_ROUTE + key).apply()

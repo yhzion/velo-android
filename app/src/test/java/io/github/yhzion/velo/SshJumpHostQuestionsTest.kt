@@ -178,5 +178,131 @@ class SshJumpHostQuestionsTest {
         // A remote whose own address it is comes first, whoever else is reached through it.
         val both = listOf(Remote(id = "remote:bastion", label = "Bastion", url = hopBastion), lab)
         assertEquals("Bastion", remoteOfLogin(hopBastion, both, hopsOf)?.label)
+        // One with a connection open comes first, of either kind: that remote raised the question and is under way, and a
+        // notice naming one that is not would offer to connect that one.
+        val idle = Remote(id = "remote:idle", label = "Idle", url = "ssh://alice@idle.example")
+        val idleHops = { url: String -> if (url == hopRemote || url == idle.url) listOf(hopBastion) else emptyList() }
+        assertEquals("Idle, none being connected", "Idle", remoteOfLogin(hopBastion, listOf(idle, lab), idleHops)?.label)
+        assertEquals("Lab", remoteOfLogin(hopBastion, listOf(idle, lab), idleHops) { it == lab }?.label)
+        assertEquals("Lab, the bastion's own remote not being connected", "Lab", remoteOfLogin(hopBastion, both, hopsOf) { it == lab }?.label)
+    }
+
+    @Test fun aJumpHostsQuestionReadBeforeItsRemoteWasDisconnectedIsAskedForNobody() {
+        // The bastion is typed: it has no remote of its own whose closing would say that its login is no login under way.
+        val questions = questions(hopRemote)
+        questions.opened(hopRemote)
+        val atRead = questions.loginsNow()
+        val password = pool.ask(SshQuestion(0, "password", hopBastion, hopPasswordText, loginId = 3))
+
+        // The remote is disconnected after that read and before it is handled (#630): the question is asked for nobody,
+        // and waits for no answer.
+        questions.disconnected(hopRemote, hops = listOf(hopBastion))
+        questions.handle(listOf(password), atRead)
+        assertNull(questions.pending.value)
+        assertTrue(questions.needsAnswer.value.isEmpty())
+        assertTrue(notices.asked.isEmpty())
+
+        // Connected again, a chain through the bastion asks its own question.
+        questions.opened(hopRemote)
+        questions.handle(listOf(password.copy(id = 7)), questions.loginsNow())
+        assertEquals(setOf(hopBastion), questions.needsAnswer.value)
+    }
+
+    @Test fun aLateAnswerReconnectsTheRemoteThatRaisedTheQuestionNotTheHop() {
+        val reconnected = mutableListOf<String>()
+        val questions = SshQuestions(pool, secrets, notices, background = { it.run() },
+            reconnect = { reconnected += it },
+            through = { login -> if (login == hopBastion) listOf(hopRemote) else emptyList() },
+            remoteOf = { target -> if (target == hopBastion) hopRemote else null })
+        val password = pool.ask(SshQuestion(0, "password", hopBastion, hopPasswordText, loginId = 3))
+        questions.poll()
+        assertEquals(setOf(hopBastion), questions.needsAnswer.value)
+
+        // The pool took the question back (its connection ended) before the person answered.
+        pool.answer(password.id, "", false)
+        questions.answer(password.id, "seekrit", ok = true, savePassword = true, installKey = false)
+        assertEquals(listOf(hopRemote), reconnected)
+    }
+
+    @Test fun aJumpHostsQuestionStaysForTheRemoteStillReachedThroughItWhenTheHopOwnRemoteIsDisconnected() {
+        // The bastion is a remote too, and under way; the password asked under its name is waited for by the other
+        // remote's chain through it.
+        val open = mutableListOf(hopBastion, hopRemote)
+        val questions = SshQuestions(pool, secrets, notices, background = { it.run() },
+            through = { login -> if (login == hopBastion) open.toList() else emptyList() })
+        val password = pool.ask(SshQuestion(0, "password", hopBastion, hopPasswordText, loginId = 3))
+        questions.poll()
+        assertEquals(hopBastion, questions.pending.value?.target)
+
+        // The bastion's own remote is disconnected, as the person may do seeing the question under its name: the
+        // question cannot be told from the chain's, and is left for the remote still reached through the bastion.
+        open -= hopBastion
+        questions.disconnected(hopBastion)
+        assertEquals(hopBastion, questions.pending.value?.target)
+        assertTrue(hopBastion in questions.needsAnswer.value)
+        assertFalse(pool.answers.toString(), pool.answers.any { !it.third })
+
+        // The last remote through it gone: what is asked under its name is declined.
+        open -= hopRemote
+        questions.disconnected(hopRemote, hops = listOf(hopBastion))
+        assertNull(questions.pending.value)
+        assertEquals(listOf(Triple(password.id, "", false)), pool.answers)
+    }
+
+    @Test fun aJumpHostsQuestionIsAskedThoughTheRouteNoLongerNamesItOnceTheRemoteCameBack() {
+        // The typed bastion was closed with an earlier disconnect of the remote. The remote is opened again, and the chain
+        // of its next dial goes by the route as it was then and asks the bastion's password; meanwhile the bastion is
+        // taken out of the route, so no remote under way needs its login by the store's lights.
+        val open = mutableListOf<String>()
+        val questions = SshQuestions(pool, secrets, notices, background = { it.run() },
+            through = { login -> if (login == hopBastion) open.toList() else emptyList() })
+        questions.disconnected(hopRemote, hops = listOf(hopBastion))
+        questions.opened(hopRemote, listOf(hopBastion))
+        open += hopRemote
+        val atRead = questions.loginsNow()
+        val password = pool.ask(SshQuestion(0, "password", hopBastion, hopPasswordText, loginId = 3))
+        open -= hopRemote
+
+        questions.handle(listOf(password), atRead)
+        assertEquals(hopBastion, questions.pending.value?.target)
+        assertTrue(hopBastion in questions.needsAnswer.value)
+    }
+
+    @Test fun aWithdrawnQuestionOfADisconnectedJumpHostSettlesNeedsAnswerAndNotice() {
+        // Gate (a jump host of Lab) is asking its own password while Lab is open (e.g. already connected).
+        // Disconnecting Gate leaves the question alone because Lab rides through it; once the pool's Forget withdraws
+        // Gate's own question, the next poll settles needsAnswer and clears its notification (#887 review 3, P3).
+        val open = mutableListOf(hopBastion, hopRemote)
+        val questions = SshQuestions(pool, secrets, notices, background = { it.run() },
+            through = { login -> if (login == hopBastion) open.toList() else emptyList() })
+        val password = pool.ask(SshQuestion(0, "password", hopBastion, hopPasswordText, loginId = 3))
+        questions.poll()
+        assertEquals(setOf(hopBastion), questions.needsAnswer.value)
+        assertEquals(listOf(password), notices.asked)
+
+        open -= hopBastion
+        questions.disconnected(hopBastion)
+        assertEquals(setOf(hopBastion), questions.needsAnswer.value)
+        assertTrue("not settled yet while the question may be Lab's", notices.cleared.isEmpty())
+
+        // The pool's Forget withdraws Gate's own login's question (Lab did not ask it): next poll settles Gate.
+        pool.answer(password.id, "", false)
+        questions.poll()
+        assertNull(questions.pending.value)
+        assertTrue("needsAnswer must not linger on Gate after its question was withdrawn", questions.needsAnswer.value.isEmpty())
+        assertEquals(listOf(hopBastion), notices.cleared)
+
+        // Reconnecting Gate starts clean with no stale needsAnswer.
+        questions.opened(hopBastion)
+        open += hopBastion
+        assertTrue(questions.needsAnswer.value.isEmpty())
+
+        // By contrast, a non-disconnected remote whose question the pool withdraws (a Retry, #786) stays in needsAnswer.
+        val retry = pool.ask(SshQuestion(0, "password", hopBastion, hopPasswordText, retry = true, loginId = 4))
+        questions.poll()
+        assertEquals(setOf(hopBastion), questions.needsAnswer.value)
+        pool.answer(retry.id, "", false)
+        questions.poll()
+        assertEquals(setOf(hopBastion), questions.needsAnswer.value)
     }
 }

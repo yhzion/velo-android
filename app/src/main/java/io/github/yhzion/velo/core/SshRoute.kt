@@ -18,7 +18,7 @@ enum class ProxyScheme(val label: String) {
 
 /**
  * The proxy an ssh login is reached through (#886): its [scheme], the [host] and [port] it listens on, and the [username] it asks
- * for ("" for none), the host and the username as they were typed. An IPv6 [host] is kept without the brackets an address writes
+ * for ("" for none), the host and the username as they were typed, trimmed; an IPv6 [host] without the brackets an address writes
  * around it. It has no password: the one typed is never kept ([SshRouteDraft]), so no saved form has a field for it.
  */
 @Serializable
@@ -90,6 +90,12 @@ fun jumpSentence(check: LocatorCheck): String? = when (check.problem) {
     else -> locatorSentence(check)
 }
 
+/** The login [target] as [checkJump] names a hop, in its canonical form; null before there is a login being edited. */
+private fun ownLogin(target: String?): String? = target?.let(::usableUrl)
+
+/** What says that the hop [said] is the login's own address. */
+private fun ownAddress(said: String) = "$said is this remote's own address, so it cannot be its own jump host."
+
 /**
  * Why the sound hop [raw] cannot be added beside [jumps] to the login [target] (null: none, as before an address is taken): it names
  * a hop that is already there, however that is spelled, or the login itself. Null when it can be added. The hop is called by its
@@ -99,11 +105,24 @@ fun hopTaken(raw: String, jumps: List<String>, target: String?): String? {
     val login = checkJump(raw).url ?: return null
     val said = login.substringAfter("://")
     return when {
-        target != null && login == usableUrl(target) -> "$said is this remote's own address, so it cannot be its own jump host."
+        login == ownLogin(target) -> ownAddress(said)
         jumps.any { checkJump(it).url == login } -> "$said is already a jump host."
         else -> null
     }
 }
+
+/**
+ * The sentence that says the hop [jump], added already, is the login [target]'s own address, so it cannot stay: as when the dialog's
+ * address is changed to a hop's after the hop was added. Null when the hop can stay, and before there is a login being edited. The
+ * hop is called by its login in the sentence.
+ */
+fun ownHopSentence(jump: String, target: String?): String? {
+    val login = checkJump(jump).url ?: return null
+    return if (login == ownLogin(target)) ownAddress(login.substringAfter("://")) else null
+}
+
+/** Why a hop of the [jumps] added already cannot stay for the login [target] ([ownHopSentence]). Null when each can stay. */
+fun ownHopProblem(jumps: List<String>, target: String?): String? = jumps.firstNotNullOfOrNull { ownHopSentence(it, target) }
 
 internal const val PROXY_HOST_ERROR = "Check the proxy host: a name or an IP address, such as proxy.example or 2001:db8::1."
 internal const val PROXY_HOST_MISSING = "Enter the proxy's host."
@@ -119,13 +138,15 @@ internal fun proxyHostText(raw: String): String = raw.trim().removeSurrounding("
 
 /**
  * What is wrong with the [host] given to a proxy, by the rules [checkLocator] applies to a login's host: the parser reads it in the
- * login `ssh://user@HOST:22`, which stands in for the login the proxy leads to (an IPv6 address is put back in brackets for it). So a
- * host that starts with `-`, one with a password or a path in it, and anything but a name or an IP address are refused, as they are for
- * an address. A blank host is refused too: a proxy needs one. Null when the host is sound.
+ * login `ssh://user@HOST:22`, which stands in for the login the proxy leads to. So a host that starts with `-`, one with a password
+ * or a path in it, and anything but a name or an IP address are refused, as they are for an address. An IPv6 address, which has two
+ * colons or more, is put back in brackets for the parser. A host with one colon is an address with its port, which is no host: the
+ * port has its own field, and the parser refuses it. A blank host is refused too: a proxy needs one. Null when the host is sound.
  */
 internal fun proxyHostProblem(host: String): String? {
     val text = proxyHostText(host)
-    return if (checkLocator("ssh://user@${if (text.contains(':')) "[$text]" else text}:22").problem == null) null else PROXY_HOST_ERROR
+    val said = if (text.count { it == ':' } >= 2) "[$text]" else text
+    return if (checkLocator("ssh://user@$said:22").problem == null) null else PROXY_HOST_ERROR
 }
 
 /**
@@ -159,10 +180,11 @@ data class SshRouteProblem(
 
 /**
  * Why a field of this draft is refused, or null when each is sound ([target] is the login being edited; see [hopTaken]). The hop
- * being typed is judged here only: it is not part of what is saved until it is added ([withTypedHopAdded]). The proxy, once one is
- * chosen, has a sound host, port and username ([proxyHostProblem], [proxyPortProblem], [proxyUsernameProblem]); its host and port
- * say nothing while both are blank, as a blank address says nothing, and the one left blank says so once the other has something.
- * Each field is judged alone, so each shows what is wrong with it.
+ * being typed is judged here only: it is not part of what is saved until it is added ([withTypedHopAdded]). A hop added that is the
+ * login itself is not a field's fault: [ownHopSentence] says it on the hop's row. The proxy, once one is chosen, has a sound host,
+ * port and username ([proxyHostProblem], [proxyPortProblem], [proxyUsernameProblem]); its host and port say nothing while both are
+ * blank, as a blank address says nothing, and the one left blank says so once the other has something. Each field is judged alone,
+ * so each shows what is wrong with it.
  */
 fun SshRouteDraft.problem(target: String? = null): SshRouteProblem? {
     val hop = typed.trim()
@@ -198,10 +220,12 @@ fun SshRouteDraft.withTypedHopAdded(): SshRouteDraft {
 }
 
 /**
- * Whether the rows can be confirmed as they stand ([target] as in [problem]): no field is refused, and what they would keep, the hop
- * being typed added, can be saved ([route]). False too while the proxy chosen has no host or port yet, which its blank fields do not say.
+ * Whether the rows can be confirmed as they stand ([target] as in [problem]): no field is refused, no hop added is the login itself
+ * ([ownHopProblem]), and what they would keep, the hop being typed added, can be saved ([route]). False too while the proxy chosen
+ * has no host or port yet, which its blank fields do not say.
  */
-fun SshRouteDraft.readyToConfirm(target: String? = null): Boolean = problem(target) == null && withTypedHopAdded().route() != null
+fun SshRouteDraft.readyToConfirm(target: String? = null): Boolean =
+    problem(target) == null && ownHopProblem(jumps, target) == null && withTypedHopAdded().route() != null
 
 /**
  * The saved form of this draft, or null while a field of it cannot be kept: an added jump host that is no login, or the proxy, once

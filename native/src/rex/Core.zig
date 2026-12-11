@@ -173,7 +173,8 @@ pub const Host = struct { // implemented by jni.zig (and by probe.zig / tests)
     onReconnectToken: *const fn (ctx: *anyopaque, address: []const u8, token: []const u8) void,
     /// `fix`: a one-line command that fixes the failure, for the user to copy (from the
     /// SSH pool); "" when there is none.
-    onError: *const fn (ctx: *anyopaque, code: []const u8, message: []const u8, fix: []const u8) void,
+    /// `hop`: the login of the jump host the SSH failure was at (#887); "" when it was the target's own.
+    onError: *const fn (ctx: *anyopaque, code: []const u8, message: []const u8, fix: []const u8, hop: []const u8) void,
     glyphs: pane.GlyphSource,
 };
 
@@ -1533,7 +1534,7 @@ const Note = union(enum) {
     pane_screen: struct { text: []u8, tag_len: usize },
     /// The address that issued the token, then the token.
     token: struct { address: []u8, token: []u8 },
-    err: struct { code: []u8, message: []u8, fix: []u8 },
+    err: struct { code: []u8, message: []u8, fix: []u8, hop: []u8 },
     /// The call of a request the host opens (the first `call_len` bytes), then its `UrlOpen.handoff`.
     url_open: struct { text: []u8, call_len: usize },
     /// The call of a request of another action the host performs (the first `call_len` bytes),
@@ -4931,7 +4932,7 @@ pub const Core = struct {
             .pane_screen => |s| if (host.onPaneScreen) |callback| callback(host.ctx, s.text[0..s.tag_len], s.text[s.tag_len..]),
             .created => |c| if (host.onCreated) |callback| callback(host.ctx, c.text[0..c.session_len], c.text[c.session_len..], c.tag),
             .token => |t| host.onReconnectToken(host.ctx, t.address, t.token),
-            .err => |e| host.onError(host.ctx, e.code, e.message, e.fix),
+            .err => |e| host.onError(host.ctx, e.code, e.message, e.fix, e.hop),
             .url_open => |u| if (host.onUrlOpen) |callback| {
                 if (!callback(host.ctx, u.text[u.call_len..])) untaken = .{ .call = u.text[0..u.call_len], .refusal = url_open.untaken };
             },
@@ -5041,6 +5042,7 @@ pub const Core = struct {
                 gpa.free(e.code);
                 gpa.free(e.message);
                 gpa.free(e.fix);
+                gpa.free(e.hop);
             },
             .url_open => |u| gpa.free(u.text),
             .action => |a| gpa.free(a.text),
@@ -5051,11 +5053,12 @@ pub const Core = struct {
     }
 
     fn noteError(self: *Core, code: []const u8, message: []const u8) void {
-        self.noteFailure(code, message, "");
+        self.noteFailure(code, message, "", "");
     }
 
-    /// `noteError` with the command that fixes it ("" for none).
-    fn noteFailure(self: *Core, code: []const u8, message: []const u8, fix: []const u8) void {
+    /// `noteError` with the command that fixes it ("" for none), and the login of the jump host the SSH failure
+    /// was at ("" for none; #887).
+    fn noteFailure(self: *Core, code: []const u8, message: []const u8, fix: []const u8, hop: []const u8) void {
         const gpa = self.gpa;
         const code_copy = gpa.dupe(u8, code) catch return;
         const message_copy = gpa.dupe(u8, message) catch {
@@ -5067,10 +5070,17 @@ pub const Core = struct {
             gpa.free(message_copy);
             return;
         };
-        self.notes.append(gpa, .{ .err = .{ .code = code_copy, .message = message_copy, .fix = fix_copy } }) catch {
+        const hop_copy = gpa.dupe(u8, hop) catch {
             gpa.free(code_copy);
             gpa.free(message_copy);
             gpa.free(fix_copy);
+            return;
+        };
+        self.notes.append(gpa, .{ .err = .{ .code = code_copy, .message = message_copy, .fix = fix_copy, .hop = hop_copy } }) catch {
+            gpa.free(code_copy);
+            gpa.free(message_copy);
+            gpa.free(fix_copy);
+            gpa.free(hop_copy);
         };
     }
 
@@ -5388,7 +5398,7 @@ pub const Core = struct {
         if (got_ready and !replaced) {
             self.status = .reconnecting;
             self.dirty = true;
-            self.noteFailure("link_interrupted", if (reason.len > 0) reason else "Connection closed", "");
+            self.noteFailure("link_interrupted", if (reason.len > 0) reason else "Connection closed", "", "");
         }
         self.lock.signal();
         self.release();
@@ -5404,7 +5414,7 @@ pub const Core = struct {
     }
 
     fn connectFailed(self: *Core, epoch: u64, message: []const u8) void {
-        self.connectFailedAs(epoch, "connect_failed", if (message.len > 0) message else "connection closed", "", false);
+        self.connectFailedAs(epoch, "connect_failed", if (message.len > 0) message else "connection closed", "", "", false);
     }
 
     /// No address of the locator answered (`failure`): noted like a connection that never
@@ -5417,7 +5427,7 @@ pub const Core = struct {
             // A failure that stops the core is noted even after a first connection:
             // nothing would report it later.
             const stop = permanentFailure(problem.code());
-            self.connectFailedAs(epoch, problem.code(), problem.sentence(), problem.fix(), stop);
+            self.connectFailedAs(epoch, problem.code(), problem.sentence(), problem.fix(), problem.hop(), stop);
             return if (stop) .stopped else .failed;
         }
         const err = failure.err;
@@ -5439,7 +5449,7 @@ pub const Core = struct {
     /// only before the first bootstrap for this server, unless `stop`. With `stop` (a
     /// failure retrying cannot fix) the core stops (`stopped`) in the same step, before
     /// `onError` runs: a data stream that dials during the callback would start a new login.
-    fn connectFailedAs(self: *Core, epoch: u64, code: []const u8, message: []const u8, fix: []const u8, stop: bool) void {
+    fn connectFailedAs(self: *Core, epoch: u64, code: []const u8, message: []const u8, fix: []const u8, hop: []const u8, stop: bool) void {
         self.lock.lock();
         if (!self.quit and self.epoch == epoch) {
             if (stop) {
@@ -5447,7 +5457,7 @@ pub const Core = struct {
                 self.status = .@"error";
                 self.dirty = true;
             }
-            if (stop or !self.ever_connected) self.noteFailure(code, message, fix);
+            if (stop or !self.ever_connected) self.noteFailure(code, message, fix, hop);
         }
         self.release();
     }

@@ -878,6 +878,17 @@ test "the ssh pool's error JSON becomes the problem" {
     try testing.expectEqualStrings("Velo couldn't reach h on port 22.", problem.sentence());
     try testing.expectEqualStrings("", problem.fix());
 
+    // A failure at a jump host names it (#887); the next problem, which is the target's own, names none.
+    try problem.setJson(gpa,
+        \\{"code":"host_key_changed","sentence":"Jump host ops@gate: Velo blocked the connection.","fix":"","hop":"ssh://ops@gate"}
+    );
+    try testing.expectEqualStrings("Jump host ops@gate: Velo blocked the connection.", problem.sentence());
+    try testing.expectEqualStrings("ssh://ops@gate", problem.hop());
+    try problem.setJson(gpa,
+        \\{"code":"unreachable","sentence":"Velo couldn't reach h on port 22."}
+    );
+    try testing.expectEqualStrings("", problem.hop());
+
     // Not the pool's JSON: an error, and the problem is empty.
     try testing.expectError(error.BadProblem, problem.setJson(gpa, "not json"));
     try testing.expectEqualStrings("", problem.code());
