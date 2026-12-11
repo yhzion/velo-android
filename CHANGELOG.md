@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Remotes: an SSH address has Advanced rows in Add Remote and in its details, for jump hosts in order and a SOCKS5 or HTTP proxy. They are kept on the phone; a proxy's password is never kept.
+
 ## 2.34.1 - 2026-12-11
 
 ### Changed

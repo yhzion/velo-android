@@ -216,7 +216,7 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
     }
     if (adding) {
         val draft = opened.addingRemote ?: RemoteDraft()
-        AddRemoteDialog(add = host::addRemote, onDismiss = { adding = false }, label = draft.label, address = draft.address)
+        AddRemoteDialog(add = host::addRemote, onDismiss = { adding = false }, label = draft.label, address = draft.address, saved = host.saved)
     }
     host.saved.firstOrNull { it.id == removingId }?.let { remote ->
         RemoveRemoteDialog(remote, remove = { host.removeRemote(remote.id) }, onDismiss = { removingId = null })
