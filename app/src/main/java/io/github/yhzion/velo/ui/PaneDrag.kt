@@ -96,6 +96,7 @@ import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.core.BlockInfo
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
+import io.github.yhzion.velo.ui.theme.ButtonKind
 import io.github.yhzion.velo.ui.theme.Capsule
 import io.github.yhzion.velo.ui.theme.CloseButton
 import io.github.yhzion.velo.ui.theme.VeloButton
@@ -1047,7 +1048,8 @@ internal fun NoticeRow(
         Text(text, Modifier.weight(1f, fill = false).padding(start = sizes.rowPadding, end = if (onDismiss != null) sizes.cellInset else sizes.rowPadding)
             .semantics { if (live) liveRegion = LiveRegionMode.Polite; if (spoken != null) contentDescription = spoken },
             color = VeloTheme.surface.onGlass, style = VeloTheme.type.body, maxLines = lines, overflow = TextOverflow.Ellipsis)
-        if (button != null) VeloButton(button, onClick, Modifier.padding(end = sizes.cellInset))
+        // The action is the accent's words alone: the notice is a capsule already, and a rimmed button in it read as a pill in a pill.
+        if (button != null) VeloButton(button, onClick, Modifier.padding(end = sizes.cellInset), kind = ButtonKind.Text)
         if (onDismiss != null) CloseButton(onDismiss, Modifier.padding(end = sizes.cellInset), contentDescription = DismissNotice,
             small = true, rim = ring?.invoke())
     }
