@@ -12,6 +12,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Changed
 
 - A triple click selects the whole line, indentation included, and copying a line selection drops the spaces a program left at the line end.
+- Updates: What’s new shows the first few changes with a Show all control, so Download update stays in reach below a long changelog.
 
 ### Fixed
 
