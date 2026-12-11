@@ -65,6 +65,17 @@ class WhatsNewCollapseTest {
         compose.onNodeWithTag("whats-new-show-all").assertExists()
     }
 
+    @Test fun aSectionWhoseItemsAreAllHiddenDrawsNoTitle() {
+        draw(listOf(ReleaseChanges(null, listOf(
+            ChangeSection(ChangeKind.Added, listOf("one", "two", "three", "four")),
+            ChangeSection(ChangeKind.Fixed, listOf("five", "six")),
+        ))))
+        compose.onNodeWithTag("whats-new-section-new").assertExists()
+        compose.onNodeWithTag("whats-new-section-fixed").assertDoesNotExist()
+        compose.onNodeWithTag("whats-new-show-all").performClick()
+        compose.onNodeWithTag("whats-new-section-fixed").assertExists()
+    }
+
     @Test fun aListThatFitsIsDrawnWholeWithoutAControl() {
         draw(changes(2, 2))
         compose.onNodeWithTag("whats-new-item-4").assertExists()

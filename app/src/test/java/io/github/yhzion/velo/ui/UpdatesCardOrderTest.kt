@@ -13,6 +13,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import io.github.yhzion.velo.fidelity.FakeSettingsHost
 import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.ui.theme.OverlayLayer
@@ -29,7 +30,6 @@ import org.junit.Test
 import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -53,6 +53,40 @@ class UpdatesCardOrderTest {
             ChangeSection(ChangeKind.Fixed, (1..3).map { "A fixed change number $it." }),
         ),
     )
+
+    private fun longestRelease() = AppRelease(
+        tag = "v2.32.0", versionCode = Long.MAX_VALUE / 2, channel = UpdateChannel.Stable,
+        apkUrl = "https://example.invalid/velo.apk", sha256 = "", notesUrl = "https://github.com/yhzion/velo-android/releases",
+        changes = listOf(ChangeSection(ChangeKind.Added, listOf(
+            "Remotes: a saved address keeps its own shell, its own port forwards and the folder a new session starts in, and two addresses of one server connect once.",
+            "Tabs: the notice after a close shows how long its Undo stays as a ring around the close button, and a split this phone asked for is not told of another device's answer.",
+            "Terminal: copy mode opens from the palette, selects all and by lines, and finds text, and a program that copies puts the text on the phone's clipboard.",
+            "Tailscale: a self-hosted control server such as Headscale can sign in, the node can sign out while it is off, and a tailnet that requires logging says why it turns Velo away.",
+            "Appearance: choose the cursor's shape and thickness, improve the contrast of hard-to-read text, and let fallback fonts keep the weight and slant of the text they draw.",
+            "Palette: find tabs and sessions on every remote, clear and reset the terminal, and close a port forward from any session without leaving the one you are in.",
+        ))),
+    )
+
+    private fun show(size: UiSize, release: AppRelease) {
+        compose.setContent {
+            val context = LocalContext.current
+            val host = remember { FakeSettingsHost(context).apply { releases = listOf(release) } }
+            VeloTheme(size) {
+                CompositionLocalProvider(
+                    LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                    LocalTypingFeelRules provides FakeTypingFeelRules(),
+                    LocalKeyLayoutRules provides host.keyLayoutRules,
+                    LocalReorderRules provides FakeReorderRules(),
+                ) {
+                    OverlayLayerBox(OverlayLayer(), Modifier.fillMaxSize().background(Color.Black)) {
+                        SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.About, SettingsLevel.Updates))
+                    }
+                }
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("download-update-button").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("whats-new-show-all").fetchSemanticsNodes().isNotEmpty() }
+    }
 
     @Test fun theCollapsedListEndsAboveTheDownloadButton() {
         compose.setContent {
@@ -79,5 +113,17 @@ class UpdatesCardOrderTest {
         assertTrue("the list's control ends at ${list.bottom}, the button starts at ${button.top}", list.bottom <= button.top)
         compose.onNodeWithTag("whats-new-show-all").assertIsDisplayed()
         compose.onNodeWithTag("download-update-button").assertIsDisplayed()
+        val screen = compose.onRoot().getUnclippedBoundsInRoot()
+        assertTrue("the button ends at ${button.bottom}, the screen at ${screen.bottom}", button.bottom <= screen.bottom)
+    }
+
+    @Test fun theLongestItemsAtTheLargestTextStillLeaveTheButtonOnScreen() {
+        show(UiSize.Large, longestRelease())
+        val list = compose.onNodeWithTag("whats-new-show-all").getUnclippedBoundsInRoot()
+        val button = compose.onNodeWithTag("download-update-button").getUnclippedBoundsInRoot()
+        compose.onNodeWithTag("download-update-button").assertIsDisplayed()
+        assertTrue("the list's control ends at ${list.bottom}, the button starts at ${button.top}", list.bottom <= button.top)
+        val screen = compose.onRoot().getUnclippedBoundsInRoot()
+        assertTrue("the button ends at ${button.bottom}, the screen at ${screen.bottom}", button.bottom <= screen.bottom)
     }
 }

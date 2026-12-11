@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import io.github.yhzion.velo.ui.theme.*
@@ -274,18 +275,6 @@ private fun ChannelRelease(host: SettingsHost, channel: UpdateChannel, installed
 internal const val WHATS_NEW_COLLAPSED_ITEMS = 4
 
 /**
- * "What's new": each release's sections and items, under its version when several are newer,
- * then, when the whole list is drawn, a note that every version since the installed one is here.
- * Nothing without notes.
- *
- * A release can list a dozen items, and the card's buttons come after this list: drawn whole,
- * a long changelog pushes Download update below the fold at phone sizes (#892). So only the
- * first [WHATS_NEW_COLLAPSED_ITEMS] items are drawn until someone asks for the rest. The control
- * that asks is drawn where the drawn items end; in the expanded state the note and any progress
- * message sit between it and the buttons. The expanded state lasts while the page shows this
- * many releases: leaving the page, checking again or switching channel starts it collapsed.
- */
-/**
  * The "Show all N changes" / "Show less" control: a left-aligned row with a triangle that turns
  * over when open, as the approved mockup draws it (#892). It keeps a touch target's height even
  * though its words are one line.
@@ -309,6 +298,18 @@ private fun ShowAllChanges(expanded: Boolean, total: Int, onToggle: () -> Unit) 
     }
 }
 
+/**
+ * "What's new": each release's sections and items, under its version when several are newer,
+ * then, when the whole list is drawn, a note that every version since the installed one is here.
+ * Nothing without notes.
+ *
+ * A release can list a dozen items, and the card's buttons come after this list: drawn whole,
+ * a long changelog pushes Download update below the fold at phone sizes (#892). So only the
+ * first [WHATS_NEW_COLLAPSED_ITEMS] items are drawn until someone asks for the rest. The control
+ * that asks is drawn where the drawn items end; the progress message and the buttons follow it
+ * in both states, and the note follows it when the list is whole. Leaving the page, checking
+ * again or switching channel draws the list collapsed again.
+ */
 @Composable
 internal fun WhatsNew(changes: List<ReleaseChanges>) {
     if (changes.isEmpty()) return
@@ -335,7 +336,10 @@ internal fun WhatsNew(changes: List<ReleaseChanges>) {
                     n++
                     Row(Modifier.fillMaxWidth().testTag("whats-new-item-$n"), horizontalArrangement = Arrangement.spacedBy(VeloTheme.medium(10.dp))) {
                         Box(Modifier.padding(top = VeloTheme.medium(9.dp)).size(VeloTheme.medium(5.dp)).clip(Capsule).background(colors.accent).clearAndSetSemantics { })
-                        Text(item, style = type.value.paragraph(1.45.em), color = colors.text)
+                        // Collapsed, an item is a two-line preview: a 150-character entry would otherwise
+                        // make four items taller than the screen at the largest text size (#892).
+                        Text(item, style = type.value.paragraph(1.45.em), color = colors.text,
+                            maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
