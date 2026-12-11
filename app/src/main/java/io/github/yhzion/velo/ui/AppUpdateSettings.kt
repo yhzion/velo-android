@@ -305,17 +305,51 @@ private fun ShowAllChanges(expanded: Boolean, total: Int, onToggle: () -> Unit) 
 }
 
 /**
+ * What "What's new" draws while collapsed: the first [WHATS_NEW_COLLAPSED_ITEMS] items, in feed
+ * order, within [WHATS_NEW_PREVIEW_CHARS] characters in all. An item that does not fit ends the
+ * preview, so a later release's items are never drawn after an earlier one was skipped; a release
+ * or section with nothing to show keeps no heading (#892).
+ */
+internal fun previewReleases(changes: List<ReleaseChanges>): List<ReleaseChanges> {
+    var left = WHATS_NEW_COLLAPSED_ITEMS
+    var chars = WHATS_NEW_PREVIEW_CHARS
+    var drawn = 0
+    val out = ArrayList<ReleaseChanges>()
+    for (release in changes) {
+        val sections = ArrayList<ChangeSection>()
+        var stop = false
+        for (section in release.sections) {
+            val items = ArrayList<String>()
+            for (item in section.items) {
+                if (left == 0 || (drawn > 0 && item.length > chars)) {
+                    stop = true
+                    break
+                }
+                chars -= item.length
+                left--
+                drawn++
+                items += item
+            }
+            if (items.isNotEmpty()) sections += ChangeSection(section.kind, items)
+            if (stop) break
+        }
+        if (sections.isNotEmpty()) out += ReleaseChanges(release.heading, sections)
+        if (stop) break
+    }
+    return out
+}
+
+/**
  * "What's new": each release's sections and items, under its version when several are newer,
  * then, when the whole list is drawn, a note that every version since the installed one is here.
  * Nothing without notes.
  *
  * A release can list a dozen items, and the card's buttons come after this list: drawn whole,
- * a long changelog pushes Download update below the fold at phone sizes (#892). So only the
- * first [WHATS_NEW_COLLAPSED_ITEMS] items, within [WHATS_NEW_PREVIEW_CHARS] characters, are
- * drawn until someone asks for the rest. The control
- * that asks is drawn where the drawn items end; the progress message and the buttons follow it
- * in both states, and the note follows it when the list is whole. Leaving the page, checking
- * again or switching channel draws the list collapsed again.
+ * a long changelog pushes Download update below the fold at phone sizes (#892). So only
+ * [previewReleases] until someone asks for the rest. The control that asks is drawn where the
+ * drawn items end; the progress message and the buttons follow it in both states, and the note
+ * follows it when the list is whole. Leaving the page, checking again or switching channel draws
+ * the list collapsed again.
  */
 @Composable
 internal fun WhatsNew(changes: List<ReleaseChanges>) {
@@ -325,26 +359,19 @@ internal fun WhatsNew(changes: List<ReleaseChanges>) {
     val total = changes.sumOf { release -> release.sections.sumOf { it.items.size } }
     var expanded by remember { mutableStateOf(false) }
     Text("What’s new", Modifier.fillMaxWidth().testTag("whats-new-title").semantics { heading() }, style = type.body, fontWeight = FontWeight.SemiBold, color = colors.text)
+    val shown = if (expanded) changes else previewReleases(changes)
     var n = 0
-    var left = if (expanded) total else WHATS_NEW_COLLAPSED_ITEMS
-    var chars = if (expanded) Int.MAX_VALUE else WHATS_NEW_PREVIEW_CHARS
-    for (release in changes) {
-        if (left == 0) break
+    var drawn = 0
+    for (release in shown) {
         release.heading?.let {
             Text(it, Modifier.semantics { heading() }, style = type.header, color = colors.text)
         }
         for (section in release.sections) {
-            if (left == 0) break
             Column(Modifier.fillMaxWidth().testTag("whats-new-section-${section.kind.title.lowercase()}"), verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(6.dp))) {
                 Eyebrow(section.kind.title.uppercase(), Modifier.fillMaxWidth().testTag("whats-new-section-${section.kind.title.lowercase()}-title"), color = colors.secondary)
                 for (item in section.items) {
-                    if (left == 0) break
-                    // A long entry ends the preview even with items left: the collapsed card must keep
-                    // Download update on screen at the largest text size (#892).
-                    if (n > 0 && item.length > chars) break
-                    chars -= item.length
-                    left--
                     n++
+                    drawn++
                     Row(Modifier.fillMaxWidth().testTag("whats-new-item-$n"), horizontalArrangement = Arrangement.spacedBy(VeloTheme.medium(10.dp))) {
                         Box(Modifier.padding(top = VeloTheme.medium(9.dp)).size(VeloTheme.medium(5.dp)).clip(Capsule).background(colors.accent).clearAndSetSemantics { })
                         Text(item, style = type.value.paragraph(1.45.em), color = colors.text)
@@ -354,10 +381,10 @@ internal fun WhatsNew(changes: List<ReleaseChanges>) {
         }
     }
     // A preview can be shorter than the list even when the list has four items or fewer (#892).
-    if (expanded || n < total) ShowAllChanges(expanded, total) { expanded = !expanded }
+    if (expanded || drawn < total) ShowAllChanges(expanded, total) { expanded = !expanded }
     // "Skipped a few versions?" is only true of a list that holds every version; collapsed, the
-    // note would claim what the four drawn items do not show (#892).
-    if (expanded || n >= total) {
+    // note would claim what the few drawn items do not show (#892).
+    if (expanded || drawn >= total) {
         Text("Skipped a few versions? Each one since yours is listed here, newest first.", Modifier.fillMaxWidth().testTag("whats-new-skipped-note"),
             style = type.caption.paragraph(1.5.em), color = colors.secondary)
     }

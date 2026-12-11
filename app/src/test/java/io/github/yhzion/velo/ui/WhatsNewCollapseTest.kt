@@ -10,6 +10,7 @@ import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.updates.ChangeKind
 import io.github.yhzion.velo.updates.ChangeSection
 import io.github.yhzion.velo.updates.ReleaseChanges
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -63,6 +64,21 @@ class WhatsNewCollapseTest {
         compose.onNodeWithTag("whats-new-show-less").performClick()
         compose.onNodeWithTag("whats-new-item-5").assertDoesNotExist()
         compose.onNodeWithTag("whats-new-show-all").assertExists()
+    }
+
+    @Test fun aPreviewThatRunsOutInALaterReleaseKeepsNoEmptyHeadings() {
+        val feed = listOf(
+            ReleaseChanges("2.4", listOf(ChangeSection(ChangeKind.Added, listOf("a".repeat(100), "b".repeat(100), "c".repeat(100))))),
+            ReleaseChanges("2.3", listOf(ChangeSection(ChangeKind.Added, listOf("d".repeat(500))))),
+            ReleaseChanges("2.2", listOf(ChangeSection(ChangeKind.Fixed, listOf("e")))),
+        )
+        assertEquals(9, changes(5, 4).sumOf { r -> r.sections.sumOf { it.items.size } })
+        assertEquals(4, WHATS_NEW_COLLAPSED_ITEMS)
+        assertEquals(4, previewReleases(changes(5, 4)).sumOf { it.sections.sumOf { s -> s.items.size } })
+        assertEquals(4, previewReleases(changes(2, 2)).sumOf { it.sections.sumOf { s -> s.items.size } })
+        val plan = previewReleases(feed)
+        assertEquals(listOf("2.4"), plan.map { it.heading })
+        assertEquals(3, plan.sumOf { release -> release.sections.sumOf { it.items.size } })
     }
 
     @Test fun fourLongItemsGetAPreviewAndAControl() {
