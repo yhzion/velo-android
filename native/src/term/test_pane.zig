@@ -1,7 +1,7 @@
 //! Host tests (no EGL). Run:
-//!   zig translate-c native/src/c.h -I ~/.cache/libghostty-vt/1.0.1/host/include -lc > /tmp/c.zig
+//!   zig translate-c native/src/c.h -I ~/.cache/libghostty-vt/1.1.0/host/include -lc > /tmp/c.zig
 //!   zig test --dep c -Mroot=native/src/term/test_pane.zig -Mc=/tmp/c.zig \
-//!     -L ~/.cache/libghostty-vt/1.0.1/host/lib -lghostty-vt -lc
+//!     -L ~/.cache/libghostty-vt/1.1.0/host/lib -lghostty-vt -lc
 const std = @import("std");
 const P = @import("Pane.zig");
 const Renderer = @import("Renderer.zig");
@@ -3262,6 +3262,61 @@ test "pointer select: two clicks select the word and drag by words, three the li
     _ = p.pointerSelect(.drag, delta[0], delta[1], 3, false);
     try expectSelected(p, "gamma\ndelta");
     try std.testing.expect(p.pointerSelect(.release, delta[0], delta[1], 3, false).selected);
+}
+
+test "pointer select: a triple click keeps a line's indentation and drops its trailing spaces" {
+    const p = try pointerPane(12, 3, "  gamma  \r\ndelta");
+    defer p.destroy();
+    const gamma = cellAt(4, 0);
+    try std.testing.expect(p.pointerSelect(.press, gamma[0], gamma[1], 3, false).selected);
+    try expectSelected(p, "  gamma");
+    _ = p.pointerSelect(.release, gamma[0], gamma[1], 3, false);
+}
+
+test "pointer select: moving a line selection's start keeps the copy trimmed" {
+    const p = try pointerPane(12, 3, "  gamma  \r\ndelta");
+    defer p.destroy();
+    const gamma = cellAt(4, 0);
+    try std.testing.expect(p.pointerSelect(.press, gamma[0], gamma[1], 3, false).selected);
+    const g = cellAt(2, 0);
+    _ = p.moveSelectionHandle(true, g[0], g[1]);
+    try expectSelected(p, "gamma");
+    _ = p.pointerSelect(.release, gamma[0], gamma[1], 3, false);
+}
+
+test "pointer select: a Shift press before the line and its drag keep the line's copy trimmed" {
+    const p = try pointerPane(12, 3, "top\r\n  gamma  \r\nend");
+    defer p.destroy();
+    const gamma = cellAt(4, 1);
+    try std.testing.expect(p.pointerSelect(.press, gamma[0], gamma[1], 3, false).selected);
+    // Shift in front of the line: the line's end becomes the fixed end, and the drag moves the front on.
+    const top = cellAt(0, 0);
+    _ = p.pointerSelect(.press, top[0], top[1], 1, true);
+    _ = p.pointerSelect(.drag, top[0], top[1], 1, false);
+    _ = p.pointerSelect(.release, top[0], top[1], 1, false);
+    try expectSelected(p, "top\n  gamma");
+}
+
+test "pointer select: an end handle put back on its cell keeps the line's copy trimmed" {
+    const p = try pointerPane(12, 3, "  gamma  \r\ndelta");
+    defer p.destroy();
+    const gamma = cellAt(4, 0);
+    try std.testing.expect(p.pointerSelect(.press, gamma[0], gamma[1], 3, false).selected);
+    const end = cellAt(11, 0);
+    _ = p.moveSelectionHandle(false, end[0], end[1]);
+    try expectSelected(p, "  gamma");
+    _ = p.pointerSelect(.release, gamma[0], gamma[1], 3, false);
+}
+
+test "pointer select: moving the end handle past the line copies the spaces it covers" {
+    const p = try pointerPane(12, 3, "  gamma  \r\ndelta");
+    defer p.destroy();
+    const gamma = cellAt(4, 0);
+    try std.testing.expect(p.pointerSelect(.press, gamma[0], gamma[1], 3, false).selected);
+    const later = cellAt(1, 1);
+    _ = p.moveSelectionHandle(false, later[0], later[1]);
+    try expectSelected(p, "  gamma  \nde");
+    _ = p.pointerSelect(.release, gamma[0], gamma[1], 3, false);
 }
 
 test "pointer select: Shift moves the selection's end on the clicked side to the cell, and its drag moves it on" {

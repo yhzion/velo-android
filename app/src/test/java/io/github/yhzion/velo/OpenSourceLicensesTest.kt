@@ -100,7 +100,7 @@ class OpenSourceLicensesTest {
     }
 
     @Test fun theSubtitleJoinsVersionAndLicense() {
-        assertEquals("1.0.1 · MIT", licenseSubtitle(findLicense("ghostty")!!))
+        assertEquals("1.1.0 · MIT", licenseSubtitle(findLicense("ghostty")!!))
         assertEquals("MIT", licenseSubtitle(findLicense("velo")!!))
     }
 

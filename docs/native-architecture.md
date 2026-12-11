@@ -7,7 +7,7 @@ It connects directly to the Rex server, without a bridge process.
 
 | Layer | Language | Owns |
 |---|---|---|
-| `native/` → `libvelocore.so` | Zig 0.17.1 (+ C ABI of libghostty-vt 1.0.1, statically linked) | TLS (std.crypto.tls, Android system CAs), WebSocket client, Rex control/data protocol, session/window/layout/block state, events, reconnect/resume, terminal emulation, Kitty images, OpenGL ES 3 rendering, key encoding, selection/copy text, rail side rules, double-tap and shake judgement, motion sensor thread, sidebar remote-tap, reorder, and icon rules |
+| `native/` → `libvelocore.so` | Zig 0.17.1 (+ C ABI of libghostty-vt 1.1.0, statically linked) | TLS (std.crypto.tls, Android system CAs), WebSocket client, Rex control/data protocol, session/window/layout/block state, events, reconnect/resume, terminal emulation, Kitty images, OpenGL ES 3 rendering, key encoding, selection/copy text, rail side rules, double-tap and shake judgement, motion sensor thread, sidebar remote-tap, reorder, and icon rules |
 | `app/` | Kotlin + Jetpack Compose | Activity, Compose screens (start screen, add by QR scan, sidebar, workspace rail, overview, menus, settings), SurfaceView hosting, forwarding touch/keyboard/IME events, persisting settings and the remotes saved on the phone (with each one's reconnect token and last session), one core per saved remote, the app's Tailscale node, glyph rasterization (Android fonts) on request |
 
 Kotlin renders the state the core publishes and sends user intents back. Business logic runs in the
