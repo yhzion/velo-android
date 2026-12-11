@@ -223,4 +223,48 @@ class SshJumpHostQuestionsTest {
         questions.answer(password.id, "seekrit", ok = true, savePassword = true, installKey = false)
         assertEquals(listOf(hopRemote), reconnected)
     }
+
+    @Test fun aJumpHostsQuestionStaysForTheRemoteStillReachedThroughItWhenTheHopOwnRemoteIsDisconnected() {
+        // The bastion is a remote too, and under way; the password asked under its name is waited for by the other
+        // remote's chain through it.
+        val open = mutableListOf(hopBastion, hopRemote)
+        val questions = SshQuestions(pool, secrets, notices, background = { it.run() },
+            through = { login -> if (login == hopBastion) open.toList() else emptyList() })
+        val password = pool.ask(SshQuestion(0, "password", hopBastion, hopPasswordText, loginId = 3))
+        questions.poll()
+        assertEquals(hopBastion, questions.pending.value?.target)
+
+        // The bastion's own remote is disconnected, as the person may do seeing the question under its name: the
+        // question cannot be told from the chain's, and is left for the remote still reached through the bastion.
+        open -= hopBastion
+        questions.disconnected(hopBastion)
+        assertEquals(hopBastion, questions.pending.value?.target)
+        assertTrue(hopBastion in questions.needsAnswer.value)
+        assertFalse(pool.answers.toString(), pool.answers.any { !it.third })
+
+        // The last remote through it gone: what is asked under its name is declined.
+        open -= hopRemote
+        questions.disconnected(hopRemote, hops = listOf(hopBastion))
+        assertNull(questions.pending.value)
+        assertEquals(listOf(Triple(password.id, "", false)), pool.answers)
+    }
+
+    @Test fun aJumpHostsQuestionIsAskedThoughTheRouteNoLongerNamesItOnceTheRemoteCameBack() {
+        // The typed bastion was closed with an earlier disconnect of the remote. The remote is opened again, and the chain
+        // of its next dial goes by the route as it was then and asks the bastion's password; meanwhile the bastion is
+        // taken out of the route, so no remote under way needs its login by the store's lights.
+        val open = mutableListOf<String>()
+        val questions = SshQuestions(pool, secrets, notices, background = { it.run() },
+            through = { login -> if (login == hopBastion) open.toList() else emptyList() })
+        questions.disconnected(hopRemote, hops = listOf(hopBastion))
+        questions.opened(hopRemote, listOf(hopBastion))
+        open += hopRemote
+        val atRead = questions.loginsNow()
+        val password = pool.ask(SshQuestion(0, "password", hopBastion, hopPasswordText, loginId = 3))
+        open -= hopRemote
+
+        questions.handle(listOf(password), atRead)
+        assertEquals(hopBastion, questions.pending.value?.target)
+        assertTrue(hopBastion in questions.needsAnswer.value)
+    }
 }

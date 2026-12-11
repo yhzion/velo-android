@@ -20,6 +20,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
 
 private const val studio = "ssh://alice@studio.example:2222"
 private const val studioOtherUser = "ssh://root@studio.example:2222"
@@ -123,10 +124,17 @@ class RemoteRemoveHostKeyTest {
         assertNull("a remaining remote's route names it", forgottenHostPort(studio, listOf(lab), viaStudio))
         assertEquals("a route that names another host of it does not", "studio.example:2223", forgottenHostPort(studioOtherPort, listOf(lab), viaStudio))
         assertEquals("one no remaining route names is forgotten", studioHostPort, forgottenHostPort(studio, listOf(lab)) { emptyList() })
-        // With the key kept, the password saved for that login is kept too; with no route naming it, both are forgotten.
-        assertFalse(forgetsSavedPassword(studio, forgottenHostPort(studio, listOf(lab), viaStudio)))
-        assertTrue(forgetsSavedPassword(studio, forgottenHostPort(studio, listOf(lab)) { emptyList() }))
-        assertTrue("a login whose host:port cannot be computed", forgetsSavedPassword("/tmp/rex.sock", forgottenHostPort("/tmp/rex.sock", emptyList())))
+        // The password saved for a login is kept only while a saved remote still uses that login: the login itself, or
+        // the jump host of a saved remote's route (#887). A password is saved per login, user included: another user's
+        // remote to the same computer keeps the key, not this password.
+        assertTrue("another user's remote to the same computer keeps the key, not this login's password",
+            forgetsSavedPassword(studio, listOf(Remote("remote:root", "Root", studioOtherUser))) { emptyList() })
+        assertTrue("a route naming another user of it keeps neither",
+            forgetsSavedPassword(studio, listOf(lab)) { listOf(studioOtherUser) })
+        assertFalse("a route naming the login itself keeps it", forgetsSavedPassword(studio, listOf(lab)) { listOf(studio) })
+        assertFalse("the login itself, saved still, keeps it", forgetsSavedPassword(studio, listOf(Remote("remote:a", "A", studio))) { emptyList() })
+        assertTrue("with no remote using the login", forgetsSavedPassword(studio, listOf(lab)) { emptyList() })
+        assertTrue("a login whose host:port cannot be computed", forgetsSavedPassword("/tmp/rex.sock", emptyList()) { emptyList() })
     }
 
     @Test fun removingAJumpHostsOwnRemoteKeepsItsKeyWhileAnotherRemotesRouteNamesIt() {
@@ -142,5 +150,41 @@ class RemoteRemoveHostKeyTest {
         // The last remote reached through it gone, the key goes.
         app.removeRemote(app.saved.single().id)
         assertNull(app.sshSecrets.hostKey(studioHostPort))
+    }
+
+    @Test fun aRemovedRemoteKeepsItsSavedPasswordOnlyWhileARemainingRemoteUsesItsLogin() {
+        val prefs = context.getSharedPreferences(SshSecrets.PREFS, Context.MODE_PRIVATE)
+        // A password as the app keeps it, without the Keystore: what hasPassword reads is this entry.
+        fun savePassword() = prefs.edit().putString("ssh:password:$studio", "kept").commit()
+        app.addRemote("Studio", studio)
+        app.addRemote("Lab", "ssh://alice@lab.example", SshRouteDraft(jumps = listOf(studio)))
+        savePassword()
+
+        // Removed while Lab's route names its login: the password stays for the chain through it.
+        app.removeRemote(app.saved.single { it.url == studio }.id)
+        assertTrue("a remaining route names the login", app.sshSecrets.hasPassword(studio))
+
+        // The last remote whose route names the login gone, it goes.
+        app.removeRemote(app.saved.single().id)
+        assertFalse(app.sshSecrets.hasPassword(studio))
+
+        // Removed while only another user's remote to the same computer is left: that is another login.
+        app.addRemote("Studio", studio)
+        app.addRemote("Studio, root", studioOtherUser)
+        savePassword()
+        app.removeRemote(app.saved.single { it.url == studio }.id)
+        assertEquals(listOf(studioOtherUser), app.saved.map { it.url })
+        assertFalse("another user's remote keeps the key, not this login's password", app.sshSecrets.hasPassword(studio))
+    }
+
+    @Test fun sshQuestionsLogsThroughTheAppLogSink() {
+        ShadowLog.clear()
+        val prefs = context.getSharedPreferences(SshSecrets.PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putString("ssh:password:$studio", "kept").commit()
+        // A key login (hostkey question, no password question) forgets the saved password and logs why to velo.ssh.
+        app.sshQuestions.handle(listOf(SshQuestion(1, "hostkey", studio, studioHostPort, keyType = "ssh-ed25519", fingerprint = "SHA256:abc")))
+        app.sshQuestions.connected(studio)
+        val messages = ShadowLog.getLogsForTag("velo.ssh").map { it.msg }
+        assertTrue("expected key-login log in velo.ssh, got $messages", messages.any { it.contains("saved password forgotten") })
     }
 }

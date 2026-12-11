@@ -71,7 +71,8 @@ internal fun nodeAtEnd(url: String, state: TailnetState, paused: Boolean): Strin
 /** Main thread, process lifetime. A clean end never changes the last reported error. */
 internal object ConnectionEnds {
     private val ends = mutableStateMapOf<String, ConnectionEnd>()
-    private val errors = mutableMapOf<String, FailureReason>()
+    /** By remote URL. Snapshot state: Details read it with the hop below, and draw again when either changes. */
+    private val errors = mutableStateMapOf<String, FailureReason>()
     /** By remote URL, the login of the jump host its last reported SSH failure was at (#887); none for the remote's own. */
     private val hops = mutableStateMapOf<String, String>()
     fun lastError(url: String) = errors[url]

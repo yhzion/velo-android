@@ -100,8 +100,8 @@ func (e *Exports) state() (*rexssh.Pool, *rexssh.Queue) {
 // Dial opens a stream to the Rex server of the ssh:// locator within timeout (0: no limit
 // beyond the pool's own) and returns the C end of a socket carrying it. sd is the app's
 // tailnet node, or -1 for the system network only. On failure the error JSON is
-// {"code","sentence","fix"} with rc -1; rc is an errno value, without JSON, when the call
-// itself fails.
+// {"code","sentence","fix"} (plus "hop" when a jump host failed) with rc -1; rc is an errno
+// value, without JSON, when the call itself fails.
 func (e *Exports) Dial(sd int, locator string, timeout time.Duration) (fd int, errJSON []byte, rc int) {
 	pool, _ := e.state()
 	if pool == nil {
@@ -167,7 +167,7 @@ func parseError(err error) *rexssh.Error {
 
 func errorJSON(e *rexssh.Error) []byte {
 	b, err := json.Marshal(e)
-	if err != nil { // a struct of three strings always marshals
+	if err != nil { // a struct of four strings always marshals
 		return []byte(`{"code":"unreachable","sentence":"","fix":""}`)
 	}
 	return b
