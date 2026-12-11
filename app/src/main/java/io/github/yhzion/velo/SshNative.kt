@@ -49,10 +49,10 @@ object SshNative {
     /** Drop [locator]'s connection, a login under way and its questions, and its remembered socket. */
     @JvmStatic external fun forget(locator: String): Int
     /**
-     * The jump hosts [locator] is reached through, in order, as the JSON the app keeps for its route (`{"jumps": [...]}`;
-     * the proxy it may name is not read yet): a login is then made through them, each asking for its own sign-in, and ""
-     * reaches it by its own address. 0; EINVAL: a malformed locator, or a route the pool refuses (the route stays as it
-     * was); ENOMEM: no memory for a copy; EPERM: no [init]; -1: no pool.
+     * The jump hosts and proxy [locator] is reached through, as the JSON the app keeps for its route (`{"jumps": [...],
+     * "proxy": ...}`; #887, #888): a login dials any proxy for its first connection and chains through the jump hosts in
+     * order, and "" reaches it by its own address. 0; EINVAL: a malformed locator, malformed JSON or bad jump host (the
+     * route stays as it was); ENOMEM: no memory for a copy; EPERM: no [init]; -1: no pool.
      */
     @JvmStatic external fun setRoute(locator: String, json: String): Int
 }

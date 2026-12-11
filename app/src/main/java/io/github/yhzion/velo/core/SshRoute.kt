@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
 /*
  * How an ssh login is reached besides by its own address (#886): what the Advanced rows keep, and the rules a jump host and a
  * proxy follow to be kept. Pure Kotlin, no Android, so the JVM tests run it directly. Nothing here dials: the app gives a
- * login's jump hosts to the SSH pool before a connection uses it (#887), and the proxy is #888's.
+ * login's jump hosts and proxy to the SSH pool before a connection uses it (#887, #888).
  */
 
 /** How a proxy takes the connection to an ssh login (#886): through a SOCKS5 proxy, or through an HTTP one. */
@@ -206,7 +206,7 @@ fun SshRouteDraft.readyToConfirm(target: String? = null): Boolean = problem(targ
 /**
  * The saved form of this draft, or null while a field of it cannot be kept: an added jump host that is no login, or the proxy, once
  * one is chosen, without a sound host and port or with a username that is no login's. The hop being typed is not part of it: it is
- * added first. The proxy is saved without its password, which no saved form keeps; nothing asks for it until #888.
+ * added first. The proxy is saved without its password, which no saved form keeps: the pool asks for it when needed (#888).
  */
 fun SshRouteDraft.route(): SshRoute? {
     if (jumps.any { checkJump(it).problem != null }) return null

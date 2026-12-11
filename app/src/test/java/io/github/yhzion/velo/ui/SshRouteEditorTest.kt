@@ -221,7 +221,7 @@ class SshRouteEditorTest {
         field("Proxy username").performTextInput("alice")
         confirm().assertIsEnabled()
         field("Proxy password").performTextInput("hunter2")
-        compose.onNodeWithText("Velo does not use it yet, and never keeps it on this phone.", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Velo never keeps it on this phone, and asks for it when a proxy requires sign-in.", useUnmergedTree = true).assertExists()
         field("Proxy password").assertTextEquals("•••••••")
         confirm().assertIsEnabled().performClick()
         // First what no store may hold, then the rest: the password is in no preference, and the address carries none.
@@ -316,9 +316,9 @@ class SshRouteEditorTest {
         assertNull(store.sshRoute(edge))
     }
 
-    @Test fun theRowsSayTheJumpHostsAreUsedAndTheProxyNotYetAndTheirCaptionsAreHeadings() {
+    @Test fun theRowsSayHowProxyAndJumpHostsConnectAndTheirCaptionsAreHeadings() {
         addOpen()
-        compose.onNodeWithText("Velo connects through the jump hosts; it does not use the proxy yet.", substring = true, useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Velo connects through the proxy first, then the jump hosts.", substring = true, useUnmergedTree = true).assertExists()
         isAHeading("add-remote-jump-picks-title")
         compose.onNodeWithText(JUMP_PICKS_TITLE, useUnmergedTree = true).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
         isAHeading("add-remote-proxy-title")

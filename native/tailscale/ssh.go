@@ -183,10 +183,10 @@ func rexssh_forget(locator *C.char) C.int {
 	return C.int(sshExports.Forget(C.GoString(locator)))
 }
 
-// rexssh_set_route sets the jump hosts the ssh:// locator is reached through, in order, from
-// the JSON the app keeps for its route ({"jumps": ["user@host[:port]", …]}; the proxy it may
-// name is #888's): "" reaches it by its own address. EINVAL: a NULL argument, a malformed
-// locator, or a route the pool refuses (the route stays as it was); EPERM: no init.
+// rexssh_set_route sets the jump hosts and proxy the ssh:// locator is reached through, from
+// the JSON the app keeps for its route ({"jumps": ["user@host[:port]", …], "proxy": …}; #887,
+// #888): "" reaches it by its own address. EINVAL: a NULL argument, a malformed locator, or
+// malformed JSON or jump host (the route stays as it was); EPERM: no init.
 //
 //export rexssh_set_route
 func rexssh_set_route(locator, json *C.char) C.int {

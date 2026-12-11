@@ -311,6 +311,60 @@ class SshQuestionsTest {
     }
 
     @Test
+    fun aProxyPasswordQuestionIsAskedAndAnsweredWithoutStoringOrInstallingAKey() {
+        val proxyQuestion = SshQuestion(1, "proxy_password", target, "Enter the proxy password for corp on proxy.example:1080.")
+        val trusted = mapOf(hostPort to "ssh-ed25519 $fingerprint")
+        val saved = mapOf(target to SavedPassword("ssh-pass", "ssh-ed25519 $fingerprint"))
+        // Never auto-answered from the SSH host's saved password, never declined.
+        assertEquals(AutoAnswer.AskUser, autoAnswer(proxyQuestion, trusted, saved))
+        // Decoded from the pool's JSON just like a password question.
+        val json = """[{"id":11,"kind":"proxy_password","target":"$target","text":"Enter the proxy password for corp on proxy.example:1080.","echo":false,"retry":false}]"""
+        assertEquals(listOf(proxyQuestion.copy(id = 11)), parseQuestions(json))
+
+        val pool = FakePool()
+        val secrets = SshSecrets(FakePrefs(), FakeSealer(), FakeKeys())
+        secrets.trustHostKey(hostPort, "ssh-ed25519 $fingerprint")
+        secrets.savePassword(target, "ssh-pass", "ssh-ed25519 $fingerprint")
+        val notices = RecordingNotices()
+        val questions = SshQuestions(pool, secrets, notices)
+
+        // Polled: queued for the user, marked as needing an answer, and noticed.
+        val asked = pool.ask(proxyQuestion)
+        questions.poll()
+        assertEquals(asked, questions.pending.value)
+        assertEquals(setOf(target), questions.needsAnswer.value)
+        assertEquals(listOf(asked), notices.asked)
+        assertTrue(pool.answers.isEmpty())
+
+        // Answered: forwarded to the pool, settled, never saved over SSH secrets, never installs a key.
+        questions.answer(asked.id, "proxy-secret", ok = true, savePassword = true, installKey = true)
+        assertEquals(listOf(Triple(asked.id, "proxy-secret", true)), pool.answers)
+        assertNull(questions.pending.value)
+        assertTrue(questions.needsAnswer.value.isEmpty())
+        assertEquals(listOf(target), notices.cleared)
+        questions.connected(target)
+        assertEquals("ssh-pass", secrets.password(target))
+        assertTrue(pool.installs.isEmpty())
+
+        // Canceled: sends SSH_CANCEL just like a password question.
+        val canceled = pool.ask(proxyQuestion)
+        questions.poll()
+        assertEquals(canceled, questions.pending.value)
+        questions.answer(canceled.id, "typed", ok = false, savePassword = false, installKey = false)
+        assertEquals(Triple(canceled.id, SSH_CANCEL, false), pool.answers.last())
+        assertNull(questions.pending.value)
+
+        // Disconnected while waiting: declined without SSH_CANCEL and settled.
+        val waiting = pool.ask(proxyQuestion)
+        questions.poll()
+        assertEquals(waiting, questions.pending.value)
+        questions.disconnected(target)
+        assertEquals(Triple(waiting.id, "", false), pool.answers.last())
+        assertNull(questions.pending.value)
+        assertTrue(questions.needsAnswer.value.isEmpty())
+    }
+
+    @Test
     fun theQueueIsReadFromThePoolsJson() {
         val json = """[{"id":3,"kind":"hostkey","target":"$target","text":"$hostPort","keyType":"ssh-ed25519","fingerprint":"$fingerprint","echo":false,"retry":false,"later":1},""" +
             """{"id":4,"kind":"password","target":"$target","text":"t","keyType":"","fingerprint":"","echo":false,"retry":true}]"""

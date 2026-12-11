@@ -140,7 +140,7 @@ type Pool struct {
 	identities  []identity // in the order logins offer them; SetIdentities replaces the slice whole
 	lastLoginID int64      // under mu; never reused, even when a target is forgotten
 	targets     map[string]*target
-	routes      map[string][]Target // under mu; by a target's key: its jump hosts, in order (SetRoute, route.go)
+	routes      map[string]sshRoute // under mu; by a target's key: its jump hosts and proxy (SetRoute, route.go)
 }
 
 // NewPool remembers server sockets in stateDir/host-endpoints.json ("" keeps them in
@@ -165,7 +165,7 @@ func NewPool(stateDir string, dial DialFunc, ask Asker) *Pool {
 		now:               time.Now,
 		afterFunc:         timeAfterFunc,
 		targets:           map[string]*target{},
-		routes:            map[string][]Target{},
+		routes:            map[string]sshRoute{},
 	}
 	p.store = newEndpointStore(stateDir, func() time.Time { return p.now() })
 	return p
@@ -975,7 +975,7 @@ func (p *Pool) login(tg *target, how approach, stream net.Conn, via *target) (*s
 		}
 	}
 	start := time.Now()
-	raw, hops, err := p.under(tg, how, stream, via)
+	raw, hops, routed, err := p.under(tg, how, stream, via)
 	if err != nil {
 		p.letGo(hops)
 		if tg.ctx.Err() != nil {
@@ -983,8 +983,8 @@ func (p *Pool) login(tg *target, how approach, stream net.Conn, via *target) (*s
 		}
 		return nil, err
 	}
-	if len(hops) > 0 {
-		start = time.Now() // through its jump hosts: each took its own time, and the handshake gets the connect timeout whole
+	if routed {
+		start = time.Now() // through a proxy or jump hosts: each took its own time, and the handshake gets the connect timeout whole
 	}
 	// The keys as they are now: removing one later does not reach this login (SetIdentities
 	// replaces the slice, and this is a copy anyway).

@@ -24,6 +24,8 @@ import kotlinx.serialization.json.Json
  * - `hostkey`: [text] is the `host:port` the key is remembered under; [keyType] and
  *   [fingerprint] (`SHA256:…`) describe the key. Answered "trust" or "changed".
  * - `password`: [text] identifies the SSH username and host; answered with the password.
+ * - `proxy_password`: [text] identifies the proxy username and host:port; answered with the
+ *   proxy password, asked once per login and never stored (#888).
  * - `prompt`: a keyboard-interactive question; [echo] says whether the answer may be shown.
  * - `notice`: passive host text; neither answering nor declining applies.
  *
@@ -121,7 +123,7 @@ fun passwordUse(bound: String?, trusted: String?): PasswordUse = when {
  * the host refused it ([SshQuestion.retry]: in this login, or at the end of the one before): then
  * it is the user's again, and the caller forgets it. In a login after a stalled answer ([SshQuestion.afterStall]) it never
  * answers: the user does, and a refusal there refused the user's answer, so the caller keeps the
- * saved one (ruling R4). Prompts are always the user's; a kind this app does not know is declined.
+ * saved one (ruling R4). Prompts and proxy passwords are always the user's; a kind this app does not know is declined.
  */
 fun autoAnswer(q: SshQuestion, hostKeys: Map<String, String>, passwords: Map<String, SavedPassword>): AutoAnswer = when (q.kind) {
     "hostkey" -> when (hostKeys[q.text]) {
@@ -132,9 +134,8 @@ fun autoAnswer(q: SshQuestion, hostKeys: Map<String, String>, passwords: Map<Str
     "password" -> passwords[q.target]?.takeIf { !q.retry && !q.afterStall }
         ?.takeIf { passwordUse(it.hostKey, sshHostPort(q.target)?.let(hostKeys::get)).let { use -> use == PasswordUse.Answer || use == PasswordUse.Bind } }
         ?.let { AutoAnswer.Answer(it.text) } ?: AutoAnswer.AskUser
-    "prompt" -> AutoAnswer.AskUser
+    "prompt", "proxy_password" -> AutoAnswer.AskUser
     // A kind this app does not know is declined.
-    // TODO(#888): the proxy's password, which the Advanced rows never keep (#886), is the user's to answer here once the dialer asks for it.
     else -> AutoAnswer.Decline
 }
 

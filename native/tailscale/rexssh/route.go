@@ -12,29 +12,42 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// How a login is reached besides by its own address (#887). The app keeps a route for an ssh login, its jump hosts in
-// order (#886, Kotlin's SshRoute), and gives it to the pool before a connection uses it (SetRoute): a login of that
-// target then goes through the jump hosts, as OpenSSH's ProxyJump does. The pool keeps routes in memory only. A proxy
-// the route names is not read here: #888 dials through it.
+// How a login is reached besides by its own address (#887, #888). The app keeps a route for an ssh login — its jump
+// hosts in order and an optional SOCKS5 or HTTP CONNECT proxy (#886, Kotlin's SshRoute) — and gives it to the pool
+// before a connection uses it (SetRoute). The pool keeps routes in memory only. A proxy carries the first TCP
+// connection of the route (to the target, or to the first jump host when the route also has jumps); jump hosts then
+// chain over direct-tcpip channels, as OpenSSH's ProxyJump does.
 
-// routeJSON is the JSON the app keeps for a login's route: the jump hosts, in order. Each is a login as ParseTarget
-// reads it, with its ssh:// (one picked from the saved remotes) or without (one typed). The proxy the record may name
-// has no field here: nothing reads it until #888.
+// routeJSON is the JSON the app keeps for a login's route: its jump hosts in order (each a login as ParseTarget reads
+// it, with or without ssh://) and an optional proxy object (or URL string).
 type routeJSON struct {
-	Jumps []string `json:"jumps"`
+	Jumps []string        `json:"jumps"`
+	Proxy json.RawMessage `json:"proxy"`
 }
 
-// SetRoute sets the jump hosts the target is reached through, in order, from that JSON: each canonicalised as
-// ParseTarget canonicalises a login. "" clears the target's route, and so does a record with no jump host: the target
-// is reached by its own address, as one with no route is. An error (a locator or a jump host ParseTarget refuses, a
-// jump host that is the target itself, text that is not the app's record) leaves the route as it was. A login takes
-// its target's route when it starts: one under way, and the connections already open, keep theirs.
+// sshRoute is what SetRoute keeps for a target: its jump hosts in order, its parsed proxy, or the malformed *Error
+// recorded when a stored route carried a proxy the pool cannot use (so the login fails closed with malformed instead
+// of dialing directly).
+type sshRoute struct {
+	jumps    []Target
+	proxy    *Proxy
+	proxyErr *Error
+}
+
+// SetRoute sets the jump hosts and proxy the target is reached through, from that JSON: each hop canonicalised as
+// ParseTarget canonicalises a login. "" clears the target's route, and so does a record with neither jump hosts nor
+// proxy: the target is reached by its own address, as one with no route is. An error in the locator, the JSON syntax,
+// or a jump host (a hop ParseTarget refuses, or the target itself) leaves the route as it was. A malformed proxy in
+// an otherwise valid route record is recorded so that logins fail with malformed rather than bypassing the proxy (#888).
+// A login takes its target's route when it starts: one under way, and the connections already open, keep theirs.
 func (p *Pool) SetRoute(locator, js string) error {
 	t, err := ParseTarget(locator)
 	if err != nil {
 		return err
 	}
 	var jumps []Target
+	var proxy *Proxy
+	var proxyErr *Error
 	if strings.TrimSpace(js) != "" {
 		var r routeJSON
 		if err := json.Unmarshal([]byte(js), &r); err != nil {
@@ -50,13 +63,14 @@ func (p *Pool) SetRoute(locator, js string) error {
 			}
 			jumps = append(jumps, h)
 		}
+		proxy, proxyErr = parseProxyJSON(r.Proxy)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(jumps) == 0 {
+	if len(jumps) == 0 && proxy == nil && proxyErr == nil {
 		delete(p.routes, t.String())
 	} else {
-		p.routes[t.String()] = jumps
+		p.routes[t.String()] = sshRoute{jumps: jumps, proxy: proxy, proxyErr: proxyErr}
 	}
 	return nil
 }
@@ -70,15 +84,28 @@ func (p *Pool) Jumps(locator string) ([]Target, error) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return slices.Clone(p.routes[t.String()]), nil
+	return slices.Clone(p.routes[t.String()].jumps), nil
 }
 
-// jumps is the route stored for the target under key (Target.String), and whether it has a jump host in it.
-func (p *Pool) jumps(key string) ([]Target, bool) {
+// Proxy is the proxy SetRoute set for locator, and whether one is set. Errors are ParseTarget's.
+func (p *Pool) Proxy(locator string) (Proxy, bool, error) {
+	t, err := ParseTarget(locator)
+	if err != nil {
+		return Proxy{}, false, err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	jumps := p.routes[key]
-	return jumps, len(jumps) > 0
+	if r := p.routes[t.String()]; r.proxy != nil {
+		return *r.proxy, true, nil
+	}
+	return Proxy{}, false, nil
+}
+
+// routeOf is the stored route for key (Target.String).
+func (p *Pool) routeOf(key string) sshRoute {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.routes[key]
 }
 
 // hopLocator is the jump host as ParseTarget reads a login: with ssh:// before it when the app kept it without.
@@ -93,43 +120,65 @@ func hopLocator(hop string) string {
 type approach int
 
 const (
-	byRoute    approach = iota // by the target's stored route: through its jump hosts, else by its own address
-	byAddress                  // by its own address, whatever route is stored for it: the first jump host of a chain
+	byRoute    approach = iota // by the target's stored route: its proxy and/or jump hosts, else by its own address
+	byAddress                  // by its own address, whatever route is stored for it: the first jump host without a proxy
 	overStream                 // over the stream given with it, a direct-tcpip channel from the hop before: a later one
+	overConn                   // over the connection given with it (from a proxy dial), holding no hop: the first jump host through a proxy
 )
 
-// under is the connection the target's handshake runs on, and the jump hosts the login holds while it lasts, and its
-// connection after (nil for a host reached by its own address): reached as how says. Over a stream that a jump host
-// opened (overStream), it rides on that hop, via, and holds it; by a route, the hops are the chain's (Pool.chain). A
-// hop held is let go by the login when it fails (Pool.letGo), and by its connection once that ends.
-func (p *Pool) under(tg *target, how approach, stream net.Conn, via *target) (raw net.Conn, hops []*target, err error) {
+// under is the connection the target's handshake runs on, the jump hosts the login holds while it lasts and its
+// connection after (nil for a host reached without jump hosts), and whether the connection was reached through a
+// route (proxy or jump hosts, so its handshake keeps the full connect timeout). Over a stream that a jump host opened
+// (overStream), it rides on that hop, via, and holds it; overConn uses the proxied TCP connection without riding on
+// another target; byRoute follows the target's stored route (failing closed on a malformed proxy, chaining through
+// jump hosts with any proxy carrying the first hop, or dialing directly through the proxy when there are no jumps).
+// A hop held is let go by the login when it fails (Pool.letGo), and by its connection once that ends.
+func (p *Pool) under(tg *target, how approach, stream net.Conn, via *target) (raw net.Conn, hops []*target, routed bool, err error) {
 	switch how {
 	case overStream:
 		p.ride(via) // held from now: by this login, then by its connection (Pool.letGo)
-		return stream, []*target{via}, nil
+		return stream, []*target{via}, true, nil
+	case overConn:
+		return stream, nil, true, nil
 	case byRoute:
-		if jumps, ok := p.jumps(tg.key); ok {
-			return p.chain(tg, jumps)
+		r := p.routeOf(tg.key)
+		if r.proxyErr != nil {
+			return nil, nil, true, r.proxyErr
+		}
+		if len(r.jumps) > 0 {
+			raw, hops, err = p.chain(tg, r.jumps, r.proxy)
+			return raw, hops, true, err
+		}
+		if r.proxy != nil {
+			dial := p.proxyDialer(*r.proxy, tg.t)
+			raw, err = dial(tg.ctx, "tcp", tg.t.hostPort())
+			if err != nil {
+				if tg.ctx.Err() != nil {
+					return nil, nil, true, errClosedBeforeLogin(tg.t)
+				}
+				return nil, nil, true, err
+			}
+			return raw, nil, true, nil
 		}
 	}
-	// TODO(#888): a route with a proxy has this, the first connection of the chain, made through the proxy's dialer.
-	// TCP goes to the target's own address, within the connect timeout.
+	// No proxy and no jump hosts (or byAddress): TCP goes directly to the target's own address within connectTimeout.
 	dctx, cancel := context.WithTimeout(tg.ctx, p.connectTimeout)
 	raw, err = p.dial(dctx, "tcp", tg.t.hostPort())
 	cancel()
 	if err != nil {
 		if tg.ctx.Err() != nil {
-			return nil, nil, errClosedBeforeLogin(tg.t)
+			return nil, nil, false, errClosedBeforeLogin(tg.t)
 		}
-		return nil, nil, errUnreachable(tg.t)
+		return nil, nil, false, errUnreachable(tg.t)
 	}
-	return raw, nil, nil
+	return raw, nil, false, nil
 }
 
-// chain reaches the target through its route's jump hosts, in order: the first is dialed by its own address and
-// logged in; each one after is logged in over a direct-tcpip channel from the one before, unless it has a connection
-// live already; and the stream returned is the channel from the last to the target's own address, for the target's
-// handshake. That last hop comes back held (hops), for the target's login to let go of, or its connection to keep.
+// chain reaches the target through its route's jump hosts, in order: the first is dialed by its own address (or
+// through proxy when non-nil, #888) and logged in; each one after is logged in over a direct-tcpip channel from the
+// one before, unless it has a connection live already; and the stream returned is the channel from the last to the
+// target's own address, for the target's handshake. That last hop comes back held (hops), for the target's login to
+// let go of, or its connection to keep.
 //
 // A hop is a target of the pool like any other, so a connection to it is shared (with the hop's own remote too), its
 // login asks its questions under the hop's own name and offers the pool's identities, and a failure of it is the
@@ -141,7 +190,7 @@ func (p *Pool) under(tg *target, how approach, stream net.Conn, via *target) (ra
 // connection riding on it (Pool.unride): the hops a chain opened are nobody's once what rode on them ended, unless
 // another target rides on them too, or the hop is a remote of its own. Each dial, login and channel keeps the pool's
 // own time for a step, and everything ends when the target is forgotten or the pool closed (tg.ctx).
-func (p *Pool) chain(tg *target, jumps []Target) (stream net.Conn, hops []*target, err error) {
+func (p *Pool) chain(tg *target, jumps []Target, proxy *Proxy) (stream net.Conn, hops []*target, err error) {
 	ctx := tg.ctx
 	var held []*target // the hops this chain holds, and no connection rides on yet
 	var c *sshConn     // the connection of the hop before, that the next stream goes through
@@ -154,7 +203,17 @@ func (p *Pool) chain(tg *target, jumps []Target) (stream net.Conn, hops []*targe
 		p.ride(htg)
 		held = append(held, htg)
 		how, toHop, via := byAddress, net.Conn(nil), (*target)(nil)
-		if i > 0 {
+		if i == 0 && proxy != nil {
+			if next := htg.live(); next != nil {
+				c = next
+				continue // reached already: no second proxy dial needed
+			}
+			dial := p.proxyDialer(*proxy, tg.t)
+			if toHop, err = dial(ctx, "tcp", hop.hostPort()); err != nil {
+				return giveUp(err)
+			}
+			how = overConn
+		} else if i > 0 {
 			if next := htg.live(); next != nil {
 				c = next
 				continue // reached already: the hop before is not needed for it

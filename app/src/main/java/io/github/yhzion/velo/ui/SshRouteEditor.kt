@@ -60,7 +60,7 @@ internal const val NEEDS_ATTENTION = "Needs attention"
 
 /** What the Advanced rows hold, under their row. */
 internal const val ROUTE_NOTE =
-    "SSH hosts to connect through first, in order, and a proxy for the connection. Kept on this phone. Velo connects through the jump hosts; it does not use the proxy yet."
+    "SSH hosts to connect through first, in order, and a proxy for the connection. Kept on this phone. Velo connects through the proxy first, then the jump hosts."
 
 /** The saved ssh remotes offered as a jump host, over their rows. */
 internal const val JUMP_PICKS_TITLE = "Saved SSH remotes"
@@ -69,7 +69,7 @@ internal const val JUMP_PICKS_TITLE = "Saved SSH remotes"
 internal const val JUMP_REMOVED_NOTE = "Not saved on this phone any more"
 
 /** What the proxy's password field says under itself. */
-internal const val PROXY_PASSWORD_NOTE = "Velo does not use it yet, and never keeps it on this phone."
+internal const val PROXY_PASSWORD_NOTE = "Velo never keeps it on this phone, and asks for it when a proxy requires sign-in."
 
 /** What a jump host's row shows: its [name], the [login] under it (a saved remote's), and a [note] when no saved remote has it any more. */
 internal data class JumpRow(val name: String, val login: String? = null, val note: String? = null)

@@ -68,6 +68,11 @@ import (
 // names the jump host: the hop's own sentence does (errAtHop), and for the channel from one hop
 // to the next the hop that was to open it is named (errHopUnreachable, errHopSilent, errHopLost).
 //
+// A failure of a SOCKS5 or HTTP CONNECT proxy (#888) names the proxy (never its password): an
+// unreachable, timed-out, malformed-response or CONNECT-refusing proxy is unreachable (retried);
+// a proxy that rejects authentication or requires credentials with none set is password_refused
+// (stopped until Reconnect); a malformed proxy in the stored route is malformed (stopped).
+//
 // Every fix is a command the user pastes into a shell: what it takes from the target or the
 // host goes in as one quoted word, so it cannot run or expand anything.
 type Error struct {
@@ -477,4 +482,73 @@ func errHopSilent(through Target) *Error {
 func errHopLost(hop, through Target) *Error {
 	return &Error{Code: "closed_before_login", Sentence: "The connection to the jump host " + hopName(through) + " ended before " +
 		hop.Host + " on port " + strconv.Itoa(hop.port()) + " was reached."}
+}
+
+// errMalformedProxy is a stored route whose proxy cannot be parsed or uses an unsupported scheme (#888).
+func errMalformedProxy() *Error {
+	return &Error{Code: "malformed", Sentence: "Invalid proxy in the SSH route. Use a SOCKS5 or HTTP proxy with a host and port."}
+}
+
+// errProxyHasPassword is a proxy carrying a password in its URL or stored record (#888).
+func errProxyHasPassword() *Error {
+	return &Error{Code: "malformed", Sentence: "Remove the password from the proxy address. Velo asks for the proxy password when it connects."}
+}
+
+// errProxyUnreachable is a proxy that could not be reached over TCP (#888).
+func errProxyUnreachable(p Proxy) *Error {
+	return &Error{Code: "unreachable", Sentence: "Velo couldn't reach proxy " + p.HostPort() + "."}
+}
+
+// errProxyTimeout is a proxy that accepted TCP but did not finish the handshake within the step timeout (#888).
+func errProxyTimeout(p Proxy) *Error {
+	return &Error{Code: "unreachable", Sentence: "Proxy " + p.HostPort() + " didn't answer in time."}
+}
+
+// errProxyProtocol is a proxy whose response was not valid for its protocol (#888).
+func errProxyProtocol(p Proxy, proto string) *Error {
+	return &Error{Code: "unreachable", Sentence: "Proxy " + p.HostPort() + " didn't answer with a valid " + proto + " response."}
+}
+
+// errProxyAuthRequired is a SOCKS5 proxy that requires authentication when the route names no username (#888).
+func errProxyAuthRequired(p Proxy) *Error {
+	return &Error{Code: "password_refused", Sentence: "Proxy " + p.HostPort() + " requires authentication, and no proxy username is set."}
+}
+
+// errProxyAuthMethodsRefused is a SOCKS5 proxy that rejected every authentication method Velo offered (#888).
+func errProxyAuthMethodsRefused(p Proxy) *Error {
+	return &Error{Code: "password_refused", Sentence: "Proxy " + p.HostPort() + " rejected the authentication methods Velo offered."}
+}
+
+// errProxyAuthRefused is a SOCKS5 proxy that rejected the username/password credentials (#888).
+func errProxyAuthRefused(p Proxy) *Error {
+	return &Error{Code: "password_refused", Sentence: "Proxy " + p.HostPort() + " rejected authentication for " + p.Username + "."}
+}
+
+// errProxyConnectRefused is a SOCKS5 proxy that refused or failed to open the tunnel to dest (#888).
+func errProxyConnectRefused(p Proxy, dest, reason string) *Error {
+	return &Error{Code: "unreachable", Sentence: "Proxy " + p.HostPort() + " couldn't connect to " + dest + ": " + reason + "."}
+}
+
+// errProxyHTTPAuthRequired is an HTTP proxy that answered 407 when the route names no username (#888).
+func errProxyHTTPAuthRequired(p Proxy, status int) *Error {
+	return &Error{
+		Code:     "password_refused",
+		Sentence: "Proxy " + p.HostPort() + " requires authentication (HTTP " + strconv.Itoa(status) + "), and no proxy username is set.",
+	}
+}
+
+// errProxyHTTPAuthRefused is an HTTP proxy that rejected Basic Proxy-Authorization with 407 (#888).
+func errProxyHTTPAuthRefused(p Proxy, status int) *Error {
+	return &Error{
+		Code:     "password_refused",
+		Sentence: "Proxy " + p.HostPort() + " rejected authentication for " + p.Username + " (HTTP " + strconv.Itoa(status) + ").",
+	}
+}
+
+// errProxyHTTPRefused is an HTTP proxy that answered CONNECT with a non-2xx status (#888).
+func errProxyHTTPRefused(p Proxy, dest string, status int) *Error {
+	return &Error{
+		Code:     "unreachable",
+		Sentence: "Proxy " + p.HostPort() + " refused the connection to " + dest + " (HTTP " + strconv.Itoa(status) + ").",
+	}
 }

@@ -49,11 +49,11 @@ func newChain(t *testing.T) *chain {
 
 // record is the JSON the app keeps for a route: its jump hosts in order, and its proxy as given ("null" for none).
 func record(proxy string, hops ...string) string {
-	js, err := json.Marshal(routeJSON{Jumps: hops})
+	js, err := json.Marshal(routeJSON{Jumps: hops, Proxy: json.RawMessage(proxy)})
 	if err != nil {
 		panic(err)
 	}
-	return string(js[:len(js)-1]) + `,"proxy":` + proxy + `}`
+	return string(js)
 }
 
 func mustSetRoute(t *testing.T, p *Pool, locator, js string) {
@@ -389,31 +389,6 @@ func TestSetRouteReplacesClearsAndIsForOneLocator(t *testing.T) {
 		if got := c.inner.TcpForwards(); len(got) != before {
 			t.Errorf("route %s: the inner hop forwarded to %q, want nothing new", js, got)
 		}
-	}
-}
-
-func TestAProxyInTheRecordIsNotReadYet(t *testing.T) {
-	c := newChain(t)
-	p := newTestPool(t, t.TempDir(), trusting())
-	const proxy = `{"scheme":"socks5","host":"proxy.invalid","port":1080,"username":""}`
-	const through = "through the jump host: nothing dials the proxy until #888"
-
-	// Beside a jump host: the first connection is the jump host's own.
-	mustSetRoute(t, p, c.target.locator(), record(proxy, hop(c.inner)))
-	roundTrip(t, mustOpen(t, p, c.target.locator()), c.target, through)
-	if got, want := c.inner.TcpForwards(), []string{hostPort(c.target)}; !equalStrings(got, want) {
-		t.Errorf("the inner hop forwarded to %q, want %q", got, want)
-	}
-	// Alone: the target is reached by its own address.
-	p.Forget(c.target.locator())
-	mustSetRoute(t, p, c.target.locator(), record(proxy))
-	if got, _ := p.Jumps(c.target.locator()); len(got) != 0 {
-		t.Errorf("a proxy alone leaves jumps %v, want none", got)
-	}
-	before := len(c.inner.TcpForwards())
-	roundTrip(t, mustOpen(t, p, c.target.locator()), c.target, through)
-	if got := c.inner.TcpForwards(); len(got) != before {
-		t.Errorf("a proxy alone had the inner hop forward to %q, want nothing new", got)
 	}
 }
 

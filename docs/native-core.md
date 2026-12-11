@@ -3619,6 +3619,12 @@ adds none:
   asks its questions under the hop's own login, and its failure keeps its code with a sentence
   that names the jump host; a hop that refuses the channel to the next one, or leaves it
   unanswered, is `unreachable`.
+- A login whose route carries a SOCKS5 or HTTP CONNECT proxy (`native/tailscale/rexssh/proxy.go`,
+  #888) dials its first connection (the target, or the first jump host when jumps are also set)
+  through the proxy, resolving the target hostname on the proxy. When the proxy authenticates,
+  the pool asks `proxy_password` once per login (never stored); unreachable, timed-out or
+  CONNECT-refusing proxies fail with `unreachable`, refused auth with `password_refused`, and a
+  malformed proxy in the stored route fails with `malformed`.
 
 JNI (`SshNative`): `init(stateDir): Int`, `questions(): String?`, `answer(id: Long,
 answer: String, ok: Boolean): Boolean`, `setIdentities(pems: Array<String>): Int` (in
@@ -3628,8 +3634,8 @@ a bad identity, and the result is then 1000+N, N the place of the first left out
 `generateKey(comment): Array<String>?` (`[pem, publicLine]`),
 `decryptKey(pem, passphrase: String?, pemOut: Array<String?>): Int`, `installKeyForLogin(locator, loginId: Long,
 publicLine, timeoutMs): Int` (only on the live handshake that issued the answered password question; never redials), `remembered(locator): String?` (`{"socket","refused_until"}`),
-`forgetSocket(locator): Int`, `forget(locator): Int`, `setRoute(locator, json: String): Int` (the jump hosts a
-login is reached through, in order, as the app's record `{"jumps": [...]}` has them; "" its own address, #887).
+`forgetSocket(locator): Int`, `forget(locator): Int`, `setRoute(locator, json: String): Int` (the jump hosts and proxy a
+login is reached through, as the app's record `{"jumps": [...], "proxy": ...}` has them; "" its own address, #887, #888).
 An Int is 0, an errno value of
 `ssh.go`, -1 without the pool, or 1000+N from `setIdentities`; a string argument that is null or holds U+0000 is
 `EINVAL`, one there was no memory for `ENOMEM` (`sys/jni.zig` `CText`, host-tested against a

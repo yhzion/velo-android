@@ -796,6 +796,46 @@ func TestAJumpHostIsDialedThroughTheTailnetAsItsTargetIs(t *testing.T) {
 	}
 }
 
+// A proxy is dialed as its target is: through the tailnet node when it is one of its peers (#888). Its route is
+// pruned on Forget, and a malformed proxy in the stored route fails Dial with malformed JSON.
+func TestAProxyIsDialedThroughTheTailnetAndMalformedProxyFailsClosed(t *testing.T) {
+	f := &fakeTailnet{st: status(true, "tail1234.ts.net", peer("proxy.tail1234.ts.net.", "100.64.0.9"))}
+	e := New(f)
+	e.Init(t.TempDir())
+	const locator = "ssh://me@lab.example:2222"
+	if rc := e.SetRoute(locator, []byte(`{"jumps":[],"proxy":{"scheme":"socks5","host":"proxy","port":1080,"username":""}}`)); rc != 0 {
+		t.Fatalf("SetRoute: %d", rc)
+	}
+	_, js, rc := e.Dial(7, locator, 5*time.Second)
+	if rc != -1 || !bytes.Contains(js, []byte(`"unreachable"`)) || !bytes.Contains(js, []byte(`"Velo couldn't reach proxy proxy:1080."`)) {
+		t.Errorf("peer proxy dial: rc=%d js=%s", rc, js)
+	}
+	if _, dialed := f.calls(); len(dialed) != 1 || dialed[0] != "7 tcp 100.64.0.9:1080" {
+		t.Errorf("tailnet dials = %q, want proxy dialed through node", dialed)
+	}
+	if rc := e.Forget(locator); rc != 0 {
+		t.Fatalf("Forget: %d", rc)
+	}
+	e.mu.Lock()
+	left := len(e.routes)
+	e.mu.Unlock()
+	if left != 0 {
+		t.Errorf("routes after Forget = %d, want 0", left)
+	}
+
+	// A malformed proxy in the stored route fails Dial with malformed without touching the tailnet or target.
+	if rc := e.SetRoute(locator, []byte(`{"jumps":[],"proxy":{"scheme":"https","host":"proxy","port":443}}`)); rc != 0 {
+		t.Fatalf("SetRoute malformed proxy: %d", rc)
+	}
+	_, js, rc = e.Dial(7, locator, 5*time.Second)
+	if rc != -1 || !bytes.Contains(js, []byte(`"malformed"`)) {
+		t.Errorf("malformed proxy dial: rc=%d js=%s, want malformed", rc, js)
+	}
+	if _, dialed := f.calls(); len(dialed) != 1 {
+		t.Errorf("tailnet dials after malformed proxy = %q, want no new dial", dialed)
+	}
+}
+
 // closeHook runs hook when the connection is closed, before closing it.
 type closeHook struct {
 	net.Conn

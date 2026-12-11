@@ -32,6 +32,9 @@ private fun password(retry: Boolean = false) =
 private fun prompt(echo: Boolean, retry: Boolean = false) =
     SshQuestion(9, "prompt", target, "Verification code:", echo = echo, retry = retry)
 
+private fun proxyPassword() =
+    SshQuestion(10, "proxy_password", target, "Enter the proxy password for corp on proxy.example:1080.")
+
 class SshDialogsTest {
 
     @Test
@@ -94,16 +97,30 @@ class SshDialogsTest {
     }
 
     @Test
+    fun aProxyPasswordDialogIsMaskedNeverKeptAndHasNoKeyOption() {
+        val text = answerText(proxyPassword())
+        assertEquals("Proxy password", text.title)
+        assertEquals(proxyPassword().text, text.sentence)
+        assertEquals("Velo never keeps it on this phone.", text.note)
+        assertNull(text.keyOption)
+        assertNull(text.refused)
+        assertTrue(text.masked)
+        assertEquals("Cancel", text.cancel)
+        assertEquals("Log in", text.confirm)
+    }
+
+    @Test
     fun eachDialogAnswersThePoolAsTheQuestionsKindWants() {
         // Trust stores the key and answers "trust" (SshQuestions); the text is not used.
         assertEquals(SshAnswer(7, "", ok = true, savePassword = false, installKey = false), sshAnswer(hostKey(), "", ok = true, useKey = true))
         // A password is saved once it logs in; the phone key follows it when the option is on (convenience A).
         assertEquals(SshAnswer(8, "s3cret", ok = true, savePassword = true, installKey = true), sshAnswer(password(), "s3cret", ok = true, useKey = true))
         assertEquals(SshAnswer(8, "s3cret", ok = true, savePassword = true, installKey = false), sshAnswer(password(), "s3cret", ok = true, useKey = false))
-        // A prompt's answer is never kept and installs nothing.
+        // A prompt's or proxy password's answer is never kept and installs nothing.
         assertEquals(SshAnswer(9, "123456", ok = true, savePassword = false, installKey = false), sshAnswer(prompt(false), "123456", ok = true, useKey = true))
+        assertEquals(SshAnswer(10, "p3cret", ok = true, savePassword = false, installKey = false), sshAnswer(proxyPassword(), "p3cret", ok = true, useKey = true))
         // Cancel declines whatever was typed: nothing goes to the host.
-        for (q in listOf(hostKey(), password(), prompt(false))) {
+        for (q in listOf(hostKey(), password(), proxyPassword(), prompt(false))) {
             assertEquals(SshAnswer(q.id, "", ok = false, savePassword = false, installKey = false), sshAnswer(q, "typed", ok = false, useKey = true))
         }
     }
@@ -111,7 +128,7 @@ class SshDialogsTest {
     // Ruling P10: a tap beside the dialog or Back is no answer; the question stays on screen.
     @Test
     fun onlyCancelDeclinesAQuestion() {
-        for (q in listOf(hostKey(), password(), prompt(false))) {
+        for (q in listOf(hostKey(), password(), proxyPassword(), prompt(false))) {
             assertEquals(SshAnswer(q.id, "", ok = false, savePassword = false, installKey = false), exitAnswer(q, QuestionExit.Cancel))
             assertNull(exitAnswer(q, QuestionExit.Back))
             assertNull(exitAnswer(q, QuestionExit.TapOutside))
@@ -179,6 +196,8 @@ class SshDialogsTest {
     fun anEmptyPasswordIsNotSentButAnEmptyPromptAnswerIs() {
         assertFalse(canLogIn(password(), ""))
         assertTrue(canLogIn(password(), "s3cret"))
+        assertFalse(canLogIn(proxyPassword(), ""))
+        assertTrue(canLogIn(proxyPassword(), "p3cret"))
         assertTrue(canLogIn(prompt(echo = true), ""))
     }
 

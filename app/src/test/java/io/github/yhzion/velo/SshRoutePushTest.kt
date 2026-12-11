@@ -116,7 +116,7 @@ class SshRoutePushTest {
 
         assertTrue(app.saveSshRoute(LAB, SshRouteDraft(jumps = listOf("ops@bastion", "ops@inner:2222"))))
         assertEquals(listOf("route $LAB {\"jumps\":[\"ops@bastion\",\"ops@inner:2222\"]}"), PoolRecorder.events.toList())
-        // The whole record goes, the proxy the pool does not read yet with it.
+        // The whole record goes, jump hosts and proxy together.
         assertTrue(app.saveSshRoute(LAB, SshRouteDraft(jumps = listOf("ops@inner:2222"), scheme = ProxyScheme.Http, host = "proxy.example", port = "3128")))
         assertEquals("""route $LAB {"jumps":["ops@inner:2222"],"proxy":{"scheme":"http","host":"proxy.example","port":3128}}""", PoolRecorder.events.last())
         // Nothing kept: the login is reached by its own address.

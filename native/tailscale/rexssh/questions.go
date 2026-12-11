@@ -20,6 +20,8 @@ const answerCancel = "cancel"
 //     (the phone knows another key for this host:port: the login fails with
 //     host_key_changed and asks nothing else).
 //   - password: Text identifies the SSH username and host; answer with the password.
+//   - proxy_password: Text identifies the proxy username and proxy host:port; answer with
+//     the proxy password (asked at most once per login and never stored, #888).
 //   - prompt: a keyboard-interactive question; Text is the host's question, Echo whether
 //     the answer may be shown.
 //   - notice: selectable host text while authentication waits. It accepts no answer.

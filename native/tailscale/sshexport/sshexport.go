@@ -111,11 +111,14 @@ func (e *Exports) Dial(sd int, locator string, timeout time.Duration) (fd int, e
 	if err != nil {
 		return -1, errorJSON(parseError(err)), -1
 	}
-	// A jump host is dialed as its target is: through the node when it is one of its peers.
+	// A jump host or proxy is dialed as its target is: through the node when it is one of its peers.
 	hops, _ := pool.Jumps(locator) // the locator parsed, so this errs at nothing
 	used := []string{hostPort(t)}
 	for _, hop := range hops {
 		used = append(used, hostPort(hop))
+	}
+	if proxy, ok, _ := pool.Proxy(locator); ok {
+		used = append(used, proxy.HostPort())
 	}
 	e.mu.Lock()
 	for _, hp := range used {
@@ -440,10 +443,10 @@ func (e *Exports) ForgetSocket(locator string) int {
 	return 0
 }
 
-// SetRoute sets the jump hosts the ssh:// locator is reached through, in order, from the
-// JSON the app keeps for its route (#887, rexssh.Pool.SetRoute): "" reaches it by its own
-// address. EPERM: no Init. EINVAL: a malformed locator or a route the pool refuses; the
-// route stays as it was.
+// SetRoute sets the jump hosts and proxy the ssh:// locator is reached through, from the
+// JSON the app keeps for its route (#887, #888, rexssh.Pool.SetRoute): "" reaches it by its
+// own address. EPERM: no Init. EINVAL: a malformed locator, malformed JSON or bad jump host;
+// the route stays as it was.
 func (e *Exports) SetRoute(locator string, js []byte) int {
 	pool, _ := e.state()
 	if pool == nil {

@@ -128,9 +128,10 @@ internal data class AnswerText(
 
 /**
  * What the dialog for [q] says. A password: the pool's prompt, a notice if the previous
- * password was rejected, what Velo keeps and the key option. A prompt (keyboard-interactive)
- * is the host's own text under the login's name; its answer is never kept, and is hidden unless
- * the host lets it show ([SshQuestion.echo]).
+ * password was rejected, what Velo keeps and the key option. A proxy password (#888) is
+ * hidden, asks once per login, is never kept, and has no key option. A prompt
+ * (keyboard-interactive) is the host's own text under the login's name; its answer is never
+ * kept, and is hidden unless the host lets it show ([SshQuestion.echo]).
  */
 internal fun answerText(q: SshQuestion): AnswerText {
     if (q.kind == "password") {
@@ -140,12 +141,19 @@ internal fun answerText(q: SshQuestion): AnswerText {
             note = "Velo saves it on this phone, encrypted.", keyOption = "Use this phone's key from now on", masked = true,
         )
     }
+    if (q.kind == "proxy_password") {
+        return AnswerText(
+            title = "Proxy password", sentence = q.text, refused = null,
+            note = "Velo never keeps it on this phone.", keyOption = null, masked = true,
+        )
+    }
     return AnswerText(title = sshLogin(q.target), sentence = q.text, refused = if (q.retry) "The host is requesting another answer." else null,
         note = null, keyOption = null, masked = !q.echo)
 }
 
-/** Whether "Log in" sends [text] for [q]: a password must have something in it; a prompt may be answered with nothing. */
-internal fun canLogIn(q: SshQuestion, text: String): Boolean = q.kind != "password" || text.isNotEmpty()
+/** Whether "Log in" sends [text] for [q]: a password or proxy password must have something in it; a prompt may be answered with nothing. */
+internal fun canLogIn(q: SshQuestion, text: String): Boolean =
+    (q.kind != "password" && q.kind != "proxy_password") || text.isNotEmpty()
 
 /** One answer for [io.github.yhzion.velo.SshQuestions.answer], field for field. */
 internal data class SshAnswer(val id: Long, val text: String, val ok: Boolean, val savePassword: Boolean, val installKey: Boolean) {
@@ -366,7 +374,7 @@ private fun AnswerDialog(q: SshQuestion, send: (SshAnswer) -> Unit) {
     QuestionDialog(q, send, text.title, text.sentence, text.cancel, text.confirm, onConfirm = ::logIn, confirmEnabled = usable) { canFocus ->
         VeloTextField(
             answer, { answer = it }, Modifier.fillMaxWidth().keyFocusAfterTouch(canFocus),
-            placeholder = if (q.kind == "password") "Password" else "Answer", error = text.refused,
+            placeholder = if (q.kind == "password" || q.kind == "proxy_password") "Password" else "Answer", error = text.refused,
             keyboardOptions = KeyboardOptions(keyboardType = if (text.masked) KeyboardType.Password else KeyboardType.Text,
                 autoCorrectEnabled = false, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { logIn() }),
