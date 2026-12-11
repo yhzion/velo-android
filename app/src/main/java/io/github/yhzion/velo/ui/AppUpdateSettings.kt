@@ -13,18 +13,23 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -270,14 +275,40 @@ internal const val WHATS_NEW_COLLAPSED_ITEMS = 4
 
 /**
  * "What's new": each release's sections and items, under its version when several are newer,
- * then a note that every version since the installed one is here. Nothing without notes.
+ * then, when the whole list is drawn, a note that every version since the installed one is here.
+ * Nothing without notes.
  *
  * A release can list a dozen items, and the card's buttons come after this list: drawn whole,
  * a long changelog pushes Download update below the fold at phone sizes (#892). So only the
- * first [WHATS_NEW_COLLAPSED_ITEMS] items are drawn until someone asks for the rest, and the
- * control that asks sits where the list ends, just above the buttons. The expanded state lasts
- * for the visit, not the app's memory: it resets when the page is left.
+ * first [WHATS_NEW_COLLAPSED_ITEMS] items are drawn until someone asks for the rest. The control
+ * that asks is drawn where the drawn items end; in the expanded state the note and any progress
+ * message sit between it and the buttons. The expanded state lasts while the page shows this
+ * many releases: leaving the page, checking again or switching channel starts it collapsed.
  */
+/**
+ * The "Show all N changes" / "Show less" control: a left-aligned row with a triangle that turns
+ * over when open, as the approved mockup draws it (#892). It keeps a touch target's height even
+ * though its words are one line.
+ */
+@Composable
+private fun ShowAllChanges(expanded: Boolean, total: Int, onToggle: () -> Unit) {
+    val accent = VeloTheme.surface.accent
+    val kind = if (expanded) "show-less" else "show-all"
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = VeloTheme.medium(44.dp)).clip(rounded(VeloTheme.medium(10.dp)))
+            .clickable(role = Role.Button, onClickLabel = null, onClick = onToggle)
+            .testTag("whats-new-$kind").padding(horizontal = VeloTheme.space.s4),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(VeloTheme.medium(20.dp)).rotate(if (expanded) 180f else 0f), tint = accent)
+        Text(
+            if (expanded) "Show less" else "Show all $total changes",
+            Modifier.padding(start = VeloTheme.medium(4.dp)),
+            style = VeloTheme.type.body, color = accent,
+        )
+    }
+}
+
 @Composable
 internal fun WhatsNew(changes: List<ReleaseChanges>) {
     if (changes.isEmpty()) return
@@ -310,15 +341,7 @@ internal fun WhatsNew(changes: List<ReleaseChanges>) {
             }
         }
     }
-    if (collapsible) {
-        VeloButton(
-            if (expanded) "Show less" else "Show all $total changes",
-            { expanded = !expanded },
-            Modifier.fillMaxWidth(),
-            kind = ButtonKind.Text,
-            tag = if (expanded) "whats-new-show-less" else "whats-new-show-all",
-        )
-    }
+    if (collapsible) ShowAllChanges(expanded, total) { expanded = !expanded }
     // "Skipped a few versions?" is only true of a list that holds every version; collapsed, the
     // note would claim what the four drawn items do not show (#892).
     if (expanded || !collapsible) {

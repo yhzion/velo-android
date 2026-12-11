@@ -30,10 +30,10 @@ class WhatsNewCollapseTest {
     private val compose = createComposeRule()
     @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
 
-    /** [sizes] items per release, newest first: two releases make nine items the day's test needs. */
+    /** [sizes] items per release, in the feed's order (the first is the newest); each release gets a heading when there are several. */
     private fun changes(vararg sizes: Int): List<ReleaseChanges> = sizes.mapIndexed { release, size ->
         ReleaseChanges(
-            if (sizes.size > 1) "v${2 + release}.0.0" else null,
+            if (sizes.size > 1) "${2 + release}.0.0" else null,
             listOf(ChangeSection(ChangeKind.Added, (1..size).map { "item ${release + 1}.$it" })),
         )
     }
@@ -49,11 +49,15 @@ class WhatsNewCollapseTest {
         compose.onNodeWithTag("whats-new-show-all").assertExists()
         compose.onNodeWithText("Show all 9 changes").assertExists()
         compose.onNodeWithTag("whats-new-skipped-note").assertDoesNotExist()
+        // The second release's heading is not drawn while none of its items are.
+        compose.onNodeWithText("3.0.0").assertDoesNotExist()
 
         compose.onNodeWithTag("whats-new-show-all").performClick()
         compose.onNodeWithTag("whats-new-item-9").assertExists()
         compose.onNodeWithTag("whats-new-show-all").assertDoesNotExist()
         compose.onNodeWithTag("whats-new-show-less").assertExists()
+        compose.onNodeWithText("Show less").assertExists()
+        compose.onNodeWithText("3.0.0").assertExists()
         compose.onNodeWithTag("whats-new-skipped-note").assertExists()
 
         compose.onNodeWithTag("whats-new-show-less").performClick()
