@@ -6,7 +6,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Changed
 
-- Updates: What’s new shows four changes and a Show all control, so Download update stays in reach below a long changelog.
+- Updates: What’s new shows the first few changes with a Show all control, so Download update stays in reach below a long changelog.
 
 ## 2.34.1 - 2026-12-11
 
