@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.33.3 - 2026-12-11
+
 ### Fixed
 
 - Remotes: an address with its own port is not left connecting for good when its server takes the connection and never answers: it is tried again on the gaps of a server that is down.
