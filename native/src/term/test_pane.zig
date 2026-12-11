@@ -1,7 +1,7 @@
 //! Host tests (no EGL). Run:
-//!   zig translate-c native/src/c.h -I ~/.cache/libghostty-vt/1.0.1/host/include -lc > /tmp/c.zig
+//!   zig translate-c native/src/c.h -I ~/.cache/libghostty-vt/1.1.0/host/include -lc > /tmp/c.zig
 //!   zig test --dep c -Mroot=native/src/term/test_pane.zig -Mc=/tmp/c.zig \
-//!     -L ~/.cache/libghostty-vt/1.0.1/host/lib -lghostty-vt -lc
+//!     -L ~/.cache/libghostty-vt/1.1.0/host/lib -lghostty-vt -lc
 const std = @import("std");
 const P = @import("Pane.zig");
 const Renderer = @import("Renderer.zig");

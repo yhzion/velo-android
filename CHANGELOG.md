@@ -4,9 +4,13 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+
+- A triple click on a line selects the whole line, indentation included.
+
 ### Fixed
 
-- Terminal: resizing a pane full of links or large graphemes no longer crashes.
+- Terminal: resizing a pane full of CJK text, emoji or links no longer crashes.
 
 ## 2.34.1 - 2026-12-11
 
