@@ -3490,7 +3490,7 @@ JNI types come from a HOST translate-c of NDK `jni.h` (it includes only `stdarg.
 and `__android_log_write` are declared `extern`.
 
 Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
-`Java_io_github_yhzion_velo_SshNative_{init,questions,answer,setIdentities,generateKey,decryptKey,installKeyForLogin,remembered,forgetSocket,forget}`
+`Java_io_github_yhzion_velo_SshNative_{init,questions,answer,setIdentities,generateKey,decryptKey,installKeyForLogin,remembered,forgetSocket,forget,setRoute}`
 (`sys/ssh.zig`; Kotlin `object SshNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_core_VeloCore_{questionPollMs,firstDialWaits,dialsWhenSshReady,reconnectingSince}`
 (`rex/SshQuestionPoll.zig`; on Kotlin `object VeloCore`, and they need no core),
@@ -3614,6 +3614,11 @@ adds none:
   asks the user instead of sending a saved password. A host that went silent without saying
   anything, after its key or during the keys, ends as `closed_before_login`, which the core
   retries (the network may have gone away).
+- A login reached through jump hosts (`native/tailscale/rexssh/route.go`, #887) gives each
+  hop's TCP connect, handshake and each `direct-tcpip` channel the same times. A hop's login
+  asks its questions under the hop's own login, and its failure keeps its code with a sentence
+  that names the jump host; a hop that refuses the channel to the next one, or leaves it
+  unanswered, is `unreachable`.
 
 JNI (`SshNative`): `init(stateDir): Int`, `questions(): String?`, `answer(id: Long,
 answer: String, ok: Boolean): Boolean`, `setIdentities(pems: Array<String>): Int` (in
@@ -3623,7 +3628,9 @@ a bad identity, and the result is then 1000+N, N the place of the first left out
 `generateKey(comment): Array<String>?` (`[pem, publicLine]`),
 `decryptKey(pem, passphrase: String?, pemOut: Array<String?>): Int`, `installKeyForLogin(locator, loginId: Long,
 publicLine, timeoutMs): Int` (only on the live handshake that issued the answered password question; never redials), `remembered(locator): String?` (`{"socket","refused_until"}`),
-`forgetSocket(locator): Int`, `forget(locator): Int`. An Int is 0, an errno value of
+`forgetSocket(locator): Int`, `forget(locator): Int`, `setRoute(locator, json: String): Int` (the jump hosts a
+login is reached through, in order, as the app's record `{"jumps": [...]}` has them; "" its own address, #887).
+An Int is 0, an errno value of
 `ssh.go`, -1 without the pool, or 1000+N from `setIdentities`; a string argument that is null or holds U+0000 is
 `EINVAL`, one there was no memory for `ENOMEM` (`sys/jni.zig` `CText`, host-tested against a
 fake JNIEnv in `sys/test_jni.zig`). Copies of keys, passphrases and passwords are zeroed

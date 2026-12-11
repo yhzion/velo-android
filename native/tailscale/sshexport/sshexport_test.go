@@ -65,6 +65,9 @@ func TestCallsBeforeInitReturnEPERM(t *testing.T) {
 	if rc := e.Forget("ssh://me@h"); rc != int(syscall.EPERM) {
 		t.Errorf("Forget: rc %d", rc)
 	}
+	if rc := e.SetRoute("ssh://me@h", []byte("")); rc != int(syscall.EPERM) {
+		t.Errorf("SetRoute: rc %d", rc)
+	}
 }
 
 func TestInitTwiceWithTheSameDirKeepsThePool(t *testing.T) {
@@ -722,6 +725,74 @@ func TestForgetPrunesRouteFirst(t *testing.T) {
 	}
 	if _, dialed := f.calls(); len(dialed) < 2 {
 		t.Errorf("tailnet dials %q, want the Dial in between through the tailnet too", dialed)
+	}
+}
+
+// SetRoute's codes, and that a route the pool refuses leaves the one set as it was.
+func TestSetRouteCodes(t *testing.T) {
+	e := New(nil)
+	e.Init(t.TempDir())
+	const locator = "ssh://me@lab.example:2222"
+	if rc := e.SetRoute(locator, []byte(`{"jumps":["alice@gate"],"proxy":null}`)); rc != 0 {
+		t.Errorf("SetRoute: %d", rc)
+	}
+	for _, bad := range []struct{ locator, js string }{
+		{locator, "not json"}, {locator, `{"jumps":["-oProxyCommand=x@gate"]}`}, {locator, `{"jumps":["me@lab.example:2222"]}`},
+		{"ssh://-x@gate", `{"jumps":["alice@gate"]}`}, {"ssh://gate", `{"jumps":["alice@gate"]}`},
+	} {
+		if rc := e.SetRoute(bad.locator, []byte(bad.js)); rc != int(syscall.EINVAL) {
+			t.Errorf("SetRoute(%s, %s): %d, want EINVAL", bad.locator, bad.js, rc)
+		}
+		pool, _ := e.state()
+		if jumps, err := pool.Jumps(locator); err != nil || len(jumps) != 1 || jumps[0].String() != "ssh://alice@gate" {
+			t.Errorf("after SetRoute(%s): jumps %v (%v), want the gate's: a refused route leaves the one set", bad.js, jumps, err)
+		}
+	}
+	if rc := e.SetRoute(locator, []byte("")); rc != 0 {
+		t.Errorf("SetRoute with an empty route: %d", rc)
+	}
+	pool, _ := e.state()
+	if jumps, _ := pool.Jumps(locator); len(jumps) != 0 {
+		t.Errorf("jumps after clearing: %v, want none", jumps)
+	}
+}
+
+// A jump host is dialed as its target is: through the tailnet node when it is one of its peers (#887). Its route is
+// the target's to prune: forgotten with it, unless another target the app dialed still uses it.
+func TestAJumpHostIsDialedThroughTheTailnetAsItsTargetIs(t *testing.T) {
+	f := &fakeTailnet{st: status(true, "tail1234.ts.net", peer("gate.tail1234.ts.net.", "100.64.0.5"))}
+	e := New(f)
+	e.Init(t.TempDir())
+	const locator = "ssh://me@lab.example:2222"
+	if rc := e.SetRoute(locator, []byte(`{"jumps":["alice@gate"],"proxy":null}`)); rc != 0 {
+		t.Fatalf("SetRoute: %d", rc)
+	}
+	routes := func() map[string]int {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		out := map[string]int{}
+		for k, v := range e.routes {
+			out[k] = v
+		}
+		return out
+	}
+
+	// The node's dial fails in the fake: the dial ends at the jump host, naming it.
+	_, js, _ := e.Dial(7, locator, 5*time.Second)
+	if !bytes.Contains(js, []byte(`"Jump host alice@gate: Velo couldn't reach gate on port 22."`)) {
+		t.Errorf("error: %s", js)
+	}
+	if _, dialed := f.calls(); len(dialed) != 1 || dialed[0] != "7 tcp 100.64.0.5:22" {
+		t.Errorf("tailnet dials %q, want the jump host's, through the node", dialed)
+	}
+	if r := routes(); r["gate:22"] != 7 || r["lab.example:2222"] != 7 {
+		t.Errorf("routes = %v, want the target's and the jump host's", r)
+	}
+	if rc := e.Forget(locator); rc != 0 {
+		t.Fatalf("Forget: %d", rc)
+	}
+	if r := routes(); len(r) != 0 {
+		t.Errorf("routes after Forget = %v, want none: the jump host's goes with the target's", r)
 	}
 }
 

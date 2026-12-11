@@ -1351,6 +1351,18 @@ export fn Java_io_github_yhzion_velo_SshNative_forget(env: Env, _: c.jclass, loc
     return a.forget(target.bytes);
 }
 
+/// setRoute(locator: String, json: String): Int  The jump hosts the login is reached through, in order, as the JSON
+/// the app keeps for its route ({"jumps": [...]}); "" reaches the login by its own address. EINVAL: a malformed
+/// locator or a route the pool refuses (the route stays as it was); EPERM: no init.
+export fn Java_io_github_yhzion_velo_SshNative_setRoute(env: Env, _: c.jclass, locator: c.jstring, json: c.jstring) callconv(.c) c.jint {
+    const a = ssh.load() orelse return ssh.unavailable;
+    const target = CText.init(gpa, env, locator) catch |err| return CText.errno(err);
+    defer target.deinit(gpa);
+    const route = CText.init(gpa, env, json) catch |err| return CText.errno(err);
+    defer route.deinit(gpa);
+    return a.set_route(target.bytes, route.bytes);
+}
+
 /// terminalEffects(bell: Boolean, muted: Boolean): Int — post (1), sound (2), mark the tab (4).
 export fn Java_io_github_yhzion_velo_core_VeloCore_terminalEffects(_: Env, _: c.jclass, bell: c.jboolean, muted: c.jboolean) callconv(.c) c.jint {
     return @import("rex/PaneEvents.zig").terminalEffects(bell != 0, muted != 0);

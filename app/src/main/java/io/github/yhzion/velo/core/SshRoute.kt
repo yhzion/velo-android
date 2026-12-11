@@ -5,8 +5,8 @@ import kotlinx.serialization.Serializable
 
 /*
  * How an ssh login is reached besides by its own address (#886): what the Advanced rows keep, and the rules a jump host and a
- * proxy follow to be kept. Pure Kotlin, no Android, so the JVM tests run it directly. Nothing dials through a route yet: #887
- * dials the jump hosts and #888 the proxy.
+ * proxy follow to be kept. Pure Kotlin, no Android, so the JVM tests run it directly. Nothing here dials: the app gives a
+ * login's jump hosts to the SSH pool before a connection uses it (#887), and the proxy is #888's.
  */
 
 /** How a proxy takes the connection to an ssh login (#886): through a SOCKS5 proxy, or through an HTTP one. */

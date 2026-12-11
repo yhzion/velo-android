@@ -37,7 +37,7 @@ class NativeSignaturesTest {
         // The eight that had no test of their own (#623, #419), among the ten that had.
         val seven = mapOf(
             "GlobalTabsNative" to 5, "KeyBoostNative" to 2, "KeyFeelNative" to 1, "RemoteIconNative" to 8,
-            "ReorderNative" to 9, "SidebarNative" to 2, "SshNative" to 10, "TailnetNative" to 6,
+            "ReorderNative" to 9, "SidebarNative" to 2, "SshNative" to 11, "TailnetNative" to 6,
         )
         for ((name, count) in seven) assertEquals("$name: its external funs are read", count, objects.getValue(name).size)
         for (name in listOf("FloatMoveNative", "KeyLayoutNative", "ShortcutNative", "ServerVersionNative", "RailNative")) {

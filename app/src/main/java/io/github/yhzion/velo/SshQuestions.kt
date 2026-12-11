@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import io.github.yhzion.velo.core.VeloCore
+import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.core.hostKey
 import io.github.yhzion.velo.core.isSshLocator
 import io.github.yhzion.velo.core.sshHostPort
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,7 +27,8 @@ import kotlinx.serialization.json.Json
  * - `prompt`: a keyboard-interactive question; [echo] says whether the answer may be shown.
  * - `notice`: passive host text; neither answering nor declining applies.
  *
- * [target] is the login, `ssh://user@host[:port]`: a saved ssh remote's URL. [retry] marks a
+ * [target] is the login, `ssh://user@host[:port]`: a saved ssh remote's URL, or that of a jump host the remote is
+ * reached through (#887). [retry] marks a
  * password or prompt asked again because the host refused the earlier answer in this login. A
  * password question carries it too when a login before ended with the refusal of a password that
  * no question told of (#292): the host hung up with its refusal (sshd's MaxAuthTries), closed
@@ -227,6 +230,14 @@ internal fun firstDialWaits(url: String, nodeStarting: Boolean, sshReady: Boolea
  */
 internal fun dialsWhenSshReady(url: String, nodeStarting: Boolean): Boolean = VeloCore.dialsWhenSshReady(isSshLocator(url), nodeStarting)
 
+/**
+ * The saved remote a login's question is for ([SshQuestions.pending] holds it): the one whose address is the [target], or,
+ * for a jump host (#887), the first saved remote whose kept route reaches it through the target ([hopsOf] names a remote's
+ * jump hosts as the pool names a login). Null for a login of no saved remote.
+ */
+internal fun remoteOfLogin(target: String, saved: List<Remote>, hopsOf: (url: String) -> List<String>): Remote? =
+    saved.firstOrNull { hostKey(it.url) == hostKey(target) } ?: saved.firstOrNull { target in hopsOf(it.url) }
+
 /** Guards what [SshQuestions] keeps of the logins the app closed, which its nested [SshQuestions.Logins] reads too. */
 private val LoginLock = Any()
 
@@ -319,6 +330,9 @@ internal class SshQuestionReader(
  * [reconnect] connects a login again: the user answered after the pool stopped waiting.
  * [background] runs the key install of "Use this phone's key from now on" off the main thread,
  * the reading of the phone key it installs too.
+ * [through] names the saved remotes whose connection is open and whose login needs a given login's (#887): the remote
+ * at that address, and those reached through it as a jump host. A jump host's login is theirs, as a remote's is its own,
+ * to open, ask for and notice, and to keep while one of them is under way.
  */
 class SshQuestions(
     private val pool: SshPool,
@@ -327,6 +341,8 @@ class SshQuestions(
     private val reconnect: (target: String) -> Unit = {},
     private val background: (Runnable) -> Unit = { Thread(it, "ssh-install-key").start() },
     private val log: (String) -> Unit = {},
+    /** The saved remotes, by URL, with a connection open, whose login needs the login given (#887): the remote at that address, and those reached through it as a jump host. */
+    private val through: (hop: String) -> List<String> = { emptyList() },
 ) {
     /** What the app does when a login starts ([ask]) and stops ([clear]) waiting for the user. */
     interface Notices {
@@ -528,8 +544,15 @@ class SshQuestions(
      * earlier try is not saved. A connection over an SSH connection already logged in tells
      * nothing ([logins] has no record of it) and changes nothing. The phone key is read and
      * installed on [background], never here.
+ * A remote reached through jump hosts ([hops], #887) logged in to each on the way, so each is told the same: a
+ * password given for one is saved, and the phone key installed on it.
      */
-    fun connected(target: String) {
+    fun connected(target: String, hops: List<String> = emptyList()) {
+        loginConnected(target)
+        hops.forEach { loginConnected(it) }
+    }
+
+    private fun loginConnected(target: String) {
         clearHostNotices(target)
         if (logins.remove(target) == false) {
             candidates.remove(target)
@@ -582,14 +605,17 @@ class SshQuestions(
         secrets.forgetPassword(target)
     }
 
-    /** The remote [target] was removed: its questions are declined and its saved password goes with it. */
-    fun removed(target: String) = loginClosed(target, forgetPassword = true)
+    /**
+     * The remote [target] was removed: its questions are declined and its saved password goes with it. [hops] are the
+     * jump hosts of its route (#887) as they were kept: read them before the record goes with the remote.
+     */
+    fun removed(target: String, hops: List<String> = emptyList()) = loginClosed(target, forgetPassword = true, hops)
 
     /**
      * The remote [target] was disconnected on purpose (#630): as [removed], but what the phone remembers for its
-     * login stays, the trusted host key and a saved password, for the login that connects it again.
+     * login stays, the trusted host key and a saved password, for the login that connects it again. [hops] as in [removed].
      */
-    fun disconnected(target: String) = loginClosed(target, forgetPassword = false)
+    fun disconnected(target: String, hops: List<String> = emptyList()) = loginClosed(target, forgetPassword = false, hops)
 
     /**
      * A new login of [target] may start, the remote being connected or saved again: its questions are that login's.
@@ -604,8 +630,15 @@ class SshQuestions(
      */
     data class Logins internal constructor(internal val closedCount: Map<String, Long>, internal val none: Set<String>)
 
-    /** Whether a question of [target] read with [this] is of the login under way now. */
-    private fun Logins.isCurrent(target: String): Boolean = synchronized(LoginLock) { target !in none && closedLogins[target] == closedCount[target] }
+    /**
+     * Whether a question of [target] read with [this] is of the login under way now: of [target]'s own remote, or of a
+     * saved remote that needs [target]'s login as a jump host (#887): the pool logs in to a jump host for those, and
+     * that login is under way while one of them is, whatever became of the jump host's own remote.
+     */
+    private fun Logins.isCurrent(target: String): Boolean = synchronized(LoginLock) { isOpen(target) || through(target).any { isOpen(it) } }
+
+    /** Whether the remote [target]'s own login is under way now: not closed on purpose, and not closed since this was read. */
+    private fun Logins.isOpen(target: String): Boolean = target !in none && closedLogins[target] == closedCount[target]
 
     /** By target, how many of its logins the app closed on purpose; and the targets closed and not opened again. Under [LoginLock]. */
     private val closedLogins = HashMap<String, Long>()
@@ -614,7 +647,7 @@ class SshQuestions(
     /** What a read of the pool's questions is handled by: the logins under way now. Any thread. */
     fun loginsNow(): Logins = synchronized(LoginLock) { Logins(closedLogins.toMap(), closedTargets.toSet()) }
 
-    private fun loginClosed(target: String, forgetPassword: Boolean) {
+    private fun loginClosed(target: String, forgetPassword: Boolean, hops: List<String>) {
         clearHostNotices(target)
         for (q in asked.values.filter { it.target == target }) {
             asked.remove(q.id)
@@ -631,7 +664,18 @@ class SshQuestions(
             closedTargets += target
         }
         settle(target)
+        // A jump host of target's route that no remote under way needs the login of any more waits for no answer (#887):
+        // the pool drops the login that target's chain made to it, and takes its question back.
+        val now = loginsNow()
+        for (hop in hops) if (through(hop).none { now.isOpen(it) }) hopUnreached(hop)
         publish()
+    }
+
+    /** The jump host [hop] is reached through by no login under way: a question of it that waits goes, and it waits for no answer. */
+    private fun hopUnreached(hop: String) {
+        for (q in asked.values.filter { it.target == hop }) asked.remove(q.id)
+        clearHostNotices(hop)
+        settle(hop)
     }
 
     private fun settleIfDone(target: String) {

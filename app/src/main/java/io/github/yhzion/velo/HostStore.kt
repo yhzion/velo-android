@@ -204,9 +204,15 @@ class HostStore(private val prefs: SharedPreferences) {
  * names it: two spellings of one address read one record, and a renamed remote leaves it; removing the remote takes it
  * ([removeRemote]).
      */
-    fun sshRoute(url: String): SshRoute? = sshRouteKey(url)?.let { key -> prefs.getString(SSH_ROUTE + key, null) }?.let { text ->
+    fun sshRoute(url: String): SshRoute? = sshRouteJson(url)?.let { text ->
         runCatching { json.decodeFromString(SshRoute.serializer(), text) }.getOrNull()
     }
+
+    /**
+     * The record kept for the ssh login [url] (#886) as the SSH pool takes a route ([SshNative.setRoute], #887): the text it
+     * is kept in, the form [sshRoute] reads. Null for an address that is not an ssh login, and for a login nothing is kept for.
+     */
+    fun sshRouteJson(url: String): String? = sshRouteKey(url)?.let { key -> prefs.getString(SSH_ROUTE + key, null) }
 
     /**
      * Keep what the Advanced rows hold for the ssh login [url] (#886): [draft]'s jump hosts, in their order, and its proxy, once each

@@ -26,6 +26,7 @@ pub const Api = struct {
     remembered: *const fn (locator: [*:0]const u8, json_out: *?[*:0]u8) callconv(.c) c_int,
     forget_socket: *const fn (locator: [*:0]const u8) callconv(.c) c_int,
     forget: *const fn (locator: [*:0]const u8) callconv(.c) c_int,
+    set_route: *const fn (locator: [*:0]const u8, json: [*:0]const u8) callconv(.c) c_int,
 };
 
 /// Guards `api`.

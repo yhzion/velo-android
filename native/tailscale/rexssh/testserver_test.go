@@ -4,7 +4,8 @@ package rexssh
 // OpenSSH host with Rex installed. It records every exec command, answers the desktop's
 // probe with a status JSON whose endpoint is a Unix socket it serves (an echo server),
 // accepts or refuses direct-streamlocal@openssh.com (refusing as OpenSSH does: "open
-// failed", the answer for a missing socket too), can move its socket, bridges `REX -S SOCKET __internal
+// failed", the answer for a missing socket too) and direct-tcpip (as a jump host does, #887:
+// to the addresses the test allows, refused the same way), can move its socket, bridges `REX -S SOCKET __internal
 // dial-stdio` to that socket, logs in by password or public key (recording the keys a
 // login offers, in order; MaxAuthTries is x/crypto's default 6, as OpenSSH's, unless set:
 // then it hangs up with a disconnect once a login has that many failures, as sshd does),
@@ -33,6 +34,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -53,6 +56,9 @@ type testServer struct {
 	hung          map[string]bool // probe candidate → runs until the client gives up
 	noise         bool            // a banner line (with a brace) before the JSON, a warning on stderr
 	refuseForward bool
+	refuseTcp     bool          // refuse every direct-tcpip open
+	forwardsTo    []string      // the only host:port it opens a direct-tcpip channel to; nil: any
+	bannerDelay   time.Duration // how long it waits before its banner goes out: a slow host
 	refuseExec    bool
 	silent        bool                // stop answering global requests
 	ignoreOpens   bool                // never answer a channel open (neither accept nor reject)
@@ -83,8 +89,10 @@ type testServer struct {
 	commands      []string            // every exec command, in order
 	auths         []string            // login attempts in order: a key's SHA256 fingerprint, or "password"
 	handshakes    int
-	forwards      int // direct-streamlocal channel opens, refused or not
-	closed        int // connections that ended after the handshake
+	forwards      int      // direct-streamlocal channel opens, refused or not
+	tcpForwards   []string // every direct-tcpip address asked for, in order, refused or not
+	abandoned     int      // TCP connections that ended before the handshake completed
+	closed        int      // connections that ended after the handshake
 	socketBytes   bytes.Buffer
 	conns         []ssh.Conn
 	raw           []net.Conn // every TCP connection accepted, those still logging in too
@@ -242,6 +250,16 @@ func (s *testServer) RefusedSessions() (n int) {
 }
 func (s *testServer) SocketBytes() (b string) {
 	s.get(func(s *testServer) { b = s.socketBytes.String() })
+	return
+}
+
+func (s *testServer) TcpForwards() (a []string) {
+	s.get(func(s *testServer) { a = append([]string(nil), s.tcpForwards...) })
+	return
+}
+
+func (s *testServer) Abandoned() (n int) {
+	s.get(func(s *testServer) { n = s.abandoned })
 	return
 }
 
@@ -502,8 +520,15 @@ func (s *testServer) handle(nc net.Conn) {
 		configureAuth(cfg)
 	}
 	cfg.AddHostKey(hostKey)
+	s.mu.Lock()
+	delay := s.bannerDelay
+	s.mu.Unlock()
+	time.Sleep(delay)
 	sc, chans, reqs, err := ssh.NewServerConn(conn, cfg)
 	if err != nil {
+		s.mu.Lock()
+		s.abandoned++
+		s.mu.Unlock()
 		nc.Close()
 		return
 	}
@@ -562,6 +587,8 @@ func (s *testServer) handle(nc net.Conn) {
 			go s.session(nch)
 		case "direct-streamlocal@openssh.com":
 			go s.forward(nch)
+		case "direct-tcpip":
+			go s.tcpForward(nch)
 		default:
 			nch.Reject(ssh.UnknownChannelType, "unknown channel type")
 		}
@@ -599,6 +626,45 @@ func (s *testServer) forward(nch ssh.NewChannel) {
 	go ssh.DiscardRequests(reqs)
 	bridge(ch, c)
 	ch.Close()
+}
+
+// tcpForward serves direct-tcpip, as a jump host's sshd does with AllowTcpForwarding yes: the
+// channel is bridged to the address asked for, unless the test refuses every forward
+// (refuseTcp) or allows some addresses only (forwardsTo). Every address asked for is recorded
+// (tcpForwards), refused or not.
+func (s *testServer) tcpForward(nch ssh.NewChannel) {
+	var m struct {
+		ConnHost string
+		ConnPort uint32
+		OrigHost string
+		OrigPort uint32
+	}
+	if err := ssh.Unmarshal(nch.ExtraData(), &m); err != nil {
+		nch.Reject(ssh.ConnectionFailed, "bad request")
+		return
+	}
+	addr := net.JoinHostPort(m.ConnHost, strconv.Itoa(int(m.ConnPort)))
+	s.mu.Lock()
+	s.tcpForwards = append(s.tcpForwards, addr)
+	refuse := s.refuseTcp || len(s.forwardsTo) > 0 && !slices.Contains(s.forwardsTo, addr)
+	s.mu.Unlock()
+	if refuse {
+		nch.Reject(ssh.ConnectionFailed, "open failed") // OpenSSH's answer to a refused forward
+		return
+	}
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		nch.Reject(ssh.ConnectionFailed, "open failed")
+		return
+	}
+	ch, reqs, err := nch.Accept()
+	if err != nil {
+		c.Close()
+		return
+	}
+	go ssh.DiscardRequests(reqs)
+	// As sshd does: the forwarded socket closes with the channel, so the host behind sees the connection go.
+	relay(ch, c)
 }
 
 const probePrefix = `sh -c 'case "${REX_AUTOSTART-}" in ""|1|t|T|true|TRUE|True) `
@@ -752,4 +818,22 @@ func bridge(ch ssh.Channel, c net.Conn) {
 	<-done
 	<-done
 	c.Close()
+}
+
+// relay copies both ways between a direct-tcpip channel and the socket it was bridged to, and closes both as soon as
+// either side ended: sshd closes the forwarded socket when the channel closes, so the host behind sees the connection
+// go when the one before does, and the other way round.
+func relay(ch ssh.Channel, c net.Conn) {
+	done := make(chan struct{}, 2)
+	go func() {
+		io.Copy(c, ch)
+		done <- struct{}{}
+	}()
+	go func() {
+		io.Copy(ch, c)
+		done <- struct{}{}
+	}()
+	<-done
+	c.Close()
+	ch.Close()
 }

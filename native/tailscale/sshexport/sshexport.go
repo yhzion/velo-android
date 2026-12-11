@@ -25,6 +25,7 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,13 +61,14 @@ type Exports struct {
 	// Dial of that host named (-1: none). The pool logs in on its own goroutine, shared by
 	// every caller and outliving them, so a caller's context never reaches its DialFunc.
 	routes map[string]int
-	// dialed maps each target a Dial named (canonical) to its host:port, so Forget drops
-	// a route once no target that is left uses it.
-	dialed map[string]string
+	// dialed maps each target a Dial named (canonical) to the host:port of its own address and
+	// of its route's jump hosts (#887), so Forget drops their routes once no target that is
+	// left uses them.
+	dialed map[string][]string
 }
 
 func New(tailnet Tailnet) *Exports {
-	return &Exports{tailnet: tailnet, routes: map[string]int{}, dialed: map[string]string{}}
+	return &Exports{tailnet: tailnet, routes: map[string]int{}, dialed: map[string][]string{}}
 }
 
 // Init makes the pool, which remembers server sockets in stateDir. Init again with the
@@ -109,9 +111,17 @@ func (e *Exports) Dial(sd int, locator string, timeout time.Duration) (fd int, e
 	if err != nil {
 		return -1, errorJSON(parseError(err)), -1
 	}
+	// A jump host is dialed as its target is: through the node when it is one of its peers.
+	hops, _ := pool.Jumps(locator) // the locator parsed, so this errs at nothing
+	used := []string{hostPort(t)}
+	for _, hop := range hops {
+		used = append(used, hostPort(hop))
+	}
 	e.mu.Lock()
-	e.routes[hostPort(t)] = sd
-	e.dialed[t.String()] = hostPort(t)
+	for _, hp := range used {
+		e.routes[hp] = sd
+	}
+	e.dialed[t.String()] = used
 	e.mu.Unlock()
 	ctx := context.Background()
 	if timeout > 0 {
@@ -353,10 +363,10 @@ func (e *Exports) InstallKey(locator string, loginID int64, publicLine string, t
 	return int(syscall.EIO)
 }
 
-// Forget drops the target's connection, its remembered socket and refusal, and the route
-// of its host:port unless another target the app dialed still uses it. The route goes
-// first: a Dial of the target that comes in while the pool drops the connection sets it
-// again, and keeps it for its login.
+// Forget drops the target's connection, its remembered socket and refusal, and the routes
+// of its host:port and of its jump hosts unless another target the app dialed still uses
+// them. The routes go first: a Dial of the target that comes in while the pool drops the
+// connection sets them again, and keeps them, for its login.
 func (e *Exports) Forget(locator string) int {
 	pool, _ := e.state()
 	if pool == nil {
@@ -371,22 +381,31 @@ func (e *Exports) Forget(locator string) int {
 	return 0
 }
 
-// pruneRoute forgets that t was dialed, and the route of its host:port unless another
-// target the app dialed still uses it.
+// pruneRoute forgets that t was dialed, and the routes of its host:port and of its jump
+// hosts unless another target the app dialed still uses them.
 func (e *Exports) pruneRoute(t rexssh.Target) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	hp, ok := e.dialed[t.String()]
+	used, ok := e.dialed[t.String()]
 	if !ok {
 		return
 	}
 	delete(e.dialed, t.String())
-	for _, other := range e.dialed {
-		if other == hp {
-			return
+	for _, hp := range used {
+		if !e.stillDialed(hp) {
+			delete(e.routes, hp)
 		}
 	}
-	delete(e.routes, hp)
+}
+
+// stillDialed reports whether a target the app dialed has hp among its addresses. Under e.mu.
+func (e *Exports) stillDialed(hp string) bool {
+	for _, other := range e.dialed {
+		if slices.Contains(other, hp) {
+			return true
+		}
+	}
+	return false
 }
 
 // Remembered is what the pool remembers for the target, as JSON {"socket","refused_until"}:
@@ -416,6 +435,21 @@ func (e *Exports) ForgetSocket(locator string) int {
 		return int(syscall.EPERM)
 	}
 	if pool.ForgetSocket(locator) != nil {
+		return int(syscall.EINVAL)
+	}
+	return 0
+}
+
+// SetRoute sets the jump hosts the ssh:// locator is reached through, in order, from the
+// JSON the app keeps for its route (#887, rexssh.Pool.SetRoute): "" reaches it by its own
+// address. EPERM: no Init. EINVAL: a malformed locator or a route the pool refuses; the
+// route stays as it was.
+func (e *Exports) SetRoute(locator string, js []byte) int {
+	pool, _ := e.state()
+	if pool == nil {
+		return int(syscall.EPERM)
+	}
+	if err := pool.SetRoute(locator, string(js)); err != nil {
 		return int(syscall.EINVAL)
 	}
 	return 0

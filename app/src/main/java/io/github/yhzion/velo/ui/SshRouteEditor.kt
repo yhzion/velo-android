@@ -60,7 +60,7 @@ internal const val NEEDS_ATTENTION = "Needs attention"
 
 /** What the Advanced rows hold, under their row. */
 internal const val ROUTE_NOTE =
-    "SSH hosts to connect through first, in order, and a proxy for the connection. Kept on this phone. Velo does not connect through them yet."
+    "SSH hosts to connect through first, in order, and a proxy for the connection. Kept on this phone. Velo connects through the jump hosts; it does not use the proxy yet."
 
 /** The saved ssh remotes offered as a jump host, over their rows. */
 internal const val JUMP_PICKS_TITLE = "Saved SSH remotes"
@@ -197,6 +197,6 @@ internal fun SshRouteSetting(app: AppController, remote: Remote) {
         val before = draft.route()
         draft = next
         // Kept once what the rows would keep changes: typing the password, which they never keep, saves nothing.
-        if (next.route() != before) app.store.saveSshRoute(remote.url, next)
+        if (next.route() != before) app.saveSshRoute(remote.url, next)
     }, saved = app.saved, target = remote.url, tagPrefix = "remote-details")
 }

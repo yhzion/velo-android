@@ -63,6 +63,11 @@ import (
 //     (errCanceled); Velo's own decline says that no answer came (errDeclined).
 //   - not_installed: no rex answered the probe. Fix: rex server install TARGET.
 //
+// A failure of a jump host (#887), a login the target is reached through before its own, has the
+// code it would have as a target's (the core retries it or stops as it would), and a sentence that
+// names the jump host: the hop's own sentence does (errAtHop), and for the channel from one hop
+// to the next the hop that was to open it is named (errHopUnreachable, errHopSilent, errHopLost).
+//
 // Every fix is a command the user pastes into a shell: what it takes from the target or the
 // host goes in as one quoted word, so it cannot run or expand anything.
 type Error struct {
@@ -425,4 +430,51 @@ func errProbeSlow(t Target) *Error {
 // dial-stdio fallback too; allowing the forward in its sshd_config fixes it.
 func errForwardRefused(reason string) *Error {
 	return &Error{Code: "unreachable", Sentence: "Velo couldn't connect to Rex over SSH: " + reason + ".", Fix: "AllowStreamLocalForwarding yes"}
+}
+
+// hopName names a jump host in a sentence (#887): its host, with its port unless it is 22.
+func hopName(t Target) string {
+	host := t.Host
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if t.port() != 22 {
+		host += ":" + strconv.Itoa(t.port())
+	}
+	return host
+}
+
+// errAtHop is the failure of a login to the jump host hop, as the target reached through it
+// reports it: the hop's own error, with its code and its fix (which runs on the hop), and a
+// sentence saying which jump host it is about. The target's connection is what shows it: without
+// that, a changed host key or a declined prompt would name no host, and a refused password
+// would be read as the target's.
+func errAtHop(hop Target, e *Error) *Error {
+	return &Error{Code: e.Code, Sentence: "Jump host " + hop.User + "@" + hopName(hop) + ": " + e.Sentence, Fix: e.Fix}
+}
+
+// errHopUnreachable is a jump host (through) that refused the channel to the next one (hop): as
+// sshd does by its policy (AllowTcpForwarding no) or since nothing listens on that port there.
+// reason is what it said, cleaned (hostWords), "" for OpenSSH's "open failed", which is its
+// answer to both. unreachable, which the core tries again.
+func errHopUnreachable(hop, through Target, reason string) *Error {
+	sentence := "Velo couldn't reach " + hop.Host + " on port " + strconv.Itoa(hop.port()) + " through the jump host " + hopName(through) + "."
+	if reason != "" {
+		sentence += " The jump host says: " + reason + "."
+	}
+	return &Error{Code: "unreachable", Sentence: sentence}
+}
+
+// errHopSilent is a jump host that kept its connection alive but left the channel to the next
+// hop unanswered for channelTimeout. unreachable, as a channel of the target's own host that it
+// leaves unanswered is (errChannelTimeout).
+func errHopSilent(through Target) *Error {
+	return &Error{Code: "unreachable", Sentence: "The jump host " + hopName(through) + " didn't answer in time."}
+}
+
+// errHopLost is a jump host whose connection ended while it opened the channel to the next hop.
+// closed_before_login, which the core tries again: the hop is logged in to afresh then.
+func errHopLost(hop, through Target) *Error {
+	return &Error{Code: "closed_before_login", Sentence: "The connection to the jump host " + hopName(through) + " ended before " +
+		hop.Host + " on port " + strconv.Itoa(hop.port()) + " was reached."}
 }

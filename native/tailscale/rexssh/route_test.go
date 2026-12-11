@@ -1,0 +1,636 @@
+package rexssh
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// A target reached through jump hosts (#887). The chain of these tests is outer, a jump host reached by its own
+// address; inner, one reached through it; and the target, reached through both. Every hop records where it was asked
+// to forward (TcpForwards), and the test of the order has each hop forward to the next of the chain only.
+
+type chain struct {
+	outer, inner, target *testServer
+}
+
+// hostPort is where the test server s listens.
+func hostPort(s *testServer) string { return net.JoinHostPort("127.0.0.1", strconv.Itoa(s.port)) }
+
+// hop is the login of the test server s as a typed jump host: user@host:port.
+func hop(s *testServer) string { return "rex@" + hostPort(s) }
+
+// targetOf is the login of the test server s as ParseTarget canonicalises it.
+func targetOf(t *testing.T, s *testServer) Target {
+	t.Helper()
+	target, err := ParseTarget(s.locator())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return target
+}
+
+// newChain makes the three hosts, each with Rex, in the order the pool has to go through them.
+func newChain(t *testing.T) *chain {
+	t.Helper()
+	c := &chain{outer: newTestServer(t), inner: newTestServer(t), target: newTestServer(t)}
+	for _, s := range []*testServer{c.outer, c.inner, c.target} {
+		s.install("rex")
+	}
+	return c
+}
+
+// record is the JSON the app keeps for a route: its jump hosts in order, and its proxy as given ("null" for none).
+func record(proxy string, hops ...string) string {
+	js, err := json.Marshal(routeJSON{Jumps: hops})
+	if err != nil {
+		panic(err)
+	}
+	return string(js[:len(js)-1]) + `,"proxy":` + proxy + `}`
+}
+
+func mustSetRoute(t *testing.T, p *Pool, locator, js string) {
+	t.Helper()
+	if err := p.SetRoute(locator, js); err != nil {
+		t.Fatalf("SetRoute(%s, %s): %v", locator, js, err)
+	}
+}
+
+// deadServer is the login of a port nobody listens on.
+func deadServer(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	return "ssh://rex@127.0.0.1:" + strconv.Itoa(port)
+}
+
+// goroutines is how many goroutines run a function whose qualified name holds mark, read from every goroutine's stack.
+func goroutines(mark string) (n int) {
+	buf := make([]byte, 1<<20)
+	for {
+		buf = buf[:runtime.Stack(buf, true)]
+		if len(buf) < cap(buf) {
+			break
+		}
+		buf = make([]byte, 2*cap(buf))
+	}
+	return strings.Count(string(buf), mark)
+}
+
+// noPoolGoroutineLeft fails unless the pool's logins and keepalives have all ended within 5 s: what a chain opened
+// is nobody's once what rode on it ended.
+func noPoolGoroutineLeft(t *testing.T) {
+	t.Helper()
+	waitFor(t, 5*time.Second, "the pool's logins and keepalives to end", func() bool {
+		return goroutines("rexssh.(*Pool).runLogin")+goroutines("rexssh.(*Pool).keepalive") == 0
+	})
+}
+
+func TestTwoJumpHostsReachTheTargetInOrder(t *testing.T) {
+	c := newChain(t)
+	p := newTestPool(t, t.TempDir(), trusting())
+	// Each hop forwards to the next of the chain only: the pool cannot reach the target out of order.
+	c.outer.set(func(s *testServer) { s.forwardsTo = []string{hostPort(c.inner)} })
+	c.inner.set(func(s *testServer) { s.forwardsTo = []string{hostPort(c.target)} })
+	// One hop as the app keeps one picked from its saved remotes, with its scheme; one as typed, without.
+	mustSetRoute(t, p, c.target.locator(), record("null", c.outer.locator(), hop(c.inner)))
+
+	roundTrip(t, mustOpen(t, p, c.target.locator()), c.target, "through two jump hosts")
+
+	// Each host was logged in to once, and each hop opened one channel: to the next of the chain, and to the target.
+	for _, s := range []*testServer{c.outer, c.inner, c.target} {
+		if got := s.Handshakes(); got != 1 {
+			t.Errorf("%s: handshakes = %d, want 1", hostPort(s), got)
+		}
+	}
+	if got, want := c.outer.TcpForwards(), []string{hostPort(c.inner)}; !equalStrings(got, want) {
+		t.Errorf("the outer hop forwarded to %q, want %q", got, want)
+	}
+	if got, want := c.inner.TcpForwards(), []string{hostPort(c.target)}; !equalStrings(got, want) {
+		t.Errorf("the inner hop forwarded to %q, want %q", got, want)
+	}
+	if c.target.Forwards() != 1 {
+		t.Errorf("the target's forwards to its server socket: %d, want 1", c.target.Forwards())
+	}
+	// Nothing asks a jump host for Rex: the probe runs on the target alone.
+	if len(c.outer.Commands()) != 0 || len(c.inner.Commands()) != 0 || len(c.target.Commands()) == 0 {
+		t.Errorf("commands: outer %q, inner %q, target %q", c.outer.Commands(), c.inner.Commands(), c.target.Commands())
+	}
+
+	// The connections are the pool's: a second stream logs in to nobody again, and rides the connection there.
+	roundTrip(t, mustOpen(t, p, c.target.locator()), c.target, "once more")
+	for _, s := range []*testServer{c.outer, c.inner, c.target} {
+		if got := s.Handshakes(); got != 1 {
+			t.Errorf("second stream: %s: handshakes = %d, want 1", hostPort(s), got)
+		}
+	}
+	if got := c.inner.TcpForwards(); len(got) != 1 {
+		t.Errorf("the inner hop forwarded %d times, want 1: the second stream rides the target's connection", len(got))
+	}
+	if got := c.target.Forwards(); got != 2 {
+		t.Errorf("the target's forwards to its server socket: %d, want 2, one a stream", got)
+	}
+}
+
+func TestAJumpHostRefusingTheChannelIsNamedAndTheTargetIsNotReached(t *testing.T) {
+	const inner, outer = "the inner hop", "the outer hop"
+	refuses := map[string]func(*chain){
+		inner: func(c *chain) { c.inner.set(func(s *testServer) { s.refuseTcp = true }) },
+		outer: func(c *chain) { c.outer.set(func(s *testServer) { s.refuseTcp = true }) },
+	}
+	for _, which := range []string{inner, outer} {
+		t.Run(which, func(t *testing.T) {
+			c := newChain(t)
+			refuses[which](c)
+			p := newTestPool(t, t.TempDir(), trusting())
+			mustSetRoute(t, p, c.target.locator(), record("null", hop(c.outer), hop(c.inner)))
+
+			_, err := p.Open(ctxFor(t, 10*time.Second), c.target.locator())
+			e := asError(t, err)
+			lost, through := targetOf(t, c.target), targetOf(t, c.inner)
+			if which == outer {
+				lost, through = targetOf(t, c.inner), targetOf(t, c.outer)
+			}
+			want := "Velo couldn't reach 127.0.0.1 on port " + strconv.Itoa(lost.Port) + " through the jump host " + hopName(through) + "."
+			if e.Code != "unreachable" || e.Sentence != want {
+				t.Fatalf("error = %+v, want unreachable %q", *e, want)
+			}
+			// No connection reached the target, nor the hop behind the one that refused.
+			if c.target.Logins() != 0 {
+				t.Errorf("the target took %d connections, want none", c.target.Logins())
+			}
+			if which == outer && c.inner.Logins() != 0 {
+				t.Errorf("the inner hop took %d connections, want none", c.inner.Logins())
+			}
+		})
+	}
+}
+
+func TestAJumpHostRefusingTheLoginIsNamedAndTheTargetIsNotReached(t *testing.T) {
+	c := newChain(t)
+	c.inner.set(func(s *testServer) { s.password = "seekrit" })
+	a := &asker{fn: func(q Question) (string, bool) {
+		switch q.Kind {
+		case "hostkey":
+			return "trust", true
+		case "password":
+			return "wrong", true
+		}
+		return "", false
+	}}
+	p := newTestPool(t, t.TempDir(), a)
+	mustSetRoute(t, p, c.target.locator(), record("null", hop(c.outer), hop(c.inner)))
+
+	_, err := p.Open(ctxFor(t, 20*time.Second), c.target.locator())
+	e := asError(t, err)
+	want := "Jump host rex@" + hopName(targetOf(t, c.inner)) + ": Password rejected for rex on 127.0.0.1."
+	if e.Code != "password_refused" || e.Sentence != want {
+		t.Fatalf("error = %+v, want password_refused %q", *e, want)
+	}
+	// The questions were the hops', each asked under its own login, and the target's was asked nothing.
+	questions := a.questions()
+	if len(questions) == 0 {
+		t.Fatal("no question was asked")
+	}
+	for _, q := range questions {
+		if q.Target != c.outer.locator() && q.Target != c.inner.locator() {
+			t.Errorf("a question of %s: %+v", q.Target, q)
+		}
+	}
+	if a.count("hostkey") != 2 || a.count("password") != maxSecretTries {
+		t.Errorf("questions: %d hostkey and %d password, want 2 and %d", a.count("hostkey"), a.count("password"), maxSecretTries)
+	}
+	// No channel went to the target, so no connection reached it.
+	if got := c.inner.TcpForwards(); len(got) != 0 {
+		t.Errorf("the inner hop forwarded to %q, want nothing", got)
+	}
+	if c.target.Logins() != 0 {
+		t.Errorf("the target took %d connections, want none", c.target.Logins())
+	}
+}
+
+func TestACanceledJumpHostQuestionNamesTheHop(t *testing.T) {
+	c := newChain(t)
+	c.inner.set(func(s *testServer) { s.password = "seekrit" })
+	a := &asker{fn: func(q Question) (string, bool) {
+		if q.Kind == "hostkey" {
+			return "trust", true
+		}
+		return answerCancel, false // the user's Cancel
+	}}
+	p := newTestPool(t, t.TempDir(), a)
+	mustSetRoute(t, p, c.target.locator(), record("null", hop(c.inner)))
+
+	_, err := p.Open(ctxFor(t, 10*time.Second), c.target.locator())
+	e := asError(t, err)
+	want := "Jump host rex@" + hopName(targetOf(t, c.inner)) + ": You canceled SSH sign-in to 127.0.0.1. Reconnect to sign in again."
+	if e.Code != "declined" || e.Sentence != want {
+		t.Fatalf("error = %+v, want declined %q", *e, want)
+	}
+	if c.target.Logins() != 0 {
+		t.Errorf("the target took %d connections, want none", c.target.Logins())
+	}
+}
+
+func TestAJumpHostNobodyAnswersIsNamed(t *testing.T) {
+	target := newTestServer(t)
+	target.install("rex")
+	p := newTestPool(t, t.TempDir(), trusting())
+	dead := deadServer(t)
+	port := strings.TrimPrefix(dead, "ssh://rex@127.0.0.1:")
+	mustSetRoute(t, p, target.locator(), record("null", strings.TrimPrefix(dead, "ssh://")))
+
+	_, err := p.Open(ctxFor(t, 20*time.Second), target.locator())
+	e := asError(t, err)
+	want := "Jump host rex@127.0.0.1:" + port + ": Velo couldn't reach 127.0.0.1 on port " + port + "."
+	if e.Code != "unreachable" || e.Sentence != want {
+		t.Fatalf("error = %+v, want unreachable %q", *e, want)
+	}
+	if target.Logins() != 0 {
+		t.Errorf("the target took %d connections, want none", target.Logins())
+	}
+}
+
+func TestOneJumpHostReachesWhatTheDirectDialReaches(t *testing.T) {
+	c := newChain(t)
+	p := newTestPool(t, t.TempDir(), trusting())
+
+	// By its own address.
+	roundTrip(t, mustOpen(t, p, c.target.locator()), c.target, "direct")
+	socket, _ := p.Remembered(c.target.locator())
+	if c.inner.Handshakes() != 0 {
+		t.Fatal("the inner hop took a login, want none")
+	}
+	p.Forget(c.target.locator())
+
+	// Through one jump host: the same host, its server socket found as before, and a byte goes and comes back.
+	mustSetRoute(t, p, c.target.locator(), record("null", hop(c.inner)))
+	roundTrip(t, mustOpen(t, p, c.target.locator()), c.target, "through one jump host")
+	if got, want := c.inner.TcpForwards(), []string{hostPort(c.target)}; !equalStrings(got, want) {
+		t.Errorf("the inner hop forwarded to %q, want %q", got, want)
+	}
+	if got := c.target.Handshakes(); got != 2 {
+		t.Errorf("the target's handshakes = %d, want 2 (one each way)", got)
+	}
+	if again, _ := p.Remembered(c.target.locator()); again.Socket != socket.Socket {
+		t.Errorf("the server socket = %q through the jump host, %q by the direct dial", again.Socket, socket.Socket)
+	}
+}
+
+func TestNoJumpHostDialsTheTargetByItsOwnAddress(t *testing.T) {
+	c := newChain(t)
+	var mu sync.Mutex
+	var dials []string
+	p := NewPool(t.TempDir(), func(ctx context.Context, network, addr string) (net.Conn, error) {
+		mu.Lock()
+		dials = append(dials, network+" "+addr)
+		mu.Unlock()
+		var d net.Dialer
+		return d.DialContext(ctx, network, addr)
+	}, trusting())
+	t.Cleanup(p.CloseAll)
+	// Another target's route is no business of this target's.
+	mustSetRoute(t, p, c.inner.locator(), record("null", hop(c.outer)))
+
+	for _, js := range []string{"", "{}", `{"jumps":[],"proxy":null}`, `{"jumps":null}`} {
+		mustSetRoute(t, p, c.target.locator(), js)
+		mu.Lock()
+		dials = nil
+		mu.Unlock()
+		roundTrip(t, mustOpen(t, p, c.target.locator()), c.target, "by its own address")
+		mu.Lock()
+		got := append([]string(nil), dials...)
+		mu.Unlock()
+		// One TCP connection, to the target itself: the dial a target without a route always made.
+		if want := []string{"tcp " + hostPort(c.target)}; !equalStrings(got, want) {
+			t.Errorf("route %s: dials = %q, want %q", js, got, want)
+		}
+		if c.outer.Handshakes() != 0 || c.inner.Handshakes() != 0 {
+			t.Errorf("route %s: a jump host was logged in to (outer %d, inner %d)", js, c.outer.Handshakes(), c.inner.Handshakes())
+		}
+		p.Forget(c.target.locator())
+	}
+}
+
+func TestSetRouteReplacesClearsAndIsForOneLocator(t *testing.T) {
+	c := newChain(t)
+	second := newTestServer(t)
+	second.install("rex")
+	p := newTestPool(t, t.TempDir(), trusting())
+	target := c.target.locator()
+	outer, inner := targetOf(t, c.outer), targetOf(t, c.inner)
+
+	mustSetRoute(t, p, target, record("null", hop(c.outer)))
+	roundTrip(t, mustOpen(t, p, target), c.target, "through the outer hop")
+	// Another target of the same host is reached by its own address: a route is its login's.
+	roundTrip(t, mustOpen(t, p, second.locator()), second, "direct")
+	if c.outer.Handshakes() != 1 || second.Logins() != 1 {
+		t.Errorf("outer handshakes %d, the second target's connections %d; want 1 and 1 (a direct dial)", c.outer.Handshakes(), second.Logins())
+	}
+
+	// Replaced.
+	p.Forget(target)
+	mustSetRoute(t, p, target, record("null", hop(c.inner)))
+	roundTrip(t, mustOpen(t, p, target), c.target, "through the inner hop")
+	if got, want := c.inner.TcpForwards(), []string{hostPort(c.target)}; !equalStrings(got, want) {
+		t.Errorf("after the replace the inner hop forwarded to %q, want %q", got, want)
+	}
+	if got, want := c.outer.TcpForwards(), []string{hostPort(c.target)}; !equalStrings(got, want) {
+		t.Errorf("after the replace the outer hop forwarded to %q, want %q (nothing new)", got, want)
+	}
+
+	// What ParseTarget refuses, a hop that is the target itself, and text that is no record leave the route as it was.
+	for _, bad := range []string{
+		"not json", `[ "rex@gate" ]`, `{"jumps":"rex@gate"}`, `{"jumps":["rex@gate","-oProxyCommand=x@gate"]}`,
+		`{"jumps":["rex@gate:0"]}`, `{"jumps":["rex@gate:70000"]}`, `{"jumps":["gate"]}`, `{"jumps":["rex@gate/path"]}`,
+		`{"jumps":["rex:secret@gate"]}`, `{"jumps":["` + hop(c.target) + `"]}`, `{"jumps":["` + c.target.locator() + `"]}`,
+	} {
+		if err := p.SetRoute(target, bad); err == nil {
+			t.Errorf("SetRoute(%s) took %s", target, bad)
+		}
+		if got, err := p.Jumps(target); err != nil || len(got) != 1 || got[0].String() != inner.String() {
+			t.Errorf("after SetRoute(%s): jumps = %v (%v), want the inner hop's", bad, got, err)
+		}
+	}
+	if err := p.SetRoute("ssh://-x@gate", record("null", hop(c.outer))); err == nil {
+		t.Error("SetRoute took a malformed locator")
+	}
+	if got, _ := p.Jumps(second.locator()); len(got) != 0 {
+		t.Errorf("the second target's jumps = %v, want none", got)
+	}
+	// The scheme and the host in another case name the same target (the user is as written).
+	if err := p.SetRoute("SSH://rex@127.0.0.1:"+strconv.Itoa(c.target.port), record("null", hop(c.outer))); err != nil {
+		t.Fatalf("SetRoute with the locator in another case: %v", err)
+	}
+	if got, _ := p.Jumps(target); len(got) != 1 || got[0].String() != outer.String() {
+		t.Errorf("a locator in another case set another target's route: jumps = %v", got)
+	}
+
+	// Cleared.
+	for _, js := range []string{"", `{"jumps":[],"proxy":null}`} {
+		p.Forget(target)
+		mustSetRoute(t, p, target, js)
+		if got, _ := p.Jumps(target); len(got) != 0 {
+			t.Errorf("route %s: jumps = %v, want none", js, got)
+		}
+		before := len(c.inner.TcpForwards())
+		roundTrip(t, mustOpen(t, p, target), c.target, "by its own address")
+		if got := c.inner.TcpForwards(); len(got) != before {
+			t.Errorf("route %s: the inner hop forwarded to %q, want nothing new", js, got)
+		}
+	}
+}
+
+func TestAProxyInTheRecordIsNotReadYet(t *testing.T) {
+	c := newChain(t)
+	p := newTestPool(t, t.TempDir(), trusting())
+	const proxy = `{"scheme":"socks5","host":"proxy.invalid","port":1080,"username":""}`
+	const through = "through the jump host: nothing dials the proxy until #888"
+
+	// Beside a jump host: the first connection is the jump host's own.
+	mustSetRoute(t, p, c.target.locator(), record(proxy, hop(c.inner)))
+	roundTrip(t, mustOpen(t, p, c.target.locator()), c.target, through)
+	if got, want := c.inner.TcpForwards(), []string{hostPort(c.target)}; !equalStrings(got, want) {
+		t.Errorf("the inner hop forwarded to %q, want %q", got, want)
+	}
+	// Alone: the target is reached by its own address.
+	p.Forget(c.target.locator())
+	mustSetRoute(t, p, c.target.locator(), record(proxy))
+	if got, _ := p.Jumps(c.target.locator()); len(got) != 0 {
+		t.Errorf("a proxy alone leaves jumps %v, want none", got)
+	}
+	before := len(c.inner.TcpForwards())
+	roundTrip(t, mustOpen(t, p, c.target.locator()), c.target, through)
+	if got := c.inner.TcpForwards(); len(got) != before {
+		t.Errorf("a proxy alone had the inner hop forward to %q, want nothing new", got)
+	}
+}
+
+func TestForgettingTheTargetMidChainDropsEveryHopItOpened(t *testing.T) {
+	c := newChain(t)
+	c.inner.set(func(s *testServer) { s.password = "seekrit" })
+	asked := make(chan Question, 4)
+	gone := make(chan struct{})
+	a := &ctxAsker{fn: func(ctx context.Context, q Question) (string, bool) {
+		switch q.Kind {
+		case "hostkey":
+			return "trust", true
+		case "password":
+			asked <- q
+			<-ctx.Done() // the user never answers
+			close(gone)
+			return "", false
+		}
+		return "", false
+	}}
+	p := newTestPool(t, t.TempDir(), a)
+	mustSetRoute(t, p, c.target.locator(), record("null", hop(c.outer), hop(c.inner)))
+
+	errc := make(chan error, 1)
+	go func() {
+		_, err := p.Open(context.Background(), c.target.locator())
+		errc <- err
+	}()
+	select {
+	case q := <-asked:
+		// The chain waits on the inner hop's login, over the outer hop's connection.
+		if q.Target != c.inner.locator() {
+			t.Fatalf("the question is %s's, want the inner hop's", q.Target)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the inner hop asked nothing")
+	}
+	if c.outer.Handshakes() != 1 || c.inner.Handshakes() != 0 || c.inner.Logins() != 1 {
+		t.Fatalf("outer handshakes %d, inner handshakes %d and connections %d; want 1, 0 and 1", c.outer.Handshakes(), c.inner.Handshakes(), c.inner.Logins())
+	}
+
+	// The remote is disconnected while its chain waits.
+	p.Forget(c.target.locator())
+	select {
+	case err := <-errc:
+		if e := asError(t, err); e.Code != "closed_before_login" {
+			t.Errorf("Open: %+v, want closed_before_login", *e)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Open did not return once the target was forgotten")
+	}
+	// Both hops' connections ended, the one still logging in included; its question was taken back; no login and no
+	// keepalive of the pool is left.
+	waitFor(t, 5*time.Second, "the outer hop's connection to end", func() bool { return c.outer.Closed() == 1 })
+	waitFor(t, 5*time.Second, "the inner hop's login to end", func() bool { return c.inner.Abandoned() == 1 })
+	select {
+	case <-gone:
+	case <-time.After(5 * time.Second):
+		t.Error("the inner hop's question still waits")
+	}
+	noPoolGoroutineLeft(t)
+	if c.target.Logins() != 0 {
+		t.Errorf("the target took %d connections, want none", c.target.Logins())
+	}
+}
+
+func TestForgettingATargetReachedThroughJumpHostsDropsThem(t *testing.T) {
+	c := newChain(t)
+	p := newTestPool(t, t.TempDir(), trusting())
+	mustSetRoute(t, p, c.target.locator(), record("null", hop(c.outer), hop(c.inner)))
+	roundTrip(t, mustOpen(t, p, c.target.locator()), c.target, "through two jump hosts")
+
+	p.Forget(c.target.locator())
+	for _, s := range []*testServer{c.target, c.inner, c.outer} {
+		waitFor(t, 5*time.Second, hostPort(s)+"'s connection to end", func() bool { return s.Closed() == 1 })
+	}
+	noPoolGoroutineLeft(t)
+}
+
+func TestAJumpHostAnotherTargetRidesOnStays(t *testing.T) {
+	c := newChain(t)
+	second := newTestServer(t)
+	second.install("rex")
+	c.inner.set(func(s *testServer) { s.forwardsTo = []string{hostPort(c.target), hostPort(second)} })
+	p := newTestPool(t, t.TempDir(), trusting())
+	mustSetRoute(t, p, c.target.locator(), record("null", hop(c.outer), hop(c.inner)))
+	mustSetRoute(t, p, second.locator(), record("null", hop(c.inner)))
+
+	roundTrip(t, mustOpen(t, p, c.target.locator()), c.target, "through both")
+	roundTrip(t, mustOpen(t, p, second.locator()), second, "through the inner hop")
+	// One connection to the inner hop, shared.
+	if c.inner.Handshakes() != 1 || c.outer.Handshakes() != 1 {
+		t.Fatalf("inner handshakes %d, outer %d; want 1 and 1", c.inner.Handshakes(), c.outer.Handshakes())
+	}
+
+	// The first remote is forgotten: the other remote still rides on the inner hop, and the inner hop's connection on
+	// the outer one, so both stay, and the remote still reaches its target.
+	p.Forget(c.target.locator())
+	waitFor(t, 5*time.Second, "the target's connection to end", func() bool { return c.target.Closed() == 1 })
+	roundTrip(t, mustOpen(t, p, second.locator()), second, "still through the inner hop")
+	if c.inner.Closed() != 0 || c.outer.Closed() != 0 {
+		t.Errorf("connections ended: inner %d, outer %d; want none: a remote rides on the inner hop", c.inner.Closed(), c.outer.Closed())
+	}
+
+	// The last one gone, they go too, each with the connection that rode on it.
+	p.Forget(second.locator())
+	waitFor(t, 5*time.Second, "the inner hop's connection to end", func() bool { return c.inner.Closed() == 1 })
+	waitFor(t, 5*time.Second, "the outer hop's connection to end", func() bool { return c.outer.Closed() == 1 })
+	noPoolGoroutineLeft(t)
+}
+
+func TestAJumpHostThatIsARemoteItselfKeepsItsConnection(t *testing.T) {
+	c := newChain(t)
+	p := newTestPool(t, t.TempDir(), trusting())
+	mustSetRoute(t, p, c.target.locator(), record("null", hop(c.outer), hop(c.inner)))
+	roundTrip(t, mustOpen(t, p, c.target.locator()), c.target, "through two jump hosts")
+
+	// The inner hop is a remote of its own too: the same connection, and its Rex is asked for now.
+	roundTrip(t, mustOpen(t, p, c.inner.locator()), c.inner, "the hop as a remote")
+	if c.inner.Handshakes() != 1 || len(c.inner.Commands()) == 0 {
+		t.Fatalf("inner handshakes %d, commands %q; want 1 and a probe", c.inner.Handshakes(), c.inner.Commands())
+	}
+
+	p.Forget(c.target.locator())
+	waitFor(t, 5*time.Second, "the target's connection to end", func() bool { return c.target.Closed() == 1 })
+	// Its remote keeps the inner hop's connection, and that rides on the outer hop's: both stay.
+	if c.inner.Closed() != 0 || c.outer.Closed() != 0 {
+		t.Errorf("connections ended: inner %d, outer %d; want none: the inner hop is a remote of its own", c.inner.Closed(), c.outer.Closed())
+	}
+	roundTrip(t, mustOpen(t, p, c.inner.locator()), c.inner, "the hop as a remote, still")
+}
+
+func TestAJumpHostSilentAtAChannelEndsTheChainInTime(t *testing.T) {
+	c := newChain(t)
+	c.inner.set(func(s *testServer) { s.ignoreOpens = true })
+	p := newTestPool(t, t.TempDir(), trusting())
+	p.channelTimeout = 300 * time.Millisecond
+	mustSetRoute(t, p, c.target.locator(), record("null", hop(c.inner)))
+
+	begin := time.Now()
+	_, err := p.Open(ctxFor(t, 10*time.Second), c.target.locator())
+	e := asError(t, err)
+	want := "The jump host " + hopName(targetOf(t, c.inner)) + " didn't answer in time."
+	if e.Code != "unreachable" || e.Sentence != want {
+		t.Fatalf("error = %+v, want unreachable %q", *e, want)
+	}
+	if took := time.Since(begin); took > 3*time.Second {
+		t.Errorf("the dial took %v, want the channel timeout and little more", took)
+	}
+	// The hop is dropped with the login that failed.
+	waitFor(t, 5*time.Second, "the inner hop's connection to end", func() bool { return c.inner.Closed() == 1 })
+	if c.target.Logins() != 0 {
+		t.Errorf("the target took %d connections, want none", c.target.Logins())
+	}
+}
+
+func TestACallerThatGivesUpMidChainLeavesTheLoginToGoOn(t *testing.T) {
+	c := newChain(t)
+	c.inner.set(func(s *testServer) { s.password = "seekrit" })
+	asked, answer := make(chan Question, 4), make(chan struct{})
+	a := &asker{fn: func(q Question) (string, bool) {
+		switch q.Kind {
+		case "hostkey":
+			return "trust", true
+		case "password":
+			asked <- q
+			<-answer
+			return "seekrit", true
+		}
+		return "", false
+	}}
+	p := newTestPool(t, t.TempDir(), a)
+	mustSetRoute(t, p, c.target.locator(), record("null", hop(c.inner)))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	_, err := p.Open(ctx, c.target.locator())
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Open: %v, want the caller's deadline", err)
+	}
+	select {
+	case q := <-asked:
+		if q.Target != c.inner.locator() {
+			t.Fatalf("the question is %s's, want the inner hop's", q.Target)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the inner hop asked nothing")
+	}
+	// The question is still the pool's to have answered, and the chain goes on for the next Open.
+	close(answer)
+	roundTrip(t, mustOpen(t, p, c.target.locator()), c.target, "after the question")
+	if got := a.count("password"); got != 1 {
+		t.Errorf("password questions = %d, want 1: the login went on, nobody asked again", got)
+	}
+}
+
+// Through a jump host that took its time (a question waited for the user), the target's own handshake keeps the
+// whole connect timeout: the hops' time is not taken out of it.
+func TestTheTargetsHandshakeKeepsItsWholeTimeAfterASlowHop(t *testing.T) {
+	c := newChain(t)
+	c.inner.set(func(s *testServer) { s.password = "seekrit" })
+	c.target.set(func(s *testServer) { s.bannerDelay = 500 * time.Millisecond })
+	a := &asker{fn: func(q Question) (string, bool) {
+		switch q.Kind {
+		case "hostkey":
+			return "trust", true
+		case "password":
+			time.Sleep(800 * time.Millisecond) // the user takes a moment
+			return "seekrit", true
+		}
+		return "", false
+	}}
+	p := newTestPool(t, t.TempDir(), a)
+	p.connectTimeout, p.handshakeFloor = time.Second, 200*time.Millisecond
+	mustSetRoute(t, p, c.target.locator(), record("null", hop(c.inner)))
+
+	// Had the hop's 800 ms counted against the target, its handshake would have had the 200 ms floor, less than the
+	// banner's 500 ms.
+	roundTrip(t, mustOpen(t, p, c.target.locator()), c.target, "after a slow jump host")
+}

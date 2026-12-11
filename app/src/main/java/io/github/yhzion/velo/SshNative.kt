@@ -48,6 +48,13 @@ object SshNative {
     @JvmStatic external fun forgetSocket(locator: String): Int
     /** Drop [locator]'s connection, a login under way and its questions, and its remembered socket. */
     @JvmStatic external fun forget(locator: String): Int
+    /**
+     * The jump hosts [locator] is reached through, in order, as the JSON the app keeps for its route (`{"jumps": [...]}`;
+     * the proxy it may name is not read yet): a login is then made through them, each asking for its own sign-in, and ""
+     * reaches it by its own address. 0; EINVAL: a malformed locator, or a route the pool refuses (the route stays as it
+     * was); ENOMEM: no memory for a copy; EPERM: no [init]; -1: no pool.
+     */
+    @JvmStatic external fun setRoute(locator: String, json: String): Int
 }
 
 /** [SshNative.setIdentities]' result for a key it left out: this plus the key's place, from 1. */

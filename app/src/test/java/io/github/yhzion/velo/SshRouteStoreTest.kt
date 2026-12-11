@@ -39,6 +39,22 @@ class SshRouteStoreTest {
         assertEquals(route, HostStore(prefs).sshRoute(lab))
     }
 
+    @Test fun theRecordIsReadAsThePoolTakesIt() {
+        val prefs = FakePrefs()
+        val store = HostStore(prefs)
+        assertNull(store.sshRouteJson(lab))
+        store.saveSshRoute(lab, SshRouteDraft(jumps = listOf("ssh://ops@edge.example", "me@gate")))
+        // The text it is kept in is the pool's own record (#887), and what [HostStore.sshRoute] reads.
+        assertEquals(prefs.all["sshRoute:$lab"], store.sshRouteJson(lab))
+        assertEquals("""{"jumps":["ssh://ops@edge.example","me@gate"]}""", store.sshRouteJson(lab))
+        assertEquals(SshRoute(jumps = listOf("ssh://ops@edge.example", "me@gate")), store.sshRoute(lab))
+        assertEquals(store.sshRouteJson(lab), HostStore(prefs).sshRouteJson(" SSH://me@LAB.example "))
+        assertNull(store.sshRouteJson("https://lab.example"))
+        // Gone with the route: nothing is kept for the pool either.
+        store.saveSshRoute(lab, SshRouteDraft())
+        assertNull(store.sshRouteJson(lab))
+    }
+
     @Test fun aLoginNothingIsKeptForAndAnAddressThatIsNoSshLoginReadAsNone() {
         val prefs = FakePrefs()
         val store = HostStore(prefs)

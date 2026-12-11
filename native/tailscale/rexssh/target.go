@@ -2,7 +2,9 @@
 // `rex __internal ssh-tunnel` helper does: one SSH connection per target, the server
 // socket found with the desktop's probe and remembered in host-endpoints.json, and one
 // direct-streamlocal@openssh.com channel per stream, or `rex -S SOCKET __internal
-// dial-stdio` in an exec channel when the host refuses that forward.
+// dial-stdio` in an exec channel when the host refuses that forward. A target the app gives
+// jump hosts for is reached through them, in order, as OpenSSH's ProxyJump does (SetRoute,
+// route.go; #887).
 //
 // It holds no secrets of its own: host keys, passwords and prompts are questions for an
 // Asker (Kotlin, which keeps them), and the phone key lives here in memory only.

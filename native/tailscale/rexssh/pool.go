@@ -120,11 +120,12 @@ type Pool struct {
 	store *endpointStore
 
 	// The constants above (stepTimeout is loginStepTimeout, afterQuestion is
-	// afterQuestionTimeout) and probeTimeout, channelTimeout; tests shorten them.
+	// afterQuestionTimeout) and probeTimeout, channelTimeout, handshakeFloor; tests shorten them.
 	turnAwayPause     time.Duration
 	keepaliveInterval time.Duration
 	keepaliveMax      int
 	connectTimeout    time.Duration
+	handshakeFloor    time.Duration
 	probeTimeout      time.Duration
 	channelTimeout    time.Duration
 	stepTimeout       time.Duration
@@ -139,6 +140,7 @@ type Pool struct {
 	identities  []identity // in the order logins offer them; SetIdentities replaces the slice whole
 	lastLoginID int64      // under mu; never reused, even when a target is forgotten
 	targets     map[string]*target
+	routes      map[string][]Target // under mu; by a target's key: its jump hosts, in order (SetRoute, route.go)
 }
 
 // NewPool remembers server sockets in stateDir/host-endpoints.json ("" keeps them in
@@ -155,6 +157,7 @@ func NewPool(stateDir string, dial DialFunc, ask Asker) *Pool {
 		keepaliveInterval: keepaliveInterval,
 		keepaliveMax:      keepaliveMax,
 		connectTimeout:    connectTimeout,
+		handshakeFloor:    handshakeFloor,
 		probeTimeout:      probeTimeout,
 		channelTimeout:    channelTimeout,
 		stepTimeout:       loginStepTimeout,
@@ -162,6 +165,7 @@ func NewPool(stateDir string, dial DialFunc, ask Asker) *Pool {
 		now:               time.Now,
 		afterFunc:         timeAfterFunc,
 		targets:           map[string]*target{},
+		routes:            map[string][]Target{},
 	}
 	p.store = newEndpointStore(stateDir, func() time.Time { return p.now() })
 	return p
@@ -448,6 +452,11 @@ type target struct {
 	login     *flight[*sshConn]
 	probe     *flight[route]
 	candidate string // the rex that answered the probe, while this process runs
+	// riders: the connections and logins under way that reach their own target through this one, a jump host of
+	// theirs (#887, Pool.chain). own: the target is reached for its own sake too, so its connection stays whatever
+	// becomes of the riders; a hop of nobody's own is dropped when its last rider lets go (Pool.unride).
+	riders int
+	own    bool
 	// What a login leaves for the next. afterStall: a host left an answer without a reply until
 	// the login gave up (afterQuestion; answer_stalled), or closed after a password answerCloses
 	// times, so the next logins' password and prompt questions carry AfterStall until a login
@@ -545,6 +554,9 @@ func (p *Pool) target(t Target) *target {
 		tg = &target{t: t, key: key, ctx: ctx, cancel: cancel}
 		p.targets[key] = tg
 	}
+	tg.mu.Lock()
+	tg.own = true // its Rex server is asked for: the connection stays, whatever rides on it (#887)
+	tg.mu.Unlock()
 	return tg
 }
 
@@ -570,14 +582,39 @@ func (p *Pool) loggedIn(ctx context.Context, tg *target) (*sshConn, error) {
 	if f == nil {
 		f = &flight[*sshConn]{done: make(chan struct{})}
 		tg.login = f
-		go p.runLogin(tg, f)
+		go p.runLogin(tg, f, byRoute, nil, nil)
 	}
 	tg.mu.Unlock()
 	return f.wait(ctx)
 }
 
-func (p *Pool) runLogin(tg *target, f *flight[*sshConn]) {
-	c, err := p.login(tg)
+// loggedInAs is loggedIn for a jump host of another target's login (#887, Pool.chain): the hop's live connection, or
+// its login started now, reaching the hop as how says (approach). A login over a stream (overStream) rides on via,
+// the hop that opened the stream, and its connection holds it. A connection live already, or a login under way,
+// reached the hop its own way: the stream given with it is closed then, unused.
+func (p *Pool) loggedInAs(ctx context.Context, tg *target, how approach, stream net.Conn, via *target) (*sshConn, error) {
+	tg.mu.Lock()
+	if c := tg.conn; c != nil && c.alive() {
+		tg.mu.Unlock()
+		if stream != nil {
+			stream.Close()
+		}
+		return c, nil
+	}
+	f := tg.login
+	if f == nil {
+		f = &flight[*sshConn]{done: make(chan struct{})}
+		tg.login = f
+		go p.runLogin(tg, f, how, stream, via)
+	} else if stream != nil {
+		stream.Close()
+	}
+	tg.mu.Unlock()
+	return f.wait(ctx)
+}
+
+func (p *Pool) runLogin(tg *target, f *flight[*sshConn], how approach, stream net.Conn, via *target) {
+	c, err := p.login(tg, how, stream, via)
 	tg.mu.Lock()
 	if err == nil && tg.ctx.Err() != nil { // forgotten or closed meanwhile
 		c.close()
@@ -655,13 +692,17 @@ type sshConn struct {
 	loginID int64
 	client  *ssh.Client
 	done    chan struct{} // closed when the connection has ended
+	hops    []*target     // the jump hosts it rides on (#887), held while it lives (Pool.letGo)
 }
 
-func newSSHConn(client *ssh.Client, loginID int64) *sshConn {
-	c := &sshConn{client: client, loginID: loginID, done: make(chan struct{})}
+// newSSHConn is the connection and what watches it: done is closed once it has ended, and the jump hosts it was
+// reached through are let go then (Pool.letGo).
+func (p *Pool) newSSHConn(client *ssh.Client, loginID int64, hops []*target) *sshConn {
+	c := &sshConn{client: client, loginID: loginID, done: make(chan struct{}), hops: hops}
 	go func() {
 		client.Wait()
 		close(c.done)
+		p.letGo(hops)
 	}()
 	return c
 }
@@ -913,7 +954,9 @@ type login struct {
 	noAlgorithm bool
 }
 
-func (p *Pool) login(tg *target) (*sshConn, error) {
+// login is one connection's handshake, on the connection under reaches its host by: the target's own address, unless
+// a route of jump hosts says otherwise (approach; #887, route.go).
+func (p *Pool) login(tg *target, how approach, stream net.Conn, via *target) (*sshConn, error) {
 	t := tg.t
 	// A try that follows a login the host turned away after a right password or a key waits
 	// out what is left of turnAwayPause (see there). The target forgotten, or the pool
@@ -932,14 +975,16 @@ func (p *Pool) login(tg *target) (*sshConn, error) {
 		}
 	}
 	start := time.Now()
-	dctx, cancel := context.WithTimeout(tg.ctx, p.connectTimeout)
-	raw, err := p.dial(dctx, "tcp", t.hostPort())
-	cancel()
+	raw, hops, err := p.under(tg, how, stream, via)
 	if err != nil {
+		p.letGo(hops)
 		if tg.ctx.Err() != nil {
 			return nil, errClosedBeforeLogin(t)
 		}
-		return nil, errUnreachable(t)
+		return nil, err
+	}
+	if len(hops) > 0 {
+		start = time.Now() // through its jump hosts: each took its own time, and the handshake gets the connect timeout whole
 	}
 	// The keys as they are now: removing one later does not reach this login (SetIdentities
 	// replaces the slice, and this is a copy anyway).
@@ -956,7 +1001,7 @@ func (p *Pool) login(tg *target) (*sshConn, error) {
 		afterStall: afterStall, retryCarried: retryCarried}
 	// The banner and key exchange, within what is left of the connect timeout, but never
 	// less than handshakeFloor: a slow connect is a slow network, not a host that says nothing.
-	l.watch.arm(max(p.connectTimeout-time.Since(start), handshakeFloor))
+	l.watch.arm(max(p.connectTimeout-time.Since(start), p.handshakeFloor))
 	stop := context.AfterFunc(tg.ctx, func() { raw.Close() })
 	defer stop()
 	cc, chans, reqs, err := ssh.NewClientConn(l.conn, t.hostPort(), &ssh.ClientConfig{
@@ -971,13 +1016,14 @@ func (p *Pool) login(tg *target) (*sshConn, error) {
 	l.watch.finish()
 	if err != nil {
 		raw.Close()
+		p.letGo(hops)
 		return nil, p.ended(tg, l, err)
 	}
 	tg.mu.Lock()
 	tg.afterStall, tg.keyCloses, tg.retryNext, tg.retryKeep, tg.cutAnswers = false, 0, false, false, 0 // the login finished
 	tg.keyTurnAways = turnAwayCount{}
 	tg.mu.Unlock()
-	return newSSHConn(ssh.NewClient(cc, chans, reqs), l.id), nil
+	return p.newSSHConn(ssh.NewClient(cc, chans, reqs), l.id, hops), nil
 }
 
 // ended is the error of a login whose handshake failed with err, and records what it

@@ -24,6 +24,7 @@ import io.github.yhzion.velo.core.SshRouteDraft
 import io.github.yhzion.velo.core.remoteWithUrl
 import io.github.yhzion.velo.core.hostKey
 import io.github.yhzion.velo.core.isSshLocator
+import io.github.yhzion.velo.core.checkJump
 import io.github.yhzion.velo.core.sshHostPort
 import io.github.yhzion.velo.ui.CapsuleCorner
 import io.github.yhzion.velo.ui.FUNCTION_KEY_CODES
@@ -753,8 +754,8 @@ class AppController(
             override fun ask(question: SshQuestion) { if (resumedActivities == 0) postSshNotice(question.target) }
             override fun clear(target: String) = sshNotices.cancel(target)
         },
-        reconnect = { target -> sshConnection(target)?.reconnect() },
-        log = { Log.i(SSH_LOG, it) },
+        reconnect = { target -> (sshConnection(target) ?: routedConnection(target))?.reconnect() },
+        through = ::needing,
     )
 
     /** Reads the pool's questions, one at a time ([SshQuestionReader]); [destroy] shuts it. */
@@ -816,6 +817,7 @@ class AppController(
         // its first status may be the one it starts with, so the poll is not left to a change.
         if (isSshLocator(url)) {
             startSsh()
+            pushSshRoute(url)
             sshQuestions.opened(url)
             main.post { pollSshQuestions() }
         }
@@ -1030,15 +1032,29 @@ class AppController(
     /**
      * Save a remote on the phone and connect to it: a server found on the tailnet, a typed
      * URL or a scanned QR code. [route] is what its Advanced rows hold for an ssh login (#886),
-     * kept on the phone once the remote is saved. Returns the label of the saved remote that
-     * already has [url] (nothing changes), else null. No server is told.
+     * kept on the phone before the remote's connection opens, as that dials by it (#887).
+     * Returns the label of the saved remote that already has [url] (nothing changes, the route
+     * it keeps included), else null. No server is told.
      */
     fun addRemote(label: String, url: String, route: SshRouteDraft = SshRouteDraft()): String? {
+        // Kept first, and only for an address no saved remote has: the connection opens inside the add, and is
+        // given the kept route as it is made.
+        if (remoteWithUrl(saved, url) == null) saveSshRoute(url, route)
         val taken = remotes.add(label, url)
-        if (taken == null) store.saveSshRoute(url, route)
         // It became the active remote: the person is at its place (#634).
         if (taken == null && activeRemote?.let { hostKey(it.url) == hostKey(url) } == true) places.visits.wentToRemote(hostKey(url))
         return taken
+    }
+
+    /**
+     * Keep what the Advanced rows hold for the ssh login [url] (#886, [HostStore.saveSshRoute]) and give it to the
+     * SSH pool, which keeps routes in memory and dials a login by the one it was last given (#887). A connection open
+     * meanwhile goes on as it was; its next login takes the new route. Returns what the store does. Main thread.
+     */
+    fun saveSshRoute(url: String, draft: SshRouteDraft): Boolean {
+        val kept = store.saveSshRoute(url, draft)
+        if (kept) pushSshRoute(url)
+        return kept
     }
 
     /** The remote just saved by an address form, while its first connection or login finishes. */
@@ -1079,6 +1095,8 @@ class AppController(
     fun removeRemote(id: String) {
         if (pairingRemoteId == id) finishPairing()
         val url = saved.firstOrNull { it.id == id }?.url
+        // Read before the remote goes, as its record goes with it (#886).
+        val hops = if (url != null && isSshLocator(url)) sshHops(url) else emptyList()
         remotes.remove(id)
         Tailnet.quiet(remotes.saved)
         for (token in paneAlerts.postedTokens(id)) for (kind in PaneAlertKind.entries) notifications.cancel(token, kind)
@@ -1088,9 +1106,10 @@ class AppController(
         if (url != null && isSshLocator(url)) {
             // After the connection: its core no longer dials. This frees a dial waiting on a
             // question. On a thread of its own: closing the connection and writing
-            // host-endpoints.json (fsync) is disk and network work.
-            if (sshInitDone) Thread({ SshNative.forget(url) }, "ssh-forget").start()
-            sshQuestions.removed(url)
+            // host-endpoints.json (fsync) is disk and network work. Its route goes with the
+            // remote, so the pool is told that too (#887).
+            if (sshInitDone) Thread({ pushSshRoute(url); SshNative.forget(url) }, "ssh-forget").start()
+            sshQuestions.removed(url, hops)
             sshReconnectingSince.remove(url)
         }
         // The remote left [saved] already, so a key kept there keeps this one's too.
@@ -1154,7 +1173,7 @@ class AppController(
      * key. What the phone remembers for the login stays: its trusted host key and a saved password.
      */
     private fun sshLoginClosed(url: String) {
-        sshQuestions.disconnected(url)
+        sshQuestions.disconnected(url, sshHops(url))
         sshReconnectingSince.remove(url)
         pollSshQuestions()
         // No pool ran when this remote's connection was made, so it holds no login of it.
@@ -1208,7 +1227,7 @@ class AppController(
 
     /** The notification of an SSH question was tapped: show the remote whose login waits ([SshQuestions.pending] holds the question). */
     internal fun openSshQuestion(target: String) {
-        saved.firstOrNull { hostKey(it.url) == hostKey(target) }?.let { activate(it.url) }
+        sshRemoteFor(target)?.let { activate(it.url) }
     }
 
     /** The app's node is starting and has run before: a first dial waits for it ([HostConnection]). */
@@ -1232,6 +1251,8 @@ class AppController(
             main.post {
                 sshStarting = false
                 sshReady = ok
+                // The pool is made: every saved ssh remote's route is its own before one dials (#887).
+                if (ok) for (remote in saved) if (isSshLocator(remote.url)) pushSshRoute(remote.url)
                 // A failed setup does not hold the dials: the core says why it cannot connect.
                 for (remote in saved) if (dialsWhenSshReady(remote.url, nodeStarting() && ok)) connectionOf(remote)?.dialIfWaiting()
                 pollSshQuestions()
@@ -1300,9 +1321,41 @@ class AppController(
     private fun sshConnection(target: String): HostConnection? =
         saved.firstOrNull { hostKey(it.url) == hostKey(target) }?.let(::connectionOf)
 
+    /** The connection of the first saved remote not disconnected that is reached through the jump host [target] (#887). */
+    private fun routedConnection(target: String): HostConnection? = routedThrough(target).firstNotNullOfOrNull(::connectionOf)
+
+    /** The saved remote a login's question is for ([remoteOfLogin]): its own, or for a jump host, the first remote reached through it (#887). */
+    private fun sshRemoteFor(target: String): Remote? = remoteOfLogin(target, saved, ::sshHops)
+
     private fun postSshNotice(target: String) {
-        val label = saved.firstOrNull { hostKey(it.url) == hostKey(target) }?.label ?: return
-        sshNotices.post(target, label)
+        sshRemoteFor(target)?.let { sshNotices.post(target, it.label) }
+    }
+
+    /** The jump hosts of the ssh remote [url]'s kept route (#887), as the pool names a login: none for a remote reached by its own address. */
+    private fun sshHops(url: String): List<String> = store.sshRoute(url)?.jumps.orEmpty().mapNotNull { checkJump(it).url }
+
+    /** The saved remotes whose kept route reaches them through the jump host [hop] (#887), in the order saved. */
+    private fun routedThrough(hop: String): List<Remote> = saved.filter { hop in sshHops(it.url) }
+
+    /**
+     * The saved remotes, by URL, with a connection open, whose login needs the login [target]'s (#887): the remote at that
+     * address, and those reached through it as a jump host. The pool logs in to a jump host for them, and that login is theirs.
+     */
+    private fun needing(target: String): List<String> =
+        saved.filter { remote -> ownConnection(remote) != null && (hostKey(remote.url) == hostKey(target) || target in sshHops(remote.url)) }
+            .map { it.url }
+
+    /**
+     * Hand the pool the route kept for the ssh login [locator], as the store keeps it ([HostStore.sshRouteJson]; ""
+     * where nothing is kept: the login by its own address). The pool keeps routes in memory only, and dials a login by
+     * the route it was last given (#887): so a connection is given its login's as it is made, a route kept, changed or
+     * gone is given at once ([saveSshRoute], [removeRemote]), and the pool is given every saved remote's as it is made
+     * ([startSsh]), which covers all that was kept while there was no pool. Nothing is written; any thread.
+     */
+    private fun pushSshRoute(locator: String) {
+        if (!sshInitDone) return
+        val json = store.sshRouteJson(locator).orEmpty()
+        SshNative.setRoute(locator, json)
     }
 
     private fun sshStatusChanged(conn: HostConnection) {
@@ -1311,7 +1364,8 @@ class AppController(
         sshKeys.tryIfDue()
         val since = reconnectingSince(sshReconnectingSince[conn.url], conn.state.status, SystemClock.elapsedRealtime())
         if (since == null) sshReconnectingSince.remove(conn.url) else sshReconnectingSince[conn.url] = since
-        if (conn.connected) sshQuestions.connected(conn.url)
+        // Through its jump hosts, it logged in to each on the way (#887).
+        if (conn.connected) sshQuestions.connected(conn.url, sshHops(conn.url))
         pollSshQuestions()
     }
 

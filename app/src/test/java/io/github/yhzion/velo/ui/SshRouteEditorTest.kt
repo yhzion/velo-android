@@ -316,9 +316,9 @@ class SshRouteEditorTest {
         assertNull(store.sshRoute(edge))
     }
 
-    @Test fun theRowsSayTheyAreNotUsedForConnectionsYetAndTheirCaptionsAreHeadings() {
+    @Test fun theRowsSayTheJumpHostsAreUsedAndTheProxyNotYetAndTheirCaptionsAreHeadings() {
         addOpen()
-        compose.onNodeWithText("Velo does not connect through them yet.", substring = true, useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Velo connects through the jump hosts; it does not use the proxy yet.", substring = true, useUnmergedTree = true).assertExists()
         isAHeading("add-remote-jump-picks-title")
         compose.onNodeWithText(JUMP_PICKS_TITLE, useUnmergedTree = true).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
         isAHeading("add-remote-proxy-title")
