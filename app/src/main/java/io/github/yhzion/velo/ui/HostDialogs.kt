@@ -32,6 +32,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.core.content.ContextCompat
+import io.github.yhzion.velo.Tailnet
+import io.github.yhzion.velo.TailnetState
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.remoteLabel
 import io.github.yhzion.velo.core.SshRouteDraft
@@ -65,6 +67,7 @@ import io.github.yhzion.velo.ui.theme.rounded
 fun AddRemoteDialog(
     add: (label: String, url: String, route: SshRouteDraft) -> String?, onDismiss: () -> Unit, label: String = "", address: String = "",
     saved: List<Remote>,
+    tailnetState: TailnetState = Tailnet.state,
 ) {
     val context = LocalContext.current
     var name by remember { mutableStateOf(label) }
@@ -83,6 +86,8 @@ fun AddRemoteDialog(
     // Only an ssh login's rows are on screen to be judged: another address saves none of what they hold.
     val refused = sshLogin?.let { !route.readyToConfirm(target = it) } ?: false
     val ready = accepted != null && !refused
+    val lockedOut = tailnetState as? TailnetState.LockedOut
+    var showLockout by remember(lockedOut != null) { mutableStateOf(false) }
 
     VeloDialog("Add Remote", onDismiss, confirmText = "Add", modifier = Modifier.testTag("add-remote-dialog"), confirmEnabled = ready,
         fieldFocus = fieldFocus, tagPrefix = "add-remote", scrimTag = "dialog-scrim", onConfirm = {
@@ -92,6 +97,10 @@ fun AddRemoteDialog(
                 if (have != null) taken = have else onDismiss()
             }
         }) {
+        if (lockedOut != null) {
+            TailnetLockWarningRow(expanded = showLockout, onClick = { showLockout = !showLockout })
+            if (showLockout) TailnetLockBlock(lockedOut.nodeKey, tagPrefix = "add-remote-locked-out")
+        }
         VeloTextField(name, { name = it; taken = null }, Modifier.fillMaxWidth(), label = "Label",
             placeholder = accepted?.let(::remoteLabel).orEmpty(), tagPrefix = "add-remote-label")
         VeloTextField(typed.text, { typed = RemoteAddressInput(it); taken = null }, Modifier.fillMaxWidth().focusRequester(fieldFocus),

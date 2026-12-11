@@ -15,6 +15,71 @@ class TailnetStatusTest {
         }
     }
 
+    @Test fun lockedOutHealthWarningMapsAnyBackendStateToLockedOutWithTheNodeKey() {
+        val key = "nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        fun locked(backend: String, self: String = ""","Self":{"HostName":"velo","PublicKey":"$key"}""") =
+            parseTailnetStatus("""{"status":{"BackendState":"$backend","AuthURL":"https://login.tailscale.com/abc","Health":["$TailnetLockedOutHealth"]$self}}""")
+        for (backend in listOf("Running", "NeedsMachineAuth", "Starting", "Stopped", "NeedsLogin", "NoState")) {
+            assertEquals(backend, TailnetState.LockedOut(key), locked(backend))
+        }
+        // Missing, null, or blank Self.PublicKey still produces LockedOut with an empty key.
+        assertEquals(TailnetState.LockedOut(""), locked("Running", self = ""))
+        assertEquals(TailnetState.LockedOut(""), locked("Running", self = ""","Self":null"""))
+        assertEquals(TailnetState.LockedOut(""), locked("Running", self = ""","Self":{"HostName":"velo"}"""))
+        assertEquals(TailnetState.LockedOut(""), locked("Running", self = ""","Self":{"PublicKey":"   "}"""))
+    }
+
+    @Test fun stoppedWithLoggingAndLockoutWarningsPrefersNeedsLogs() {
+        val key = "nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        val logWarn = "The local log is misconfigured: tailnet requires logging to be enabled. Remove --no-logs-no-support from tailscaled command line."
+        for (order in listOf(listOf(logWarn, TailnetLockedOutHealth), listOf(TailnetLockedOutHealth, logWarn))) {
+            val health = order.joinToString(",") { "\"$it\"" }
+            assertEquals(
+                "Stopped with both warnings keeps NeedsLogs so Turn on stays reachable",
+                TailnetState.NeedsLogs,
+                parseTailnetStatus("""{"status":{"BackendState":"Stopped","Health":[$health],"Self":{"PublicKey":"$key"}}}"""),
+            )
+            assertEquals(
+                "Running with both warnings still maps to LockedOut",
+                TailnetState.LockedOut(key),
+                parseTailnetStatus("""{"status":{"BackendState":"Running","Health":[$health],"Self":{"PublicKey":"$key"}}}"""),
+            )
+        }
+        // Stopped with only the lockout warning (no logging requirement) still maps to LockedOut.
+        assertEquals(
+            TailnetState.LockedOut(key),
+            parseTailnetStatus("""{"status":{"BackendState":"Stopped","Health":["$TailnetLockedOutHealth"],"Self":{"PublicKey":"$key"}}}"""),
+        )
+    }
+
+    @Test fun needsMachineAuthWithoutTheLockoutWarningKeepsTheAdminApprovalSentence() {
+        for (health in listOf("", ""","Health":null""", ""","Health":[]""", ""","Health":["some other warning"]""")) {
+            assertEquals(
+                health,
+                TailnetState.Error("waiting for the tailnet admin to approve this device"),
+                parseTailnetStatus("""{"status":{"BackendState":"NeedsMachineAuth"$health}}"""),
+            )
+        }
+    }
+
+    @Test fun aLockedNodeMovesToRunningOnceTheLockoutWarningClears() {
+        val key = "nodekey:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+        val locked = """{"status":{"BackendState":"Running","TailscaleIPs":["100.64.0.9"],"Health":["$TailnetLockedOutHealth"],""" +
+            """"Self":{"HostName":"velo","DNSName":"velo.tailnet.example.","PublicKey":"$key"}}}"""
+        val signed = """{"status":{"BackendState":"Running","TailscaleIPs":["100.64.0.9"],"Health":[],""" +
+            """"Self":{"HostName":"velo","DNSName":"velo.tailnet.example.","PublicKey":"$key"}}}"""
+        assertEquals(TailnetState.LockedOut(key), parseTailnetStatus(locked))
+        assertEquals(TailnetState.Running("velo.tailnet.example", listOf("100.64.0.9")), parseTailnetStatus(signed))
+    }
+
+    @Test fun tailnetLockSignCommandAppendsTheKeyAndRefusesAnEmptyOne() {
+        val key = "nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        assertEquals("tailscale lock sign $key", tailnetLockSignCommand(key))
+        assertEquals("tailscale lock sign $key", tailnetLockSignCommand("  $key  "))
+        assertEquals(null, tailnetLockSignCommand(""))
+        assertEquals(null, tailnetLockSignCommand("   "))
+    }
+
     @Test fun stoppedNodeIsOff() = assertEquals(TailnetState.Off, parseTailnetStatus("{}"))
 
     @Test fun needsLoginCarriesTheLoginUrl() = assertEquals(
@@ -95,7 +160,7 @@ class RedialTest {
     private val login = TailnetState.NeedsLogin("https://login.example/abc123")
 
     @Test fun aNodeThatComesToRunRedialsEveryConnection() {
-        for (was in listOf(TailnetState.Off, TailnetState.Starting, login, TailnetState.Error("x")))
+        for (was in listOf(TailnetState.Off, TailnetState.Starting, login, TailnetState.LockedOut("nodekey:abc"), TailnetState.Error("x")))
             assertEquals(was.toString(), Redial.All, redialOn(was, running))
     }
 
@@ -103,7 +168,7 @@ class RedialTest {
         assertEquals(Redial.None, redialOn(running, running.copy(ips = listOf("192.0.2.10"))))
 
     @Test fun aNodeThatStopsStartingWithoutRunningLetsTheWaitingOnesDial() {
-        for (now in listOf(login, TailnetState.Error("the node is stopped"), TailnetState.Off))
+        for (now in listOf(login, TailnetState.LockedOut("nodekey:abc"), TailnetState.Error("the node is stopped"), TailnetState.Off))
             assertEquals(now.toString(), Redial.Waiting, redialOn(TailnetState.Starting, now))
     }
 

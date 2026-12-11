@@ -33,6 +33,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -235,11 +236,12 @@ internal fun shareText(context: Context, text: String) {
 
 /** A command, a fingerprint or a key, in a monospaced block that can be selected. */
 @Composable
-internal fun CodeBlock(text: String, modifier: Modifier = Modifier) {
+internal fun CodeBlock(text: String, modifier: Modifier = Modifier, textTag: String? = null) {
     val s = VeloTheme.sizes
     SelectionContainer(modifier.fillMaxWidth().clip(rounded(VeloTheme.radii.tile)).background(VeloTheme.surface.glass)
         .padding(horizontal = s.rowPadding, vertical = s.menuPadding)) {
-        Text(text, style = VeloTheme.type.caption.copy(fontFamily = FontFamily.Monospace), color = VeloTheme.surface.text)
+        Text(text, if (textTag != null) Modifier.testTag(textTag) else Modifier,
+            style = VeloTheme.type.caption.copy(fontFamily = FontFamily.Monospace), color = VeloTheme.surface.text)
     }
 }
 

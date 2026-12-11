@@ -13,6 +13,17 @@ class TailnetChipTest {
         assertEquals("This tailnet needs Tailscale's logs, and Velo does not send them.", io.github.yhzion.velo.NeedsLogsReason)
     }
 
+    @Test fun tailnetLockLockoutHasItsOwnChipStepAndStatusLine() {
+        val key = "nodekey:0123456789abcdef"
+        val locked = TailnetState.LockedOut(key)
+        assertEquals(TailnetChip("Locked out", Status.Danger), tailnetChip(locked, paused = false))
+        assertEquals(TailnetChip("Paused", Status.Warning), tailnetChip(locked, paused = true))
+        assertEquals(StartStep.LockedOut(key), startStep(locked))
+        assertEquals(TailnetLoginStep.Drop, tailnetLoginStep(true, locked))
+        assertEquals(io.github.yhzion.velo.TailnetLockedOutSummary, tailnetStatusLine(locked, paused = false))
+        assertEquals(NodeOffExplanation, nodeCaption(locked, paused = false))
+    }
+
     @Test fun theChipSaysTheNodesStateInAWordOrTwo() {
         assertEquals(TailnetChip("Connected", Status.Ok), tailnetChip(TailnetState.Running("velo-phone", emptyList()), paused = false))
         assertEquals(TailnetChip("Off", Status.Off), tailnetChip(TailnetState.Off, paused = false))

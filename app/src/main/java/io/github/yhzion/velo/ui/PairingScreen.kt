@@ -181,7 +181,7 @@ internal fun pairingOffersLogin(
     magicDnsSuffix: String,
     everJoined: Boolean,
 ): Boolean =
-    state !is TailnetState.Running && state != TailnetState.NeedsLogs && failure != null && (failure.code == "unreachable" ||
+    state !is TailnetState.Running && state != TailnetState.NeedsLogs && state !is TailnetState.LockedOut && failure != null && (failure.code == "unreachable" ||
         failure.code == "connect_failed" && !failure.text.contains("(HTTP ")) &&
         tailnetReaches(host, magicDnsSuffix, everJoined)
 
@@ -223,6 +223,8 @@ internal fun PairingConnection(app: AppController, conn: HostConnection, onDone:
             }
             VeloButton("Turn on", { opensTheHost = true; app.setTailnetSendLogs(true) }, kind = ButtonKind.Primary, tag = "pairing-send-logs-button")
             Text(SendLogsTurnOnNote, color = VeloTheme.surface.secondary)
+        } else if (state is TailnetState.LockedOut) {
+            TailnetLockBlock(state.nodeKey)
         } else if (offerLogin || waiting) {
             if (waiting) {
                 VeloButton("Open the login page again", { app.reopenTailnetPage(uri) },

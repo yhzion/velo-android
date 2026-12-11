@@ -1972,7 +1972,7 @@ internal fun Workspace(
         }
     }
     // Both dialogs act on the sidebar's rows: a sidebar that covers the panes stays open behind them.
-    if (adding) AddRemoteDialog(add = { label, url, route -> addRemote(label, url, route, pairing = true) }, onDismiss = { adding = false }, saved = app.saved)
+    if (adding) AddRemoteDialog(add = { label, url, route -> addRemote(label, url, route, pairing = true) }, onDismiss = { adding = false }, saved = app.saved, tailnetState = Tailnet.state)
     removing?.let { remote ->
         // Removing the remote drawn here empties the panes: that follows the rule of showing().
         val remove = if (remote == activeRemote) showing { app.removeRemote(remote.id) } else ({ app.removeRemote(remote.id) })
