@@ -58,6 +58,7 @@ import io.github.yhzion.velo.SendLogsExplanation
 import io.github.yhzion.velo.TailnetConnection
 import io.github.yhzion.velo.TailnetRelay
 import io.github.yhzion.velo.TailnetState
+import io.github.yhzion.velo.TailnetLockedOutHealth
 import io.github.yhzion.velo.TailnetLockedOutKeyUnknown
 import io.github.yhzion.velo.TailnetLockedOutReason
 import io.github.yhzion.velo.TailnetLockedOutSummary
@@ -138,11 +139,12 @@ internal fun udpText(udp: TailnetUdp): String = when (udp) {
  * The Connection part of the Tailscale page (#788), while the node is on: the step the node is on, and once it has
  * waited 15 seconds "Can't connect" with the reason; under them the relay in use, how many devices are visible and
  * whether UDP works; and Tailscale's health warnings, as the node writes them. The warning quoted as the reason is
- * not listed again. A screen reader takes the step and its reason as one stop, each row as one stop that says its
- * label and its value (#151), and hears a change without a tap.
+ * not listed again, nor is Tailscale's raw Tailnet Lock warning while the lockout block above already explains it
+ * (#889). A screen reader takes the step and its reason as one stop, each row as one stop that says its label and
+ * its value (#151), and hears a change without a tap.
  */
 @Composable
-private fun ConnectionPart(connection: TailnetConnection) {
+private fun ConnectionPart(connection: TailnetConnection, hideLockedOutWarning: Boolean = false) {
     val c = VeloTheme.surface
     val cantConnect = connection.cantConnect
     GroupHeader("Connection", Modifier.testTag("tailscale-connection-header"))
@@ -165,7 +167,7 @@ private fun ConnectionPart(connection: TailnetConnection) {
         GroupDivider()
         ConnectionRow("UDP", udpText(connection.udp), tag = "tailscale-connection-udp")
         connection.warnings.forEachIndexed { index, warning ->
-            if (warning == cantConnect) return@forEachIndexed
+            if (warning == cantConnect || hideLockedOutWarning && TailnetLockedOutHealth in warning) return@forEachIndexed
             GroupDivider()
             SelectionContainer {
                 Text(warning, Modifier.groupBleed().fillMaxWidth().testTag("tailscale-connection-warning-$index").groupInset()
@@ -240,7 +242,7 @@ internal fun DeviceSettings(host: SettingsHost) {
             LogsSwitch(s.tailnetSendLogs, host::setTailnetSendLogs)
         }
         // What the node shows of its way to the tailnet, while it is on (#788).
-        host.tailnetConnection?.let { ConnectionPart(it) }
+        host.tailnetConnection?.let { ConnectionPart(it, hideLockedOutWarning = state is TailnetState.LockedOut) }
         GroupHeader("This node", Modifier.testTag("tailscale-this-node-header"))
         GroupCard(Modifier.testTag("tailscale-this-node-group")) {
             Row(

@@ -29,6 +29,29 @@ class TailnetStatusTest {
         assertEquals(TailnetState.LockedOut(""), locked("Running", self = ""","Self":{"PublicKey":"   "}"""))
     }
 
+    @Test fun stoppedWithLoggingAndLockoutWarningsPrefersNeedsLogs() {
+        val key = "nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        val logWarn = "The local log is misconfigured: tailnet requires logging to be enabled. Remove --no-logs-no-support from tailscaled command line."
+        for (order in listOf(listOf(logWarn, TailnetLockedOutHealth), listOf(TailnetLockedOutHealth, logWarn))) {
+            val health = order.joinToString(",") { "\"$it\"" }
+            assertEquals(
+                "Stopped with both warnings keeps NeedsLogs so Turn on stays reachable",
+                TailnetState.NeedsLogs,
+                parseTailnetStatus("""{"status":{"BackendState":"Stopped","Health":[$health],"Self":{"PublicKey":"$key"}}}"""),
+            )
+            assertEquals(
+                "Running with both warnings still maps to LockedOut",
+                TailnetState.LockedOut(key),
+                parseTailnetStatus("""{"status":{"BackendState":"Running","Health":[$health],"Self":{"PublicKey":"$key"}}}"""),
+            )
+        }
+        // Stopped with only the lockout warning (no logging requirement) still maps to LockedOut.
+        assertEquals(
+            TailnetState.LockedOut(key),
+            parseTailnetStatus("""{"status":{"BackendState":"Stopped","Health":["$TailnetLockedOutHealth"],"Self":{"PublicKey":"$key"}}}"""),
+        )
+    }
+
     @Test fun needsMachineAuthWithoutTheLockoutWarningKeepsTheAdminApprovalSentence() {
         for (health in listOf("", ""","Health":null""", ""","Health":[]""", ""","Health":["some other warning"]""")) {
             assertEquals(

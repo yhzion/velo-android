@@ -303,7 +303,9 @@ object Tailnet {
     private fun publish(next: TailnetState) {
         val was = state
         if (next == was) return
-        if (next is TailnetState.Running) control?.signedIn()
+        // A first login that comes back locked out still signed in to the tailnet (#889): keep Log out and the
+        // control-server lock rule working while persisting neither the lockout fact nor the node key.
+        if (next is TailnetState.Running || next is TailnetState.LockedOut) control?.signedIn()
         // A node that just came to run sweeps often for half a minute, until a server is found (#743).
         if (next is TailnetState.Running) {
             if (was !is TailnetState.Running) runningSinceMs = System.currentTimeMillis()
@@ -676,12 +678,15 @@ internal fun readTailnetStatus(text: String, loggedInBefore: Boolean = false, co
 }
 
 private fun tailnetStateOf(status: JsonObject, loggedInBefore: Boolean, controlUrl: String): TailnetState {
+    val backend = status.string("BackendState") ?: ""
     val health = status["Health"] as? JsonArray
+    // A tailnet that requires logging stops the node before it stays on the netmap poll (#787, #889):
+    // NeedsLogs must take precedence over LockedOut while Stopped so Turn on stays reachable.
+    if (backend == "Stopped" && loggingRequired(health)) return TailnetState.NeedsLogs
     if (lockedOutByTailnetLock(health)) {
         val key = (status["Self"] as? JsonObject)?.string("PublicKey")?.trim().orEmpty()
         return TailnetState.LockedOut(key)
     }
-    val backend = status.string("BackendState") ?: ""
     val authUrl = status.string("AuthURL") ?: ""
     return when (backend) {
         "Running" -> {
@@ -697,7 +702,7 @@ private fun tailnetStateOf(status: JsonObject, loggedInBefore: Boolean, controlU
             else -> TailnetState.Starting
         }
         "NeedsMachineAuth" -> TailnetState.Error("waiting for the tailnet admin to approve this device")
-        "Stopped" -> if (loggingRequired(health)) TailnetState.NeedsLogs else TailnetState.Error("the node is stopped")
+        "Stopped" -> TailnetState.Error("the node is stopped")
         else -> TailnetState.Starting
     }
 }

@@ -14,6 +14,7 @@ import android.view.View
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.test.hasParent
@@ -33,6 +34,10 @@ import io.github.yhzion.velo.ConnectionFailure
 import io.github.yhzion.velo.FakeKeySoundCore
 import io.github.yhzion.velo.ShadowSshNative
 import io.github.yhzion.velo.Tailnet
+import io.github.yhzion.velo.TailnetConnection
+import io.github.yhzion.velo.TailnetRelay
+import io.github.yhzion.velo.TailnetStep
+import io.github.yhzion.velo.TailnetUdp
 import io.github.yhzion.velo.TailnetLockedOutHealth
 import io.github.yhzion.velo.TailnetLockedOutKeyUnknown
 import io.github.yhzion.velo.TailnetLockedOutReason
@@ -246,7 +251,19 @@ class TailnetLockTest {
 
     @OptIn(ExperimentalComposeUiApi::class)
     @Test fun settingsAndAddRemoteLockoutBlocksSayNothingTwiceToAScreenReader() {
-        val base = FakeSettingsHost(context).apply { settings.saveTailnet(true) }
+        val otherWarning = "This is an unstable version of Tailscale meant for testing and development purposes."
+        val lockedConnection = TailnetConnection(
+            step = TailnetStep.Contacting,
+            relay = TailnetRelay.None,
+            visible = 0,
+            udp = TailnetUdp.Unknown,
+            warnings = listOf(TailnetLockedOutHealth, otherWarning),
+            cantConnect = TailnetLockedOutReason,
+        )
+        val base = FakeSettingsHost(context).apply {
+            settings.saveTailnet(true)
+            tailnetConnection = lockedConnection
+        }
         val host = object : SettingsHost by base { override val tailnetState: TailnetState = TailnetState.LockedOut(nodeKey) }
         var mode by mutableStateOf("settings")
         lateinit var view: View
@@ -275,21 +292,27 @@ class TailnetLockTest {
             }
         }
         checkSpeech("settings")
+        // Raw Tailnet Lock health text is filtered out of Connection while the lockout block says it; other warnings stay.
+        compose.onNodeWithText(TailnetLockedOutHealth).assertDoesNotExist()
+        compose.onNodeWithTag("tailscale-connection-warning-1", useUnmergedTree = true).assertTextEquals(otherWarning)
         compose.runOnIdle { mode = "add-remote" }
         checkSpeech("add-remote-collapsed")
         compose.onNodeWithTag("add-remote-locked-out-warning").performClick()
         checkSpeech("add-remote-expanded")
     }
 
-    @Test fun lockedNodeMovesToRunningOnceSignedAndCopiesThroughAndroidClipboardAndPersistsNothing() {
+    @Test fun lockedNodeMovesToRunningOnceSignedCopiesThroughAndroidClipboardAndPersistsNeitherLockNorKey() {
         prefs.edit().putBoolean("tailnet", true).apply()
         RecordingNode.statusOverride = lockedStatus
         val app = controller()
         try {
             awaitNode { Tailnet.state == TailnetState.LockedOut(nodeKey) }
-            // Nothing about the lockout is persisted.
-            assertFalse(app.settings.tailnetControlLocked)
+            // The sign-in itself is recorded so Log out and the control-server lock rule keep working,
+            // while neither the lockout state nor the node key is persisted.
+            assertTrue(app.settings.tailnetControlLocked)
             assertFalse(prefs.getBoolean("tailnetRan", false))
+            assertFalse(prefs.all.values.any { nodeKey in it.toString() })
+            assertFalse(prefs.all.keys.any { "lockedout" in it.lowercase() || "nodekey" in it.lowercase() })
 
             val host = AppSettingsHost(app, context)
             compose.setContent {
@@ -298,6 +321,7 @@ class TailnetLockTest {
                 }
             }
             compose.onNodeWithTag("tailscale-locked-out-command", useUnmergedTree = true).assertTextEquals(expectedCommand)
+            compose.onNodeWithTag("tailscale-log-out-button").assertExists()
             compose.onNodeWithTag("tailscale-locked-out-copy").performClick()
             val androidClipboard = context.getSystemService(ClipboardManager::class.java)
             assertEquals(expectedCommand, androidClipboard?.primaryClip?.getItemAt(0)?.text?.toString())
@@ -310,6 +334,73 @@ class TailnetLockTest {
             RecordingNode.statusOverride = null
             end(app)
         }
+    }
+
+    @Test fun firstLoginThatReturnsLockedOffersLogOutAndKeepsTheControlServerLocked() {
+        prefs.edit().putBoolean("tailnet", true).apply()
+        RecordingNode.statusOverride = lockedStatus
+        val app = controller()
+        try {
+            awaitNode { Tailnet.state == TailnetState.LockedOut(nodeKey) }
+            assertTrue(app.settings.tailnetControlLocked)
+            assertTrue(prefs.getBoolean("tailnetControlLocked", false))
+
+            val host = AppSettingsHost(app, context)
+            compose.setContent {
+                CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
+                    VeloTheme(UiSize.Medium) { DeviceSettings(host) }
+                }
+            }
+            compose.onNodeWithTag("tailscale-log-out-button").assertExists()
+
+            // Turning the node off while still signed in (locked out) must not open the control server picker
+            // or let logInToTailnet switch origins without logging out first.
+            compose.runOnIdle { app.setTailnet(false) }
+            awaitNode { Tailnet.state == TailnetState.Off }
+            absent("tailscale-advanced-row", "switching off a locked signed-in node must not reopen control server selection")
+            val browser = object : UriHandler { override fun openUri(uri: String) {} }
+            compose.runOnIdle { app.logInToTailnet(browser, "https://other.example") }
+            assertEquals("", app.settings.tailnetControlUrl)
+
+            // Log out works on the locked node and unlocks control server selection again.
+            compose.runOnIdle { app.logoutTailnet() }
+            awaitNode { !app.settings.tailnetControlLocked }
+            assertTrue("logout" in RecordingNode.operations)
+        } finally {
+            RecordingNode.statusOverride = null
+            end(app)
+        }
+    }
+
+    @Test fun settingsConnectionPartFiltersRawLockoutWarningOnlyWhileLockedOut() {
+        val otherWarning = "This is an unstable version of Tailscale meant for testing and development purposes."
+        val conn = TailnetConnection(
+            step = TailnetStep.Connected,
+            relay = TailnetRelay.Region("fra"),
+            visible = 0,
+            udp = TailnetUdp.Works,
+            warnings = listOf(TailnetLockedOutHealth, otherWarning),
+        )
+        val base = FakeSettingsHost(context).apply {
+            settings.saveTailnet(true)
+            tailnetConnection = conn
+        }
+        var shown by mutableStateOf<TailnetState>(TailnetState.LockedOut(nodeKey))
+        compose.setContent {
+            val host = remember(shown) { object : SettingsHost by base { override val tailnetState = shown } }
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
+                VeloTheme(UiSize.Medium) { DeviceSettings(host) }
+            }
+        }
+        compose.onNodeWithTag("tailscale-locked-out").assertExists()
+        absent("tailscale-connection-warning-0", "raw Tailnet Lock health warning must not repeat under Connection")
+        compose.onNodeWithText(TailnetLockedOutHealth).assertDoesNotExist()
+        compose.onNodeWithTag("tailscale-connection-warning-1", useUnmergedTree = true).assertTextEquals(otherWarning)
+
+        // When NeedsLogs takes precedence over LockedOut (no lockout block shown), the raw health warning stays visible.
+        compose.runOnIdle { shown = TailnetState.NeedsLogs }
+        absent("tailscale-locked-out", "NeedsLogs shows Turn on rather than the lockout block")
+        compose.onNodeWithTag("tailscale-connection-warning-0", useUnmergedTree = true).assertTextEquals(TailnetLockedOutHealth)
     }
 
     @Test fun pairingShowsTheLockoutBlockInsteadOfSignInAndFinishesWhenConnected() {
