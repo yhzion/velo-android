@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Tailscale: when Tailnet Lock keeps this device off the tailnet, Velo says so in Settings, sign-in and Add Remote and lets you copy the signing command.
+
 ### Changed
 
 - A triple click selects the whole line, indentation included, and copying a line selection drops the spaces a program left at the line end.

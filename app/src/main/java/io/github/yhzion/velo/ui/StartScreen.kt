@@ -88,6 +88,8 @@ sealed interface StartStep {
     /** The node is starting: nothing to tap yet. */
     data object Starting : StartStep
     data object NeedsLogs : StartStep
+    /** Tailnet Lock keeps this node off the tailnet until a trusted device signs [nodeKey] (#889). */
+    data class LockedOut(val nodeKey: String) : StartStep
     /** The node cannot run: say why and offer to try again. */
     data class Failed(val message: String) : StartStep
     /** On the tailnet: the Rex servers found on it. */
@@ -99,6 +101,7 @@ fun startStep(state: TailnetState): StartStep = when (state) {
     is TailnetState.NeedsLogin -> StartStep.LogIn(state.url)
     TailnetState.Starting -> StartStep.Starting
     TailnetState.NeedsLogs -> StartStep.NeedsLogs
+    is TailnetState.LockedOut -> StartStep.LockedOut(state.nodeKey)
     is TailnetState.Error -> StartStep.Failed(state.message)
     is TailnetState.Running -> StartStep.Found
 }
@@ -191,6 +194,7 @@ fun loginPageAgain(state: TailnetState): String? = (state as? TailnetState.Needs
 fun startStepCantConnect(step: StartStep, reason: String?): String? = when {
     reason == null -> null
     step == StartStep.Found -> null
+    step is StartStep.LockedOut -> null
     step is StartStep.Failed && step.message == reason -> null
     else -> reason
 }
@@ -214,7 +218,7 @@ sealed interface TailnetLoginStep {
  */
 fun tailnetLoginStep(wanted: Boolean, state: TailnetState): TailnetLoginStep = if (!wanted) TailnetLoginStep.Keep else when (state) {
     is TailnetState.NeedsLogin -> TailnetLoginStep.Open(state.url)
-    TailnetState.NeedsLogs -> TailnetLoginStep.Drop
+    TailnetState.NeedsLogs, is TailnetState.LockedOut -> TailnetLoginStep.Drop
     is TailnetState.Running, TailnetState.Off, is TailnetState.Error -> TailnetLoginStep.Drop
     TailnetState.Starting, TailnetState.LoggedOut -> TailnetLoginStep.Keep
 }
@@ -721,6 +725,11 @@ private fun StartAction(model: StartCardModel, current: Int, modifier: Modifier)
                 }
                 VeloButton("Turn on", model.turnOnLogs, Modifier.fillMaxWidth().testTag("tailscale-send-logs-button"), kind = ButtonKind.Primary)
                 Text(SendLogsTurnOnNote, Modifier.fillMaxWidth().testTag("tailscale-send-logs-note"), style = paragraph(15f), color = VeloTheme.colors.textOnRaised)
+            }
+            // Tailnet Lock keeps this node off the tailnet: show the sign command in place of sign-in (#889).
+            is StartStep.LockedOut -> StartCard(Modifier.testTag("tailscale-locked-out-card")) {
+                CardHeading("Log in to Tailscale") { TailscaleLogo() }
+                TailnetLockBlock(step.nodeKey)
             }
             is StartStep.Failed -> StartCard {
                 CardHeading("Log in to Tailscale") { TailscaleLogo() }

@@ -969,7 +969,7 @@ class AppController(
         val origin = controlOrigin(input) ?: return
         val state = Tailnet.state
         if (origin != settings.tailnetControlUrl) {
-            if (settings.tailnetControlLocked || state is TailnetState.Running || state == TailnetState.Starting) return
+            if (settings.tailnetControlLocked || state is TailnetState.Running || state == TailnetState.Starting || state is TailnetState.LockedOut) return
             settings.tailnetControl.select(origin)
             settings.saveTailnet(true)
             tailnetLogin.start(::startTailnet)

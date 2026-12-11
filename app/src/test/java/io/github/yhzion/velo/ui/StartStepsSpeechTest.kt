@@ -124,6 +124,12 @@ class StartStepsSpeechTest(private val width: ScanWidth) {
     @Test fun theNeedsLogsCardDoesNotRepeatTheStepsIndicator() =
         assertTheStepNameIsSaidOnce(model(StartStep.NeedsLogs), "Step 1 of 3", "Log in to Tailscale")
 
+    @Test fun theLockedOutCardDoesNotRepeatTheStepsIndicator() =
+        assertTheStepNameIsSaidOnce(model(StartStep.LockedOut("nodekey:0123456789abcdef")), "Step 1 of 3", "Log in to Tailscale")
+
+    @Test fun theLockedOutCardWithoutAKeyDoesNotRepeatTheStepsIndicator() =
+        assertTheStepNameIsSaidOnce(model(StartStep.LockedOut("")), "Step 1 of 3", "Log in to Tailscale")
+
     @Test fun theFailedCardDoesNotRepeatTheStepsIndicator() =
         assertTheStepNameIsSaidOnce(model(StartStep.Failed("network error")), "Step 1 of 3", "Log in to Tailscale")
 

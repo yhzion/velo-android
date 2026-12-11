@@ -46,5 +46,6 @@ class DebugInfoTest {
         assertNull(nodeAtEnd(url, running, false))
         assertEquals("Paused", nodeAtEnd(url, running, true))
         assertEquals("Error", nodeAtEnd(url, TailnetState.Error("example error at /example/home"), false))
+        assertEquals("Locked out", nodeAtEnd(url, TailnetState.LockedOut("nodekey:example-secret"), false))
     }
 }

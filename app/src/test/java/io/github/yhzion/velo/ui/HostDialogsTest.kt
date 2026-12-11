@@ -197,6 +197,7 @@ class HostDialogsTest {
             TailnetState.Off to "Off", TailnetState.Starting to "Starting",
             TailnetState.NeedsLogin("https://login.example/abc") to "Needs login",
             TailnetState.LoggedOut to "Logged out",
+            TailnetState.LockedOut("nodekey:abc") to "Locked out",
             TailnetState.Error("the node is stopped") to "Error", TailnetState.Running("velo.tailnet.example", emptyList()) to "Running",
         )) {
             assertEquals(DeviceRow("my-phone", word, word, tailnetChip(state, paused = false)),
@@ -212,6 +213,7 @@ class HostDialogsTest {
             TailnetState.Off to "Off", TailnetState.Starting to "Starting",
             TailnetState.NeedsLogin("https://login.example/abc") to "Needs login",
             TailnetState.LoggedOut to "Logged out",
+            TailnetState.LockedOut("nodekey:abc") to "Locked out",
             TailnetState.Error("the node is stopped") to "Error",
             TailnetState.Running("velo", listOf("192.0.2.40")) to "Connected",
         )) {
@@ -233,6 +235,7 @@ class HostDialogsTest {
         // One table of words: the line says what the dot says, except that a running node that is not held back says Running (#134).
         for (state in listOf(
             TailnetState.Off, TailnetState.Starting, TailnetState.NeedsLogin("https://login.example/abc"), TailnetState.LoggedOut,
+            TailnetState.LockedOut("nodekey:abc"),
             TailnetState.Error("the node is stopped"), TailnetState.Running("velo", listOf("192.0.2.40")),
         )) for (paused in listOf(false, true)) {
             val word = if (state is TailnetState.Running && !paused) "Running" else tailnetChip(state, paused).text
@@ -256,6 +259,7 @@ class HostDialogsTest {
         // The Remotes page's dot, the sidebar's and the Tailscale page's chip agree in every state (#126).
         for (state in listOf(
             TailnetState.Starting, TailnetState.NeedsLogin("https://login.example/abc"), TailnetState.LoggedOut,
+            TailnetState.LockedOut("nodekey:abc"),
             TailnetState.Error("the node is stopped"), TailnetState.Running("velo", listOf("192.0.2.40")),
         )) for (paused in listOf(false, true)) {
             assertEquals("$state paused=$paused", tailnetChip(state, paused).status, remotesDotStatus(state, paused))
@@ -277,6 +281,7 @@ class HostDialogsTest {
         assertEquals(StartStep.LogIn("https://login.example/abc"), startStep(TailnetState.NeedsLogin("https://login.example/abc")))
         assertEquals(StartStep.LogIn(null), startStep(TailnetState.LoggedOut))
         assertEquals(StartStep.Starting, startStep(TailnetState.Starting))
+        assertEquals(StartStep.LockedOut("nodekey:abc"), startStep(TailnetState.LockedOut("nodekey:abc")))
         assertEquals(StartStep.Failed("the node is stopped"), startStep(TailnetState.Error("the node is stopped")))
         assertEquals(StartStep.Found, startStep(TailnetState.Running("velo.tailnet.example", listOf("192.0.2.40"))))
     }

@@ -43,6 +43,7 @@ class DeviceHeaderSpeechTest {
         compose.setContent { view = LocalView.current; CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) { VeloTheme(UiSize.Medium) { DeviceHeader(device, onClick = {}) } } }
         val states = listOf(
             TailnetState.Off, TailnetState.Starting, TailnetState.NeedsLogin("https://login.example/abc"), TailnetState.LoggedOut,
+            TailnetState.LockedOut("nodekey:abc"),
             TailnetState.Error("the node is stopped"), TailnetState.Running("", emptyList()),
             TailnetState.Running("velo.tailnet.example", emptyList()), TailnetState.Running("velo.tailnet.example", listOf("192.0.2.40")),
         )

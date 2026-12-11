@@ -32,6 +32,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.core.content.ContextCompat
+import io.github.yhzion.velo.Tailnet
+import io.github.yhzion.velo.TailnetState
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.remoteLabel
 import io.github.yhzion.velo.ui.screenSafeDrawing
@@ -51,7 +53,13 @@ import io.github.yhzion.velo.ui.theme.rounded
  * remote needs, has the keys first. [label] and [address] fill it as it opens.
  */
 @Composable
-fun AddRemoteDialog(add: (label: String, url: String) -> String?, onDismiss: () -> Unit, label: String = "", address: String = "") {
+fun AddRemoteDialog(
+    add: (label: String, url: String) -> String?,
+    onDismiss: () -> Unit,
+    label: String = "",
+    address: String = "",
+    tailnetState: TailnetState = Tailnet.state,
+) {
     val context = LocalContext.current
     var name by remember { mutableStateOf(label) }
     var typed by remember { mutableStateOf(RemoteAddressInput(address)) }
@@ -62,6 +70,8 @@ fun AddRemoteDialog(add: (label: String, url: String) -> String?, onDismiss: () 
     val fieldFocus = remember { FocusRequester() }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { scanning = it; cameraDenied = !it }
     val accepted = typed.acceptedUrl
+    val lockedOut = tailnetState as? TailnetState.LockedOut
+    var showLockout by remember(lockedOut != null) { mutableStateOf(false) }
 
     VeloDialog("Add Remote", onDismiss, confirmText = "Add", modifier = Modifier.testTag("add-remote-dialog"), confirmEnabled = accepted != null,
         fieldFocus = fieldFocus, tagPrefix = "add-remote", scrimTag = "dialog-scrim", onConfirm = {
@@ -71,6 +81,10 @@ fun AddRemoteDialog(add: (label: String, url: String) -> String?, onDismiss: () 
                 if (have != null) taken = have else onDismiss()
             }
         }) {
+        if (lockedOut != null) {
+            TailnetLockWarningRow(expanded = showLockout, onClick = { showLockout = !showLockout })
+            if (showLockout) TailnetLockBlock(lockedOut.nodeKey, tagPrefix = "add-remote-locked-out")
+        }
         VeloTextField(name, { name = it; taken = null }, Modifier.fillMaxWidth(), label = "Label",
             placeholder = accepted?.let(::remoteLabel).orEmpty(), tagPrefix = "add-remote-label")
         VeloTextField(typed.text, { typed = RemoteAddressInput(it); taken = null }, Modifier.fillMaxWidth().focusRequester(fieldFocus),

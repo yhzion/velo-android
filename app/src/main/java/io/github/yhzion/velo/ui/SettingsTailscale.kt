@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -39,6 +41,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.semantics
@@ -55,6 +58,11 @@ import io.github.yhzion.velo.SendLogsExplanation
 import io.github.yhzion.velo.TailnetConnection
 import io.github.yhzion.velo.TailnetRelay
 import io.github.yhzion.velo.TailnetState
+import io.github.yhzion.velo.TailnetLockedOutKeyUnknown
+import io.github.yhzion.velo.TailnetLockedOutReason
+import io.github.yhzion.velo.TailnetLockedOutSummary
+import io.github.yhzion.velo.TailnetLockedOutTitle
+import io.github.yhzion.velo.tailnetLockSignCommand
 import io.github.yhzion.velo.TailnetUdp
 import io.github.yhzion.velo.ControlUrlError
 import io.github.yhzion.velo.controlHost
@@ -98,6 +106,7 @@ fun tailnetChip(state: TailnetState, paused: Boolean): TailnetChip = when {
     state is TailnetState.NeedsLogin -> TailnetChip("Needs login", Status.Warning)
     state == TailnetState.LoggedOut -> TailnetChip("Logged out", Status.Off)
     state == TailnetState.NeedsLogs -> TailnetChip("Needs logs", Status.Danger)
+    state is TailnetState.LockedOut -> TailnetChip("Locked out", Status.Danger)
     state is TailnetState.Error -> TailnetChip("Error", Status.Danger)
     else -> TailnetChip("Off", Status.Off)
 }
@@ -217,6 +226,7 @@ internal fun DeviceSettings(host: SettingsHost) {
             Box(Modifier.fillMaxWidth().height(hairline()).background(c.divider))
             NodeSwitch(s.tailnet, host::setTailnet, nodeCaption(state, host.tailnetPaused))
             if (state == TailnetState.NeedsLogs) NeedsLogsRow(host)
+            if (state is TailnetState.LockedOut) TailnetLockBlock(state.nodeKey)
             if (state is TailnetState.NeedsLogin || state == TailnetState.LoggedOut ||
                 !s.tailnetControlLocked && (state == TailnetState.Off || state is TailnetState.Error)) {
                 ControlLoginAction(s.tailnetControlUrl, s.tailnetControlLocked,
@@ -376,6 +386,97 @@ private fun NeedsLogsRow(host: SettingsHost) {
                 style = VeloTheme.type.caption.paragraph(1.45.em), color = c.secondary)
         }
         VeloButton("Turn on", { host.setTailnetSendLogs(true) }, kind = ButtonKind.Primary, small = true, tag = "tailscale-send-logs-turn-on")
+    }
+}
+
+/**
+ * The named Tailnet Lock lockout block (#889): shown in Settings › Remotes › Tailscale, in place of
+ * the sign-in button on the start screen and pairing screen, and when opened from Add Remote's
+ * lockout warning. Names the lockout, shows the exact `tailscale lock sign <node-key>` command in a
+ * selectable monospace block with a Copy command button (reusing [CodeBlock] and [COPY_COMMAND]),
+ * or says that the node key is not known yet when [nodeKey] is empty. Velo never runs the command.
+ */
+@Composable
+internal fun TailnetLockBlock(
+    nodeKey: String,
+    modifier: Modifier = Modifier,
+    tagPrefix: String = "tailscale-locked-out",
+) {
+    val c = VeloTheme.surface
+    val space = VeloTheme.space
+    val clipboard = LocalClipboardManager.current
+    val command = tailnetLockSignCommand(nodeKey)
+    Column(
+        modifier.fillMaxWidth().testTag(tagPrefix),
+        verticalArrangement = Arrangement.spacedBy(space.s8),
+    ) {
+        Text(
+            TailnetLockedOutTitle,
+            Modifier.fillMaxWidth().testTag("$tagPrefix-title").semantics { heading() },
+            style = VeloTheme.type.bodyStrong,
+            color = c.dangerText,
+        )
+        SelectionContainer {
+            Text(
+                TailnetLockedOutReason,
+                Modifier.fillMaxWidth().testTag("$tagPrefix-text").semantics { liveRegion = LiveRegionMode.Polite },
+                style = VeloTheme.type.caption.paragraph(1.45.em),
+                color = c.secondary,
+            )
+        }
+        if (command != null) {
+            CodeBlock(command, textTag = "$tagPrefix-command")
+            VeloButton(
+                COPY_COMMAND,
+                { clipboard.setText(AnnotatedString(command)) },
+                Modifier.fillMaxWidth(),
+                kind = ButtonKind.Primary,
+                icon = rememberVectorPainter(Icons.Default.ContentCopy),
+                tag = "$tagPrefix-copy",
+            )
+        } else {
+            Text(
+                TailnetLockedOutKeyUnknown,
+                Modifier.fillMaxWidth().testTag("$tagPrefix-key-unknown"),
+                style = VeloTheme.type.caption.paragraph(1.45.em),
+                color = c.secondary,
+            )
+        }
+    }
+}
+
+/**
+ * One-line warning shown above the rows of [AddRemoteDialog] while Tailnet Lock keeps this node off
+ * the tailnet (#889); tapping it expands [TailnetLockBlock] with the sign command and copy button.
+ */
+@Composable
+internal fun TailnetLockWarningRow(expanded: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = VeloTheme.surface
+    val space = VeloTheme.space
+    Row(
+        modifier.fillMaxWidth().testTag("add-remote-locked-out-warning").heightIn(min = VeloTheme.sizes.row)
+            .clip(rounded(VeloTheme.radii.tile)).background(c.glass)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+            .padding(horizontal = space.s12, vertical = space.s8),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(space.s8),
+    ) {
+        Icon(Icons.Default.Warning, null, Modifier.size(VeloTheme.medium(18.dp)), tint = c.dangerText)
+        Text(
+            TailnetLockedOutSummary,
+            Modifier.weight(1f),
+            style = VeloTheme.type.value,
+            color = c.dangerText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Icon(
+            if (expanded) Icons.Default.ExpandMore else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            null,
+            Modifier.size(space.s16),
+            tint = c.secondary,
+        )
     }
 }
 

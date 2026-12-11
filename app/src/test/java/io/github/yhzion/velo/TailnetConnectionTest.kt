@@ -191,6 +191,7 @@ class TailnetConnectionTest {
         assertEquals("waiting for the tailnet admin to approve this device",
             cantConnectReason(contacting, TailnetState.Error("waiting for the tailnet admin to approve this device")))
         assertEquals(NeedsLogsReason, cantConnectReason(contacting, TailnetState.NeedsLogs))
+        assertEquals(TailnetLockedOutReason, cantConnectReason(contacting, TailnetState.LockedOut("nodekey:abc")))
     }
 
     @Test fun aWarningIsTheReasonWhateverTheStateSays() {
@@ -204,6 +205,7 @@ class TailnetConnectionTest {
         val localLog = "The local log is misconfigured: tailnet requires logging to be enabled. Remove --no-logs-no-support from tailscaled command line."
         val read = connection(TailnetStep.Contacting, warnings = listOf("Tailscale is stopped.", localLog))
         assertEquals(NeedsLogsReason, cantConnectReason(read, TailnetState.NeedsLogs))
+        assertEquals(TailnetLockedOutReason, cantConnectReason(connection(TailnetStep.Contacting, warnings = listOf(TailnetLockedOutHealth)), TailnetState.LockedOut("nodekey:abc")))
     }
 
     private fun connection(step: TailnetStep, warnings: List<String>) = TailnetConnection(step, TailnetRelay.None, 0, TailnetUdp.Unknown, warnings)
