@@ -68,6 +68,7 @@ func (p *Pool) SetRoute(locator, js string) error {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.releaseProxyPassLocked(t.String())
 	if len(jumps) == 0 && proxy == nil && proxyErr == nil {
 		delete(p.routes, t.String())
 	} else {

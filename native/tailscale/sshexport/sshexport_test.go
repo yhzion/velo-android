@@ -836,6 +836,60 @@ func TestAProxyIsDialedThroughTheTailnetAndMalformedProxyFailsClosed(t *testing.
 	}
 }
 
+// P3-3: SetRoute replacing or clearing a dialed target's route prunes removed proxy and hop entries from e.routes,
+// while preserving entries still used by another dialed target.
+func TestSetRoutePrunesReplacedProxyAndHopRoutes(t *testing.T) {
+	f := &fakeTailnet{st: status(true, "tail1234.ts.net",
+		peer("proxy1.tail1234.ts.net.", "100.64.0.9"),
+		peer("proxy2.tail1234.ts.net.", "100.64.0.10"),
+		peer("hop1.tail1234.ts.net.", "100.64.0.11"),
+	)}
+	e := New(f)
+	e.Init(t.TempDir())
+	const t1 = "ssh://me@lab1.example:2222"
+	const t2 = "ssh://me@lab2.example:2222"
+	if rc := e.SetRoute(t1, []byte(`{"jumps":["ops@hop1"],"proxy":{"scheme":"socks5","host":"proxy1","port":1080}}`)); rc != 0 {
+		t.Fatalf("SetRoute t1: %d", rc)
+	}
+	if rc := e.SetRoute(t2, []byte(`{"jumps":["ops@hop1"],"proxy":null}`)); rc != 0 {
+		t.Fatalf("SetRoute t2: %d", rc)
+	}
+	e.Dial(7, t1, 5*time.Second)
+	e.Dial(7, t2, 5*time.Second)
+
+	hasRoute := func(hp string) bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		_, ok := e.routes[hp]
+		return ok
+	}
+	if !hasRoute("proxy1:1080") || !hasRoute("hop1:22") {
+		t.Fatalf("expected proxy1:1080 and hop1:22 in routes before SetRoute replace")
+	}
+
+	// Replace t1's route with proxy2 and no jump hosts: proxy1 is pruned immediately, hop1 stays for t2, proxy2 added.
+	if rc := e.SetRoute(t1, []byte(`{"jumps":[],"proxy":{"scheme":"socks5","host":"proxy2","port":1080}}`)); rc != 0 {
+		t.Fatalf("SetRoute replace t1: %d", rc)
+	}
+	if hasRoute("proxy1:1080") {
+		t.Error("proxy1:1080 stayed in e.routes after SetRoute replaced it")
+	}
+	if !hasRoute("proxy2:1080") {
+		t.Error("proxy2:1080 missing from e.routes after SetRoute replaced it")
+	}
+	if !hasRoute("hop1:22") {
+		t.Error("hop1:22 was pruned while t2 still uses it")
+	}
+
+	// Clearing t2's route prunes hop1 too.
+	if rc := e.SetRoute(t2, []byte("")); rc != 0 {
+		t.Fatalf("SetRoute clear t2: %d", rc)
+	}
+	if hasRoute("hop1:22") {
+		t.Error("hop1:22 stayed in e.routes after last user cleared its route")
+	}
+}
+
 // closeHook runs hook when the connection is closed, before closing it.
 type closeHook struct {
 	net.Conn

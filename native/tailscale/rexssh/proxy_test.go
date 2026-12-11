@@ -31,11 +31,13 @@ type fakeSOCKS5 struct {
 	mu             sync.Mutex
 	requireAuth    bool
 	user, pass     string
-	replyCode      byte
-	hangAt         string // "", "greeting", "auth", "connect"
-	rawReply       []byte
-	alias          map[string]string
-	accepted       int
+	replyCode        byte
+	hangAt           string // "", "greeting", "auth", "connect"
+	rawReply         []byte
+	bndReply         []byte        // optional custom 200 reply bytes (starting from ATYP) for BND.ADDR tests
+	negotiateTimeout time.Duration // if > 0, closes idle connection waiting for RFC 1929 auth after this duration
+	alias            map[string]string
+	accepted         int
 	closed         int
 	methodsOffered [][]byte
 	authSent       []string
@@ -119,6 +121,7 @@ func (f *fakeSOCKS5) handle(c net.Conn) {
 	f.mu.Lock()
 	requireAuth, wantUser, wantPass := f.requireAuth, f.user, f.pass
 	replyCode, hangAt, rawReply := f.replyCode, f.hangAt, append([]byte(nil), f.rawReply...)
+	bndReply, negTimeout := append([]byte(nil), f.bndReply...), f.negotiateTimeout
 	alias := make(map[string]string, len(f.alias))
 	for k, v := range f.alias {
 		alias[k] = v
@@ -165,9 +168,15 @@ func (f *fakeSOCKS5) handle(c net.Conn) {
 	}
 
 	if chosen == 0x02 {
+		if negTimeout > 0 {
+			_ = c.SetReadDeadline(time.Now().Add(negTimeout))
+		}
 		var authHdr [2]byte
 		if _, err := io.ReadFull(c, authHdr[:]); err != nil {
 			return
+		}
+		if negTimeout > 0 {
+			_ = c.SetReadDeadline(time.Time{})
 		}
 		if authHdr[0] != 0x01 {
 			return
@@ -262,7 +271,11 @@ func (f *fakeSOCKS5) handle(c net.Conn) {
 		return
 	}
 	defer up.Close()
-	if _, err := c.Write([]byte{0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0}); err != nil {
+	reply := []byte{0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0}
+	if len(bndReply) > 0 {
+		reply = append([]byte{0x05, 0x00, 0x00}, bndReply...)
+	}
+	if _, err := c.Write(reply); err != nil {
 		return
 	}
 	pipeBoth(c, up)
@@ -546,9 +559,10 @@ func TestSOCKS5UsernamePasswordAsksOnceAndAuthsOnlyWhenNeeded(t *testing.T) {
 
 	roundTrip(t, mustOpen(t, p, srv.locator()), srv, "through authenticated socks5")
 
-	_, _, methods, auth, targets := proxy.stats()
-	if len(methods) != 1 || !bytes.Equal(methods[0], []byte{0x00, 0x02}) {
-		t.Errorf("methods offered = %x, want [00 02]", methods)
+	accepted, closed, methods, auth, targets := proxy.stats()
+	// Two connections: probe greeting closes before asking the user, then a fresh TCP connection authenticates and connects (P2-2).
+	if accepted != 2 || closed < 1 || len(methods) != 2 || !bytes.Equal(methods[0], []byte{0x00, 0x02}) || !bytes.Equal(methods[1], []byte{0x00, 0x02}) {
+		t.Errorf("accepted=%d closed=%d methods=%x, want 2 connections each offering [00 02]", accepted, closed, methods)
 	}
 	if !equalStrings(auth, []string{"corp:proxy-secret"}) {
 		t.Errorf("auth sent = %q, want [corp:proxy-secret]", auth)
@@ -801,12 +815,16 @@ func TestHTTPConnectBasicAuth407And403AndNonConnectErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			refuse := newFakeHTTPProxy(t)
 			refuse.set(func(f *fakeHTTPProxy) { f.statusLine = tc.statusLine })
-			pRef := newTestPool(t, t.TempDir(), trusting())
+			aRef := trusting()
+			pRef := newTestPool(t, t.TempDir(), aRef)
 			mustSetRoute(t, pRef, srv.locator(), record(refuse.json("alice")))
 			_, err := pRef.Open(ctxFor(t, 10*time.Second), srv.locator())
 			e := asError(t, err)
 			if e.Code != "unreachable" || !strings.Contains(e.Sentence, refuse.hostPort()) || !strings.Contains(e.Sentence, tc.wantStatus) {
 				t.Fatalf("%s error = %+v, want unreachable naming proxy %s and status %s", tc.name, *e, refuse.hostPort(), tc.wantStatus)
+			}
+			if got := aRef.count("proxy_password"); got != 0 {
+				t.Errorf("%s asked proxy_password %d times, want 0", tc.name, got)
 			}
 		})
 	}
@@ -904,9 +922,9 @@ func TestProxyAndJumpHostComposeWithProxyOnFirstHopOnly(t *testing.T) {
 		waitFor(t, 5*time.Second, "the target and jump host to close", func() bool {
 			return c.target.Closed() == 1 && c.inner.Closed() == 1
 		})
-		waitFor(t, 5*time.Second, "the proxy socket to close", func() bool {
-			_, closed, _, _, _ := proxy.stats()
-			return closed == 1
+		waitFor(t, 5*time.Second, "the proxy sockets to close", func() bool {
+			accepted, closed, _, _, _ := proxy.stats()
+			return accepted == 2 && closed == 2
 		})
 		noPoolGoroutineLeft(t)
 	})
@@ -1065,9 +1083,13 @@ func TestProxyTimeoutAndCancellationCloseSocket(t *testing.T) {
 				if took := time.Since(begin); took > 2*time.Second {
 					t.Errorf("silent socks5 (%s) took %v, want ~250ms", stage, took)
 				}
-				waitFor(t, 5*time.Second, "the hanging socks5 socket to close", func() bool {
+				wantConns := 1
+				if stage != "greeting" {
+					wantConns = 2 // probe closes before prompt, second connection hangs at auth/connect
+				}
+				waitFor(t, 5*time.Second, "the hanging socks5 sockets to close", func() bool {
 					accepted, closed, _, _, _ := proxy.stats()
-					return accepted == 1 && closed == 1
+					return accepted == wantConns && closed == wantConns
 				})
 			})
 		}
@@ -1083,12 +1105,12 @@ func TestProxyTimeoutAndCancellationCloseSocket(t *testing.T) {
 		mustSetRoute(t, p, srv.locator(), record(proxy.json("")))
 
 		begin := time.Now()
-		_, err := p.Open(ctxFor(t, 5*time.Second), srv.locator())
+		_, err := p.Open(ctxFor(t, 2*time.Second), srv.locator())
 		e := asError(t, err)
 		if e.Code != "unreachable" || !strings.Contains(e.Sentence, proxy.hostPort()) {
 			t.Fatalf("silent http = %+v, want unreachable naming %s", *e, proxy.hostPort())
 		}
-		if took := time.Since(begin); took > 2*time.Second {
+		if took := time.Since(begin); took > 1500*time.Millisecond {
 			t.Errorf("silent http took %v, want ~250ms", took)
 		}
 		waitFor(t, 5*time.Second, "the hanging http socket to close", func() bool {
@@ -1238,5 +1260,240 @@ func TestHTTPConnectPreservesTargetBytesBufferedAfter200(t *testing.T) {
 	}
 	if string(buf) != "SSH-2.0-Buffered\r\n" {
 		t.Errorf("got %q, want %q", buf, "SSH-2.0-Buffered\r\n")
+	}
+}
+
+// P2-1: when proxy auth succeeds and a subsequent retryable failure occurs (SOCKS5 REP 0x05 or HTTP 502),
+// redials answer from memory without asking the user again; Forget or a new pool asks again.
+func TestProxyPasswordReusedInMemoryAcrossRetryableFailuresAndClearedOnForget(t *testing.T) {
+	t.Run("socks5 auth then REP 0x05 redials", func(t *testing.T) {
+		srv := newTestServer(t)
+		srv.install("rex")
+		proxy := newFakeSOCKS5(t)
+		proxy.set(func(f *fakeSOCKS5) {
+			f.requireAuth = true
+			f.user = "corp"
+			f.pass = "retry-secret"
+			f.replyCode = 0x05 // connection refused on target
+		})
+		a := &asker{fn: func(q Question) (string, bool) {
+			if q.Kind == "proxy_password" {
+				return "retry-secret", true
+			}
+			return "trust", q.Kind == "hostkey"
+		}}
+		p := newTestPool(t, t.TempDir(), a)
+		mustSetRoute(t, p, srv.locator(), record(proxy.json("socks5", "corp")))
+
+		// First two dials fail with retryable unreachable after proxy auth succeeded.
+		for range 2 {
+			_, err := p.Open(ctxFor(t, 10*time.Second), srv.locator())
+			if e := asError(t, err); e.Code != "unreachable" {
+				t.Fatalf("retryable socks5 = %+v, want unreachable", *e)
+			}
+		}
+		if got := a.count("proxy_password"); got != 1 {
+			t.Fatalf("proxy_password questions across retries = %d, want 1", got)
+		}
+		// Forgetting mid-retry (before connecting) clears the in-memory password so the next attempt asks again.
+		p.Forget(srv.locator())
+		proxy.set(func(f *fakeSOCKS5) { f.replyCode = 0 })
+		roundTrip(t, mustOpen(t, p, srv.locator()), srv, "after mid-retry forget")
+		if got := a.count("proxy_password"); got != 2 {
+			t.Fatalf("proxy_password questions after mid-retry Forget = %d, want 2", got)
+		}
+		// Once connected, the in-memory password is released too, so a new login after Forget asks again.
+		p.Forget(srv.locator())
+		roundTrip(t, mustOpen(t, p, srv.locator()), srv, "after post-connect forget")
+		if got := a.count("proxy_password"); got != 3 {
+			t.Errorf("proxy_password questions after post-connect Forget = %d, want 3", got)
+		}
+	})
+
+	t.Run("http 407 auth then 502 redials", func(t *testing.T) {
+		srv := newTestServer(t)
+		srv.install("rex")
+		proxy := newFakeHTTPProxy(t)
+		// Unreachable alias causes the fake HTTP proxy to return 502 after verifying Basic auth.
+		deadTarget := "ssh://rex@target.invalid:2222"
+		deadAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(closedTCPPort(t)))
+		proxy.set(func(f *fakeHTTPProxy) {
+			f.requireAuth = true
+			f.user = "alice"
+			f.pass = "http-retry-secret"
+			f.alias["target.invalid:2222"] = deadAddr
+		})
+		a := &asker{fn: func(q Question) (string, bool) {
+			if q.Kind == "proxy_password" {
+				return "http-retry-secret", true
+			}
+			return "trust", q.Kind == "hostkey"
+		}}
+		p := newTestPool(t, t.TempDir(), a)
+		mustSetRoute(t, p, deadTarget, record(proxy.json("alice")))
+
+		for range 2 {
+			_, err := p.Open(ctxFor(t, 10*time.Second), deadTarget)
+			if e := asError(t, err); e.Code != "unreachable" || !strings.Contains(e.Sentence, "502") {
+				t.Fatalf("retryable http = %+v, want unreachable 502", *e)
+			}
+		}
+		proxy.set(func(f *fakeHTTPProxy) { f.alias["target.invalid:2222"] = hostPort(srv) })
+		roundTrip(t, mustOpen(t, p, deadTarget), srv, "after http 502 retries")
+		if got := a.count("proxy_password"); got != 1 {
+			t.Fatalf("proxy_password questions across HTTP 502 retries = %d, want 1", got)
+		}
+		// Forget (new login) asks again.
+		p.Forget(deadTarget)
+		roundTrip(t, mustOpen(t, p, deadTarget), srv, "after http forget")
+		if got := a.count("proxy_password"); got != 2 {
+			t.Errorf("proxy_password questions after Forget = %d, want 2", got)
+		}
+	})
+}
+
+// P2-2: SOCKS5 closes its negotiation probe before asking the user and opens a fresh TCP connection
+// after the answer, so a proxy with a short negotiation timeout (like Dante's timeout.negotiate) succeeds.
+func TestSOCKS5ReconnectsFreshAfterUserTypesSlowly(t *testing.T) {
+	srv := newTestServer(t)
+	srv.install("rex")
+	proxy := newFakeSOCKS5(t)
+	proxy.set(func(f *fakeSOCKS5) {
+		f.requireAuth = true
+		f.user = "corp"
+		f.pass = "slow-secret"
+		f.negotiateTimeout = 80 * time.Millisecond
+	})
+	a := &asker{fn: func(q Question) (string, bool) {
+		if q.Kind == "proxy_password" {
+			time.Sleep(220 * time.Millisecond) // longer than proxy's negotiateTimeout
+			return "slow-secret", true
+		}
+		return "trust", q.Kind == "hostkey"
+	}}
+	p := newTestPool(t, t.TempDir(), a)
+	mustSetRoute(t, p, srv.locator(), record(proxy.json("socks5", "corp")))
+
+	roundTrip(t, mustOpen(t, p, srv.locator()), srv, "after slow answer on strict proxy")
+	accepted, _, _, auth, _ := proxy.stats()
+	if accepted != 2 {
+		t.Errorf("accepted connections = %d, want 2 (closed probe + fresh auth)", accepted)
+	}
+	if !equalStrings(auth, []string{"corp:slow-secret"}) {
+		t.Errorf("auth sent = %q, want [corp:slow-secret]", auth)
+	}
+	if got := a.count("proxy_password"); got != 1 {
+		t.Errorf("proxy_password questions = %d, want 1", got)
+	}
+}
+
+// P3-1: a SOCKS5 password over 255 bytes fails with its own sentence ("longer than SOCKS5 allows")
+// without sending credentials to the proxy or blaming the proxy for rejecting them.
+func TestSOCKS5PasswordLongerThan255BytesExplainsLimit(t *testing.T) {
+	srv := newTestServer(t)
+	srv.install("rex")
+	proxy := newFakeSOCKS5(t)
+	proxy.set(func(f *fakeSOCKS5) { f.requireAuth = true; f.user = "corp"; f.pass = "pw" })
+	longPass := strings.Repeat("x", 256)
+	a := &asker{fn: func(q Question) (string, bool) { return longPass, q.Kind == "proxy_password" }}
+	p := newTestPool(t, t.TempDir(), a)
+	mustSetRoute(t, p, srv.locator(), record(proxy.json("socks5", "corp")))
+
+	_, err := p.Open(ctxFor(t, 10*time.Second), srv.locator())
+	e := asError(t, err)
+	if e.Code != "password_refused" {
+		t.Fatalf("long password error = %+v, want password_refused", *e)
+	}
+	if !strings.Contains(e.Sentence, proxy.hostPort()) || !strings.Contains(e.Sentence, "longer than SOCKS5 allows") {
+		t.Errorf("sentence %q should name proxy %s and say longer than SOCKS5 allows", e.Sentence, proxy.hostPort())
+	}
+	if strings.Contains(e.Sentence, "rejected") || strings.Contains(e.Sentence, longPass) {
+		t.Errorf("sentence %q must not blame proxy rejection or leak password", e.Sentence)
+	}
+	_, _, _, auth, _ := proxy.stats()
+	if len(auth) != 0 {
+		t.Errorf("auth sent = %q, want none (rejected locally before RFC 1929 write)", auth)
+	}
+}
+
+// P3-2: two chains sharing the same first jump host and authenticating proxy ask the user only once.
+func TestTwoChainsSharingFirstHopAndProxyAskOnce(t *testing.T) {
+	hopSrv := newTestServer(t)
+	t1 := newTestServer(t)
+	t2 := newTestServer(t)
+	for _, s := range []*testServer{hopSrv, t1, t2} {
+		s.install("rex")
+	}
+	proxy := newFakeSOCKS5(t)
+	proxy.set(func(f *fakeSOCKS5) { f.requireAuth = true; f.user = "corp"; f.pass = "shared-secret" })
+
+	a := &asker{fn: func(q Question) (string, bool) {
+		switch q.Kind {
+		case "hostkey":
+			return "trust", true
+		case "proxy_password":
+			time.Sleep(100 * time.Millisecond) // let both chains overlap in proxy auth
+			return "shared-secret", true
+		}
+		return "", false
+	}}
+	p := newTestPool(t, t.TempDir(), a)
+	routeJS := record(proxy.json("socks5", "corp"), hop(hopSrv))
+	mustSetRoute(t, p, t1.locator(), routeJS)
+	mustSetRoute(t, p, t2.locator(), routeJS)
+
+	var wg sync.WaitGroup
+	conns := make([]net.Conn, 2)
+	errs := make([]error, 2)
+	locs := []string{t1.locator(), t2.locator()}
+	for i := range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			conns[i], errs[i] = p.Open(ctxFor(t, 10*time.Second), locs[i])
+		}()
+	}
+	wg.Wait()
+	for i := range 2 {
+		if errs[i] != nil {
+			t.Fatalf("Open %d: %v", i, errs[i])
+		}
+		t.Cleanup(func() { conns[i].Close() })
+	}
+	roundTrip(t, conns[0], t1, "chain one")
+	roundTrip(t, conns[1], t2, "chain two")
+	if got := a.count("proxy_password"); got != 1 {
+		t.Errorf("proxy_password questions for two overlapping chains = %d, want 1", got)
+	}
+}
+
+// P3-7: SOCKS5 sends IPv6 targets with ATYP 0x04 and drains BND.ADDR replies of type 0x03 (domain) and 0x04 (IPv6).
+func TestSOCKS5IPv6TargetAndDomainOrIPv6BindReplies(t *testing.T) {
+	cases := []struct {
+		name     string
+		bndReply []byte
+	}{
+		{"domain BND.ADDR", append(append([]byte{0x03, byte(len("proxy.internal"))}, []byte("proxy.internal")...), 0x04, 0x38)},
+		{"ipv6 BND.ADDR", append(append([]byte{0x04}, net.ParseIP("::1").To16()...), 0x04, 0x38)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newTestServer(t)
+			srv.install("rex")
+			proxy := newFakeSOCKS5(t)
+			const v6Target = "ssh://rex@[2001:db8::1]:2222"
+			proxy.set(func(f *fakeSOCKS5) {
+				f.alias["[2001:db8::1]:2222"] = hostPort(srv)
+				f.bndReply = tc.bndReply
+			})
+			p := newTestPool(t, t.TempDir(), trusting())
+			mustSetRoute(t, p, v6Target, record(proxy.json("socks5", "")))
+
+			roundTrip(t, mustOpen(t, p, v6Target), srv, "ipv6 target "+tc.name)
+			_, _, _, _, targets := proxy.stats()
+			if len(targets) != 1 || targets[0].atyp != 0x04 || targets[0].addr != "[2001:db8::1]:2222" {
+				t.Errorf("targets = %+v, want [{atyp:4 addr:[2001:db8::1]:2222}]", targets)
+			}
+		})
 	}
 }

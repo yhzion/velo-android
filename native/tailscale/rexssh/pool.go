@@ -142,6 +142,9 @@ type Pool struct {
 	targets     map[string]*target
 	left        map[*target]struct{} // forgotten targets that still hold a rider's connection or a chain's login, so CloseAll shuts them too
 	routes      map[string]sshRoute  // under mu; by a target's key: its jump hosts and proxy (SetRoute, route.go)
+	proxyPasses map[proxyAuthKey]*proxySecret   // in-memory accepted proxy passwords while unfinished logins hold them (#888)
+	proxyAsking map[proxyAuthKey]*proxyAskFlight // in-flight proxy_password prompts coalesced per proxy (#888)
+	proxyRetry  map[string]bool                 // targets whose previous proxy auth was refused, so the next prompt carries Retry
 }
 
 // NewPool remembers server sockets in stateDir/host-endpoints.json ("" keeps them in
@@ -168,6 +171,9 @@ func NewPool(stateDir string, dial DialFunc, ask Asker) *Pool {
 		targets:           map[string]*target{},
 		left:              map[*target]struct{}{},
 		routes:            map[string]sshRoute{},
+		proxyPasses:       map[proxyAuthKey]*proxySecret{},
+		proxyAsking:       map[proxyAuthKey]*proxyAskFlight{},
+		proxyRetry:        map[string]bool{},
 	}
 	p.store = newEndpointStore(stateDir, func() time.Time { return p.now() })
 	return p
@@ -433,6 +439,7 @@ func (p *Pool) Forget(locator string) {
 	}
 	key := t.String()
 	p.mu.Lock()
+	p.releaseProxyPassLocked(key)
 	tg := p.targets[key]
 	if tg == nil {
 		p.mu.Unlock()
@@ -488,9 +495,19 @@ func (p *Pool) CloseAll() {
 	p.mu.Lock()
 	targets := p.targets
 	left := p.left
+	asking := p.proxyAsking
+	for _, s := range p.proxyPasses {
+		clear(s.pass)
+	}
 	p.targets = map[string]*target{}
 	p.left = map[*target]struct{}{}
+	p.proxyPasses = map[proxyAuthKey]*proxySecret{}
+	p.proxyAsking = map[proxyAuthKey]*proxyAskFlight{}
+	p.proxyRetry = map[string]bool{}
 	p.mu.Unlock()
+	for _, f := range asking {
+		f.cancel()
+	}
 	for _, tg := range targets {
 		tg.shut()
 	}
@@ -1323,6 +1340,7 @@ func (p *Pool) login(ctx context.Context, tg *target, how approach, stream net.C
 	tg.afterStall, tg.keyCloses, tg.retryNext, tg.retryKeep, tg.cutAnswers = false, 0, false, false, 0 // the login finished
 	tg.keyTurnAways = turnAwayCount{}
 	tg.mu.Unlock()
+	p.releaseProxyPass(tg.key)
 	return p.newSSHConn(ssh.NewClient(cc, chans, reqs), l.id, rides), nil
 }
 

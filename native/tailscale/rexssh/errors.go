@@ -542,6 +542,14 @@ func errProxyAuthRefused(p Proxy) *Error {
 	return &Error{Code: "password_refused", Sentence: "Proxy " + p.HostPort() + " rejected authentication for " + p.Username + "."}
 }
 
+// errProxyPasswordTooLong is a SOCKS5 proxy password exceeding RFC 1929's 255-byte limit (#888).
+func errProxyPasswordTooLong(p Proxy) *Error {
+	return &Error{
+		Code:     "password_refused",
+		Sentence: "Proxy " + p.HostPort() + " password is longer than SOCKS5 allows (255 bytes).",
+	}
+}
+
 // errProxyConnectRefused is a SOCKS5 proxy that refused or failed to open the tunnel to dest (#888).
 func errProxyConnectRefused(p Proxy, dest, reason string) *Error {
 	return &Error{Code: "unreachable", Sentence: "Proxy " + p.HostPort() + " couldn't connect to " + dest + ": " + reason + "."}

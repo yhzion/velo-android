@@ -121,10 +121,16 @@ func (e *Exports) Dial(sd int, locator string, timeout time.Duration) (fd int, e
 		used = append(used, proxy.HostPort())
 	}
 	e.mu.Lock()
+	old := e.dialed[t.String()]
 	for _, hp := range used {
 		e.routes[hp] = sd
 	}
 	e.dialed[t.String()] = used
+	for _, hp := range old {
+		if !e.stillDialed(hp) {
+			delete(e.routes, hp)
+		}
+	}
 	e.mu.Unlock()
 	ctx := context.Background()
 	if timeout > 0 {
@@ -452,10 +458,47 @@ func (e *Exports) SetRoute(locator string, js []byte) int {
 	if pool == nil {
 		return int(syscall.EPERM)
 	}
+	t, err := rexssh.ParseTarget(locator)
+	if err != nil {
+		return int(syscall.EINVAL)
+	}
 	if err := pool.SetRoute(locator, string(js)); err != nil {
 		return int(syscall.EINVAL)
 	}
+	e.updateRoute(t, pool)
 	return 0
+}
+
+// updateRoute keeps e.dialed and e.routes aligned when SetRoute replaces or clears a dialed target's route (#888):
+// entries for removed jump hosts or proxies are pruned immediately unless another dialed target still uses them.
+func (e *Exports) updateRoute(t rexssh.Target, pool *rexssh.Pool) {
+	key := t.String()
+	hops, _ := pool.Jumps(key)
+	used := []string{hostPort(t)}
+	for _, hop := range hops {
+		used = append(used, hostPort(hop))
+	}
+	if proxy, ok, _ := pool.Proxy(key); ok {
+		used = append(used, proxy.HostPort())
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	old, ok := e.dialed[key]
+	if !ok {
+		return
+	}
+	sd, hasSD := e.routes[hostPort(t)]
+	e.dialed[key] = used
+	if hasSD {
+		for _, hp := range used {
+			e.routes[hp] = sd
+		}
+	}
+	for _, hp := range old {
+		if !e.stillDialed(hp) {
+			delete(e.routes, hp)
+		}
+	}
 }
 
 // GenerateKey makes the phone key (it needs no Init).

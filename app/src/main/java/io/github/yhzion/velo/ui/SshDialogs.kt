@@ -144,8 +144,12 @@ internal fun answerText(q: SshQuestion): AnswerText {
     }
     if (q.kind == "proxy_password") {
         return AnswerText(
-            title = "Proxy password", sentence = q.text, refused = null,
-            note = "Velo never keeps it on this phone.", keyOption = null, masked = true,
+            title = "Proxy password",
+            sentence = "${q.text}\nFor ${sshLogin(q.target)}.",
+            refused = if (q.retry) "Proxy rejected the previous password." else null,
+            note = "Velo never keeps it on this phone.",
+            keyOption = null,
+            masked = true,
         )
     }
     return AnswerText(title = sshLogin(q.target), sentence = q.text, refused = if (q.retry) "The host is requesting another answer." else null,

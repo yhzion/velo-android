@@ -16,8 +16,8 @@ internal enum class FailureReason(override val words: String) : EndReason {
     Interrupted("Connection interrupted"), Closed("Connection closed"), Reset("Connection reset by peer"),
     TimedOut("Connection timed out"), Unreachable("Server unreachable"), Refused("Login refused"),
     KeyChanged("Host key changed"), KeyRefused("SSH key refused"), PasswordRefused("Password refused"),
-    Declined("Login declined"), NotInstalled("Server not installed"), InvalidAddress("Invalid address"),
-    SshUnavailable("SSH unavailable"), NoAlgorithm("No common SSH algorithm"), Failed("Connection failed");
+    ProxyAuthRefused("Proxy authentication refused"), Declined("Login declined"), NotInstalled("Server not installed"),
+    InvalidAddress("Invalid address"), SshUnavailable("SSH unavailable"), NoAlgorithm("No common SSH algorithm"), Failed("Connection failed");
 
     companion object {
         fun from(code: String, message: String): FailureReason = when (code) {
@@ -32,7 +32,7 @@ internal enum class FailureReason(override val words: String) : EndReason {
             "login_refused" -> Refused
             "host_key_changed" -> KeyChanged
             "key_refused" -> KeyRefused
-            "password_refused" -> PasswordRefused
+            "password_refused" -> if (isProxyAuthMessage(message)) ProxyAuthRefused else PasswordRefused
             "declined" -> Declined
             "not_installed" -> NotInstalled
             "bad_url", "no_user", "malformed" -> InvalidAddress
@@ -41,6 +41,10 @@ internal enum class FailureReason(override val words: String) : EndReason {
             "closed_before_login" -> Closed
             else -> Failed
         }
+
+        /** Distinguishes a proxy auth sentence (`Proxy <host:port> …`, #888) from an SSH password refusal. */
+        private fun isProxyAuthMessage(message: String): Boolean =
+            message.startsWith("Proxy ") && ':' in message.substringAfter("Proxy ").substringBefore(' ')
     }
 }
 

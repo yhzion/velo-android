@@ -18,7 +18,8 @@ import (
 
 // Proxy is a SOCKS5 or HTTP CONNECT proxy that carries the first TCP connection of a route (#888):
 // directly to the target, or to the first jump host when the route also has jump hosts.
-// It never holds a password: when the proxy authenticates, the dialer asks the pool's Asker once per login.
+// It never holds a password on disk: when the proxy authenticates, the dialer asks the pool's Asker
+// once and holds an accepted password in memory only until the login connects, is forgotten, or fails auth.
 type Proxy struct {
 	Scheme   string // "socks5", "socks5h", or "http"
 	Host     string // canonical lower-case host (IPv6 without brackets)
@@ -30,6 +31,45 @@ type Proxy struct {
 func (p Proxy) HostPort() string { return net.JoinHostPort(p.Host, strconv.Itoa(p.Port)) }
 
 func (p Proxy) isSOCKS5() bool { return p.Scheme == "socks5" || p.Scheme == "socks5h" }
+
+// proxyAuthKey identifies a proxy's authentication scope in memory.
+type proxyAuthKey struct {
+	scheme   string
+	host     string
+	port     int
+	username string
+}
+
+func (p Proxy) authKey() proxyAuthKey {
+	return proxyAuthKey{scheme: p.Scheme, host: p.Host, port: p.Port, username: p.Username}
+}
+
+// proxySecret holds a proxy password in memory while one or more unfinished logins need it
+// (retrying after a retryable failure or joining a shared proxy). It is never written to disk
+// and is zeroed with clear() once no holder remains or when the proxy rejects it.
+type proxySecret struct {
+	pass    []byte
+	holders map[string]struct{}
+}
+
+// proxyAskFlight coalesces concurrent proxy_password prompts for the same proxyAuthKey so two
+// chains dialing the same proxy at once ask the user only once (#888).
+type proxyAskFlight struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	answer  string
+	ok      bool
+}
+
+// proxyAuthHooks supplies in-memory password caching, coalesced prompting, and accept/reject callbacks
+// for a proxy dial. Standalone proxyDial callers may leave it nil to fall back to askProxyPasswordDirect.
+type proxyAuthHooks struct {
+	cached func() ([]byte, bool)
+	ask    func(ctx context.Context) (string, error)
+	accept func(pass []byte)
+	reject func()
+}
 
 // proxyJSON is the object shape the app stores for a route's proxy (Kotlin's SshProxy).
 type proxyJSON struct {
@@ -149,26 +189,180 @@ func proxyPasswordText(p Proxy) string {
 	return "Enter the proxy password for " + p.Username + " on " + p.HostPort() + "."
 }
 
+// proxyPass returns a copy of the in-memory proxy password for key if one is held, adding holder.
+func (p *Pool) proxyPass(key proxyAuthKey, holder string) ([]byte, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if s := p.proxyPasses[key]; s != nil {
+		s.holders[holder] = struct{}{}
+		return bytes.Clone(s.pass), true
+	}
+	return nil, false
+}
+
+// keepProxyPass stores an accepted proxy password in memory under holder until holder connects, is
+// forgotten, changes route, or the proxy rejects it.
+func (p *Pool) keepProxyPass(key proxyAuthKey, holder string, pass []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if s := p.proxyPasses[key]; s != nil {
+		clear(s.pass)
+		s.pass = bytes.Clone(pass)
+		s.holders[holder] = struct{}{}
+		return
+	}
+	p.proxyPasses[key] = &proxySecret{
+		pass:    bytes.Clone(pass),
+		holders: map[string]struct{}{holder: {}},
+	}
+}
+
+// rejectProxyPass zeroes and removes key from the in-memory cache and marks holder for Retry.
+func (p *Pool) rejectProxyPass(key proxyAuthKey, holder string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if s := p.proxyPasses[key]; s != nil {
+		clear(s.pass)
+		delete(p.proxyPasses, key)
+	}
+	p.proxyRetry[holder] = true
+}
+
+// releaseProxyPass drops holder from every in-memory proxy password it held, zeroing and deleting
+// entries that have no holders left, and clears holder's proxy Retry mark.
+func (p *Pool) releaseProxyPass(holder string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.releaseProxyPassLocked(holder)
+}
+
+// releaseProxyPassLocked is releaseProxyPass with p.mu already held.
+func (p *Pool) releaseProxyPassLocked(holder string) {
+	delete(p.proxyRetry, holder)
+	for k, s := range p.proxyPasses {
+		delete(s.holders, holder)
+		if len(s.holders) == 0 {
+			clear(s.pass)
+			delete(p.proxyPasses, k)
+		}
+	}
+}
+
+// askProxyPassword asks the pool's Asker for proxy's password, coalescing concurrent prompts for the
+// same proxyAuthKey so two chains dialing the same proxy at once ask the user only once.
+func (p *Pool) askProxyPassword(ctx context.Context, target Target, proxy Proxy) (string, error) {
+	if p.ask == nil {
+		return "", errDeclined()
+	}
+	key := proxy.authKey()
+	holder := target.String()
+	p.mu.Lock()
+	if s := p.proxyPasses[key]; s != nil {
+		s.holders[holder] = struct{}{}
+		pass := string(s.pass)
+		p.mu.Unlock()
+		return pass, nil
+	}
+	retry := p.proxyRetry[holder]
+	delete(p.proxyRetry, holder)
+	f := p.proxyAsking[key]
+	if f == nil {
+		askCtx, cancel := context.WithCancel(context.Background())
+		f = &proxyAskFlight{done: make(chan struct{}), cancel: cancel}
+		p.proxyAsking[key] = f
+		go func() {
+			ans, ok := p.ask.Ask(askCtx, Question{
+				Kind:   "proxy_password",
+				Target: holder,
+				Text:   proxyPasswordText(proxy),
+				Retry:  retry,
+			})
+			p.mu.Lock()
+			f.answer, f.ok = ans, ok
+			if p.proxyAsking[key] == f {
+				delete(p.proxyAsking, key)
+			}
+			close(f.done)
+			p.mu.Unlock()
+			cancel()
+		}()
+	}
+	f.waiters++
+	p.mu.Unlock()
+
+	select {
+	case <-f.done:
+		if !f.ok {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			if f.answer == answerCancel {
+				return "", errCanceled(target)
+			}
+			return "", errDeclined()
+		}
+		return f.answer, nil
+	case <-ctx.Done():
+		var cancelAsk context.CancelFunc
+		p.mu.Lock()
+		select {
+		case <-f.done:
+		default:
+			f.waiters--
+			if f.waiters == 0 {
+				if p.proxyAsking[key] == f {
+					delete(p.proxyAsking, key)
+				}
+				cancelAsk = f.cancel
+			}
+		}
+		p.mu.Unlock()
+		if cancelAsk != nil {
+			cancelAsk()
+		}
+		return "", ctx.Err()
+	}
+}
+
 // proxyDialer returns a DialFunc that reaches its address through proxy over the pool's own dialer,
-// asking the pool's Asker for the proxy password if the proxy authenticates.
+// using the pool's in-memory proxy password cache and coalesced Asker when the proxy authenticates.
 func (p *Pool) proxyDialer(proxy Proxy, target Target) DialFunc {
-	return proxyDial(p.dial, proxy, target, p.ask, p.connectTimeout)
+	key := proxy.authKey()
+	holder := target.String()
+	hooks := &proxyAuthHooks{
+		cached: func() ([]byte, bool) { return p.proxyPass(key, holder) },
+		ask:    func(ctx context.Context) (string, error) { return p.askProxyPassword(ctx, target, proxy) },
+		accept: func(pass []byte) { p.keepProxyPass(key, holder, pass) },
+		reject: func() { p.rejectProxyPass(key, holder) },
+	}
+	return proxyDialWithHooks(p.dial, proxy, target, p.ask, p.connectTimeout, hooks)
 }
 
 // proxyDial wraps base in a DialFunc that tunnels TCP connections through proxy (SOCKS5 or HTTP CONNECT).
 // The target address is sent to the proxy as its hostname and port, never pre-resolved locally.
 func proxyDial(base DialFunc, proxy Proxy, target Target, ask Asker, stepTimeout time.Duration) DialFunc {
+	return proxyDialWithHooks(base, proxy, target, ask, stepTimeout, nil)
+}
+
+func proxyDialWithHooks(base DialFunc, proxy Proxy, target Target, ask Asker, stepTimeout time.Duration, hooks *proxyAuthHooks) DialFunc {
+	if hooks == nil {
+		hooks = &proxyAuthHooks{
+			cached: func() ([]byte, bool) { return nil, false },
+			ask:    func(ctx context.Context) (string, error) { return askProxyPasswordDirect(ctx, ask, target, proxy) },
+			accept: func([]byte) {},
+			reject: func() {},
+		}
+	}
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if proxy.isSOCKS5() {
-			return dialSOCKS5(ctx, base, proxy, addr, target, ask, stepTimeout)
+			return dialSOCKS5(ctx, base, proxy, addr, stepTimeout, hooks)
 		}
-		return dialHTTP(ctx, base, proxy, addr, target, ask, stepTimeout)
+		return dialHTTP(ctx, base, proxy, addr, stepTimeout, hooks)
 	}
 }
 
-// askProxyPassword asks the pool's Asker once for the proxy's password, reusing the cancel/decline
-// handling of an SSH password question.
-func askProxyPassword(ctx context.Context, ask Asker, target Target, proxy Proxy) (string, error) {
+// askProxyPasswordDirect asks ask directly when proxyDial is called outside a Pool.
+func askProxyPasswordDirect(ctx context.Context, ask Asker, target Target, proxy Proxy) (string, error) {
 	if ask == nil {
 		return "", errDeclined()
 	}
@@ -232,8 +426,10 @@ func splitTargetAddr(addr string) (host string, port int, err error) {
 
 // dialSOCKS5 connects to addr through a SOCKS5 proxy (RFC 1928) with optional username/password
 // sub-negotiation (RFC 1929). Both socks5:// and socks5h:// send hostnames as ATYP DOMAINNAME so
-// the proxy resolves the target; no local DNS lookup is performed.
-func dialSOCKS5(ctx context.Context, base DialFunc, proxy Proxy, addr string, target Target, ask Asker, stepTimeout time.Duration) (net.Conn, error) {
+// the proxy resolves the target; no local DNS lookup is performed. When authentication is required
+// and no password is held in memory yet, the probe connection closes before asking the user and a
+// fresh TCP connection redoes the greeting and RFC 1929 auth after the answer arrives.
+func dialSOCKS5(ctx context.Context, base DialFunc, proxy Proxy, addr string, stepTimeout time.Duration, hooks *proxyAuthHooks) (net.Conn, error) {
 	host, port, err := splitTargetAddr(addr)
 	if err != nil {
 		return nil, err
@@ -261,9 +457,58 @@ func dialSOCKS5(ctx context.Context, base DialFunc, proxy Proxy, addr string, ta
 		copy(addrPayload[1:], host)
 	}
 
-	conn, err := dialProxyTCP(ctx, base, proxy, stepTimeout)
+	var cachedPass []byte
+	var hasCached bool
+	if proxy.Username != "" {
+		cachedPass, hasCached = hooks.cached()
+		defer clear(cachedPass)
+	}
+
+	conn, needAuth, err := socks5ConnectOnce(ctx, base, proxy, addr, atyp, addrPayload, port, cachedPass, hasCached, stepTimeout, hooks)
 	if err != nil {
 		return nil, err
+	}
+	if conn != nil {
+		return conn, nil
+	}
+	if !needAuth {
+		return nil, errProxyProtocol(proxy, "SOCKS5")
+	}
+
+	// Probe connection is closed; ask the user with no idle proxy socket open.
+	pass, err := hooks.ask(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(pass) > 255 {
+		hooks.reject()
+		return nil, errProxyPasswordTooLong(proxy)
+	}
+	passBytes := []byte(pass)
+	defer clear(passBytes)
+	conn, _, err = socks5ConnectOnce(ctx, base, proxy, addr, atyp, addrPayload, port, passBytes, true, stepTimeout, hooks)
+	return conn, err
+}
+
+// socks5ConnectOnce dials a fresh TCP connection to proxy and runs SOCKS5 greeting, optional RFC 1929
+// authentication (if havePass is true), and CONNECT. If the server selects 0x02 and havePass is false,
+// it closes the socket and returns (nil, true, nil) so the caller can prompt without holding an idle socket.
+func socks5ConnectOnce(
+	ctx context.Context,
+	base DialFunc,
+	proxy Proxy,
+	addr string,
+	atyp byte,
+	addrPayload []byte,
+	port int,
+	pass []byte,
+	havePass bool,
+	stepTimeout time.Duration,
+	hooks *proxyAuthHooks,
+) (net.Conn, bool, error) {
+	conn, err := dialProxyTCP(ctx, base, proxy, stepTimeout)
+	if err != nil {
+		return nil, false, err
 	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	keep := false
@@ -283,14 +528,14 @@ func dialSOCKS5(ctx context.Context, base DialFunc, proxy Proxy, addr string, ta
 	}
 	_ = conn.SetDeadline(time.Now().Add(stepTimeout))
 	if _, err := conn.Write(greeting); err != nil {
-		return nil, proxyIOErr(ctx, proxy, "SOCKS5", err)
+		return nil, false, proxyIOErr(ctx, proxy, "SOCKS5", err)
 	}
 	var methodReply [2]byte
 	if _, err := io.ReadFull(conn, methodReply[:]); err != nil {
-		return nil, proxyIOErr(ctx, proxy, "SOCKS5", err)
+		return nil, false, proxyIOErr(ctx, proxy, "SOCKS5", err)
 	}
 	if methodReply[0] != 0x05 {
-		return nil, errProxyProtocol(proxy, "SOCKS5")
+		return nil, false, errProxyProtocol(proxy, "SOCKS5")
 	}
 
 	// Step 2: optional RFC 1929 username/password sub-negotiation.
@@ -299,16 +544,14 @@ func dialSOCKS5(ctx context.Context, base DialFunc, proxy Proxy, addr string, ta
 		// No authentication required.
 	case 0x02:
 		if proxy.Username == "" {
-			return nil, errProxyProtocol(proxy, "SOCKS5")
+			return nil, false, errProxyProtocol(proxy, "SOCKS5")
 		}
-		// Pause the socket deadline while waiting on the user's answer; ctx cancellation still closes conn.
-		_ = conn.SetDeadline(time.Time{})
-		pass, err := askProxyPassword(ctx, ask, target, proxy)
-		if err != nil {
-			return nil, err
+		if !havePass {
+			return nil, true, nil
 		}
 		if len(pass) > 255 {
-			return nil, errProxyAuthRefused(proxy)
+			hooks.reject()
+			return nil, false, errProxyPasswordTooLong(proxy)
 		}
 		authReq := make([]byte, 0, 3+len(proxy.Username)+len(pass))
 		authReq = append(authReq, 0x01, byte(len(proxy.Username)))
@@ -319,25 +562,27 @@ func dialSOCKS5(ctx context.Context, base DialFunc, proxy Proxy, addr string, ta
 		_, werr := conn.Write(authReq)
 		clear(authReq)
 		if werr != nil {
-			return nil, proxyIOErr(ctx, proxy, "SOCKS5", werr)
+			return nil, false, proxyIOErr(ctx, proxy, "SOCKS5", werr)
 		}
 		var authReply [2]byte
 		if _, err := io.ReadFull(conn, authReply[:]); err != nil {
-			return nil, proxyIOErr(ctx, proxy, "SOCKS5", err)
+			return nil, false, proxyIOErr(ctx, proxy, "SOCKS5", err)
 		}
 		if authReply[0] != 0x01 {
-			return nil, errProxyProtocol(proxy, "SOCKS5")
+			return nil, false, errProxyProtocol(proxy, "SOCKS5")
 		}
 		if authReply[1] != 0x00 {
-			return nil, errProxyAuthRefused(proxy)
+			hooks.reject()
+			return nil, false, errProxyAuthRefused(proxy)
 		}
+		hooks.accept(pass)
 	case 0xff:
 		if proxy.Username == "" {
-			return nil, errProxyAuthRequired(proxy)
+			return nil, false, errProxyAuthRequired(proxy)
 		}
-		return nil, errProxyAuthMethodsRefused(proxy)
+		return nil, false, errProxyAuthMethodsRefused(proxy)
 	default:
-		return nil, errProxyProtocol(proxy, "SOCKS5")
+		return nil, false, errProxyProtocol(proxy, "SOCKS5")
 	}
 
 	// Step 3: CONNECT request.
@@ -347,17 +592,17 @@ func dialSOCKS5(ctx context.Context, base DialFunc, proxy Proxy, addr string, ta
 	req = append(req, byte(port>>8), byte(port))
 	_ = conn.SetDeadline(time.Now().Add(stepTimeout))
 	if _, err := conn.Write(req); err != nil {
-		return nil, proxyIOErr(ctx, proxy, "SOCKS5", err)
+		return nil, false, proxyIOErr(ctx, proxy, "SOCKS5", err)
 	}
 	var hdr [4]byte
 	if _, err := io.ReadFull(conn, hdr[:]); err != nil {
-		return nil, proxyIOErr(ctx, proxy, "SOCKS5", err)
+		return nil, false, proxyIOErr(ctx, proxy, "SOCKS5", err)
 	}
 	if hdr[0] != 0x05 {
-		return nil, errProxyProtocol(proxy, "SOCKS5")
+		return nil, false, errProxyProtocol(proxy, "SOCKS5")
 	}
 	if hdr[1] != 0x00 {
-		return nil, errProxyConnectRefused(proxy, addr, socks5ReplyReason(hdr[1]))
+		return nil, false, errProxyConnectRefused(proxy, addr, socks5ReplyReason(hdr[1]))
 	}
 	// Drain BND.ADDR and BND.PORT before handing the stream to SSH.
 	var drainLen int
@@ -369,20 +614,20 @@ func dialSOCKS5(ctx context.Context, base DialFunc, proxy Proxy, addr string, ta
 	case 0x03:
 		var n [1]byte
 		if _, err := io.ReadFull(conn, n[:]); err != nil {
-			return nil, proxyIOErr(ctx, proxy, "SOCKS5", err)
+			return nil, false, proxyIOErr(ctx, proxy, "SOCKS5", err)
 		}
 		drainLen = int(n[0]) + 2
 	default:
-		return nil, errProxyProtocol(proxy, "SOCKS5")
+		return nil, false, errProxyProtocol(proxy, "SOCKS5")
 	}
 	drain := make([]byte, drainLen)
 	if _, err := io.ReadFull(conn, drain); err != nil {
-		return nil, proxyIOErr(ctx, proxy, "SOCKS5", err)
+		return nil, false, proxyIOErr(ctx, proxy, "SOCKS5", err)
 	}
 
 	_ = conn.SetDeadline(time.Time{})
 	keep = true
-	return conn, nil
+	return conn, false, nil
 }
 
 func socks5ReplyReason(rep byte) string {
@@ -411,13 +656,47 @@ func socks5ReplyReason(rep byte) string {
 // maxProxyHeaderBytes caps the HTTP CONNECT response headers read from a proxy.
 const maxProxyHeaderBytes = 16 << 10
 
+func encodeBasicAuth(username string, pass []byte) []byte {
+	creds := make([]byte, 0, len(username)+1+len(pass))
+	creds = append(creds, username...)
+	creds = append(creds, ':')
+	creds = append(creds, pass...)
+	auth := make([]byte, base64.StdEncoding.EncodedLen(len(creds)))
+	base64.StdEncoding.Encode(auth, creds)
+	clear(creds)
+	return auth
+}
+
 // dialHTTP connects to addr through a plain HTTP CONNECT proxy (RFC 9110 §9.3.6).
 // When the proxy answers 407 and the route names a username, the password question is asked once
-// and the CONNECT is retried on a fresh connection with Proxy-Authorization: Basic.
-func dialHTTP(ctx context.Context, base DialFunc, proxy Proxy, addr string, target Target, ask Asker, stepTimeout time.Duration) (net.Conn, error) {
+// and the CONNECT is retried on a fresh connection with Proxy-Authorization: Basic. An accepted
+// password is held in memory for retries of the same login and never persisted.
+func dialHTTP(ctx context.Context, base DialFunc, proxy Proxy, addr string, stepTimeout time.Duration, hooks *proxyAuthHooks) (net.Conn, error) {
 	if _, _, err := splitTargetAddr(addr); err != nil {
 		return nil, err
 	}
+	if proxy.Username != "" {
+		if cachedPass, ok := hooks.cached(); ok {
+			defer clear(cachedPass)
+			auth := encodeBasicAuth(proxy.Username, cachedPass)
+			conn, status, err := httpConnectOnce(ctx, base, proxy, addr, auth, stepTimeout)
+			clear(auth)
+			if err != nil {
+				return nil, err
+			}
+			if conn != nil {
+				hooks.accept(cachedPass)
+				return conn, nil
+			}
+			if status == 407 {
+				hooks.reject()
+				return nil, errProxyHTTPAuthRefused(proxy, status)
+			}
+			hooks.accept(cachedPass)
+			return nil, errProxyHTTPRefused(proxy, addr, status)
+		}
+	}
+
 	conn, status, err := httpConnectOnce(ctx, base, proxy, addr, nil, stepTimeout)
 	if err != nil {
 		return nil, err
@@ -429,28 +708,28 @@ func dialHTTP(ctx context.Context, base DialFunc, proxy Proxy, addr string, targ
 		if proxy.Username == "" {
 			return nil, errProxyHTTPAuthRequired(proxy, status)
 		}
-		pass, err := askProxyPassword(ctx, ask, target, proxy)
+		pass, err := hooks.ask(ctx)
 		if err != nil {
 			return nil, err
 		}
-		creds := make([]byte, 0, len(proxy.Username)+1+len(pass))
-		creds = append(creds, proxy.Username...)
-		creds = append(creds, ':')
-		creds = append(creds, pass...)
-		auth := make([]byte, base64.StdEncoding.EncodedLen(len(creds)))
-		base64.StdEncoding.Encode(auth, creds)
-		clear(creds)
+		passBytes := []byte(pass)
+		defer clear(passBytes)
+		auth := encodeBasicAuth(proxy.Username, passBytes)
 		conn, status, err = httpConnectOnce(ctx, base, proxy, addr, auth, stepTimeout)
 		clear(auth)
 		if err != nil {
 			return nil, err
 		}
 		if conn != nil {
+			hooks.accept(passBytes)
 			return conn, nil
 		}
 		if status == 407 {
+			hooks.reject()
 			return nil, errProxyHTTPAuthRefused(proxy, status)
 		}
+		// Proxy accepted credentials (did not return 407) before refusing CONNECT (e.g. 502/403).
+		hooks.accept(passBytes)
 	}
 	return nil, errProxyHTTPRefused(proxy, addr, status)
 }

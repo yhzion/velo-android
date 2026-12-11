@@ -365,6 +365,59 @@ class SshQuestionsTest {
     }
 
     @Test
+    fun aProxyPasswordIsKeptInMemoryForRetriesAndSharedProxiesUntilConnectedOrClosed() {
+        val promptText = "Enter the proxy password for corp on proxy.example:1080."
+        val firstRemote = target
+        val secondRemote = "ssh://bob@other.example:2222"
+        val q1 = SshQuestion(1, "proxy_password", firstRemote, promptText)
+        val q2 = SshQuestion(2, "proxy_password", secondRemote, promptText)
+
+        val pool = FakePool()
+        val prefs = FakePrefs()
+        val secrets = SshSecrets(prefs, FakeSealer(), FakeKeys())
+        val notices = RecordingNotices()
+        val questions = SshQuestions(pool, secrets, notices)
+
+        // Two concurrent chains wait on the same proxy: answering the first answers the second too without asking again.
+        val asked1 = pool.ask(q1)
+        val asked2 = pool.ask(q2)
+        questions.poll()
+        assertEquals(asked1, questions.pending.value)
+        questions.answer(asked1.id, "proxy-secret", ok = true, savePassword = true, installKey = true)
+        assertEquals(listOf(Triple(asked1.id, "proxy-secret", true), Triple(asked2.id, "proxy-secret", true)), pool.answers)
+        assertNull(questions.pending.value)
+        assertTrue(questions.needsAnswer.value.isEmpty())
+        // Never written to preferences or SshSecrets.
+        assertFalse(prefsText(prefs).contains("proxy-secret"))
+
+        // A retryable failure redials firstRemote: answered from memory without asking the user.
+        val redial = pool.ask(q1)
+        questions.poll()
+        assertNull(questions.pending.value)
+        assertEquals(Triple(redial.id, "proxy-secret", true), pool.answers.last())
+
+        // A retry=true question means the proxy rejected the password: cache drops and the user is asked again.
+        val rejected = pool.ask(q1.copy(retry = true))
+        questions.poll()
+        assertEquals(rejected, questions.pending.value)
+        questions.answer(rejected.id, "new-secret", ok = true, savePassword = false, installKey = false)
+        assertEquals(Triple(rejected.id, "new-secret", true), pool.answers.last())
+
+        // Once the login connects, the in-memory password goes and a new login asks again.
+        questions.connected(firstRemote)
+        val fresh = pool.ask(q1)
+        questions.poll()
+        assertEquals(fresh, questions.pending.value)
+        questions.answer(fresh.id, "again-secret", ok = true, savePassword = false, installKey = false)
+
+        // Explicit Reconnect (retry) also clears the in-memory password.
+        questions.retry(firstRemote)
+        val afterReconnect = pool.ask(q1)
+        questions.poll()
+        assertEquals(afterReconnect, questions.pending.value)
+    }
+
+    @Test
     fun theQueueIsReadFromThePoolsJson() {
         val json = """[{"id":3,"kind":"hostkey","target":"$target","text":"$hostPort","keyType":"ssh-ed25519","fingerprint":"$fingerprint","echo":false,"retry":false,"later":1},""" +
             """{"id":4,"kind":"password","target":"$target","text":"t","keyType":"","fingerprint":"","echo":false,"retry":true}]"""

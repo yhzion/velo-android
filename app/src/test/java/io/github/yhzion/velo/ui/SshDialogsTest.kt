@@ -8,6 +8,7 @@ import io.github.yhzion.velo.SshQuestion
 import io.github.yhzion.velo.SshSecrets
 import io.github.yhzion.velo.connectionFailure
 import io.github.yhzion.velo.core.UiState
+import io.github.yhzion.velo.core.FailureReason
 import io.github.yhzion.velo.errorText
 import io.github.yhzion.velo.mayReconnectAutomatically
 import io.github.yhzion.velo.stoppedAfter
@@ -97,16 +98,38 @@ class SshDialogsTest {
     }
 
     @Test
-    fun aProxyPasswordDialogIsMaskedNeverKeptAndHasNoKeyOption() {
+    fun aProxyPasswordDialogIsMaskedNeverKeptAndNamesTheRemote() {
         val text = answerText(proxyPassword())
         assertEquals("Proxy password", text.title)
-        assertEquals(proxyPassword().text, text.sentence)
+        assertEquals("${proxyPassword().text}\nFor demo_user@203.0.113.10.", text.sentence)
         assertEquals("Velo never keeps it on this phone.", text.note)
         assertNull(text.keyOption)
         assertNull(text.refused)
         assertTrue(text.masked)
         assertEquals("Cancel", text.cancel)
         assertEquals("Log in", text.confirm)
+        assertEquals("Proxy rejected the previous password.", answerText(proxyPassword().copy(retry = true)).refused)
+    }
+
+    @Test
+    fun proxyAuthFailuresAreDistinguishedFromSshPasswordRefusals() {
+        for (sentence in listOf(
+            "Proxy proxy.example:1080 rejected authentication for corp.",
+            "Proxy proxy.example:1080 requires authentication, and no proxy username is set.",
+            "Proxy [::1]:1080 password is longer than SOCKS5 allows (255 bytes).",
+            "Proxy 127.0.0.1:3128 rejected authentication for alice (HTTP 407).",
+        )) {
+            val reason = FailureReason.from("password_refused", sentence)
+            assertEquals(sentence, FailureReason.ProxyAuthRefused, reason)
+            assertEquals("Proxy authentication refused", reason.words)
+        }
+        for (sentence in listOf(
+            "Password rejected for alice on studio.example.",
+            "Proxy kept closing the connection after Velo sent the password for alice. Reconnect to enter the password again.",
+            "Jump host ops@bastion: Password rejected for ops on bastion.",
+        )) {
+            assertEquals(sentence, FailureReason.PasswordRefused, FailureReason.from("password_refused", sentence))
+        }
     }
 
     @Test
