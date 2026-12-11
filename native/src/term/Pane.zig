@@ -674,8 +674,9 @@ pub const Pane = struct {
     gesture: c.GhosttySelectionGesture = null,
     /// The pointer now down made or extended the selection: its release is no click.
     pointer_selected: bool = false,
-    /// The pointer's current selection came from a line gesture (a triple click): copying it trims
-    /// the trailing spaces a program wrote, which libghostty-vt 1.1.0's line selection keeps (#891).
+    /// The current selection came from a line gesture (a triple click): copying it trims the
+    /// trailing spaces a program wrote, which libghostty-vt 1.1.0's line selection keeps (#891).
+    /// Moving the start side of the selection keeps it; moving the end side ends the gesture's line.
     line_selected: bool = false,
     /// The pointer now down went down with Shift on a selection: its drag moves that selection's end.
     pointer_extends: bool = false,
@@ -1859,7 +1860,9 @@ pub const Pane = struct {
         if (c.ghostty_terminal_selection_order(self.term, &sel, &order) != c.GHOSTTY_SUCCESS) return self.selectionBoundsLocked();
         if (order == c.GHOSTTY_SELECTION_ORDER_REVERSE)
             target.* = self.glyphEdge(if (start) sel.end else sel.start, start) orelse return self.selectionBoundsLocked();
+        const line = self.line_selected;
         self.setSelectionLocked(&sel);
+        self.line_selected = start and line;
         return self.selectionBoundsLocked();
     }
 
@@ -2052,7 +2055,9 @@ pub const Pane = struct {
         }
         if (c.ghostty_terminal_selection_order(self.term, &sel, &order) != c.GHOSTTY_SUCCESS) return false;
         sel.end = self.glyphEdge(hit, order == c.GHOSTTY_SELECTION_ORDER_REVERSE) orelse return false;
+        const line = self.line_selected;
         self.setSelectionLocked(&sel);
+        self.line_selected = far and line;
         return true;
     }
 
@@ -2175,9 +2180,9 @@ pub const Pane = struct {
         defer self.lock.unlock();
         var sel: c.GhosttySelection = .{};
         if (c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_SELECTION, &sel) != c.GHOSTTY_SUCCESS) return gpa.alloc(u8, 0);
-        // A line gesture's selection keeps the trailing spaces a program wrote in 1.1.0; upstream
-        // trims them in its clipboard by default. Trim only that case: a drag that ends on a blank
-        // cell must keep the blank the person dragged over (#891).
+        // A line gesture's selection keeps the trailing spaces a program wrote in 1.1.0, and
+        // upstream trims them in its clipboard by default. Trim that case only: a word or drag
+        // selection keeps the blanks the person chose, and the range test pins one (#891).
         return self.formatTextLocked(gpa, &sel, self.line_selected);
     }
 

@@ -10,7 +10,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Fixed
 
-- Terminal: resizing a pane full of emoji, combined characters or links no longer crashes or hangs.
+- Terminal: resizing a pane full of multi-part emoji, combined characters or links no longer crashes or hangs.
 
 ## 2.34.1 - 2026-12-11
 

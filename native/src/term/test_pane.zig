@@ -3273,6 +3273,17 @@ test "pointer select: a triple click keeps a line's indentation and drops its tr
     _ = p.pointerSelect(.release, gamma[0], gamma[1], 3, false);
 }
 
+test "pointer select: moving a line selection's start keeps the copy trimmed" {
+    const p = try pointerPane(12, 3, "  gamma  \r\ndelta");
+    defer p.destroy();
+    const gamma = cellAt(4, 0);
+    try std.testing.expect(p.pointerSelect(.press, gamma[0], gamma[1], 3, false).selected);
+    const g = cellAt(2, 0);
+    _ = p.moveSelectionHandle(true, g[0], g[1]);
+    try expectSelected(p, "gamma");
+    _ = p.pointerSelect(.release, gamma[0], gamma[1], 3, false);
+}
+
 test "pointer select: Shift moves the selection's end on the clicked side to the cell, and its drag moves it on" {
     const p = try pointerPane(12, 4, "alpha one\r\nbeta two\r\ngamma\r\ndelta");
     defer p.destroy();
