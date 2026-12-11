@@ -3,9 +3,15 @@ package io.github.yhzion.velo
 import android.content.SharedPreferences
 import io.github.yhzion.velo.core.MutedTabs
 import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.core.SshRoute
+import io.github.yhzion.velo.core.SshRouteDraft
+import io.github.yhzion.velo.core.checkJump
 import io.github.yhzion.velo.core.hostKey
+import io.github.yhzion.velo.core.isSshLocator
 import io.github.yhzion.velo.core.remoteLabel
 import io.github.yhzion.velo.core.remoteWithUrl
+import io.github.yhzion.velo.core.route
+import io.github.yhzion.velo.core.usableUrl
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -20,7 +26,7 @@ import java.util.UUID
  * What the app remembers about the computers it reaches: the remotes saved on the phone, and
  * each one's reconnect tokens and last session (stored by URL), the shells and commands its new
  * tabs can start and whether it may open links from Rex (the "Links and questions from Rex" switch, #557) (stored by the remote's id,
- * [tabStarts], [openLinks]), and the active row. Only [SharedPreferences], so the JVM tests run
+ * [tabStarts], [openLinks]), how an ssh login is reached (stored by the login, [sshRoute]), and the active row. Only [SharedPreferences], so the JVM tests run
  * it on a fake.
  */
 class HostStore(private val prefs: SharedPreferences) {
@@ -130,11 +136,14 @@ class HostStore(private val prefs: SharedPreferences) {
         if (next != saved) writeRemotes(next)
     }
 
-    /** Forget the remote [id]: it, its reconnect token, its last session and its shells and commands. Other remotes stay. */
+    /**
+     * Forget the remote [id]: it, its reconnect token, its last session, its shells and commands, and how its ssh login was reached.
+     * Other remotes stay, and so does a hop of theirs that names the removed remote's login: a hop is kept by its login, not by the remote.
+     */
     fun removeRemote(id: String) {
         val saved = remotes()
         val gone = saved.firstOrNull { it.id == id } ?: return
-        prefs.edit()
+        val edit = prefs.edit()
             .putString(REMOTES, json.encodeToString(remoteList, saved - gone))
             .remove(TOKEN + key(gone.url))
             .remove(SESSION + key(gone.url))
@@ -143,7 +152,9 @@ class HostStore(private val prefs: SharedPreferences) {
             .remove(MUTED_TABS + key(gone.url))
             .remove(OPEN_LINKS + gone.id)
             .remove(TAB_STARTS + gone.id)
-            .apply()
+        // Its login's record goes with it, as the host key trusted for that login does (#795): the person was told it is removed from this phone.
+        sshRouteKey(gone.url)?.let { edit.remove(SSH_ROUTE + it) }
+        edit.apply()
     }
 
     /**
@@ -187,6 +198,40 @@ class HostStore(private val prefs: SharedPreferences) {
 
     private fun writeTabStarts(id: String, list: List<TabStart>) =
         prefs.edit().apply { if (list.isEmpty()) remove(TAB_STARTS + id) else putString(TAB_STARTS + id, json.encodeToString(tabStartList, list)) }.apply()
+
+    /**
+     * How the ssh login [url] is reached, what its Advanced rows keep ([SshRoute], #886): null for an address that is not an ssh
+     * login, and for a login nothing is kept for. Kept by the login's canonical form ([usableUrl]), as the SSH pool's own file
+     * names it: two spellings of one address read one record, and a renamed remote leaves it; removing the remote takes it
+     * ([removeRemote]).
+     */
+    fun sshRoute(url: String): SshRoute? = sshRouteKey(url)?.let { key -> prefs.getString(SSH_ROUTE + key, null) }?.let { text ->
+        runCatching { json.decodeFromString(SshRoute.serializer(), text) }.getOrNull()
+    }
+
+    /**
+     * Keep what the Advanced rows hold for the ssh login [url] (#886): [draft]'s jump hosts, in their order, and its proxy, once each
+     * is one the locator rules take ([SshRouteDraft.route]). The proxy's password is never kept: no saved form has a field for it.
+     * A route with no jump host and no proxy is forgotten, as a login reached by its own address needs no record, and forgetting one
+     * that has none changes nothing. Returns whether the draft was kept as it stood: false for an address that is not an ssh login,
+     * or a hop that is no login or is the login itself, or a proxy field that is refused, which keeps what was kept before.
+     */
+    fun saveSshRoute(url: String, draft: SshRouteDraft): Boolean {
+        val key = sshRouteKey(url) ?: return false
+        val route = draft.route() ?: return false
+        // A hop that is the login itself is no route to it: the rows refuse it, and so does the store.
+        if (route.jumps.any { checkJump(it).url == key }) return false
+        if (route.isEmpty()) {
+            if (!prefs.contains(SSH_ROUTE + key)) return true
+            prefs.edit().remove(SSH_ROUTE + key).apply()
+        } else {
+            prefs.edit().putString(SSH_ROUTE + key, json.encodeToString(SshRoute.serializer(), route)).apply()
+        }
+        return true
+    }
+
+    /** The key an ssh login's record is kept under: the login in its canonical form. Null for any other address. */
+    private fun sshRouteKey(url: String): String? = usableUrl(url)?.takeIf(::isSshLocator)
 
     /** The reconnect token the server at [url] itself issued: [token] with the remote's own address. */
     fun token(url: String): String? = token(url, ownAddress(url))
@@ -284,6 +329,7 @@ class HostStore(private val prefs: SharedPreferences) {
         const val MUTED_TABS = "mutedTabs:"
         const val SESSION = "session:"
         const val TAB_STARTS = "tabStarts:"
+        const val SSH_ROUTE = "sshRoute:"
         /** The one switch of #546, read only until it became one for each remote (#557). */
         const val REMOTE_CONTROL = "remoteControl"
         const val OPEN_LINKS = "openLinks:"

@@ -70,6 +70,7 @@ import io.github.yhzion.velo.PaneAddress
 import io.github.yhzion.velo.LocalPaneOpenRules
 import io.github.yhzion.velo.core.PaneJump
 import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.core.SshRouteDraft
 import io.github.yhzion.velo.core.SessionInfo
 import io.github.yhzion.velo.core.WindowInfo
 import io.github.yhzion.velo.core.UiState
@@ -451,9 +452,9 @@ internal fun Workspace(
     // a core that is down. The cover is not drawn for a removed remote, because its empty pane
     // area already says what happened.
     val covered = paused && !removedActive
-    /** Save a remote; when that changes the remote drawn here (the removed one saved again), the rule of [showing] applies. */
-    fun addRemote(label: String, url: String, pairing: Boolean = false): String? {
-        val taken = if (pairing) app.pairRemote(label, url) else app.addRemote(label, url)
+    /** Save a remote, with what its Advanced rows hold for an ssh login ([route], #886); when that changes the remote drawn here (the removed one saved again), the rule of [showing] applies. */
+    fun addRemote(label: String, url: String, route: SshRouteDraft = SshRouteDraft(), pairing: Boolean = false): String? {
+        val taken = if (pairing) app.pairRemote(label, url, route) else app.addRemote(label, url, route)
         if (app.active !== conn) showing {}()
         return taken
     }
@@ -1971,7 +1972,7 @@ internal fun Workspace(
         }
     }
     // Both dialogs act on the sidebar's rows: a sidebar that covers the panes stays open behind them.
-    if (adding) AddRemoteDialog(add = { label, url -> addRemote(label, url, pairing = true) }, onDismiss = { adding = false }, tailnetState = Tailnet.state)
+    if (adding) AddRemoteDialog(add = { label, url, route -> addRemote(label, url, route, pairing = true) }, onDismiss = { adding = false }, saved = app.saved, tailnetState = Tailnet.state)
     removing?.let { remote ->
         // Removing the remote drawn here empties the panes: that follows the rule of showing().
         val remove = if (remote == activeRemote) showing { app.removeRemote(remote.id) } else ({ app.removeRemote(remote.id) })

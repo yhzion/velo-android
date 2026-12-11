@@ -20,6 +20,7 @@ import io.github.yhzion.velo.core.DefaultNetwork
 import io.github.yhzion.velo.core.SessionInfo
 import io.github.yhzion.velo.core.ConnectionEnds
 import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.core.SshRouteDraft
 import io.github.yhzion.velo.core.remoteWithUrl
 import io.github.yhzion.velo.core.hostKey
 import io.github.yhzion.velo.core.isSshLocator
@@ -1028,11 +1029,13 @@ class AppController(
 
     /**
      * Save a remote on the phone and connect to it: a server found on the tailnet, a typed
-     * URL or a scanned QR code. Returns the label of the saved remote that already has [url]
-     * (nothing changes), else null. No server is told.
+     * URL or a scanned QR code. [route] is what its Advanced rows hold for an ssh login (#886),
+     * kept on the phone once the remote is saved. Returns the label of the saved remote that
+     * already has [url] (nothing changes), else null. No server is told.
      */
-    fun addRemote(label: String, url: String): String? {
+    fun addRemote(label: String, url: String, route: SshRouteDraft = SshRouteDraft()): String? {
         val taken = remotes.add(label, url)
+        if (taken == null) store.saveSshRoute(url, route)
         // It became the active remote: the person is at its place (#634).
         if (taken == null && activeRemote?.let { hostKey(it.url) == hostKey(url) } == true) places.visits.wentToRemote(hostKey(url))
         return taken
@@ -1042,8 +1045,8 @@ class AppController(
     var pairingRemoteId by mutableStateOf(prefs.getString("pairingRemoteId", null))
         private set
 
-    fun pairRemote(label: String, url: String): String? {
-        val existing = addRemote(label, url)
+    fun pairRemote(label: String, url: String, route: SshRouteDraft = SshRouteDraft()): String? {
+        val existing = addRemote(label, url, route)
         if (existing == null && !url.startsWith("/")) {
             setPairingRemote(remoteWithUrl(saved, url)?.id)
         }

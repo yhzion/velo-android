@@ -199,9 +199,10 @@ class TailnetLockTest {
             CompositionLocalProvider(LocalClipboardManager provides clipboard) {
                 VeloTheme(UiSize.Medium) {
                     AddRemoteDialog(
-                        add = { _, _ -> null },
+                        add = { _, _, _ -> null },
                         onDismiss = {},
                         address = "https://studio.example.ts.net",
+                        saved = emptyList(),
                         tailnetState = tailnetState,
                     )
                 }
@@ -273,7 +274,7 @@ class TailnetLockTest {
                 androidx.compose.foundation.layout.Box(Modifier.semantics { testTagsAsResourceId = true }) {
                     VeloTheme(UiSize.Medium) {
                         if (mode == "settings") DeviceSettings(host)
-                        else AddRemoteDialog(add = { _, _ -> null }, onDismiss = {}, tailnetState = TailnetState.LockedOut(nodeKey))
+                        else AddRemoteDialog(add = { _, _, _ -> null }, onDismiss = {}, saved = emptyList(), tailnetState = TailnetState.LockedOut(nodeKey))
                     }
                 }
             }

@@ -364,7 +364,7 @@ private fun OpenLinksRow(app: AppController, remote: Remote) {
  */
 private const val NOTICE_STEP_MS = 200L
 
-/** The details of [remote] from its menu: the running server's version and API revision, and for an ssh remote what the phone remembers for its login ([SshDetails]). */
+/** The details of [remote] from its menu: the running server's version and API revision, and for an ssh remote its jump hosts and proxy ([SshRouteSetting]) and what the phone remembers for its login ([SshDetails]). */
 @Composable
 internal fun RemoteDetailsPanel(app: AppController, remote: Remote, onDismiss: () -> Unit) {
     val s = VeloTheme.sizes
@@ -391,6 +391,7 @@ internal fun RemoteDetailsPanel(app: AppController, remote: Remote, onDismiss: (
                 end?.node?.let { ServerDetail("Built-in node at that time", listOf(it)) }
                 OpenLinksRow(app, remote)
                 TabStartsEditor(app.store, remote)
+                if (ssh) SshRouteSetting(app, remote)
                 if (ssh) SshDetails(app, remote)
                 VeloButton("Done", onDismiss)
             }

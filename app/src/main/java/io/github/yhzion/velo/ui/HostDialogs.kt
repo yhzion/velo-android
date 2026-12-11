@@ -36,6 +36,11 @@ import io.github.yhzion.velo.Tailnet
 import io.github.yhzion.velo.TailnetState
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.remoteLabel
+import io.github.yhzion.velo.core.SshRouteDraft
+import io.github.yhzion.velo.core.isSshLocator
+import io.github.yhzion.velo.core.readyToConfirm
+import io.github.yhzion.velo.core.route
+import io.github.yhzion.velo.core.withTypedHopAdded
 import io.github.yhzion.velo.ui.screenSafeDrawing
 
 import io.github.yhzion.velo.ui.theme.VeloDialog
@@ -51,33 +56,44 @@ import io.github.yhzion.velo.ui.theme.rounded
  * it. [add] returns the label of the remote that already has the URL (the dialog stays open and
  * says so), else null once saved. A blank label becomes the machine name. The address, which a
  * remote needs, has the keys first. [label] and [address] fill it as it opens.
+ *
+ * For an address the core takes as an ssh login, an Advanced row under the address holds the login's jump hosts and proxy (#886,
+ * [SshRouteRows]); there is none for any other address, which judges nothing of what the rows hold. What they hold goes to [add] with
+ * the label and the URL, and Add stays disabled while a hop or a proxy field in it is refused; a hop typed and not yet added is added
+ * then. An address a saved remote already has keeps the rows that remote has, and the dialog says so. [saved] are the remotes it
+ * offers as a jump host.
  */
 @Composable
 fun AddRemoteDialog(
-    add: (label: String, url: String) -> String?,
-    onDismiss: () -> Unit,
-    label: String = "",
-    address: String = "",
+    add: (label: String, url: String, route: SshRouteDraft) -> String?, onDismiss: () -> Unit, label: String = "", address: String = "",
+    saved: List<Remote>,
     tailnetState: TailnetState = Tailnet.state,
 ) {
     val context = LocalContext.current
     var name by remember { mutableStateOf(label) }
     var typed by remember { mutableStateOf(RemoteAddressInput(address)) }
     var taken by remember { mutableStateOf<String?>(null) }
+    // Memory only: the draft holds the proxy's password, which is never kept.
+    var route by remember { mutableStateOf(SshRouteDraft()) }
+    var advanced by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
     var cameraUnavailable by remember { mutableStateOf(false) }
     var cameraDenied by remember { mutableStateOf(false) }
     val fieldFocus = remember { FocusRequester() }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { scanning = it; cameraDenied = !it }
     val accepted = typed.acceptedUrl
+    val sshLogin = accepted?.takeIf(::isSshLocator)
+    // Only an ssh login's rows are on screen to be judged: another address saves none of what they hold.
+    val refused = sshLogin?.let { !route.readyToConfirm(target = it) } ?: false
+    val ready = accepted != null && !refused
     val lockedOut = tailnetState as? TailnetState.LockedOut
     var showLockout by remember(lockedOut != null) { mutableStateOf(false) }
 
-    VeloDialog("Add Remote", onDismiss, confirmText = "Add", modifier = Modifier.testTag("add-remote-dialog"), confirmEnabled = accepted != null,
+    VeloDialog("Add Remote", onDismiss, confirmText = "Add", modifier = Modifier.testTag("add-remote-dialog"), confirmEnabled = ready,
         fieldFocus = fieldFocus, tagPrefix = "add-remote", scrimTag = "dialog-scrim", onConfirm = {
             val url = typed.acceptedUrl
-            if (url != null) {
-                val have = add(name.trim(), url)
+            if (url != null && !refused) {
+                val have = add(name.trim(), url, route.withTypedHopAdded())
                 if (have != null) taken = have else onDismiss()
             }
         }) {
@@ -107,6 +123,16 @@ fun AddRemoteDialog(
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Default.QrCodeScanner, "Scan QR code", Modifier.size(VeloTheme.medium(18.dp)), tint = glass.text) }
             })
+        // Only for an address the core takes as an ssh login (#886).
+        sshLogin?.let { login ->
+            SshRouteRows(advanced, { advanced = !advanced }, route, { route = it; taken = null }, saved, target = login, tagPrefix = "add-remote")
+            // An address a saved remote already has: nothing of these rows is kept, and that remote's are the ones to change.
+            val kept = route.withTypedHopAdded().route()
+            if (kept != null && !kept.isEmpty()) taken?.let { label ->
+                Text(notSavedNote(label), Modifier.fillMaxWidth().testTag("add-remote-route-not-saved"), style = VeloTheme.type.caption,
+                    color = VeloTheme.surface.secondary)
+            }
+        }
         if (cameraUnavailable) Text(CameraUnavailableMessage, color = VeloTheme.surface.secondary)
         if (cameraDenied) CameraDeniedNotice { cameraDenied = false }
         if (scanning) {
@@ -121,6 +147,9 @@ fun AddRemoteDialog(
         AddressExamples()
     }
 }
+
+/** What the dialog says under the Advanced rows once Add found the address saved already: nothing of them is kept. */
+internal fun notSavedNote(label: String): String = "Not saved: $label is already saved. Change its jump hosts and proxy in its details."
 
 /** What an address looks like: a Rex server's and an ssh login's, in a box under the fields. */
 @Composable
