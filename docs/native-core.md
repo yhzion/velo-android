@@ -3622,8 +3622,10 @@ adds none:
 - A login whose route carries a SOCKS5 or HTTP CONNECT proxy (`native/tailscale/rexssh/proxy.go`,
   #888) dials its first connection (the target, or the first jump host when jumps are also set)
   through the proxy, resolving the target hostname on the proxy. When the proxy authenticates,
-  the pool asks `proxy_password` once per login (never stored); unreachable, timed-out or
-  CONNECT-refusing proxies fail with `unreachable`, refused auth with `password_refused`, and a
+  the pool asks `proxy_password` (never stored on disk) and keeps an accepted password in memory
+  until the login connects, is forgotten, changes route, or fails auth so retries and other logins
+  sharing the proxy do not re-prompt; unreachable, timed-out or CONNECT-refusing proxies fail with
+  `unreachable`, refused auth (or a SOCKS5 password over 255 bytes) with `password_refused`, and a
   malformed proxy in the stored route fails with `malformed`.
 
 JNI (`SshNative`): `init(stateDir): Int`, `questions(): String?`, `answer(id: Long,

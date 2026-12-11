@@ -142,9 +142,10 @@ type Pool struct {
 	targets     map[string]*target
 	left        map[*target]struct{} // forgotten targets that still hold a rider's connection or a chain's login, so CloseAll shuts them too
 	routes      map[string]sshRoute  // under mu; by a target's key: its jump hosts and proxy (SetRoute, route.go)
-	proxyPasses map[proxyAuthKey]*proxySecret   // in-memory accepted proxy passwords while unfinished logins hold them (#888)
-	proxyAsking map[proxyAuthKey]*proxyAskFlight // in-flight proxy_password prompts coalesced per proxy (#888)
-	proxyRetry  map[string]bool                 // targets whose previous proxy auth was refused, so the next prompt carries Retry
+	proxyPasses map[proxyAuthKey]*proxySecret // in-memory accepted proxy passwords while unfinished logins hold them (#888)
+	proxyRetry  map[string]bool               // targets whose previous proxy auth was refused, so the next prompt carries Retry
+	proxyGen    map[string]uint64             // bumped on Forget/SetRoute/login finish so stale dials cannot re-attach a holder
+	proxyEpoch  uint64                        // bumped on CloseAll so dials started before CloseAll cannot re-attach a holder
 }
 
 // NewPool remembers server sockets in stateDir/host-endpoints.json ("" keeps them in
@@ -172,8 +173,8 @@ func NewPool(stateDir string, dial DialFunc, ask Asker) *Pool {
 		left:              map[*target]struct{}{},
 		routes:            map[string]sshRoute{},
 		proxyPasses:       map[proxyAuthKey]*proxySecret{},
-		proxyAsking:       map[proxyAuthKey]*proxyAskFlight{},
 		proxyRetry:        map[string]bool{},
+		proxyGen:          map[string]uint64{},
 	}
 	p.store = newEndpointStore(stateDir, func() time.Time { return p.now() })
 	return p
@@ -495,19 +496,16 @@ func (p *Pool) CloseAll() {
 	p.mu.Lock()
 	targets := p.targets
 	left := p.left
-	asking := p.proxyAsking
 	for _, s := range p.proxyPasses {
 		clear(s.pass)
 	}
 	p.targets = map[string]*target{}
 	p.left = map[*target]struct{}{}
 	p.proxyPasses = map[proxyAuthKey]*proxySecret{}
-	p.proxyAsking = map[proxyAuthKey]*proxyAskFlight{}
 	p.proxyRetry = map[string]bool{}
+	p.proxyGen = map[string]uint64{}
+	p.proxyEpoch++
 	p.mu.Unlock()
-	for _, f := range asking {
-		f.cancel()
-	}
 	for _, tg := range targets {
 		tg.shut()
 	}

@@ -365,12 +365,14 @@ class SshQuestionsTest {
     }
 
     @Test
-    fun aProxyPasswordIsKeptInMemoryForRetriesAndSharedProxiesUntilConnectedOrClosed() {
-        val promptText = "Enter the proxy password for corp on proxy.example:1080."
+    fun aProxyPasswordIsKeptInMemoryPerRemoteAndNotSharedUnacceptedOrLeftStale() {
+        val promptA = "Enter the proxy password for corp on proxy-a.example:1080."
+        val promptB = "Enter the proxy password for corp on proxy-b.example:1080."
         val firstRemote = target
         val secondRemote = "ssh://bob@other.example:2222"
-        val q1 = SshQuestion(1, "proxy_password", firstRemote, promptText)
-        val q2 = SshQuestion(2, "proxy_password", secondRemote, promptText)
+        val q1A = SshQuestion(1, "proxy_password", firstRemote, promptA)
+        val q2A = SshQuestion(2, "proxy_password", secondRemote, promptA)
+        val q1B = SshQuestion(3, "proxy_password", firstRemote, promptB)
 
         val pool = FakePool()
         val prefs = FakePrefs()
@@ -378,41 +380,93 @@ class SshQuestionsTest {
         val notices = RecordingNotices()
         val questions = SshQuestions(pool, secrets, notices)
 
-        // Two concurrent chains wait on the same proxy: answering the first answers the second too without asking again.
-        val asked1 = pool.ask(q1)
-        val asked2 = pool.ask(q2)
+        // P2-1: T1 and T2 both ask; T1 is disconnected before answering -> T2 keeps its own question and is never declined.
+        val w1 = pool.ask(q1A)
+        val w2 = pool.ask(q2A)
+        questions.poll()
+        assertEquals(w1, questions.pending.value)
+        questions.disconnected(firstRemote)
+        assertEquals(listOf(Triple(w1.id, "", false)), pool.answers)
+        assertEquals(w2, questions.pending.value)
+        questions.answer(w2.id, "good-secret", ok = true, savePassword = false, installKey = false)
+        assertEquals(Triple(w2.id, "good-secret", true), pool.answers.last())
+        assertNull(questions.pending.value)
+        questions.connected(secondRemote)
+        questions.opened(firstRemote)
+
+        // Same for removing T1 while both wait.
+        val r1 = pool.ask(q1A)
+        val r2 = pool.ask(q2A)
+        questions.poll()
+        questions.removed(firstRemote)
+        assertEquals(Triple(r1.id, "", false), pool.answers.last())
+        assertEquals(r2, questions.pending.value)
+        questions.answer(r2.id, "good-secret", ok = true, savePassword = false, installKey = false)
+        assertEquals(Triple(r2.id, "good-secret", true), pool.answers.last())
+        questions.connected(secondRemote)
+        questions.opened(firstRemote)
+
+        // Two concurrent chains waiting on the same proxy: answering one dialog answers both waiting questions, never storing to prefs/secrets.
+        val asked1 = pool.ask(q1A)
+        val asked2 = pool.ask(q2A)
         questions.poll()
         assertEquals(asked1, questions.pending.value)
         questions.answer(asked1.id, "proxy-secret", ok = true, savePassword = true, installKey = true)
-        assertEquals(listOf(Triple(asked1.id, "proxy-secret", true), Triple(asked2.id, "proxy-secret", true)), pool.answers)
+        assertEquals(Triple(asked1.id, "proxy-secret", true), pool.answers[pool.answers.size - 2])
+        assertEquals(Triple(asked2.id, "proxy-secret", true), pool.answers.last())
         assertNull(questions.pending.value)
         assertTrue(questions.needsAnswer.value.isEmpty())
-        // Never written to preferences or SshSecrets.
-        assertFalse(prefsText(prefs).contains("proxy-secret"))
+        assertFalse(secrets.hasPassword(firstRemote))
+        assertFalse(secrets.hasPassword(secondRemote))
+        assertNull(secrets.password(firstRemote))
+        assertTrue(prefs.all.isEmpty())
 
-        // A retryable failure redials firstRemote: answered from memory without asking the user.
-        val redial = pool.ask(q1)
+        // P3-1: Kotlin shares an in-memory answer ONLY with the same remote's retry, never sending an unaccepted password to another remote.
+        val redialFirst = pool.ask(q1A)
         questions.poll()
         assertNull(questions.pending.value)
-        assertEquals(Triple(redial.id, "proxy-secret", true), pool.answers.last())
+        assertEquals(Triple(redialFirst.id, "proxy-secret", true), pool.answers.last())
 
-        // A retry=true question means the proxy rejected the password: cache drops and the user is asked again.
-        val rejected = pool.ask(q1.copy(retry = true))
+        val wrongOnFirst = pool.ask(q1A.copy(retry = true))
         questions.poll()
-        assertEquals(rejected, questions.pending.value)
-        questions.answer(rejected.id, "new-secret", ok = true, savePassword = false, installKey = false)
-        assertEquals(Triple(rejected.id, "new-secret", true), pool.answers.last())
+        assertEquals(wrongOnFirst, questions.pending.value)
+        questions.answer(wrongOnFirst.id, "wrong-secret", ok = true, savePassword = false, installKey = false)
+        // Now secondRemote connects to the same proxy: Kotlin MUST ask the user instead of auto-sending firstRemote's wrong password.
+        val secondConnects = pool.ask(q2A)
+        questions.poll()
+        assertEquals(secondConnects, questions.pending.value)
+        questions.answer(secondConnects.id, "right-secret", ok = true, savePassword = false, installKey = false)
+        questions.connected(secondRemote)
 
-        // Once the login connects, the in-memory password goes and a new login asks again.
+        // P3-2: changing firstRemote's proxy drops the previous proxy's password from memory even if the new prompt is canceled.
+        val switchToB = pool.ask(q1B)
+        questions.poll()
+        assertEquals(switchToB, questions.pending.value)
+        questions.answer(switchToB.id, "", ok = false, savePassword = false, installKey = false)
+        // Switching back to proxy A must ask again (A's old password was dropped as soon as B was seen).
+        val backToA = pool.ask(q1A)
+        questions.poll()
+        assertEquals(backToA, questions.pending.value)
+        questions.answer(backToA.id, "a-again", ok = true, savePassword = false, installKey = false)
+
+        // Disconnecting clears the in-memory password so a later login asks again (P3-5).
+        questions.disconnected(firstRemote)
+        questions.opened(firstRemote)
+        val afterDisconnect = pool.ask(q1A)
+        questions.poll()
+        assertEquals(afterDisconnect, questions.pending.value)
+        questions.answer(afterDisconnect.id, "post-disc", ok = true, savePassword = false, installKey = false)
+
+        // Connecting clears the in-memory password so a later login asks again.
         questions.connected(firstRemote)
-        val fresh = pool.ask(q1)
+        val afterConnect = pool.ask(q1A)
         questions.poll()
-        assertEquals(fresh, questions.pending.value)
-        questions.answer(fresh.id, "again-secret", ok = true, savePassword = false, installKey = false)
+        assertEquals(afterConnect, questions.pending.value)
+        questions.answer(afterConnect.id, "post-conn", ok = true, savePassword = false, installKey = false)
 
         // Explicit Reconnect (retry) also clears the in-memory password.
         questions.retry(firstRemote)
-        val afterReconnect = pool.ask(q1)
+        val afterReconnect = pool.ask(q1A)
         questions.poll()
         assertEquals(afterReconnect, questions.pending.value)
     }

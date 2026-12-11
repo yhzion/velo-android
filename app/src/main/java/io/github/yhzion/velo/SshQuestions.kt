@@ -388,13 +388,12 @@ class SshQuestions(
      */
     private val candidates = HashMap<String, SavedPassword>()
     /**
-     * Proxy passwords the user gave, in memory only (never persisted to [secrets]): keyed by the
-     * proxy prompt text so retries of an unfinished login and a second chain sharing the proxy
-     * answer without asking again, with the same lifetime as [candidates] (#888).
+     * Proxy passwords the user gave, in memory only (never persisted to [secrets]): keyed by
+     * target login with the proxy prompt text it was given for, so a retry of the same remote's
+     * unfinished login answers without asking again, another remote never receives an unaccepted
+     * password, and switching a remote to another proxy drops the previous entry (#888).
      */
-    private val proxyCandidates = HashMap<String, String>()
-    /** Targets holding an in-memory entry in [proxyCandidates], so connect/disconnect/retry clears it when unused. */
-    private val proxyCandidateKeys = HashMap<String, String>()
+    private val proxyCandidates = HashMap<String, Pair<String, String>>()
     /** Target to the specific native handshake whose password answer authorized a key install. */
     private val installs = HashMap<String, Long>()
     /**
@@ -471,8 +470,7 @@ class SshQuestions(
             if (!q.afterStall) secrets.forgetPassword(q.target)
         }
         if (q.kind == "proxy_password" && q.retry) {
-            proxyCandidates.remove(q.text)
-            proxyCandidateKeys.entries.removeAll { it.value == q.text }
+            proxyCandidates.remove(q.target)
         }
         return when (q.kind) {
             "hostkey" -> autoAnswer(q, secrets.hostKey(q.text)?.let { mapOf(q.text to it) }.orEmpty(), emptyMap())
@@ -483,10 +481,12 @@ class SshQuestions(
                 val password = if (q.retry || q.afterStall) null else passwordFor(q.target, trusted)
                 autoAnswer(q, hostKeys, password?.let { mapOf(q.target to it) }.orEmpty())
             }
-            "proxy_password" -> proxyCandidates[q.text]?.takeIf { !q.retry }?.let { cached ->
-                proxyCandidateKeys[q.target] = q.text
-                AutoAnswer.Answer(cached)
-            } ?: AutoAnswer.AskUser
+            "proxy_password" -> {
+                val given = proxyCandidates[q.target]
+                if (given != null && given.first != q.text) proxyCandidates.remove(q.target)
+                val cached = proxyCandidates[q.target]?.takeIf { !q.retry && it.first == q.text }?.second
+                if (cached != null) AutoAnswer.Answer(cached) else autoAnswer(q, emptyMap(), emptyMap())
+            }
             else -> autoAnswer(q, emptyMap(), emptyMap())
         }
     }
@@ -550,8 +550,7 @@ class SshQuestions(
                 }
             }
             "proxy_password" -> {
-                proxyCandidates[q.text] = text
-                proxyCandidateKeys[q.target] = q.text
+                proxyCandidates[q.target] = q.text to text
                 pool.answer(id, text, true).also { answerProxyPasswords(q.text, text) }
             }
             else -> pool.answer(id, text, true)
@@ -573,20 +572,13 @@ class SshQuestions(
         }
     }
 
-    /** Other proxy_password questions waiting for the same proxy, answered from the password just entered (#888). */
+    /** Other proxy_password questions waiting at the same time for the same proxy, answered from the dialog just submitted (#888). */
     private fun answerProxyPasswords(promptText: String, password: String) {
         for (other in asked.values.filter { it.kind == "proxy_password" && it.text == promptText }) {
             asked.remove(other.id)
-            proxyCandidateKeys[other.target] = promptText
             pool.answer(other.id, password, true)
             settleIfDone(other.target)
         }
-    }
-
-    /** Drops [target]'s hold on its in-memory proxy password and removes it when no other login holds it (#888). */
-    private fun clearProxyCandidate(target: String) {
-        val key = proxyCandidateKeys.remove(target) ?: return
-        if (key !in proxyCandidateKeys.values) proxyCandidates.remove(key)
     }
 
     /**
@@ -609,7 +601,7 @@ class SshQuestions(
 
     private fun loginConnected(target: String) {
         clearHostNotices(target)
-        clearProxyCandidate(target)
+        proxyCandidates.remove(target)
         if (logins.remove(target) == false) {
             candidates.remove(target)
             installs.remove(target)
@@ -652,7 +644,7 @@ class SshQuestions(
     /** The user reconnects [target]: it no longer waits for an answer; the next login asks again if it must. */
     fun retry(target: String) {
         clearHostNotices(target)
-        clearProxyCandidate(target)
+        proxyCandidates.remove(target)
         if (target in needsAnswerFlow.value) settle(target)
     }
 
@@ -729,7 +721,7 @@ class SshQuestions(
             installs.remove(target)
             logins.remove(target)
         }
-        clearProxyCandidate(target)
+        proxyCandidates.remove(target)
         if (forgetPassword) secrets.forgetPassword(target)
         // The target has no login under way from now on: a list of the pool read before this is not its login's, and
         // nothing is answered, asked or noticed for it until a new login opens it.

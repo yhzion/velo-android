@@ -21,7 +21,9 @@ const answerCancel = "cancel"
 //     host_key_changed and asks nothing else).
 //   - password: Text identifies the SSH username and host; answer with the password.
 //   - proxy_password: Text identifies the proxy username and proxy host:port; answer with
-//     the proxy password (asked at most once per login and never stored, #888).
+//     the proxy password. Never stored on disk; an accepted password stays in memory until
+//     the unfinished login connects, is forgotten, changes route, or fails auth, so retries
+//     and other logins sharing the proxy during that window do not re-prompt (#888).
 //   - prompt: a keyboard-interactive question; Text is the host's question, Echo whether
 //     the answer may be shown.
 //   - notice: selectable host text while authentication waits. It accepts no answer.

@@ -640,6 +640,12 @@ func TestSOCKS5WrongPasswordAndAuthRequiredErrorsNameProxyAndNeverPassword(t *te
 	if srv.Logins() != 0 {
 		t.Errorf("target received %d logins, want 0", srv.Logins())
 	}
+	// The next prompt after a proxy auth rejection carries Retry=true (P3-5).
+	_, _ = p.Open(ctxFor(t, 10*time.Second), srv.locator())
+	qs := a.questions()
+	if len(qs) != 2 || !qs[1].Retry {
+		t.Errorf("second proxy_password question = %+v, want Retry=true after proxy rejection", qs)
+	}
 
 	// Empty username against an auth-requiring proxy: sends no auth, fails naming proxy, asks no password.
 	p2 := newTestPool(t, t.TempDir(), a)
@@ -649,8 +655,8 @@ func TestSOCKS5WrongPasswordAndAuthRequiredErrorsNameProxyAndNeverPassword(t *te
 	if e.Code != "password_refused" || !strings.Contains(e.Sentence, proxy.hostPort()) {
 		t.Fatalf("empty username error = %+v, want password_refused naming %s", *e, proxy.hostPort())
 	}
-	if got := a.count("proxy_password"); got != 1 {
-		t.Errorf("empty username asked proxy_password (total %d, want still 1)", got)
+	if got := a.count("proxy_password"); got != 2 {
+		t.Errorf("empty username asked proxy_password (total %d, want still 2)", got)
 	}
 }
 
@@ -781,6 +787,12 @@ func TestHTTPConnectBasicAuth407And403AndNonConnectErrors(t *testing.T) {
 	if got := wrongAsker.count("proxy_password"); got != 1 {
 		t.Errorf("proxy_password questions = %d, want 1", got)
 	}
+	// Next prompt after HTTP 407 rejection carries Retry=true (P3-5).
+	_, _ = pWrong.Open(ctxFor(t, 10*time.Second), srv.locator())
+	wqs := wrongAsker.questions()
+	if len(wqs) != 2 || !wqs[1].Retry {
+		t.Errorf("second HTTP proxy_password question = %+v, want Retry=true after 407 rejection", wqs)
+	}
 
 	// 407 with empty username: fails naming proxy and 407, asks no password.
 	pNoUser := newTestPool(t, t.TempDir(), wrongAsker)
@@ -790,8 +802,8 @@ func TestHTTPConnectBasicAuth407And403AndNonConnectErrors(t *testing.T) {
 	if e.Code != "password_refused" || !strings.Contains(e.Sentence, authProxy.hostPort()) || !strings.Contains(e.Sentence, "407") {
 		t.Fatalf("HTTP 407 no username = %+v, want password_refused naming proxy and 407", *e)
 	}
-	if got := wrongAsker.count("proxy_password"); got != 1 {
-		t.Errorf("empty username asked proxy_password (total %d, want still 1)", got)
+	if got := wrongAsker.count("proxy_password"); got != 2 {
+		t.Errorf("empty username asked proxy_password (total %d, want still 2)", got)
 	}
 
 	// Canceling the HTTP proxy password question fails with declined/canceled.
@@ -1302,11 +1314,13 @@ func TestProxyPasswordReusedInMemoryAcrossRetryableFailuresAndClearedOnForget(t 
 		if got := a.count("proxy_password"); got != 2 {
 			t.Fatalf("proxy_password questions after mid-retry Forget = %d, want 2", got)
 		}
-		// Once connected, the in-memory password is released too, so a new login after Forget asks again.
-		p.Forget(srv.locator())
-		roundTrip(t, mustOpen(t, p, srv.locator()), srv, "after post-connect forget")
+		// Once connected, Pool.login releases the in-memory proxy password WITHOUT Forget (P3-5):
+		// closing the server connection forces a fresh login that must ask again.
+		srv.closeConns()
+		waitFor(t, 5*time.Second, "the target connection to end", func() bool { return !p.connected(srv.locator()) })
+		roundTrip(t, mustOpen(t, p, srv.locator()), srv, "after server disconnect without forget")
 		if got := a.count("proxy_password"); got != 3 {
-			t.Errorf("proxy_password questions after post-connect Forget = %d, want 3", got)
+			t.Errorf("proxy_password questions after login-success release = %d, want 3", got)
 		}
 	})
 
@@ -1414,57 +1428,193 @@ func TestSOCKS5PasswordLongerThan255BytesExplainsLimit(t *testing.T) {
 	if len(auth) != 0 {
 		t.Errorf("auth sent = %q, want none (rejected locally before RFC 1929 write)", auth)
 	}
+	// P3-4: the local length rejection must not set Retry=true on the next prompt (the proxy never rejected anything).
+	_, _ = p.Open(ctxFor(t, 10*time.Second), srv.locator())
+	lqs := a.questions()
+	if len(lqs) != 2 || lqs[1].Retry {
+		t.Errorf("second prompt after >255-byte error = %+v, want Retry=false", lqs)
+	}
 }
 
-// P3-2: two chains sharing the same first jump host and authenticating proxy ask the user only once.
-func TestTwoChainsSharingFirstHopAndProxyAskOnce(t *testing.T) {
-	hopSrv := newTestServer(t)
-	t1 := newTestServer(t)
-	t2 := newTestServer(t)
-	for _, s := range []*testServer{hopSrv, t1, t2} {
-		s.install("rex")
-	}
-	proxy := newFakeSOCKS5(t)
-	proxy.set(func(f *fakeSOCKS5) { f.requireAuth = true; f.user = "corp"; f.pass = "shared-secret" })
+// P2-1 & P3-2 (round 3): each remote asks its own proxy_password question (no Go-side cross-remote coalescing),
+// so disconnecting or removing T1 before answering never declines T2; and once T1's proxy password is accepted in Go's
+// memory cache, a second chain T2 reaching the same proxy answers from memory without asking the user.
+func TestTwoChainsSharingProxySurvivePeerForgetAndReuseAcceptedPassword(t *testing.T) {
+	t.Run("forgetting T1 while waiting does not decline T2", func(t *testing.T) {
+		for _, mode := range []string{"disconnect", "remove"} {
+			t.Run(mode, func(t *testing.T) {
+				hopSrv := newTestServer(t)
+				t1 := newTestServer(t)
+				t2 := newTestServer(t)
+				for _, s := range []*testServer{hopSrv, t1, t2} {
+					s.install("rex")
+				}
+				proxy := newFakeSOCKS5(t)
+				proxy.set(func(f *fakeSOCKS5) { f.requireAuth = true; f.user = "corp"; f.pass = "shared-secret" })
 
-	a := &asker{fn: func(q Question) (string, bool) {
-		switch q.Kind {
-		case "hostkey":
-			return "trust", true
-		case "proxy_password":
-			time.Sleep(100 * time.Millisecond) // let both chains overlap in proxy auth
-			return "shared-secret", true
-		}
-		return "", false
-	}}
-	p := newTestPool(t, t.TempDir(), a)
-	routeJS := record(proxy.json("socks5", "corp"), hop(hopSrv))
-	mustSetRoute(t, p, t1.locator(), routeJS)
-	mustSetRoute(t, p, t2.locator(), routeJS)
+				q := NewQueue()
+				p := newTestPool(t, t.TempDir(), q)
+				routeJS := record(proxy.json("socks5", "corp"), hop(hopSrv))
+				mustSetRoute(t, p, t1.locator(), routeJS)
+				mustSetRoute(t, p, t2.locator(), routeJS)
 
-	var wg sync.WaitGroup
-	conns := make([]net.Conn, 2)
-	errs := make([]error, 2)
-	locs := []string{t1.locator(), t2.locator()}
-	for i := range 2 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			conns[i], errs[i] = p.Open(ctxFor(t, 10*time.Second), locs[i])
-		}()
-	}
-	wg.Wait()
-	for i := range 2 {
-		if errs[i] != nil {
-			t.Fatalf("Open %d: %v", i, errs[i])
+				res1 := make(chan error, 1)
+				res2 := make(chan struct {
+					c   net.Conn
+					err error
+				}, 1)
+				go func() {
+					_, err := p.Open(ctxFor(t, 10*time.Second), t1.locator())
+					res1 <- err
+				}()
+				go func() {
+					c, err := p.Open(ctxFor(t, 10*time.Second), t2.locator())
+					res2 <- struct {
+						c   net.Conn
+						err error
+					}{c, err}
+				}()
+
+				// Both T1 and T2 post their own proxy_password questions.
+				waitFor(t, 5*time.Second, "both remotes to ask proxy_password", func() bool {
+					var got1, got2 bool
+					for _, item := range q.Pending() {
+						if item.Kind == "proxy_password" && item.Target == t1.locator() {
+							got1 = true
+						}
+						if item.Kind == "proxy_password" && item.Target == t2.locator() {
+							got2 = true
+						}
+					}
+					return got1 && got2
+				})
+
+				// Simulate Kotlin disconnecting or removing T1 (declining T1's question, clearing route on remove, calling Forget).
+				for _, item := range q.Pending() {
+					if item.Kind == "proxy_password" && item.Target == t1.locator() {
+						q.Answer(item.ID, "", false)
+					}
+				}
+				if mode == "remove" {
+					mustSetRoute(t, p, t1.locator(), "")
+				}
+				p.Forget(t1.locator())
+				select {
+				case <-res1:
+				case <-time.After(5 * time.Second):
+					t.Fatal("T1 did not finish after Forget")
+				}
+
+				// T2's own proxy_password question is still waiting: answer it and trust host keys -> T2 connects.
+				var t2ID int64
+				for _, item := range q.Pending() {
+					if item.Kind == "proxy_password" && item.Target == t2.locator() {
+						t2ID = item.ID
+					}
+				}
+				if t2ID == 0 {
+					t.Fatal("T2's proxy_password question disappeared when T1 was forgotten")
+				}
+				if !q.Answer(t2ID, "shared-secret", true) {
+					t.Fatal("failed to answer T2's proxy_password question")
+				}
+				// Trust host keys as T2 connects through hopSrv -> t2.
+				doneTrust := make(chan struct{})
+				go func() {
+					for {
+						select {
+						case <-doneTrust:
+							return
+						case <-time.After(10 * time.Millisecond):
+							for _, item := range q.Pending() {
+								if item.Kind == "hostkey" {
+									q.Answer(item.ID, "trust", true)
+								}
+							}
+						}
+					}
+				}()
+				r2 := <-res2
+				close(doneTrust)
+				if r2.err != nil {
+					t.Fatalf("T2 Open failed after T1 %s: %v", mode, r2.err)
+				}
+				t.Cleanup(func() { r2.c.Close() })
+				roundTrip(t, r2.c, t2, "t2 survived t1 "+mode)
+			})
 		}
-		t.Cleanup(func() { conns[i].Close() })
-	}
-	roundTrip(t, conns[0], t1, "chain one")
-	roundTrip(t, conns[1], t2, "chain two")
-	if got := a.count("proxy_password"); got != 1 {
-		t.Errorf("proxy_password questions for two overlapping chains = %d, want 1", got)
-	}
+	})
+
+	t.Run("second chain reuses accepted proxy password from Go cache without asking", func(t *testing.T) {
+		hopSrv := newTestServer(t)
+		t1 := newTestServer(t)
+		t2 := newTestServer(t)
+		for _, s := range []*testServer{hopSrv, t1, t2} {
+			s.install("rex")
+		}
+		proxy := newFakeSOCKS5(t)
+		proxy.set(func(f *fakeSOCKS5) {
+			f.requireAuth = true
+			f.user = "corp"
+			f.pass = "shared-secret"
+			f.replyCode = 0x05 // keep T1 unfinished after proxy auth succeeds
+		})
+		a := &asker{fn: func(q Question) (string, bool) {
+			if q.Kind == "proxy_password" {
+				return "shared-secret", true
+			}
+			return "trust", q.Kind == "hostkey"
+		}}
+		p := newTestPool(t, t.TempDir(), a)
+		routeJS := record(proxy.json("socks5", "corp"), hop(hopSrv))
+		mustSetRoute(t, p, t1.locator(), routeJS)
+		mustSetRoute(t, p, t2.locator(), routeJS)
+
+		// T1 authenticates to the proxy (cached in Go), then fails CONNECT with retryable REP 0x05.
+		if _, err := p.Open(ctxFor(t, 10*time.Second), t1.locator()); asError(t, err).Code != "unreachable" {
+			t.Fatalf("T1 retryable open = %v, want unreachable", err)
+		}
+		// Proxy target comes up; T2 dials through the same proxy and answers from Go's accepted-password cache.
+		proxy.set(func(f *fakeSOCKS5) { f.replyCode = 0 })
+		roundTrip(t, mustOpen(t, p, t2.locator()), t2, "t2 via accepted cache")
+		if got := a.count("proxy_password"); got != 1 {
+			t.Errorf("proxy_password questions across T1 and T2 = %d, want 1", got)
+		}
+	})
+
+	t.Run("Forget or SetRoute racing with keepProxyPass does not re-attach stale holder", func(t *testing.T) {
+		p := newTestPool(t, t.TempDir(), nil)
+		proxy := Proxy{Scheme: "socks5", Host: "proxy.example", Port: 1080, Username: "corp"}
+		tg := Target{User: "rex", Host: "lab.example", Port: 22}
+		key := proxy.authKey()
+		holder := tg.String()
+
+		p.mu.Lock()
+		epoch, gen := p.proxyEpoch, p.proxyGen[holder]
+		p.mu.Unlock()
+		// Concurrent Forget bumps holder's generation.
+		p.Forget(holder)
+		p.keepProxyPass(context.Background(), key, holder, []byte("stale-secret"), epoch, gen)
+		p.mu.Lock()
+		_, present := p.proxyPasses[key]
+		p.mu.Unlock()
+		if present {
+			t.Fatal("stale keepProxyPass re-attached holder after Forget")
+		}
+
+		// Concurrent SetRoute also bumps holder's generation.
+		p.mu.Lock()
+		epoch, gen = p.proxyEpoch, p.proxyGen[holder]
+		p.mu.Unlock()
+		mustSetRoute(t, p, holder, "")
+		p.keepProxyPass(context.Background(), key, holder, []byte("stale-secret"), epoch, gen)
+		p.mu.Lock()
+		_, present = p.proxyPasses[key]
+		p.mu.Unlock()
+		if present {
+			t.Fatal("stale keepProxyPass re-attached holder after SetRoute")
+		}
+	})
 }
 
 // P3-7: SOCKS5 sends IPv6 targets with ATYP 0x04 and drains BND.ADDR replies of type 0x03 (domain) and 0x04 (IPv6).
