@@ -483,7 +483,7 @@ internal fun Workspace(
             is CloseTarget.OtherTabs -> c.op("closeOtherTabs", "session" to target.session, "window" to target.tab)
             is CloseTarget.OtherPanes -> c.op("closeOtherPanes", "session" to target.session, "window" to target.tab, "block" to target.block)
         }
-        noticeText?.let { closeOffers.closed(c, receipt, it) }?.let { closeNotice = it }
+        noticeText?.let { closeOffers.closed(c, receipt, it, SystemClock.elapsedRealtime()) }?.let { closeNotice = it }
         if (seen) showing {}()
     }
 
@@ -1168,7 +1168,7 @@ internal fun Workspace(
                 // Undo Close there at once (#662).
                 notices = if (panesHidden && (anyNotice || closeNotice != null)) {
                     {
-                        UndoCloseNotice(closeOffers, closeNotice, heard, onDismiss = ::dismissCloseNotice)
+                        UndoCloseNotice(closeOffers, closeNotice, heard, onDismiss = ::dismissCloseNotice, holdSecs = s.undoCloseLasts.secs)
                         BalanceNotice(conn, heard, waits = true)
                         UploadToast(conn, heard, waits = true)
                         ErrorNotice(conn, text = ::noticeText, heard = heard, waits = true)
@@ -1554,7 +1554,7 @@ internal fun Workspace(
             PaneNotices({ paneBox.value }, { if (keyBarShown) keyBarBox.value else null }, sizes.overlayPadding, sizes.gap,
                 lift = noticeLift(hasMinimized, corner, MinimizedCapsuleHeight, sizes.gap), modifier = Modifier.matchParentSize()) {
                 UndoNotice(conn, moveNotice, onDone = { moveNotice = null })
-                UndoCloseNotice(closeOffers, closeNotice, heard, onDismiss = ::dismissCloseNotice)
+                UndoCloseNotice(closeOffers, closeNotice, heard, onDismiss = ::dismissCloseNotice, holdSecs = s.undoCloseLasts.secs)
                 // The balance notice, the toast and the error wait behind newer notices where the row has no room (#192); the Undos never do.
                 BalanceNotice(conn, heard, waits = true)
                 UploadToast(conn, heard, waits = true)

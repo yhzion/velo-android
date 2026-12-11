@@ -1,8 +1,10 @@
 package io.github.yhzion.velo.ui
 
+import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,9 +22,11 @@ internal const val DismissNotice = "Dismiss"
 
 /**
  * A close a person made, for the notice that offers [UndoCloseCommand] (#631): on the remote of [conn], whose state
- * says whether the undo can still be asked for, in the words [text] names what was closed.
+ * says whether the undo can still be asked for, in the words [text] names what was closed. [sentAtMillis] is when
+ * the close was sent, by the phone's own steady clock, for the notice's count of the hold's remainder (#879); 0 says
+ * there is no time to count from.
  */
-internal class ClosedNotice<C : Any>(val conn: C, val request: Long, val text: String)
+internal class ClosedNotice<C : Any>(val conn: C, val request: Long, val text: String, val sentAtMillis: Long = 0L)
 
 /** Dismissing the notice doesn't expire the palette action. Both still belong to one close. */
 internal class CloseOffers<C : Any> {
@@ -31,9 +35,9 @@ internal class CloseOffers<C : Any> {
     private val candidates = mutableStateListOf<ClosedNotice<C>>()
     private var confirmed by mutableStateOf<ClosedNotice<C>?>(null)
 
-    fun closed(owner: C, request: Long, text: String): ClosedNotice<C>? {
+    fun closed(owner: C, request: Long, text: String, sentAtMillis: Long = 0L): ClosedNotice<C>? {
         if (request == 0L) return null
-        return ClosedNotice(owner, request, text).also(candidates::add)
+        return ClosedNotice(owner, request, text, sentAtMillis).also(candidates::add)
     }
 
     fun settled(owner: C, through: Long, held: Long, succeeded: Long) {
@@ -97,12 +101,45 @@ private fun named(name: String?, unnamed: String = "tab"): String = name?.takeIf
 @Composable
 internal fun UndoCloseNotice(
     offers: CloseOffers<HostConnection>, notice: ClosedNotice<HostConnection>?, heard: HeardNotices?, modifier: Modifier = Modifier,
-    onDismiss: (ClosedNotice<HostConnection>) -> Unit,
+    onDismiss: (ClosedNotice<HostConnection>) -> Unit, holdSecs: Int = 0,
 ) {
     if (notice == null || !undoCloseShows(offers, notice)) return
-    NoticeRow(modifier, notice.text, UndoCloseCommand, live = liveNotice(heard, notice), onDismiss = { onDismiss(notice) }) {
+    // The hold's remainder, counted from when the close was sent (#879): a ring that drains around the close button
+    // as the hold runs out. It adds the row nothing, which the narrow sidebar has no width to spare, and the spoken
+    // words name the hold once — a live region that moved every second would be read each second. The state, not the
+    // ring, ends the notice ([UndoCloseNoticeTimer]); a setting changed after the close may leave them disagreeing.
+    var nowMillis by remember(notice) { mutableLongStateOf(notice.sentAtMillis) }
+    LaunchedEffect(notice, holdSecs) {
+        if (holdSecs <= 0 || notice.sentAtMillis == 0L) return@LaunchedEffect
+        while (true) {
+            delay(1000)
+            val now = SystemClock.elapsedRealtime()
+            nowMillis = now
+            val left = remainingHoldSeconds(notice.sentAtMillis, now, holdSecs) ?: break
+            if (left <= 0) break
+        }
+    }
+    val remaining = remainingHoldSeconds(notice.sentAtMillis, nowMillis, holdSecs)
+    val ring = if (remaining != null && holdSecs > 0) {
+        { remaining / holdSecs.toFloat() }
+    } else null
+    val spoken = if (remaining != null) "${notice.text}. Undo Close for $holdSecs seconds" else null
+    NoticeRow(modifier, notice.text, UndoCloseCommand, live = liveNotice(heard, notice), onDismiss = { onDismiss(notice) },
+        ring = ring, spoken = spoken) {
         if (notice.conn.connected) offers.undo(notice, notice.conn.state.undoCloseId) { c, id -> c.op("undoClose", "request" to id) }
     }
+}
+
+/**
+ * The seconds a notice's hold still has, from [sentAtMillis], when the close was sent, and [holdSecs], the hold the
+ * phone asked for with it (#793): what the notice counts beside its words. Null where there is nothing to count: the
+ * notice was made without a time, or Undo Close lasts is off. Clamped at both ends, so a clock or a setting that
+ * drifted never reads a count past the hold or under nothing.
+ */
+internal fun remainingHoldSeconds(sentAtMillis: Long, nowMillis: Long, holdSecs: Int): Int? {
+    if (sentAtMillis == 0L || holdSecs <= 0) return null
+    val gone = ((nowMillis - sentAtMillis) / 1000L).coerceAtLeast(0L).toInt()
+    return (holdSecs - gone).coerceIn(0, holdSecs)
 }
 
 /**
