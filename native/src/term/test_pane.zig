@@ -3284,6 +3284,19 @@ test "pointer select: moving a line selection's start keeps the copy trimmed" {
     _ = p.pointerSelect(.release, gamma[0], gamma[1], 3, false);
 }
 
+test "pointer select: a Shift press before the line and its drag keep the line's copy trimmed" {
+    const p = try pointerPane(12, 3, "top\r\n  gamma  \r\nend");
+    defer p.destroy();
+    const gamma = cellAt(4, 1);
+    try std.testing.expect(p.pointerSelect(.press, gamma[0], gamma[1], 3, false).selected);
+    // Shift in front of the line: the line's end becomes the fixed end, and the drag moves the front on.
+    const top = cellAt(0, 0);
+    _ = p.pointerSelect(.press, top[0], top[1], 1, true);
+    _ = p.pointerSelect(.drag, top[0], top[1], 1, false);
+    _ = p.pointerSelect(.release, top[0], top[1], 1, false);
+    try expectSelected(p, "top\n  gamma");
+}
+
 test "pointer select: Shift moves the selection's end on the clicked side to the cell, and its drag moves it on" {
     const p = try pointerPane(12, 4, "alpha one\r\nbeta two\r\ngamma\r\ndelta");
     defer p.destroy();

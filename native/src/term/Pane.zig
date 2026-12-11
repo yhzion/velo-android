@@ -676,7 +676,8 @@ pub const Pane = struct {
     pointer_selected: bool = false,
     /// The current selection came from a line gesture (a triple click): copying it trims the
     /// trailing spaces a program wrote, which libghostty-vt 1.1.0's line selection keeps (#891).
-    /// Moving the start side of the selection keeps it; moving the end side ends the gesture's line.
+    /// It lasts while the selection's back end stays where the gesture put it (moving the front
+    /// end, by its handle or by a Shift drag, keeps it) and ends when the back end moves.
     line_selected: bool = false,
     /// The pointer now down went down with Shift on a selection: its drag moves that selection's end.
     pointer_extends: bool = false,
@@ -2055,9 +2056,11 @@ pub const Pane = struct {
         }
         if (c.ghostty_terminal_selection_order(self.term, &sel, &order) != c.GHOSTTY_SUCCESS) return false;
         sel.end = self.glyphEdge(hit, order == c.GHOSTTY_SELECTION_ORDER_REVERSE) orelse return false;
+        // The moving end keeps the line gesture only while it is the front one: the back end,
+        // a line's last cell, is still where the gesture put it (#891).
         const line = self.line_selected;
         self.setSelectionLocked(&sel);
-        self.line_selected = far and line;
+        self.line_selected = line and order == c.GHOSTTY_SELECTION_ORDER_REVERSE;
         return true;
     }
 
