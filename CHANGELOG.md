@@ -4,6 +4,13 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+
+- Keyboard: the key bar, macros, key feel and tap gestures have their own pages. Keys on the bar stay bright. Velo asks before resetting two rows or discarding a macro draft.
+- Settings: a saved remote opens its own details page; Add Remote is a short form that keeps what you typed; Forget host key and Stop forwarding ask first; the unused proxy password field is gone.
+
+## 2.37.0 - 2026-12-12
+
 ### Added
 
 - Ports: the command palette lists the running port forwards of every connected remote, from any session, and closes one, some, or all of them.
@@ -20,7 +27,6 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Terminal: pane search now highlights every match in theme colors, floats its bar over the pane without shrinking it, updates counts without flicker, and keeps your query across panes.
 - Settings: window, tab and screen behaviour have a Workspace category; folding or unfolding keeps the open page, its scroll and what was typed.
 - Settings: a rex://settings link reaches open Settings, once any dialog open in them is closed.
-- Settings: a saved remote opens its own details page; Add Remote is a short form that keeps what you typed; Forget host key and Stop forwarding ask first; the unused proxy password field is gone.
 
 ### Fixed
 

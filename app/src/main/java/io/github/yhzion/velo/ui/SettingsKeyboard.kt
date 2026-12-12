@@ -1,5 +1,19 @@
 package io.github.yhzion.velo.ui
 
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import android.os.Build
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.Icon
+import androidx.compose.ui.layout.Layout
+import io.github.yhzion.velo.ui.theme.VeloDialog
+import io.github.yhzion.velo.ui.theme.Feel
 import io.github.yhzion.velo.ui.theme.textAt
 import io.github.yhzion.velo.ui.theme.ButtonKind
 import io.github.yhzion.velo.ui.theme.VeloButton
@@ -65,7 +79,7 @@ import io.github.yhzion.velo.ui.theme.GroupCard
 import io.github.yhzion.velo.ui.theme.GroupDivider
 import io.github.yhzion.velo.ui.theme.GroupHeader
 import io.github.yhzion.velo.ui.theme.MenuButton
-import io.github.yhzion.velo.ui.theme.MinKey
+import io.github.yhzion.velo.ui.theme.MinTouch
 import io.github.yhzion.velo.ui.theme.SegmentMark
 import io.github.yhzion.velo.ui.theme.SelectMenu
 import io.github.yhzion.velo.ui.theme.SettingRow
@@ -103,22 +117,88 @@ internal const val JoystickDelayCaption = "How long the Arrows key waits before 
 internal const val JoystickVerticalCaption = "How far apart its arrows go toward Up and Down."
 internal const val JoystickHorizontalCaption = "How far apart its arrows go toward Left and Right."
 
-/**
- * Keyboard (the key bar canvas's SetKeyboard part, #382): the key bar, which the page edits where it shows it; typing,
- * with the key feel to choose and to try ([TypingSettings], #402), whose sounds are [sounds]; the tap gestures.
- */
+internal const val SidebarLayoutNote = "This screen uses two rows with the sidebar beside the panes, one row with it closed."
+internal const val ConnectCaption = "Opens it once. You can still close it."
+internal const val TapDelay = "When enabled, single taps wait briefly for another tap."
+internal const val NoTapKeys = "Choose a key for Double tap or Triple tap, or turn off tap gestures."
+internal const val NoJoystick = "Joystick is off for this layout. Add the Arrows key above to use it."
+
+/** The shell owns the page, including Back, search and links (#920). */
 @Composable
-internal fun KeyboardSettings(s: Settings, sounds: TypingSounds) {
+internal fun KeyboardSettings(s: Settings, sounds: TypingSounds, level: SettingsLevel? = LocalSettingsSession.current?.level) {
+    val session = LocalSettingsSession.current
     val space = VeloTheme.space
     Column(Modifier.fillMaxWidth().testTag("keyboard-content").padding(bottom = space.s24)) {
         CompositionLocalProvider(LocalMacroKeys provides s.macros) {
-            GroupHeader("Key bar", Modifier.testTag("keyboard-key-bar-header"), first = true)
-            KeyBarSettings(s)
-            MacroSettings(s)
-            TypingSettings(s, sounds)
-            JoystickSettings(s)
-            TapGestureSettings(s)
+            when (level) {
+                SettingsLevel.KeyBar -> KeyBarSettings(s)
+                SettingsLevel.Macros -> MacroSettings(s)
+                SettingsLevel.KeyFeel -> TypingSettings(s, sounds)
+                SettingsLevel.TapGestures -> TapGestureSettings(s)
+                else -> KeyboardOverview(s) { session?.openLevel(it) }
+            }
         }
+    }
+}
+
+@Composable
+private fun KeyboardOverview(s: Settings, open: (SettingsLevel) -> Unit) {
+    GroupHeader("Bar & shortcuts", first = true)
+    WithUsedLayout(s.keyBar, workspaceKeyBarWidthPx(s), workspaceKeyBarWidthPx(s, sidebar = true)) { used, varies ->
+        val count = if (used == KeyBarLayout.OneRow) s.keyBar.size else rememberKeyBarGrid(s).cells.count { it != null }
+        GroupCard {
+            KeyboardPage(SettingsLevel.KeyBar, "keyboard-key-bar-nav", if (varies) "One or two rows" else "${used.label} · $count ${if (count == 1) "key" else "keys"}", open)
+            GroupDivider()
+            KeyboardPage(SettingsLevel.Macros, "keyboard-macros-nav", if (s.macros.isEmpty()) "None" else "${s.macros.size} saved", open)
+        }
+    }
+    GroupHeader("Software keyboard")
+    GroupCard {
+        SwitchRow("Open keyboard when a session connects", s.keepKeyboard, s::saveKeepKeyboard,
+            subtitle = ConnectCaption, tag = "keyboard-keep-open", subtitleLine = CaptionLine)
+        GroupDivider()
+        SwitchRow("Open keyboard from its button only", s.keyboardButtonOnly, s::saveKeyboardButtonOnly,
+            subtitle = KeyboardButtonOnlyCaption, tag = "keyboard-button-only", subtitleLine = CaptionLine)
+        GroupDivider()
+        val feel = buildList {
+            if (s.haptics) add("Haptics")
+            if (s.keySounds) add(KeyVolume.of(s.keySoundVolume).label)
+            if (isNotEmpty()) add(s.keyFeelPreset.label)
+        }.joinToString(" · ").ifEmpty { "Off" }
+        KeyboardPage(SettingsLevel.KeyFeel, "keyboard-key-feel-nav", feel, open)
+    }
+    GroupHeader("Gestures")
+    GroupCard {
+        val taps = if (s.tapGestures) "2x ${s.doubleTapKey.label} · 3x ${s.tripleTapKey.label}" else "Off"
+        KeyboardPage(SettingsLevel.TapGestures, "keyboard-tap-gestures-nav", taps, open)
+    }
+}
+
+/** Keep the value on one line. If it cannot fit beside the title, give it the whole line below. */
+@Composable
+private fun KeyboardPage(level: SettingsLevel, tag: String, summary: String, open: (SettingsLevel) -> Unit) {
+    val space = VeloTheme.space
+    Row(Modifier.groupBleed().shownSetting(tag).testTag("$tag-row").fillMaxWidth()
+        .heightIn(min = VeloTheme.sizes.row.coerceAtLeast(MinTouch)).clickable(role = Role.Button) { open(level) }
+        .groupInset().padding(vertical = VeloTheme.medium(6.dp)),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(space.s12)) {
+        Layout(content = {
+            Text(level.title, Modifier.testTag("$tag-label"), style = VeloTheme.type.body, color = VeloTheme.surface.text)
+            Text(summary, Modifier.testTag("$tag-value"), style = VeloTheme.type.value,
+                color = VeloTheme.surface.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }, modifier = Modifier.weight(1f)) { children, constraints ->
+            val loose = constraints.copy(minWidth = 0, minHeight = 0)
+            val title = children[0].measure(loose)
+            val value = children[1].measure(loose)
+            val end = constraints.maxWidth - value.width
+            val beside = title.width + space.s12.roundToPx() <= end
+            val height = if (beside) maxOf(title.height, value.height) else title.height + space.s4.roundToPx() + value.height
+            layout(constraints.maxWidth, height) {
+                title.placeRelative(0, if (beside) (height - title.height) / 2 else 0)
+                value.placeRelative(end, if (beside) (height - value.height) / 2 else height - value.height)
+            }
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(space.s16), tint = VeloTheme.surface.secondary)
     }
 }
 
@@ -136,34 +216,49 @@ internal const val SplitAgainRow = "keyboard-split-again"
 private fun KeyBarSettings(s: Settings) {
     val opens = LocalSettingsOpen.current.keyBarLayout
     val shown = LocalShownSetting.current
-    WithUsedLayout(s.keyBar, workspaceKeyBarWidthPx(s)) { used ->
+    val closedWidth = workspaceKeyBarWidthPx(s)
+    val besideWidth = workspaceKeyBarWidthPx(s, sidebar = true)
+    WithUsedLayout(s.keyBar, closedWidth, besideWidth) { used, varies ->
         // The page opens on the layout this window uses and stays on the chosen one: an edit that changes which layout
         // the window uses moves the dot, not the editor under the hand.
         var layout by rememberSaveable { mutableStateOf(opens ?: used) }
         LaunchedEffect(shown) { if (shown?.tag == SplitAgainRow) layout = KeyBarLayout.TwoRows }
-        GroupCard(Modifier.testTag("keyboard-key-bar-group")) {
-            LayoutRow(layout, used) { layout = it }
-            when (layout) {
-                KeyBarLayout.OneRow -> OneRowEditor(s)
-                KeyBarLayout.TwoRows -> GridEditor(s)
+        Column {
+            GroupCard(Modifier.testTag("keyboard-key-bar-group")) {
+                LayoutRow(layout, used, varies) {
+                    if (shown?.tag == SplitAgainRow) shown.shown()
+                    layout = it
+                }
+                when (layout) {
+                    KeyBarLayout.OneRow -> OneRowEditor(s)
+                    KeyBarLayout.TwoRows -> GridEditor(s, if (varies) besideWidth else closedWidth)
+                }
             }
+            val arrows = if (layout == KeyBarLayout.OneRow) ArrowsKey in s.keyBar else ArrowsKey in rememberKeyBarGrid(s).cells
+            JoystickSettings(s, arrows)
         }
+    }
+    GroupHeader("Advanced")
+    GroupCard {
+        // The phone's default applies until the switch is tried. The adb override still wins (#809).
+        SwitchRow("Draw keys on their own surface", surfaceKeyBarOn(null, s.keyBarSurface, Build.DEVICE), s::saveKeyBarSurface,
+            subtitle = KeyBarSurfaceCaption, tag = "keyboard-bar-surface", subtitleLine = CaptionLine)
     }
 }
 
 /**
  * How wide the workspace's key bar is in this window, in px, as the workspace lays it out ([workspaceKeyBarWidth],
  * [workspaceMargins]): the window inside its safe-drawing insets, less the margins, the rail and its gap. A sidebar
- * docked beside the panes is taken as open, which the settings cannot see.
+ * beside the panes takes space only while open. Check both widths, not just the docking preference.
  */
 @Composable
-private fun workspaceKeyBarWidthPx(s: Settings): Int {
+private fun workspaceKeyBarWidthPx(s: Settings, sidebar: Boolean = false): Int {
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
     val window = LocalConfiguration.current
     val uiSize = VeloTheme.uiSize
     val margins = workspaceMargins(uiSize, s.paneStyle == "compact", isCompact(window.screenWidthDp.toFloat(), window.screenHeightDp.toFloat()), density.density)
-    val docked = s.sidebarDocked && sidebarFit(true, margins.gap, margins.outerX).place == SidebarPlace.Beside
+    val docked = sidebar && sidebarFit(s.sidebarDocked, margins.gap, margins.outerX).place == SidebarPlace.Beside
     val safe = WindowInsets.screenSafeDrawing
     // The window's width from its pixels: `screenWidthDp` is cut to a whole dp.
     val inside = LocalWindowInfo.current.containerSize.width - safe.getLeft(density, direction) - safe.getRight(density, direction)
@@ -173,16 +268,16 @@ private fun workspaceKeyBarWidthPx(s: Settings): Int {
 
 /** Layout: the one row or the two rows, the [used] one marked with a dot, and under the switch which one this screen uses. */
 @Composable
-private fun LayoutRow(layout: KeyBarLayout, used: KeyBarLayout, onPick: (KeyBarLayout) -> Unit) {
+private fun LayoutRow(layout: KeyBarLayout, used: KeyBarLayout, varies: Boolean, onPick: (KeyBarLayout) -> Unit) {
     val c = VeloTheme.surface
     SettingRow("Layout", Modifier.padding(top = VeloTheme.medium(6.dp)), tag = "keyboard-layout", labelFills = false) {
         VeloSegmented(KeyBarLayout.entries, layout, { it.label }, Modifier.testTag("keyboard-layout-switch"), optionTag = { "keyboard-layout-${it.id}" },
-            cellPadding = VeloTheme.medium(14.dp), marked = { it == used }, onPick = onPick)
+            cellPadding = VeloTheme.medium(14.dp), marked = { !varies && it == used }, onPick = onPick)
     }
     Row(Modifier.fillMaxWidth().padding(top = VeloTheme.medium(2.dp), bottom = VeloTheme.space.s12), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(SegmentMark)) {
-        Box(Modifier.size(SegmentMark).clip(Capsule).background(c.accent))
-        Text(usedLayoutNote(used), Modifier.testTag("keyboard-layout-caption"), style = VeloTheme.type.caption.paragraph(CaptionLine), color = c.secondary)
+        if (!varies) Box(Modifier.size(SegmentMark).clip(Capsule).background(c.accent))
+        Text(if (varies) SidebarLayoutNote else usedLayoutNote(used), Modifier.testTag("keyboard-layout-caption"), style = VeloTheme.type.caption.paragraph(CaptionLine), color = c.secondary)
     }
 }
 
@@ -257,7 +352,7 @@ private fun OneRowEditor(s: Settings) {
                 })
         },
         hint = { EditorHint(OneRowHint) },
-        onTap = { key -> rules.rowToggle(keys, key)?.let(s::saveKeyBar) })
+        onTap = { key -> rules.rowToggle(keys, key)?.let(s::saveKeyBar) != null })
 }
 
 /**
@@ -268,7 +363,7 @@ private fun OneRowEditor(s: Settings) {
  * at once; an edit that changes nothing saves nothing, so the grid stays derived.
  */
 @Composable
-private fun GridEditor(s: Settings) {
+private fun GridEditor(s: Settings, previewWidth: Int) {
     val rules = LocalKeyLayoutRules.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -278,6 +373,8 @@ private fun GridEditor(s: Settings) {
     val speech = remember { EditorSpeech() }
     val keys = s.keyBar
     val saved = s.keyBarGrid
+    val shown = LocalShownSetting.current
+    var resetting by rememberSaveable(saved) { mutableStateOf(false) }
     val grid = rememberKeyBarGrid(s)
     val onBar = remember(grid) { grid.cells.filterNotNull() }
     board.rules = rules
@@ -288,9 +385,9 @@ private fun GridEditor(s: Settings) {
     board.save = s::saveKeyBarGrid
     board.edge = with(density) { VeloTheme.medium(KeyScrollEdge).toPx() }
     board.step = with(density) { VeloTheme.medium(KeyScrollStep).toPx() }
-    // The width the bar had the last time it showed two rows; until it has, the width it has in this window.
+    // Until the first two-row screen, use the width that would actually show two rows here.
     val lastWidth = s.twoRowWidth
-    val barWidth = lastWidth?.let { (it * density.density).roundToInt() } ?: workspaceKeyBarWidthPx(s)
+    val barWidth = lastWidth?.let { (it * density.density).roundToInt() } ?: previewWidth
     KeyEditor(s, drag, board, speech, onBar = onBar, changes = grid,
         preview = { radius ->
             Column(verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(10.dp))) {
@@ -327,15 +424,20 @@ private fun GridEditor(s: Settings) {
         hint = {
             EditorHint(if (saved == null) TwoRowsStartHint else TwoRowsHint, last = saved == null)
             // Its words start where the hint's do: the button's own room at its sides lies outside that line.
-            if (saved != null) VeloButton(SplitAgainLabel, {
+            if (saved != null) VeloButton(SplitAgainLabel, { resetting = true },
+                Modifier.padding(bottom = VeloTheme.space.s12).offset(x = -VeloTheme.space.s12).shownSetting(SplitAgainRow),
+                kind = ButtonKind.Text, row = true, tag = "keyboard-split-again-button")
+            if (resetting && saved != null) VeloDialog("Reset two-row layout?", { resetting = false }, "Reset", {
+                resetting = false
+                if (shown?.tag == SplitAgainRow) shown.shown()
                 s.saveKeyBarGrid(null)
                 // The button is gone with the grid it forgot: the focus goes to the first key of the two rows as they are
                 // now, to go on from there, and a screen reader hears what happened.
                 val first = rules.grid(null, keys).cells.firstOrNull { it != null }
                 scope.launch { speech.focusThenSay(SplitAgainNote, first) }
-            }, Modifier.padding(bottom = VeloTheme.space.s12).offset(x = -VeloTheme.space.s12).shownSetting(SplitAgainRow), kind = ButtonKind.Text, row = true, tag = "keyboard-split-again-button")
+            }, text = "Replace your saved two rows with the one row split in half.", destructive = true, tagPrefix = "keyboard-reset")
         },
-        onTap = { key -> rules.gridToggle(saved, keys, key)?.let(s::saveKeyBarGrid) })
+        onTap = { key -> rules.gridToggle(saved, keys, key)?.let(s::saveKeyBarGrid) != null })
 }
 
 /** The line over the two-row preview: 16 at 12, as the canvas sets it. */
@@ -361,11 +463,16 @@ private fun EditorHint(words: String, last: Boolean = true) {
 @Composable
 private fun KeyEditor(
     s: Settings, drag: KeyDrag, board: KeyBoard, speech: EditorSpeech, onBar: List<String>, changes: Any,
-    preview: @Composable (radius: Dp) -> Unit, hint: @Composable () -> Unit, onTap: (String) -> Unit,
+    preview: @Composable (radius: Dp) -> Unit, hint: @Composable () -> Unit, onTap: (String) -> Boolean,
 ) {
     val space = VeloTheme.space
     // Lift, cross, drop and remove are the key feel table's moments (#384), for either layout.
-    drag.bind(board, rememberKeyEditorFeel())
+    val feel = rememberKeyEditorFeel()
+    var refusals by remember(changes) { mutableStateOf(0) }
+    drag.bind(board) { moment ->
+        if (moment == Feel.Remove && onBar.size == 1) refusals++
+        feel(moment)
+    }
     // A key held near the top or the bottom of the page's view scrolls the page, as one near an end of the bar scrolls
     // the bar (#392); neither before the finger has moved the touch slop from where it lifted the key.
     drag.scrolls(LocalReorderRules.current, LocalViewConfiguration.current.touchSlop, LocalPageScroll.current,
@@ -381,10 +488,23 @@ private fun KeyEditor(
         Column(Modifier.groupInset()) {
             KeyBarPreviewBox(s, preview)
             hint()
+            if (refusals > 0) key(refusals) {
+                // The last key may be near the very end of the list, well below this hint.
+                val note = remember { BringIntoViewRequester() }
+                WarningNote("Keep at least one key on the bar", Modifier.padding(bottom = space.s12)
+                    .testTag("keyboard-last-key").bringIntoViewRequester(note)
+                    .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite })
+                LaunchedEffect(note) { note.bringIntoView() }
+            }
             GroupDivider()
             // The list's place is the remove zone while a key of the bar is held off the bar.
             Box(Modifier.onGloballyPositioned { drag.zone = it }) {
-                KeyList(onBar, drag, speech, lifted = lift?.takeIf { it.origin is KeyOrigin.List }?.key, hidden = offBar, onTap = onTap)
+                KeyList(onBar, drag, speech, lifted = lift?.takeIf { it.origin is KeyOrigin.List }?.key, hidden = offBar) { key ->
+                    if (!onTap(key) && onBar.singleOrNull() == key) {
+                        refusals++
+                        feel(Feel.Remove)
+                    }
+                }
                 if (offBar) RemoveZone(Modifier.matchParentSize().groupBleed().padding(space.s16))
             }
         }
@@ -403,7 +523,7 @@ internal val CaptionLine = (18f / 13f).em
 internal val OfferedKeys = Settings.ALL_KEYS.flatMap { if (it == "Right") listOf(it, ArrowsKey) else listOf(it) }
 
 /**
- * The keys that can be on the bar, by group, each as a keycap: one on the bar is dimmed and ticked, and a tap takes it
+ * The keys that can be on the bar, by group, each as a keycap: one on the bar is outlined and ticked, and a tap takes it
  * off or puts another on ([onTap]). A saved key that is no longer offered stays removable. A long press lifts a key to
  * drag it onto the bar ([drag]); the [lifted] one leaves dashes where it was. While [hidden] (the remove zone is over
  * it) the list keeps its room and is neither seen nor said.
@@ -442,9 +562,8 @@ private fun KeyList(onBar: List<String>, drag: KeyDrag, speech: EditorSpeech, li
 }
 
 /**
- * A key of the list (board SetClosedKeyboard): a keycap 44 high and at least 48 wide. One that is [onBar] is drawn at
- * 42% with a tick at its top right corner; to a screen reader it is a checkbox either way. While it is [lifted] dashes
- * show where it was.
+ * A key of the list is a checkbox to a screen reader. A ring and tick mark a key [onBar]; while it is [lifted]
+ * dashes show where it was.
  */
 @Composable
 private fun ListKey(key: String, onBar: Boolean, lifted: Boolean, drag: KeyDrag, onTap: () -> Unit) {
@@ -453,16 +572,18 @@ private fun ListKey(key: String, onBar: Boolean, lifted: Boolean, drag: KeyDrag,
     val description = LocalMacroKeys.current.macroLabel(key) ?: spokenKeyName(key)
     Box(
         Modifier.testTag("keyboard-chip-${keyTagId(key)}").onGloballyPositioned { drag.offer(key, it) }
-            // A key's least touch target, 44 (MinKey), as on the key bar.
-            .height(VeloTheme.medium(44.dp).coerceAtLeast(MinKey))
+            .height(VeloTheme.medium(44.dp).coerceAtLeast(MinTouch))
             .selectable(onBar, role = Role.Checkbox, onClick = onTap)
             .semantics { contentDescription = description },
     ) {
         // The cap keeps its room while it is lifted, so the keys after it stay where they are.
-        KeyFace(key, Modifier.fadedWhole(if (lifted) 0f else if (onBar) OnBarAlpha else 1f, VeloTheme.medium(4.dp)).fillMaxHeight().widthIn(min = VeloTheme.medium(48.dp)),
+        KeyFace(key, Modifier.fadedWhole(if (lifted) 0f else 1f, VeloTheme.medium(4.dp)).fillMaxHeight().widthIn(min = VeloTheme.medium(48.dp).coerceAtLeast(MinTouch)),
             legendRoom = VeloTheme.medium(11.dp))
         if (lifted) ListKeyOrigin(Modifier.matchParentSize())
-        else if (onBar) OnBarBadge(Modifier.align(Alignment.TopEnd).offset(x = out, y = -out))
+        else if (onBar) {
+            OnBarRing(Modifier.matchParentSize())
+            OnBarBadge(Modifier.align(Alignment.TopEnd).offset(x = out, y = -out))
+        }
     }
 }
 
@@ -474,8 +595,9 @@ private fun ListKey(key: String, onBar: Boolean, lifted: Boolean, drag: KeyDrag,
  * send of its own gives a tick.
  */
 @Composable
-private fun JoystickSettings(s: Settings) {
+private fun JoystickSettings(s: Settings, arrows: Boolean) {
     GroupHeader("Joystick", Modifier.testTag("keyboard-joystick-header"))
+    if (!arrows) WarningNote(NoJoystick, Modifier.padding(bottom = VeloTheme.space.s8).testTag("keyboard-joystick-warning"))
     GroupCard(Modifier.testTag("keyboard-joystick-group")) {
         // The choice that keeps Android's long-press timeout says the phone's own, which accessibility may lengthen.
         val systemMillis = LocalViewConfiguration.current.longPressTimeoutMillis
@@ -517,14 +639,19 @@ private fun <T> JoystickRow(
  */
 @Composable
 private fun TapGestureSettings(s: Settings) {
-    GroupHeader("Tap gestures", Modifier.testTag("keyboard-tap-gestures-header"))
     GroupCard(Modifier.testTag("keyboard-tap-gestures-group")) {
-        SwitchRow("Use tap gestures", s.tapGestures, s::saveTapGestures, tag = "keyboard-tap-gestures")
+        SwitchRow("Use tap gestures", s.tapGestures, s::saveTapGestures, tag = "keyboard-tap-gestures",
+            subtitle = TapDelay, subtitleLine = CaptionLine)
         if (s.tapGestures) {
             GroupDivider()
             TapKeyRow("Double tap", "keyboard-double-tap", s.doubleTapKey, s::saveDoubleTapKey)
             GroupDivider()
             TapKeyRow("Triple tap", "keyboard-triple-tap", s.tripleTapKey, s::saveTripleTapKey)
+            if (s.doubleTapKey == TapKey.None && s.tripleTapKey == TapKey.None) {
+                WarningNote(NoTapKeys, Modifier.groupBleed().padding(start = VeloTheme.space.s12, end = VeloTheme.space.s12, bottom = VeloTheme.space.s12)
+                    .testTag("keyboard-no-taps")
+                    .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite })
+            }
             if (s.doubleTapKey == TapKey.Enter || s.tripleTapKey == TapKey.Enter) {
                 WarningNote(EnterWarning, Modifier.groupBleed().padding(start = VeloTheme.space.s12, end = VeloTheme.space.s12, bottom = VeloTheme.space.s12)
                     .testTag("keyboard-enter-warning"))
