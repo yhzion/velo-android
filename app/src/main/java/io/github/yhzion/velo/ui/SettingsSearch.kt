@@ -70,24 +70,6 @@ internal class SettingEntry(
 private fun until(prerequisite: Prerequisite, on: (Settings) -> Boolean): (Settings, TailnetState) -> Prerequisite? =
     { s, _ -> prerequisite.takeUnless { on(s) } }
 
-/**
- * The tag each Workspace row has until Workspace has a page of its own (#919): the rows still sit on the Appearance
- * page under their old tags, so a jump marks the row by the tag it carries today.
- */
-private val workspaceRowsToday = mapOf(
-    "workspace-overview" to "appearance-overview",
-    "workspace-rail-position" to "appearance-rail-position",
-    "workspace-rail-switch-action" to "appearance-rail-switch-action",
-    "workspace-minimized" to "appearance-minimized",
-    "workspace-last-tab" to "appearance-last-tab",
-    "workspace-undo-close" to "appearance-undo-close",
-    "workspace-auto-balance" to "appearance-auto-balance",
-    "workspace-keep-screen-on" to "appearance-keep-screen-on",
-)
-
-/** The tag the row of the setting [tag] carries on its page today. */
-internal fun rowTagToday(tag: String): String = workspaceRowsToday[tag] ?: tag
-
 private val railDynamic = Prerequisite("Shown when Rail position is Dynamic", "workspace-rail-position", Workspace)
 private val tapsOn = Prerequisite("Shown when Use tap gestures is on", "keyboard-tap-gestures", Keyboard, SettingsLevel.TapGestures)
 private val soundsOn = Prerequisite("Shown when Play activity sounds is on", "notifications-sounds", Notifications)
@@ -143,7 +125,8 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
     SettingEntry("Custom color", "사용자 지정 색", Appearance, SettingsLevel.Highlight, "appearance-highlight-picker",
         words = "custom, highlight, color picker, saturation, brightness, 사용자 지정, 색상 선택",
         notes = listOf("Hue", "Hex", HighlightLowContrastNote), needs = until(customHighlight) { it.paneHighlight.isCustom }),
-    SettingEntry("Font", "글꼴", Appearance, SettingsLevel.Font, words = "terminal font, typeface, import font, 폰트, 서체"),
+    SettingEntry("Font", "글꼴", Appearance, SettingsLevel.Font, words = "terminal font, typeface, 폰트, 서체"),
+    SettingEntry(ImportFont, "글꼴 가져오기", Appearance, SettingsLevel.Font, "font-import-button", words = "ttf, otf, ttc, 폰트 가져오기"),
     SettingEntry("Text style", "글꼴 스타일", Appearance, SettingsLevel.Font, "font-slot",
         words = "bold, italic, bold italic, font style, face, 굵게, 기울임, 스타일"),
     SettingEntry("Font size", "글꼴 크기", Appearance, tag = "appearance-font-size", words = "text size, zoom, 글자 크기"),
@@ -162,16 +145,16 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
     SettingEntry("Smooth movement", "부드러운 이동", Appearance, SettingsLevel.Cursor, "appearance-cursor-smooth",
         subtitle = "Glide between cells; Reduce Motion turns it off", words = "cursor, animation, glide, reduce motion, 커서, 애니메이션"),
 
-    SettingEntry("Overview", "전체 보기", Workspace, tag = "workspace-overview", words = "overview layout, grid, windows, 개요, 창 목록"),
-    SettingEntry("Rail position", "레일 위치", Workspace, tag = "workspace-rail-position",
+    SettingEntry("Overview", "전체 보기", Workspace, tag = "workspace-overview", subtitle = OverviewCaption, words = "overview layout, grid, windows, 개요, 창 목록"),
+    SettingEntry("Rail position", "레일 위치", Workspace, tag = "workspace-rail-position", subtitle = RailCaption,
         words = "rail, sidebar, left, right, dynamic, 레일, 사이드바, 왼쪽, 오른쪽"),
-    SettingEntry("Switch action", "전환 동작", Workspace, tag = "workspace-rail-switch-action", words = "rail, shake, double tap, 레일, 흔들기",
+    SettingEntry("Switch action", "전환 동작", Workspace, tag = "workspace-rail-switch-action", subtitle = SwitchCaption, words = "rail, shake, double tap, 레일, 흔들기",
         needs = until(railDynamic) { it.railPosition == RailPosition.Dynamic }),
     SettingEntry("Minimized windows", "최소화된 창", Workspace, tag = "workspace-minimized", words = "capsule, corner, minimize, 캡슐, 최소화"),
-    SettingEntry("Closing last tab", "마지막 탭 닫기", Workspace, tag = "workspace-last-tab", words = "close tab, session, 탭 닫기"),
+    SettingEntry("Closing last tab", "마지막 탭 닫기", Workspace, tag = "workspace-last-tab", subtitle = LastTabCaption, words = "close tab, session, 탭 닫기"),
     SettingEntry("Undo Close lasts", "닫기 취소 시간", Workspace, tag = "workspace-undo-close",
         words = "undo, restore, reopen, 되돌리기, 실행 취소, 복원"),
-    SettingEntry("Balance splits after opening or closing", "분할 균형 맞추기", Workspace, tag = "workspace-auto-balance",
+    SettingEntry("Balance splits after opening or closing", "분할 균형 맞추기", Workspace, tag = "workspace-auto-balance", subtitle = BalanceCaption,
         words = "split, balance, panes, 분할, 균형"),
     SettingEntry("Keep screen on while using Velo", "화면 켜짐 유지", Workspace, tag = "workspace-keep-screen-on",
         words = "screen on, sleep, timeout, display, 화면, 절전"),

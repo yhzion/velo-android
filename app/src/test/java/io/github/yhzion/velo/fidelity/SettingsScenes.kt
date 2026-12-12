@@ -287,16 +287,16 @@ internal val SettingsScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
     "settings-appearance" to { SettingsScene(SettingsRoute(SettingsCategory.Appearance)) },
     // The rail's boards (#297, #298): the rail on the right, Dynamic with its Switch action, its menu open, and the
     // menu on a device without a motion sensor, where Shake is listed but dimmed with the reason under it.
-    "settings-rail-right" to { SettingsScene(SettingsRoute(SettingsCategory.Appearance)) { settings.saveRailPosition(RailPosition.Right) } },
-    "settings-rail-dynamic" to { SettingsScene(SettingsRoute(SettingsCategory.Appearance)) { railDynamic(RailSwitchAction.DoubleTapRail) } },
+    "settings-rail-right" to { SettingsScene(SettingsRoute(SettingsCategory.Workspace)) { settings.saveRailPosition(RailPosition.Right) } },
+    "settings-rail-dynamic" to { SettingsScene(SettingsRoute(SettingsCategory.Workspace)) { railDynamic(RailSwitchAction.DoubleTapRail) } },
     "settings-rail-menu" to {
         // MenuSpeechTest opens the menu itself.
         val open = SettingsOpen(railSwitchActionMenu = !LocalMenusShut.current)
-        SettingsScene(SettingsRoute(SettingsCategory.Appearance, open = open)) { railDynamic(RailSwitchAction.DoubleTapRail) }
+        SettingsScene(SettingsRoute(SettingsCategory.Workspace, open = open)) { railDynamic(RailSwitchAction.DoubleTapRail) }
     },
     "settings-rail-no-sensor" to {
         val open = SettingsOpen(railSwitchActionMenu = !LocalMenusShut.current)
-        SettingsScene(SettingsRoute(SettingsCategory.Appearance, open = open)) {
+        SettingsScene(SettingsRoute(SettingsCategory.Workspace, open = open)) {
             railDynamic(RailSwitchAction.LongPressSidebar)
             // The core's answers without a sensor, as the test chose them: a saved Shake shows as the double tap, and
             // Shake cannot be picked for the missing sensor.

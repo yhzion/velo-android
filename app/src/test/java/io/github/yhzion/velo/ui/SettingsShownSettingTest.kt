@@ -9,7 +9,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import io.github.yhzion.velo.fidelity.FakeSettingsHost
@@ -72,6 +71,6 @@ class SettingsShownSettingTest {
     @Test fun aPageOpenedAtItsTopComesUpThere() {
         show(setting = null)
         compose.onNodeWithTag("appearance-size-row", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithTag("appearance-cursor-style-row", useUnmergedTree = true).assertIsNotDisplayed()
+        compose.onNodeWithTag("appearance-cursor-style-row", useUnmergedTree = true).assertDoesNotExist()
     }
 }

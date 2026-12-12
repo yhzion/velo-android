@@ -66,7 +66,7 @@ class CursorStyleSettingTest {
             CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
                 VeloTheme(UiSize.Medium) {
                     OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
-                        SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Appearance))
+                        SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Cursor))
                     }
                 }
             }
@@ -129,8 +129,8 @@ class CursorStyleSettingTest {
         assertEquals("Default", cursorThicknessValue(0f))
     }
 
-    /** The Appearance page open on a host that records every setting it hands to a core (#906). */
-    private fun showAppearance(pushed: MutableList<Pair<String, String>>): FakeSettingsHost {
+    /** The Cursor page open on a host that records every setting it hands to a core (#906). */
+    private fun showCursor(pushed: MutableList<Pair<String, String>>): FakeSettingsHost {
         lateinit var real: FakeSettingsHost
         compose.setContent {
             val context = LocalContext.current
@@ -144,7 +144,7 @@ class CursorStyleSettingTest {
             CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
                 VeloTheme(UiSize.Medium) {
                     OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
-                        SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Appearance))
+                        SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Cursor))
                     }
                 }
             }
@@ -155,7 +155,7 @@ class CursorStyleSettingTest {
 
     @Test fun theThicknessSliderSendsTheStopItIsLetGoAtAndItsFirstStopIsDefaultAgain() {
         val pushed = mutableListOf<Pair<String, String>>()
-        val fake = showAppearance(pushed)
+        val fake = showCursor(pushed)
         // Default: the slider's first stop, the thin bar the cursor had before.
         assertEquals("Default", cursorThicknessValue(fake.settings.cursorThickness))
 
@@ -176,7 +176,7 @@ class CursorStyleSettingTest {
 
     @Test fun theRoundedAndSmoothSwitchesAreSentAndSmoothIsOnUntilItIsTurnedOff() {
         val pushed = mutableListOf<Pair<String, String>>()
-        val fake = showAppearance(pushed)
+        val fake = showCursor(pushed)
         assertTrue(fake.settings.cursorSmooth) // on until the person turns it off
         compose.onNodeWithTag("appearance-cursor-smooth-row").performScrollTo().assertIsOn()
         assertEquals(emptyList<Pair<String, String>>(), pushed)

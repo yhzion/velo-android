@@ -108,7 +108,7 @@ class FontSlotPickerTest {
             while (pending.isNotEmpty()) pending.removeFirst().run()
         }
         compose.onNodeWithText("Automatic").assertIsEnabled()
-        compose.runOnIdle { assertEquals(TerminalFont.CASCADIA_CODE.faceChoices().first().id, host.settings.styleFaces[FontSlot.Italic]?.id) }
+        compose.runOnIdle { assertEquals(TerminalFont.CASCADIA_CODE.faceChoices().single { it.style == FontSlot.Italic.style }.id, host.settings.styleFaces[FontSlot.Italic]?.id) }
     }
 
     @Test fun chooseAndResetFacesWithoutChangingTheNormalFont() {
