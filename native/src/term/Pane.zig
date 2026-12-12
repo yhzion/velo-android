@@ -147,6 +147,15 @@ pub const CursorLook = struct {
 /// theme's background.
 pub const BoldBright = enum { off, always, light, dark };
 
+/// Colours for terminal search matches (setting `searchColors`, #911). Defaults match
+/// `VeloPalettes.dark.search` so the first frame before `pushSettings` is already themed.
+pub const SearchColors = struct {
+    highlight: [3]u8 = .{ 0x8A, 0x6D, 0x1F },
+    on_highlight: [3]u8 = .{ 0xF5, 0xF8, 0xFE },
+    active: [3]u8 = .{ 0xFF, 0xC2, 0x4B },
+    on_active: [3]u8 = .{ 0x0F, 0x10, 0x15 },
+};
+
 /// pthread mutex/cond (std.Thread.Mutex is gone in Zig 0.17; libc is always linked).
 /// wasm32 has no pthread: the pane is single-threaded there, so every call is a no-op.
 pub const Lock = if (is_wasm) struct {
@@ -681,6 +690,8 @@ pub const Pane = struct {
     term: c.GhosttyTerminal,
     search: c.GhosttySearch = null,
     search_hit: ?SearchHit = null,
+    /// Matches on the visible viewport rows, in screen coordinates, owned by `gpa` (#911).
+    search_hits: std.ArrayList(SearchHit) = .empty,
     /// Keyboard copy mode is open on this pane (`copyModeKey` 0 until Escape): a find moves its cursor.
     copy_mode: bool = false,
     /// The cursor's column before a whole-line extension put it at a row's edge; the next copy-mode move starts there.
@@ -775,6 +786,8 @@ pub const Pane = struct {
     /// Setting `boldBright` (#908): which themes draw bold text in their bright palette. Off, as
     /// every version before it drew bold, by weight alone.
     bold_bright: BoldBright = .off,
+    /// Setting `searchColors` (#911): colours for search match highlights and the active match.
+    search_colors: SearchColors = .{},
     /// Render thread must rebuild every row (terminal replaced by a snapshot).
     force_full: bool = true,
     /// Render thread must drop every cached glyph (the glyph source draws another font).
@@ -817,6 +830,8 @@ pub const Pane = struct {
 
     fn freeHandles(self: *Pane) void {
         c.ghostty_search_free(self.search);
+        self.search_hits.deinit(self.gpa);
+        self.search_hits = .empty;
         if (self.key_event != null) c.ghostty_key_event_free(self.key_event);
         if (self.encoder != null) c.ghostty_key_encoder_free(self.encoder);
         // Its tracked press cell belongs to the terminal: it goes first.
@@ -832,6 +847,7 @@ pub const Pane = struct {
 
     fn bump(self: *Pane) void {
         self.setSearchHitLocked(null);
+        self.clearSearchHitsLocked();
         _ = self.gen.fetchAdd(1, .release);
         self.wake = true;
         self.lock.signal();
@@ -1288,6 +1304,18 @@ pub const Pane = struct {
         self.lock.signal();
     }
 
+    /// Setting `searchColors` (#911): colours for search match highlights and the active match.
+    /// A change draws every row again, as highlighted cells depend on it.
+    pub fn setSearchColors(self: *Pane, colors: SearchColors) void {
+        self.lock.lock();
+        defer self.lock.unlock();
+        if (std.meta.eql(self.search_colors, colors)) return;
+        self.search_colors = colors;
+        self.force_full = true;
+        self.wake = true;
+        self.lock.signal();
+    }
+
     pub const CellSize = struct { w: u32, h: u32 };
 
     /// Local cell size: font size × scale; width is the monospace advance (0.6 em),
@@ -1463,6 +1491,7 @@ pub const Pane = struct {
             self.scroll_off -= @as(f32, @floatFromInt(rows)) * ch;
         }
         if (after.offset == 0) self.scroll_off = @min(self.scroll_off, 0);
+        if (rows != 0 and after.offset != before.offset) self.syncSearchViewportLocked();
         if (after.offset + after.len == after.total) self.scroll_off = @max(self.scroll_off, 0);
         // After the ends had their say: a turn past either leaves nothing to take back.
         if (source == .pointer) self.pointer_off = if (left != 0) self.scroll_off else kept;
@@ -1759,6 +1788,7 @@ pub const Pane = struct {
             if (self.surface_h != 0) self.pan_y = revealCell(self.pan_y, self.pad, 0, self.cellSizeLocked().h, self.surface_h);
             self.clampPanBoundsLocked();
         }
+        if (row_moved) self.syncSearchViewportLocked();
         if (!row_moved and self.pan_y == pan_y and self.scroll_off == scroll_off) return false;
         self.wake = true;
         self.lock.signal();
@@ -1785,6 +1815,7 @@ pub const Pane = struct {
             self.scrollRestLocked();
             self.pointer_off = null;
             _ = c.ghostty_terminal_scroll_viewport(self.term, .{ .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM });
+            self.syncSearchViewportLocked();
             self.reveal_ready_cursor = true;
             self.clampPanLocked();
             return true;
@@ -1851,6 +1882,7 @@ pub const Pane = struct {
             .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW,
             .value = .{ .row = @intCast(top) },
         });
+        if (top != bar.offset) self.syncSearchViewportLocked();
         self.scrollRestLocked();
         self.pointer_off = null;
         const cs = self.cellSizeLocked();
@@ -2142,15 +2174,89 @@ pub const Pane = struct {
         self.lock.signal();
     }
 
+    fn sameSearchHits(a: []const SearchHit, b: []const SearchHit) bool {
+        if (a.len != b.len) return false;
+        for (a, b) |x, y| if (!std.meta.eql(x, y)) return false;
+        return true;
+    }
+
+    fn replaceSearchHitsLocked(self: *Pane, hits: []const SearchHit) !void {
+        if (sameSearchHits(self.search_hits.items, hits)) return;
+        self.search_hits.clearRetainingCapacity();
+        try self.search_hits.appendSlice(self.gpa, hits);
+        self.force_full = true;
+        self.wake = true;
+        self.lock.signal();
+    }
+
+    fn clearSearchHitsLocked(self: *Pane) void {
+        const had = self.search_hits.items.len > 0;
+        self.search_hits.clearAndFree(self.gpa);
+        if (!had) return;
+        self.force_full = true;
+        self.wake = true;
+        self.lock.signal();
+    }
+
+    fn refreshViewportHitsLocked(self: *Pane) !void {
+        if (self.search == null) {
+            self.clearSearchHitsLocked();
+            return;
+        }
+        var buf: c.GhosttySelectionBuffer = .{ .ptr = null, .cap = 0, .len = 0 };
+        const probe = c.ghostty_search_get(self.search, c.GHOSTTY_SEARCH_DATA_VIEWPORT_MATCHES, &buf);
+        if (probe == c.GHOSTTY_SUCCESS and buf.len == 0) {
+            self.clearSearchHitsLocked();
+            return;
+        }
+        if (probe != c.GHOSTTY_OUT_OF_SPACE and probe != c.GHOSTTY_SUCCESS) {
+            self.clearSearchHitsLocked();
+            return;
+        }
+        const raw = try self.gpa.alloc(c.GhosttySelection, buf.len);
+        defer self.gpa.free(raw);
+        buf = .{ .ptr = raw.ptr, .cap = raw.len, .len = 0 };
+        if (c.ghostty_search_get(self.search, c.GHOSTTY_SEARCH_DATA_VIEWPORT_MATCHES, &buf) != c.GHOSTTY_SUCCESS) {
+            self.clearSearchHitsLocked();
+            return;
+        }
+        const rows = self.termU16(c.GHOSTTY_TERMINAL_DATA_ROWS);
+        var next: std.ArrayList(SearchHit) = .empty;
+        defer next.deinit(self.gpa);
+        try next.ensureTotalCapacity(self.gpa, buf.len);
+        for (raw[0..buf.len]) |m| {
+            var vp_start: c.GhosttyPointCoordinate = undefined;
+            var vp_end: c.GhosttyPointCoordinate = undefined;
+            const has_vp_start = c.ghostty_terminal_point_from_grid_ref(self.term, &m.start, c.GHOSTTY_POINT_TAG_VIEWPORT, &vp_start) == c.GHOSTTY_SUCCESS;
+            const has_vp_end = c.ghostty_terminal_point_from_grid_ref(self.term, &m.end, c.GHOSTTY_POINT_TAG_VIEWPORT, &vp_end) == c.GHOSTTY_SUCCESS;
+            if (!has_vp_end) continue;
+            if (has_vp_start and vp_start.y >= rows) continue;
+            var hit: SearchHit = undefined;
+            if (c.ghostty_terminal_point_from_grid_ref(self.term, &m.start, c.GHOSTTY_POINT_TAG_SCREEN, &hit.start) != c.GHOSTTY_SUCCESS) continue;
+            if (c.ghostty_terminal_point_from_grid_ref(self.term, &m.end, c.GHOSTTY_POINT_TAG_SCREEN, &hit.end) != c.GHOSTTY_SUCCESS) continue;
+            next.appendAssumeCapacity(hit);
+        }
+        try self.replaceSearchHitsLocked(next.items);
+    }
+
+    fn syncSearchViewportLocked(self: *Pane) void {
+        if (self.search == null) return;
+        if (c.ghostty_search_feed(self.search) != c.GHOSTTY_SUCCESS) return;
+        self.refreshViewportHitsLocked() catch {};
+    }
+
     fn closeSearchLocked(self: *Pane) void {
         c.ghostty_search_free(self.search);
         self.search = null;
         self.setSearchHitLocked(null);
+        self.clearSearchHitsLocked();
     }
 
     /// One bounded step on the current screen and its local history. Selection is
-    /// independent of touch selection. Never retain Ghostty grid references after unlocking.
-    pub fn find(self: *Pane, needle: []const u8, direction: i32) !SearchResult {
+    /// independent of touch selection. `top_inset_px` reserves the top of the pane
+    /// surface (for the floating search bar) when scrolling to reveal a match (#911).
+    /// Never retain Ghostty grid references after unlocking.
+    pub fn find(self: *Pane, needle: []const u8, direction: i32, top_inset_px: f32) !SearchResult {
         self.lock.lock();
         defer self.lock.unlock();
         if (needle.len == 0) {
@@ -2193,13 +2299,7 @@ pub const Pane = struct {
             _ = c.ghostty_search_get(self.search, c.GHOSTTY_SEARCH_DATA_SELECTED_INDEX, &index);
             position = @intCast(index + 1);
             if (navigate) {
-                var start: c.GhosttyPointCoordinate = undefined;
-                if (c.ghostty_terminal_point_from_grid_ref(self.term, &match.start, c.GHOSTTY_POINT_TAG_VIEWPORT, &start) == c.GHOSTTY_SUCCESS) {
-                    const cell = self.cellSizeLocked();
-                    self.pan_x = revealCell(self.pan_x, self.pad, start.x, cell.w, self.surface_w);
-                    self.pan_y = revealCell(self.pan_y, self.pad, start.y, cell.h, self.surface_h);
-                    self.clampPanLocked();
-                }
+                self.revealSearchMatchLocked(&match.start, top_inset_px);
                 if (self.copy_mode) {
                     // In copy mode the match is where the cursor goes, as if it had moved there.
                     var cursor = match;
@@ -2212,13 +2312,65 @@ pub const Pane = struct {
                 self.lock.signal();
             }
         } else self.setSearchHitLocked(null);
+        // `select_next`/`select_prev` and the top-inset adjustment can scroll the viewport after
+        // the earlier feed; re-feed so `VIEWPORT_MATCHES` reflects the viewport actually shown.
+        if (navigate) {
+            if (c.ghostty_search_feed(self.search) != c.GHOSTTY_SUCCESS) return error.SearchUnavailable;
+            _ = c.ghostty_search_get(self.search, c.GHOSTTY_SEARCH_DATA_STATUS, &status);
+            _ = c.ghostty_search_get(self.search, c.GHOSTTY_SEARCH_DATA_TOTAL_MATCHES, &count);
+        }
+        try self.refreshViewportHitsLocked();
         return .{ .count = @intCast(count), .position = position, .pending = status != c.GHOSTTY_SEARCH_STATUS_COMPLETE };
     }
 
+    /// Scroll the viewport and pan offset so `ref` (a selected search match) lands visible and
+    /// below the floating search bar (`top_inset_px`, #911).
+    fn revealSearchMatchLocked(self: *Pane, ref: *const c.GhosttyGridRef, top_inset_px: f32) void {
+        var start: c.GhosttyPointCoordinate = undefined;
+        if (c.ghostty_terminal_point_from_grid_ref(self.term, ref, c.GHOSTTY_POINT_TAG_VIEWPORT, &start) != c.GHOSTTY_SUCCESS) return;
+        const cell = self.cellSizeLocked();
+        const inset_raw = if (std.math.isFinite(top_inset_px) and top_inset_px > 0) top_inset_px else 0;
+        const cell_h: f32 = @floatFromInt(cell.h);
+        const rows = self.termU16(c.GHOSTTY_TERMINAL_DATA_ROWS);
+        const max_inset: f32 = if (self.surface_h > 0)
+            @max(@as(f32, @floatFromInt(self.surface_h)) - cell_h, 0)
+        else
+            @as(f32, @floatFromInt(rows -| 1)) * cell_h;
+        const inset = @min(inset_raw, max_inset);
+
+        if (inset > self.pad and cell.h > 0) {
+            const need_rows_f = @ceil((inset - self.pad) / cell_h);
+            const min_vp_row: u32 = @min(@as(u32, @intFromFloat(need_rows_f)), rows -| 1);
+            if (start.y < min_vp_row) {
+                var bar: c.GhosttyTerminalScrollbar = .{};
+                if (c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar) == c.GHOSTTY_SUCCESS and bar.offset > 0) {
+                    const shift: u64 = @min(bar.offset, @as(u64, min_vp_row - start.y));
+                    _ = c.ghostty_terminal_scroll_viewport(self.term, .{
+                        .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW,
+                        .value = .{ .row = @intCast(bar.offset - shift) },
+                    });
+                    _ = c.ghostty_terminal_point_from_grid_ref(self.term, ref, c.GHOSTTY_POINT_TAG_VIEWPORT, &start);
+                }
+            }
+        }
+
+        self.pan_x = revealCell(self.pan_x, self.pad, start.x, cell.w, self.surface_w);
+        self.pan_y = revealCellWithInset(self.pan_y, self.pad, start.y, cell.h, self.surface_h, inset);
+        self.clampPanLocked();
+    }
+
     fn revealCell(offset: f32, pad: f32, index: u32, cell: u32, surface: u32) f32 {
+        return revealCellWithInset(offset, pad, index, cell, surface, 0);
+    }
+
+    fn revealCellWithInset(offset: f32, pad: f32, index: u32, cell: u32, surface: u32, top_inset: f32) f32 {
         const size: f32 = @floatFromInt(cell);
         const start = pad + @as(f32, @floatFromInt(index)) * size;
-        return @min(start, @max(offset, start + size - @as(f32, @floatFromInt(surface))));
+        const inset = if (surface > 0)
+            std.math.clamp(top_inset, 0, @max(@as(f32, @floatFromInt(surface)) - size, 0))
+        else
+            @max(top_inset, 0);
+        return @min(start - inset, @max(offset, start + size - @as(f32, @floatFromInt(surface))));
     }
 
     /// Selection-only copy. Both the existence check and formatting use the

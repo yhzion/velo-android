@@ -1,77 +1,554 @@
 package io.github.yhzion.velo.ui
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.key.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.yhzion.velo.HostConnection
-import io.github.yhzion.velo.ui.theme.VeloTextField
+import io.github.yhzion.velo.ui.theme.OverlaySurface
+import io.github.yhzion.velo.ui.theme.SearchColors
 import io.github.yhzion.velo.ui.theme.VeloTheme
-import io.github.yhzion.velo.ui.theme.RowIconButton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.util.Locale
 
+internal const val SEARCH_COLORS_SETTING = "searchColors"
+internal const val SEARCH_DEBOUNCE_MS = 150L
+internal const val SEARCH_SPINNER_DELAY_MS = 150L
+internal const val SEARCH_TICK_DELAY_MS = 120L
+internal const val SEARCH_ANIM_MS = 150
+internal val SEARCH_NARROW_PANE_WIDTH = 264.dp
+
+/** Format a [Color] as `#RRGGBB` for the core's `searchColors` setting (#911). */
+internal fun colorToHexRgb(color: Color): String = String.format(Locale.US, "#%06X", color.toArgb() and 0xFFFFFF)
+
+/** JSON wire payload for `setting{searchColors}` pushed from `VeloPalettes.dark.search` (#911). */
+internal fun searchColorsSetting(colors: SearchColors): JsonObject = buildJsonObject {
+    put("highlight", colorToHexRgb(colors.highlight))
+    put("onHighlight", colorToHexRgb(colors.onHighlight))
+    put("active", colorToHexRgb(colors.active))
+    put("onActive", colorToHexRgb(colors.onActive))
+}
+
+/**
+ * Per-connection search state shared between [Workspace] and the searched [PaneCard] (#911).
+ * Keeping [query] here lets it survive pane switches and closing/reopening search in the same
+ * connection without threading parameters through `TabStage`/`LayoutTree`.
+ */
+internal class PaneSearchHost {
+    var targetBlock by mutableStateOf<String?>(null)
+    var query by mutableStateOf("")
+    var onClose: () -> Unit = {}
+}
+
+internal val LocalPaneSearch = staticCompositionLocalOf<PaneSearchHost?> { null }
+
+/** Decoded result of `VeloCore.paneFind` / `HostConnection.find`. */
+internal sealed interface NativeFindResult {
+    data object Unavailable : NativeFindResult
+    data class Found(val count: Int, val position: Int, val pending: Boolean) : NativeFindResult
+}
+
+internal fun decodeFindResult(raw: Long): NativeFindResult {
+    if (raw < 0) return NativeFindResult.Unavailable
+    val pending = (raw and (1L shl 62)) != 0L
+    val count = ((raw ushr 32) and 0x3fffffff).toInt()
+    val position = raw.toInt()
+    return NativeFindResult.Found(count = count, position = position, pending = pending)
+}
+
+/** The last completed (non-pending) search outcome for the bar's count slot. */
+internal sealed interface SearchTerminalState {
+    data class Matches(val position: Int, val count: Int) : SearchTerminalState
+    data object NoMatches : SearchTerminalState
+    data object Unavailable : SearchTerminalState
+}
+
+internal enum class CountTone { Primary, Secondary, Danger }
+
+/** What the trailing count slot inside the search field displays right now (#911). */
+internal sealed interface SearchCountSlot {
+    data object Blank : SearchCountSlot
+    data object Spinner : SearchCountSlot
+    data class Text(val shown: String, val spoken: String = shown, val tone: CountTone) : SearchCountSlot
+}
+
+/**
+ * Pure state machine for the search bar's count slot and navigation buttons (#911).
+ * - Empty query: blank slot, prev/next disabled.
+ * - Typing or running within the first 150 ms: keeps the last terminal text (no flicker).
+ * - Still running past 150 ms: shows the 14 dp spinner ("Searching", not a live region).
+ * - Terminal result: swaps directly to `"n of m"`, `"No matches"`, or `"Unavailable"`
+ *   (spoken `"Search unavailable"`).
+ * - Prev/next are enabled only when the last terminal state has at least one hit.
+ */
+internal data class PaneSearchState(
+    val query: String = "",
+    val lastTerminal: SearchTerminalState? = null,
+    val running: Boolean = false,
+    val showSpinner: Boolean = false,
+) {
+    val countSlot: SearchCountSlot
+        get() = when {
+            query.isEmpty() -> SearchCountSlot.Blank
+            running && showSpinner -> SearchCountSlot.Spinner
+            else -> when (val t = lastTerminal) {
+                null -> SearchCountSlot.Blank
+                is SearchTerminalState.Matches -> SearchCountSlot.Text("${t.position} of ${t.count}", tone = CountTone.Primary)
+                SearchTerminalState.NoMatches -> SearchCountSlot.Text("No matches", tone = CountTone.Secondary)
+                SearchTerminalState.Unavailable -> SearchCountSlot.Text("Unavailable", spoken = "Search unavailable", tone = CountTone.Danger)
+            }
+        }
+
+    val canNavigate: Boolean
+        get() = query.isNotEmpty() && lastTerminal is SearchTerminalState.Matches && lastTerminal.count > 0
+
+    fun onEmpty(): PaneSearchState = PaneSearchState()
+
+    fun onQueryChanged(next: String): PaneSearchState =
+        if (next.isEmpty()) onEmpty()
+        else copy(query = next, running = false, showSpinner = false)
+
+    fun onSearchStarted(): PaneSearchState =
+        if (query.isEmpty()) onEmpty()
+        else copy(running = true, showSpinner = false)
+
+    fun onSpinnerDue(): PaneSearchState =
+        if (query.isNotEmpty() && running) copy(showSpinner = true) else this
+
+    fun onNativeResult(result: NativeFindResult): PaneSearchState = when (result) {
+        NativeFindResult.Unavailable -> copy(
+            lastTerminal = SearchTerminalState.Unavailable,
+            running = false,
+            showSpinner = false,
+        )
+        is NativeFindResult.Found -> if (result.pending) {
+            copy(running = true)
+        } else {
+            copy(
+                lastTerminal = if (result.count > 0) SearchTerminalState.Matches(result.position, result.count) else SearchTerminalState.NoMatches,
+                running = false,
+                showSpinner = false,
+            )
+        }
+    }
+}
+
+/**
+ * Per-pane animated overlay host for [PaneSearchBar], mounted inside `PaneCard`'s `Box` (#911).
+ * Clears native search highlights as soon as search closes on this pane, while keeping [PaneSearchHost.query].
+ */
 @Composable
-internal fun PaneSearchBar(conn: HostConnection, block: String, label: String, onClose: () -> Unit) {
-    var query by remember { mutableStateOf("") }
-    var result by remember(query) { mutableLongStateOf(0) }
-    val pending = result >= 0 && (result and (1L shl 62)) != 0L
-    val count = ((result ushr 32) and 0x3fffffff).toInt()
-    val position = result.toInt()
+internal fun PaneSearchOverlay(
+    host: PaneSearchHost,
+    conn: HostConnection,
+    block: String,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    val active = host.targetBlock == block
+    var wasActive by remember(conn, block) { mutableStateOf(false) }
+    LaunchedEffect(conn, block, active) {
+        if (active) {
+            wasActive = true
+        } else if (wasActive) {
+            wasActive = false
+            withContext(Dispatchers.Default) { conn.find(block, "", 0, 0) }
+        }
+    }
+    DisposableEffect(conn, block) {
+        onDispose {
+            if (wasActive) conn.find(block, "", 0, 0)
+        }
+    }
+    AnimatedVisibility(
+        visible = active,
+        enter = fadeIn(tween(SEARCH_ANIM_MS)) + slideInVertically(tween(SEARCH_ANIM_MS)) { -it / 2 },
+        exit = fadeOut(tween(SEARCH_ANIM_MS)) + slideOutVertically(tween(SEARCH_ANIM_MS)) { -it / 2 },
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        PaneSearchBar(
+            conn = conn,
+            block = block,
+            label = label,
+            query = host.query,
+            onQueryChange = { host.query = it },
+            onClose = host.onClose,
+            active = active,
+        )
+    }
+}
+
+/**
+ * Event-driven pane search bar shared by Workspace search and copy-mode search (#911).
+ * Debounces typed queries, executes native `find` off the UI thread, ticks only while the core
+ * reports `pending`, and reports its measured bottom offset as a top inset for scroll-to-hit.
+ */
+@Composable
+internal fun PaneSearchBar(
+    conn: HostConnection,
+    block: String,
+    label: String,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    active: Boolean = true,
+) {
+    var state by remember(conn, block) { mutableStateOf(PaneSearchState(query = query)) }
+    // A retained non-empty query when opening runs right away; user edits debounce by 150 ms.
+    var debounceNext by remember(conn, block) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var navJob by remember(conn, block) { mutableStateOf<Job?>(null) }
+    val defaultInsetPx = with(LocalDensity.current) { (8.dp + 48.dp).roundToPx() }
+    var barBottomPx by remember { mutableIntStateOf(0) }
+    val currentInsetPx by rememberUpdatedState(if (barBottomPx > 0) barBottomPx else defaultInsetPx)
+    val currentQuery by rememberUpdatedState(query)
+    val currentActive by rememberUpdatedState(active)
+
     fun move(step: Int) {
-        if (query.isNotEmpty() && result >= 0 && count > 0) result = conn.find(block, query, step)
+        if (!currentActive || !state.canNavigate) return
+        val targetQuery = currentQuery
+        if (targetQuery.isEmpty()) return
+        navJob?.cancel()
+        navJob = scope.launch {
+            val raw = withContext(Dispatchers.Default) {
+                conn.find(block, targetQuery, step, currentInsetPx)
+            }
+            if (currentQuery != targetQuery || !currentActive) return@launch
+            var decoded = decodeFindResult(raw)
+            while (decoded is NativeFindResult.Found && decoded.pending) {
+                delay(SEARCH_TICK_DELAY_MS)
+                if (currentQuery != targetQuery || !currentActive) return@launch
+                decoded = decodeFindResult(
+                    withContext(Dispatchers.Default) {
+                        conn.find(block, targetQuery, 0, currentInsetPx)
+                    },
+                )
+            }
+            if (currentQuery == targetQuery && currentActive) {
+                state = state.onNativeResult(decoded)
+            }
+        }
     }
-    LaunchedEffect(conn, block, query) {
-        do {
-            result = conn.find(block, query)
-            if (query.isEmpty()) break
-            delay(if ((result and (1L shl 62)) != 0L && result >= 0) 16 else 200)
-        } while (true)
+
+    LaunchedEffect(conn, block, query, active) {
+        navJob?.cancel()
+        if (!active) return@LaunchedEffect
+        if (query.isEmpty()) {
+            state = state.onEmpty()
+            withContext(Dispatchers.Default) { conn.find(block, "", 0, 0) }
+            return@LaunchedEffect
+        }
+        state = state.onQueryChanged(query)
+        if (debounceNext) delay(SEARCH_DEBOUNCE_MS)
+        debounceNext = true
+        state = state.onSearchStarted()
+        val spinner = launch {
+            delay(SEARCH_SPINNER_DELAY_MS)
+            state = state.onSpinnerDue()
+        }
+        try {
+            while (true) {
+                val raw = withContext(Dispatchers.Default) { conn.find(block, query, 0, currentInsetPx) }
+                val decoded = decodeFindResult(raw)
+                if (decoded is NativeFindResult.Found && decoded.pending) {
+                    delay(SEARCH_TICK_DELAY_MS)
+                    continue
+                }
+                spinner.cancel()
+                state = state.onNativeResult(decoded)
+                break
+            }
+        } finally {
+            spinner.cancel()
+        }
     }
-    DisposableEffect(conn, block) { onDispose { conn.find(block, "") } }
+
+    DisposableEffect(conn, block) {
+        onDispose { conn.find(block, "", 0, 0) }
+    }
+
     val focus = remember { FocusRequester() }
     val ime = LocalSoftwareKeyboardController.current
-    LaunchedEffect(Unit) { focus.requestFocus(); ime?.show() }
-    Column(Modifier.fillMaxWidth().onPreviewKeyEvent {
-        if (it.key != Key.Escape) return@onPreviewKeyEvent false
-        if (it.type == KeyEventType.KeyUp) onClose()
-        true
-    }) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            VeloTextField(query, { query = it }, Modifier.weight(1f).focusRequester(focus).onPreviewKeyEvent {
-                if (it.key != Key.Enter && it.key != Key.NumPadEnter) return@onPreviewKeyEvent false
-                if (it.type == KeyEventType.KeyUp) move(if (it.isShiftPressed) -1 else 1)
-                true
-            }, placeholder = "Find in $label",
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { move(1) }))
-            RowIconButton(Icons.Default.KeyboardArrowUp, "Previous match", { move(-1) }, enabled = result >= 0 && count > 1)
-            RowIconButton(Icons.Default.KeyboardArrowDown, "Next match", { move(1) }, enabled = result >= 0 && count > 1)
-            RowIconButton(Icons.Default.Close, "Close search", onClose)
+    LaunchedEffect(active) {
+        if (active) {
+            focus.requestFocus()
+            ime?.show()
         }
-        if (query.isNotEmpty()) {
-            val status = when {
-                result < 0 -> "Search unavailable"
-                pending -> "Searching…"
-                count == 0 -> "No matches"
-                else -> "$position of $count"
+    }
+
+    PaneSearchBarContent(
+        query = query,
+        state = state,
+        label = label,
+        onQueryChange = { next ->
+            debounceNext = true
+            onQueryChange(next)
+        },
+        onPrev = { move(-1) },
+        onNext = { move(1) },
+        onClose = onClose,
+        focus = focus,
+        onBarBottomPx = { barBottomPx = it },
+        active = active,
+        modifier = modifier,
+    )
+}
+
+/** Pure presentation of the search bar, driven by [PaneSearchState] (#911). */
+@Composable
+internal fun PaneSearchBarContent(
+    query: String,
+    state: PaneSearchState,
+    label: String,
+    onQueryChange: (String) -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onClose: () -> Unit,
+    focus: FocusRequester = remember { FocusRequester() },
+    onBarBottomPx: (Int) -> Unit = {},
+    active: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    val overlay = VeloTheme.colors.overlay
+    val fieldShape = RoundedCornerShape(10.dp)
+    val fieldInteraction = remember { MutableInteractionSource() }
+    val focused by fieldInteraction.collectIsFocusedAsState()
+    val placeholder = "Find in $label"
+    val fieldTextStyle = VeloTheme.type.body.copy(fontSize = 15.sp, lineHeight = 18.sp, color = overlay.text)
+    val countTextStyle = VeloTheme.type.caption.copy(fontSize = 12.sp, lineHeight = 14.sp, fontFeatureSettings = "tnum")
+
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val sideInset = if (maxWidth < SEARCH_NARROW_PANE_WIDTH) 0.dp else 8.dp
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .onSizeChanged { onBarBottomPx(it.height) }
+                .padding(top = 8.dp, start = sideInset, end = sideInset),
+        ) {
+            OverlaySurface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("pane-search-bar")
+                    .onPreviewKeyEvent {
+                        if (!active || it.key != Key.Escape) return@onPreviewKeyEvent false
+                        if (it.type == KeyEventType.KeyUp) onClose()
+                        true
+                    },
+                shape = RoundedCornerShape(14.dp),
+                borderColor = overlay.glassEdge,
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp)
+                        .height(40.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BasicTextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 2.dp)
+                            .focusRequester(focus)
+                            .semantics { contentDescription = placeholder }
+                            .onPreviewKeyEvent {
+                                if (!active || (it.key != Key.Enter && it.key != Key.NumPadEnter)) return@onPreviewKeyEvent false
+                                if (it.type == KeyEventType.KeyUp) {
+                                    if (it.isShiftPressed) onPrev() else onNext()
+                                }
+                                true
+                            },
+                        singleLine = true,
+                        textStyle = fieldTextStyle,
+                        cursorBrush = SolidColor(overlay.accent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { if (active) onNext() }),
+                        interactionSource = fieldInteraction,
+                        decorationBox = { innerTextField ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(32.dp)
+                                    .clip(fieldShape)
+                                    .background(overlay.glass)
+                                    .border(
+                                        width = if (focused) 1.5.dp else VeloTheme.sizes.edge,
+                                        color = if (focused) overlay.accent else overlay.glassEdge,
+                                        shape = fieldShape,
+                                    )
+                                    .padding(horizontal = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                    if (query.isEmpty()) {
+                                        Text(
+                                            text = placeholder,
+                                            modifier = Modifier.clearAndSetSemantics {},
+                                            style = fieldTextStyle,
+                                            color = overlay.secondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                                when (val slot = state.countSlot) {
+                                    SearchCountSlot.Blank -> Unit
+                                    SearchCountSlot.Spinner -> {
+                                        Spacer(Modifier.width(6.dp))
+                                        CircularProgressIndicator(
+                                            modifier = Modifier
+                                                .size(14.dp)
+                                                .semantics { contentDescription = "Searching" },
+                                            color = overlay.secondary,
+                                            strokeWidth = 2.dp,
+                                        )
+                                    }
+                                    is SearchCountSlot.Text -> {
+                                        Spacer(Modifier.width(6.dp))
+                                        val color = when (slot.tone) {
+                                            CountTone.Primary -> overlay.text
+                                            CountTone.Secondary -> overlay.secondary
+                                            CountTone.Danger -> overlay.dangerText
+                                        }
+                                        Text(
+                                            text = slot.shown,
+                                            modifier = Modifier.semantics {
+                                                liveRegion = LiveRegionMode.Polite
+                                                if (slot.spoken != slot.shown) contentDescription = slot.spoken
+                                            },
+                                            style = countTextStyle,
+                                            color = color,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    )
+                    SearchIconButton(Icons.Default.KeyboardArrowUp, "Previous match", onPrev, enabled = state.canNavigate)
+                    SearchIconButton(Icons.Default.KeyboardArrowDown, "Next match", onNext, enabled = state.canNavigate)
+                    SearchIconButton(Icons.Default.Close, "Close search", onClose)
+                }
             }
-            Text(status, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                style = VeloTheme.type.caption, color = VeloTheme.colors.backdrop.secondary)
+        }
+    }
+}
+
+/** 36 dp visual button inside the 40 dp search row with a 48 dp touch target (#911). */
+@Composable
+private fun SearchIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    val overlay = VeloTheme.colors.overlay
+    val tint = if (enabled) overlay.text else overlay.disabled
+    val interaction = remember { MutableInteractionSource() }
+    val indication = LocalIndication.current
+    Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .requiredSize(48.dp)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = onClick,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .indication(interaction, indication),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription, Modifier.size(20.dp), tint = tint)
+            }
         }
     }
 }

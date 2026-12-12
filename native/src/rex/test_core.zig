@@ -3562,6 +3562,62 @@ test "Core: the bold bright setting reaches every pane, an unknown value keeps t
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
 
+test "Core: searchColors reaches every pane, absent or malformed values keep the stored one, and a pane made later takes it (#911)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTwoTerminals(&recorder);
+    defer core.destroy();
+
+    const dark: pane.SearchColors = .{};
+    const light: pane.SearchColors = .{
+        .highlight = .{ 0xA8, 0x7A, 0x12 },
+        .on_highlight = .{ 0x15, 0x16, 0x16 },
+        .active = .{ 0x5C, 0x1F, 0x06 },
+        .on_active = .{ 0xFF, 0xFF, 0xFF },
+    };
+    // Default dark tokens are in place before any setting arrives.
+    try testing.expectEqual(dark, core.search_colors);
+    for ([_][]const u8{ term_block, "block:u" }) |block| {
+        try testing.expectEqual(dark, core.entries.get(block).?.pane.search_colors);
+    }
+
+    core.command("{\"op\":\"setting\",\"key\":\"searchColors\",\"value\":{\"highlight\":\"#A87A12\",\"onHighlight\":\"#151616\",\"active\":\"#5C1F06\",\"onActive\":\"#FFFFFF\"}}");
+    try testing.expectEqual(light, core.search_colors);
+    for ([_][]const u8{ term_block, "block:u" }) |block| {
+        try testing.expectEqual(light, core.entries.get(block).?.pane.search_colors);
+    }
+
+    // A pane created after the setting takes the stored colours.
+    try answerAttach(core, try viewOfB(a, 3));
+    core.selectSession("session:b");
+    for ([_][]const u8{ "block:b1", "block:b2", "block:b3", "block:b4" }) |block| {
+        try testing.expect(hasPane(core, block));
+        try testing.expectEqual(light, core.entries.get(block).?.pane.search_colors);
+    }
+
+    // Absent object, non-object, missing key, or malformed hex keep the stored colours.
+    core.command("{\"op\":\"setting\",\"key\":\"searchColors\"}");
+    core.command("{\"op\":\"setting\",\"key\":\"searchColors\",\"value\":\"#8A6D1F\"}");
+    core.command("{\"op\":\"setting\",\"key\":\"searchColors\",\"value\":{\"highlight\":\"#8A6D1F\",\"onHighlight\":\"#F5F8FE\",\"active\":\"#FFC24B\"}}");
+    core.command("{\"op\":\"setting\",\"key\":\"searchColors\",\"value\":{\"highlight\":\"#GGGGGG\",\"onHighlight\":\"#F5F8FE\",\"active\":\"#FFC24B\",\"onActive\":\"#0F1015\"}}");
+    core.command("{\"op\":\"setting\",\"key\":\"searchColors\",\"value\":{\"highlight\":\"#8A6D1F\",\"onHighlight\":\"F5F8FE\",\"active\":\"#FFC24B\",\"onActive\":\"#0F1015\"}}");
+    try testing.expectEqual(light, core.search_colors);
+    for ([_][]const u8{ "block:b1", "block:b2", "block:b3", "block:b4" }) |block| {
+        try testing.expectEqual(light, core.entries.get(block).?.pane.search_colors);
+    }
+
+    // Lowercase hex parses too and updates every pane.
+    core.command("{\"op\":\"setting\",\"key\":\"searchColors\",\"value\":{\"highlight\":\"#8a6d1f\",\"onHighlight\":\"#f5f8fe\",\"active\":\"#ffc24b\",\"onActive\":\"#0f1015\"}}");
+    try testing.expectEqual(dark, core.search_colors);
+    for ([_][]const u8{ "block:b1", "block:b2", "block:b3", "block:b4" }) |block| {
+        try testing.expectEqual(dark, core.entries.get(block).?.pane.search_colors);
+    }
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
 test "Core: detach without a connection clears the selection" {
     var recorder: Recorder = .{};
     defer recorder.deinit();

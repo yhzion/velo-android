@@ -774,13 +774,15 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneFind(
     block: c.jstring,
     needle: c.jstring,
     direction: c.jint,
+    top_inset_px: c.jint,
 ) callconv(.c) c.jlong {
     const self = handleFrom(core) orelse return -1;
     const id = Text.init(env, block) orelse return -1;
     defer id.deinit();
     const query = Text.init(env, needle) orelse return -1;
     defer query.deinit();
-    const result = self.core.paneFind(id.bytes, query.bytes, direction) catch return -1;
+    const inset: f32 = @floatFromInt(@max(top_inset_px, 0));
+    const result = self.core.paneFind(id.bytes, query.bytes, direction, inset) catch return -1;
     return (@as(i64, @intFromBool(result.pending)) << 62) | (@as(i64, result.count) << 32) | result.position;
 }
 

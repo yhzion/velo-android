@@ -38,10 +38,23 @@ import io.github.yhzion.velo.ui.theme.VeloTheme
  * copy-mode cursor (the core's rule). Esc closes the search back to copy mode, and Esc again leaves it.
  */
 @Composable
-internal fun PaneCopyMode(conn: HostConnection, block: String, label: String, close: () -> Unit) {
+internal fun PaneCopyMode(
+    conn: HostConnection,
+    block: String,
+    label: String,
+    searching: Boolean? = null,
+    onSearchingChange: ((Boolean) -> Unit)? = null,
+    close: () -> Unit,
+) {
     val context = LocalContext.current
     val focus = remember { FocusRequester() }
-    var searching by remember { mutableStateOf(false) }
+    var localSearching by remember { mutableStateOf(false) }
+    var localQuery by remember { mutableStateOf("") }
+    val hosted = searching != null && onSearchingChange != null
+    val isSearching = searching ?: localSearching
+    fun setSearching(open: Boolean) {
+        if (onSearchingChange != null) onSearchingChange(open) else localSearching = open
+    }
     // The key whose press was `/`: its release opens the search, whatever Shift is doing by then.
     var slashKey by remember { mutableIntStateOf(KeyEvent.KEYCODE_UNKNOWN) }
     fun copy() = copyToClipboard(context, conn.selectedText(block))
@@ -50,12 +63,18 @@ internal fun PaneCopyMode(conn: HostConnection, block: String, label: String, cl
         conn.copyModeKey(block, KeyEvent.KEYCODE_UNKNOWN, false)
         onDispose { conn.copyModeKey(block, KeyEvent.KEYCODE_ESCAPE, false) }
     }
-    if (searching) {
-        OverlayHost({ searching = false }, dims = false) {
-            OverlaySurface(Modifier.align(Alignment.TopCenter)) {
-                Box(Modifier.padding(horizontal = VeloTheme.sizes.overlayPadding)) {
-                    PaneSearchBar(conn, block, label) { searching = false }
-                }
+    if (isSearching) {
+        if (!hosted) {
+            OverlayHost({ setSearching(false) }, dims = false) {
+                PaneSearchBar(
+                    conn = conn,
+                    block = block,
+                    label = label,
+                    query = localQuery,
+                    onQueryChange = { localQuery = it },
+                    onClose = { setSearching(false) },
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
             }
         }
         return
@@ -65,7 +84,7 @@ internal fun PaneCopyMode(conn: HostConnection, block: String, label: String, cl
             val key = it.nativeKeyEvent
             if (key.action == KeyEvent.ACTION_UP && key.keyCode == slashKey) {
                 slashKey = KeyEvent.KEYCODE_UNKNOWN
-                searching = true
+                setSearching(true)
                 return@onPreviewKeyEvent true
             }
             if (key.action == KeyEvent.ACTION_DOWN && !key.isCtrlPressed && !key.isAltPressed &&
@@ -99,7 +118,7 @@ internal fun PaneCopyMode(conn: HostConnection, block: String, label: String, cl
                 // Copy and Exit, so the hint names only what no button shows.
                 Text("$label · Copy mode\nShift+arrows select", Modifier.weight(1f), style = VeloTheme.type.caption,
                     color = VeloTheme.surface.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                RowIconButton(Icons.Default.Search, "Find in pane", { searching = true })
+                RowIconButton(Icons.Default.Search, "Find in pane", { setSearching(true) })
                 RowIconButton(Icons.Default.SelectAll, "Select all", ::selectAll)
                 RowIconButton(Icons.Default.ContentCopy, "Copy selection", ::copy)
                 RowIconButton(Icons.Default.Close, "Exit copy mode", close)

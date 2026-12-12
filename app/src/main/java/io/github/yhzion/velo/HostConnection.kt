@@ -31,6 +31,9 @@ import io.github.yhzion.velo.ui.BOLD_BRIGHT_SETTING
 import io.github.yhzion.velo.ui.CURSOR_SETTING
 import io.github.yhzion.velo.ui.UNDO_CLOSE_SETTING
 import io.github.yhzion.velo.ui.cursorSetting
+import io.github.yhzion.velo.ui.SEARCH_COLORS_SETTING
+import io.github.yhzion.velo.ui.searchColorsSetting
+import io.github.yhzion.velo.ui.theme.VeloPalettes
 import io.github.yhzion.velo.ui.ComposerAttachment
 import io.github.yhzion.velo.ui.ForwardAnswer
 import io.github.yhzion.velo.ui.PortsAnswer
@@ -562,6 +565,7 @@ open class HostConnection(
         pushLineHeight()
         setting("textContrast", env.settings.textContrast)
         setting(BOLD_BRIGHT_SETTING, env.settings.boldBright.saved)
+        pushSearchColors()
         pushCursorSetting()
         // Off until the person turns it on for this remote: the core answers every `rex open` itself until then (#546, #557).
         setting("remoteControl", openLinks)
@@ -578,6 +582,9 @@ open class HostConnection(
      * whenever any of them changes, since the glide the core draws is the person's setting and the system's animations.
      */
     fun pushCursorSetting() = setting(CURSOR_SETTING, cursorSetting(env.settings, env.animatorScale))
+
+    /** The four terminal search match colours from the app's dark palette (#911). */
+    fun pushSearchColors() = setting(SEARCH_COLORS_SETTING, searchColorsSetting(VeloPalettes.dark.search))
 
     /**
      * The display's scale ([CoreEnv.pxPerSp]) and the margin around each terminal grid in px, so
@@ -775,8 +782,8 @@ open class HostConnection(
     fun selectAll(block: String): Boolean = copyModeKey(block, android.view.KeyEvent.KEYCODE_A, false)
     /** A palette jump of the pane's viewport; true when it moved. Local: nothing is sent to the program. */
     fun jump(block: String, to: PaneJump): Boolean = !destroyed && VeloCore.paneJump(core, block, to.ordinal)
-    fun find(block: String, needle: String, direction: Int = 0): Long =
-        if (destroyed) -1 else VeloCore.paneFind(core, block, needle, direction)
+    fun find(block: String, needle: String, direction: Int = 0, topInsetPx: Int = 0): Long =
+        if (destroyed) -1 else VeloCore.paneFind(core, block, needle, direction, topInsetPx)
     fun viewportText(block: String): String = if (destroyed) "" else VeloCore.paneCopy(core, block, true)
     /** Select the word at pane-local pixel (x, y), or clear on a blank cell. */
     fun selectWord(block: String, x: Float, y: Float) {

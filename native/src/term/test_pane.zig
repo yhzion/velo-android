@@ -270,7 +270,7 @@ test "copy mode: a find puts the cursor on the match and shows it; outside copy 
     try std.testing.expectEqual(@as(u64, 0), scrollOffset(p));
     try std.testing.expect(p.selectionBounds() != null);
     // The search closes and the cursor stays: Shift goes on from the match.
-    _ = try p.find("", 0);
+    _ = try p.find("", 0, 0);
     try std.testing.expect(p.copyModeKey(Keys.KEYCODE_DPAD_RIGHT, true));
     try expectSelected(p, "he");
     try std.testing.expect(p.copyModeKey(Keys.KEYCODE_ESCAPE, false));
@@ -1440,7 +1440,7 @@ test "pointer scroll: a find that moves the viewport drops what it left" {
     try settle(p);
     try std.testing.expectEqual(@as(?f32, 5), p.pointer_off);
     const before = scrollOffset(p);
-    _ = try p.find("row 7", -1);
+    _ = try p.find("row 7", -1, 0);
     try std.testing.expect(scrollOffset(p) != before); // the match is far off the screen
     try std.testing.expectEqual(@as(?f32, null), p.pointer_off);
     const found = scrollOffset(p);
@@ -3206,10 +3206,14 @@ test "pan: alternate scroll honors the application's cursor keys and opt-out" {
 }
 
 fn findComplete(pane: *Pane, query: []const u8, direction: i32) !P.SearchResult {
-    var result = try pane.find(query, direction);
+    return findCompleteWithInset(pane, query, direction, 0);
+}
+
+fn findCompleteWithInset(pane: *Pane, query: []const u8, direction: i32, top_inset_px: f32) !P.SearchResult {
+    var result = try pane.find(query, direction, top_inset_px);
     for (0..1000) |_| {
         if (!result.pending) return result;
-        result = try pane.find(query, 0);
+        result = try pane.find(query, 0, top_inset_px);
     }
     return error.SearchTimedOut;
 }
@@ -3243,8 +3247,84 @@ test "find traverses history and live grid, wraps Korean, preserves hard lines a
     _ = try pane.restoreSnapshot(stream);
     try std.testing.expect(pane.search == null and pane.search_hit == null);
     _ = try findComplete(pane, "hello", 0);
-    _ = try pane.find("", 0);
-    try std.testing.expect(pane.search == null and pane.search_hit == null);
+    _ = try pane.find("", 0, 0);
+    try std.testing.expect(pane.search == null and pane.search_hit == null and pane.search_hits.items.len == 0);
+}
+
+test "find collects viewport hits across scrollback and live grid, excludes off-viewport hits, and clears on empty needle and restore (#911)" {
+    const pane = try newPane();
+    defer pane.destroy();
+    pane.setFontSizePx(10); // 6x12 cells
+    pane.resize(16, 6, 6, 12);
+    pane.surface_w = 96;
+    pane.surface_h = 72;
+    // Row 0 is pushed far above the viewport (off-viewport 4th hit).
+    pane.write("hit zero\r\n");
+    for (0..20) |_| pane.write("filler\r\n");
+    // Rows 21, 23 sit in scrollback while scrolled up 2 rows; row 25 sits on the live grid.
+    pane.write("hit one\r\nplain\r\nhit two\r\nplain\r\nhit three\r\ntail\r\nbottom");
+    // Scroll up 2 rows so the 6-row viewport covers rows 21..26 (both scrollback and live grid).
+    _ = pane.pan(0, 24, 0, 0);
+
+    const res = try findComplete(pane, "hit", 0);
+    try std.testing.expectEqual(@as(u32, 4), res.count);
+    try std.testing.expectEqual(@as(usize, 3), pane.search_hits.items.len);
+    const active = pane.search_hit.?;
+    var active_in_list = false;
+    for (pane.search_hits.items) |h| {
+        // Off-viewport row 0 must not appear in the drawn viewport list.
+        try std.testing.expect(h.start.y >= 21);
+        if (std.meta.eql(h, active)) active_in_list = true;
+    }
+    try std.testing.expect(active_in_list);
+
+    // Empty needle clears both the active hit and the viewport hit list.
+    _ = try pane.find("", 0, 0);
+    try std.testing.expect(pane.search == null and pane.search_hit == null and pane.search_hits.items.len == 0);
+
+    // Snapshot restore also clears both.
+    _ = try findComplete(pane, "hit", 0);
+    try std.testing.expect(pane.search_hit != null and pane.search_hits.items.len > 0);
+    _ = try pane.restoreSnapshot(stream);
+    try std.testing.expect(pane.search == null and pane.search_hit == null and pane.search_hits.items.len == 0);
+}
+
+test "find keeps the selected match below the search bar's top inset (#911)" {
+    // Case 1: unzoomed grid with scrollback above the match — terminal viewport scrolls up to clear the bar.
+    const pane = try newPane();
+    defer pane.destroy();
+    pane.setFontSizePx(10); // 6x12 cells
+    pane.resize(16, 6, 6, 12);
+    pane.surface_w = 96;
+    pane.surface_h = 72;
+    var buf: [32]u8 = undefined;
+    for (0..40) |i| {
+        if (i == 20) pane.write("target row\r\n") else pane.write(try std.fmt.bufPrint(&buf, "line {d}\r\n", .{i}));
+    }
+    // Without top inset, selecting the match in scrollback puts it at viewport row 0.
+    _ = try findCompleteWithInset(pane, "target", 1, 0);
+    try std.testing.expectEqual(@as(u64, 20), scrollOffset(pane));
+    // With a 24 px top inset (2 rows), the viewport scrolls up 2 rows so row 20 lands at viewport row 2 (y = 24 px).
+    _ = try pane.find("", 0, 0);
+    _ = try findCompleteWithInset(pane, "target", 1, 24);
+    try std.testing.expectEqual(@as(u64, 18), scrollOffset(pane));
+    const hit_y_px = pane.pad + @as(f32, @floatFromInt(pane.search_hit.?.start.y - scrollOffset(pane))) * 12 - pane.pan_y;
+    try std.testing.expect(hit_y_px >= 24);
+
+    // Case 2: zoomed-in grid taller than the surface — pan_y moves up so the match clears the inset.
+    const zoomed = try newPane();
+    defer zoomed.destroy();
+    zoomed.setFontSizePx(10); // 6x12 cells
+    zoomed.resize(16, 10, 6, 12);
+    zoomed.surface_w = 96;
+    zoomed.surface_h = 60; // grid is 120 px tall > 60 px surface
+    for (0..10) |i| {
+        if (i > 0) zoomed.write("\r\n");
+        if (i == 6) zoomed.write("zoomhit") else zoomed.write(try std.fmt.bufPrint(&buf, "z {d}", .{i}));
+    }
+    zoomed.pan_y = 60; // row 6 is at y = 72 - 60 = 12 px, underneath a 24 px bar
+    _ = try findCompleteWithInset(zoomed, "zoomhit", 1, 24);
+    try std.testing.expectEqual(@as(f32, 48), zoomed.pan_y);
 }
 
 test {

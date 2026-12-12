@@ -563,6 +563,7 @@ private fun PaneCard(
     val linkTaps = LocalLinkTaps.current
     val captionSaid = LocalCaptionSaid.current
     val tapOpensKeyboard = LocalPaneTapOpensKeyboard.current
+    val paneSearch = LocalPaneSearch.current
     var reading by remember(conn, block, preview) { mutableStateOf(false) }
     val label = (paneLabel(tabBlocks(window), block) ?: "Pane") + if (focused) ", input target" else ""
     if (reading && !preview) {
@@ -664,6 +665,9 @@ private fun PaneCard(
         }
         // Over the handle too: while the pane is off its layout its tiled place is dimmed and takes no touch (#573).
         if (tear != null) TornFrom(tear.tears, block, paneView)
+        if (!preview && paneSearch != null) {
+            PaneSearchOverlay(paneSearch, conn, block, paneLabel(tabBlocks(window), block) ?: "Pane", Modifier.align(Alignment.TopCenter))
+        }
     }
 }
 

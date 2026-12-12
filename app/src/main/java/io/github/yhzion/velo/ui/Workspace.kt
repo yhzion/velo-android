@@ -741,6 +741,8 @@ internal fun Workspace(
     }
     var searchFor by remember(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
     var pendingSearch by remember(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
+    val paneSearch = remember(conn) { PaneSearchHost() }
+    var copyModeSearching by remember(conn, copyModeFor) { mutableStateOf(false) }
     var restoreSearchKeyboard by remember { mutableStateOf(false) }
     fun openSearch(block: String) {
         restoreSearchKeyboard = keyboard && input.hasFocus()
@@ -854,9 +856,15 @@ internal fun Workspace(
     if (searchFor != null && activeSearch == null) LaunchedEffect(searchFor) { searchFor = null }
     copyModeFor?.let { block ->
         if (block in keyboardPanes && !settingsOpen) key(conn, block) {
-            PaneCopyMode(conn, block, paneLabel(tabPanes, block) ?: "Pane") { copyModeFor = null }
+            PaneCopyMode(
+                conn, block, paneLabel(tabPanes, block) ?: "Pane",
+                searching = copyModeSearching,
+                onSearchingChange = { copyModeSearching = it },
+            ) { copyModeFor = null }
         } else LaunchedEffect(block) { copyModeFor = null }
     }
+    val copySearchBlock = copyModeFor?.takeIf { copyModeSearching && it in keyboardPanes && !settingsOpen }
+    paneSearch.targetBlock = activeSearch ?: copySearchBlock
     val requestedMenu = menuFor
     val openPaneMenu = requestedMenu?.takeIf { it in keyboardPanes }
     val railTarget = railMenuFor?.takeIf { it in visiblePanes }
@@ -990,6 +998,9 @@ internal fun Workspace(
     // just like Close, and the newly shown terminal needs its own input connection.
     var searchHadFocus by remember { mutableStateOf(false) }
     fun closeSearch() { searchFor = null }
+    paneSearch.onClose = {
+        if (copyModeSearching) copyModeSearching = false else closeSearch()
+    }
     LaunchedEffect(activeSearch, canAcceptInput) {
         if (activeSearch != null) searchHadFocus = true
         else if (searchHadFocus && canAcceptInput) {
@@ -1004,6 +1015,7 @@ internal fun Workspace(
     androidx.activity.compose.BackHandler {
         when {
             activeSearch != null -> closeSearch()
+            copyModeSearching -> copyModeSearching = false
             palette -> palette = false
             adding -> adding = false
             removing != null -> removing = null
@@ -1217,9 +1229,6 @@ internal fun Workspace(
             val hasMinimized = hasShownCapsules(window, overviewVisible, overview.paneMove != null)
             val corner = shownCorner(s.capsuleCorner)
             Column(Modifier.fillMaxSize()) {
-                if (activeSearch != null) key(conn, activeSearch) {
-                    PaneSearchBar(conn, activeSearch, paneLabel(tabPanes, activeSearch) ?: "Pane", ::closeSearch)
-                }
                 // The leave for the phone's local network (#716), asked for from the empty pane area of a remote that waits for it.
                 val localNetworkAsk = rememberLocalNetworkAsk(app)
                 val paneMod = if (fold.tabletop && fold.hingeTopPx > 0)
@@ -1317,7 +1326,7 @@ internal fun Workspace(
                                 }
                             }
                             CompositionLocalProvider(LocalLinkTaps provides linkTaps, LocalCaptionSaid provides captionSaidNow,
-                                LocalPaneTapOpensKeyboard provides !s.keyboardButtonOnly) {
+                                LocalPaneTapOpensKeyboard provides !s.keyboardButtonOnly, LocalPaneSearch provides paneSearch) {
                                 TabStage(conn, state, window, overview, focused, gap, radius, input, controls = !covered, haptics = s.haptics,
                                     grid = s.overviewLayout == OverviewLayout.Grid, fontSize = s.fontSize, railOnLeft = railOnLeft,
                                     handles = paneHandles.takeIf { showsMoveHandle(state.windows) && conn.connected }, strip = strip,
@@ -1427,7 +1436,7 @@ internal fun Workspace(
                     // drew it — the overview and the dialogs dim and cover it the same.
                     val surfaceBarOn = surfaceBarNow()
                     val barCovered = overviewVisible || overview.wheel || overview.paneMove != null || panesHidden || !app.windowFocused
-                    val barEnabled = !paused && activeSearch == null && pendingSearch == null
+                    val barEnabled = !paused && activeSearch == null && !copyModeSearching && pendingSearch == null
                     val barGrid = rememberKeyBarGrid(s)
                     val barSlot = keyBarSlot(gap, keyBarClearance(compactStyle, outerY, sizes.gapCompact)).onPlaced { keyBarBox.value = it.boundsInParent() }
                     // Where the one row breaks into two on an upright window, the bar shows the two-row grid, and tells its width to the
@@ -1598,7 +1607,7 @@ internal fun Workspace(
             overviewOpen = overviewVisible && !panesHidden && !overview.wheel, sidebarOpen = sidebar,
             keepScreenOn = s.keepScreenOn, onKeepScreenOn = { s.saveKeepScreenOn(!s.keepScreenOn); haptic() },
             onMenu = { railMenuFor = focused },
-            keyboardAvailable = activeSearch == null && (canType || keyboard),
+            keyboardAvailable = activeSearch == null && !copyModeSearching && (canType || keyboard),
             onKeyboard = { toggleKeyboard(); haptic() },
             onSidebar = { sidebar = !sidebar; haptic() },
             page = wheelPage,
