@@ -17,6 +17,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - Settings: a group's border and the selected option in a row of choices (in popovers too) now stand out clearly; a keyboard-focused slider shows a blue ring; long options wrap at a large text size.
 - Terminal: pane search now highlights every match in theme colors, floats its bar over the pane without shrinking it, updates counts without flicker, and keeps your query across panes.
+- Settings: Appearance opens separate pages for Highlight color and Cursor. You can remove imported fonts from Terminal Font after confirmation.
 - Settings: window, tab and screen behaviour have a Workspace category; folding or unfolding keeps the open page, its scroll and what was typed.
 - Settings: a rex://settings link reaches open Settings, once any dialog open in them is closed.
 

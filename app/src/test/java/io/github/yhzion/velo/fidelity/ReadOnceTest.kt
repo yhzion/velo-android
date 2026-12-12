@@ -183,9 +183,9 @@ class ReadOnceTest {
     }
 
     @Test fun theMinimizedWindowsMenuSaysItsDescriptionOnce() {
-        scene("settings-appearance")
-        assertEquals(listOf("Minimized windows: Bottom Left"), said("appearance-minimized-menu"))
-        assertStillActs("appearance-minimized-menu", Role.DropdownList)
+        scene("settings-rail-right")
+        assertEquals(listOf("Minimized windows: Bottom Left"), said("workspace-minimized-menu"))
+        assertStillActs("workspace-minimized-menu", Role.DropdownList)
     }
 
     @Test fun anAlertsSoundMenuSaysItsDescriptionOnce() {
@@ -210,21 +210,21 @@ class ReadOnceTest {
     }
 
     @Test fun theMinimizedWindowsRowSaysItsLabelOnce() {
-        scene("settings-appearance")
-        assertMenuRowSaysItsLabelOnce("appearance-minimized", "Minimized windows: Bottom Left", "Bottom Left")
+        scene("settings-rail-right")
+        assertMenuRowSaysItsLabelOnce("workspace-minimized", "Minimized windows: Bottom Left", "Bottom Left")
     }
 
     // #298: the Switch action row in Dynamic, and its menu on a device without a motion sensor.
 
     @Test fun theSwitchActionMenuSaysItsDescriptionOnce() {
         scene("settings-rail-dynamic")
-        assertEquals(listOf("Switch action: Double tap rail"), said("appearance-rail-switch-action-menu"))
-        assertStillActs("appearance-rail-switch-action-menu", Role.DropdownList)
+        assertEquals(listOf("Switch action: Double tap rail"), said("workspace-rail-switch-action-menu"))
+        assertStillActs("workspace-rail-switch-action-menu", Role.DropdownList)
     }
 
     @Test fun theSwitchActionRowSaysItsLabelOnce() {
         scene("settings-rail-dynamic")
-        assertMenuRowSaysItsLabelOnce("appearance-rail-switch-action", "Switch action: Double tap rail", "Double tap rail")
+        assertMenuRowSaysItsLabelOnce("workspace-rail-switch-action", "Switch action: Double tap rail", "Double tap rail", "Move the rail to the other side.")
     }
 
     @Test fun aDimmedShakeSaysItsNameAndItsNoteOnce() {
@@ -281,11 +281,11 @@ class ReadOnceTest {
     }
 
     /**
-     * The row tagged `<tag>-row` has one stop, its menu button, which says [said] ("<label>: <value>"): the label is
+     * The row tagged `<tag>-row` has its optional caption then its menu button, which says [said] ("<label>: <value>"): the label is
      * heard once. The button is still a dropdown that a tap opens, on a menu where [value] is the selected choice.
      */
-    private fun assertMenuRowSaysItsLabelOnce(tag: String, said: String, value: String) {
-        assertEquals(listOf(listOf(said)), rowStops(tag))
+    private fun assertMenuRowSaysItsLabelOnce(tag: String, said: String, value: String, caption: String? = null) {
+        assertEquals(listOfNotNull(caption, said).map { listOf(it) }, rowStops(tag))
         assertStillActs("$tag-menu", Role.DropdownList)
         compose.onNodeWithTag("$tag-menu").performClick()
         compose.waitForIdle()
@@ -297,6 +297,7 @@ class ReadOnceTest {
 
     @Test fun theHighlightSwatchesSayTheirPlacesInOrder() {
         scene("settings-appearance")
+        compose.onNodeWithTag("appearance-highlight-row").performClick()
         val swatches = listOf("Accent", "Blue", "Green", "Yellow", "Cyan", "Magenta", "Text", "Custom")
         val group = compose.onNodeWithTag("appearance-highlight-swatches").performScrollTo().fetchSemanticsNode().id
         val collection = compose.runOnIdle { Speech.node(view, group).collectionInfo }
@@ -366,6 +367,7 @@ class ReadOnceTest {
 
     @Test fun theHighlightColorIsSaidOnce() {
         scene("settings-appearance")
+        compose.onNodeWithTag("appearance-highlight-row").performClick()
         compose.onNodeWithTag("appearance-highlight-swatches").performScrollTo()
         val stops = compose.runOnIdle { Speech.focusableNodes(view).map { it.second } }
         assertFalse("Accent is no stop of its own, among $stops", listOf("Accent") in stops)

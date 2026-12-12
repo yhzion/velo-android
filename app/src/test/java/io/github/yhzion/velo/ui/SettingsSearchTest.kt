@@ -122,6 +122,7 @@ class SettingsSearchTest {
         assertEquals("remote-details-open-links", first("mute its tabs", listOf(ssh)).route.setting)
         assertEquals("tailscale-name", first("node name").route.setting)
         assertEquals("tailscale-icon", first("sidebar icon").route.setting)
+        assertEquals(SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Font, setting = "font-import-button"), first("Import font…").route)
         assertEquals(SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Font, setting = "font-slot"), first("text style").route)
         assertEquals(SettingsLevel.SshKey, first("authorized_keys").route.level)
     }
@@ -189,7 +190,7 @@ class SettingsSearchTest {
             SettingsRoute(SettingsCategory.Appearance, setting = "appearance-capsule-corner").resolved())
         assertEquals(SettingsRoute(SettingsCategory.Workspace, setting = "workspace-keep-screen-on"),
             SettingsRoute(SettingsCategory.Appearance, setting = "appearance-keep-screen-on").resolved())
-        assertEquals("appearance-minimized", rowTagToday("workspace-minimized"))
+        assertEquals("workspace-minimized", SettingsSession(SettingsRoute(setting = "appearance-minimized"), 0).shown.tag)
         // A page's own category wins over the one the route names.
         assertEquals(SettingsCategory.Keyboard, SettingsRoute(SettingsCategory.Appearance, SettingsLevel.KeyBar).resolved().category)
     }

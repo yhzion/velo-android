@@ -174,22 +174,23 @@ class SettingsScrollFocusTest(private val width: ScanWidth) {
         if (width == ScanWidth.Phone) {
             assertEquals("Back is the very first stop on phone", "settings-back", order.first())
         }
-        // Interface rows precede Minimized windows in reading order.
-        val railLabel = order.indexOf("appearance-rail-position-label")
-        val switchAction = order.indexOf("appearance-rail-switch-action-menu")
-        val minimized = order.indexOf("appearance-minimized-menu")
-        assertTrue("Rail position ($railLabel) -> Switch action ($switchAction) -> Minimized windows ($minimized) in $order",
+        assertHidden(view, mapOf("appearance-font-size-label" to "Font size", "appearance-font-size-value" to "13"))
+        compose.onNodeWithTag("appearance-highlight-row").performClick()
+        assertHidden(view, mapOf("appearance-highlight-value" to "Accent"))
+        if (width == ScanWidth.Phone) repeat(2) { compose.onNodeWithTag("settings-back").performClick() }
+        compose.onNodeWithTag("settings-nav-workspace").performClick()
+        val workspaceOrder = compose.runOnIdle { readingOrder(view) }
+        // Layout rows precede Minimized windows in reading order.
+        val railLabel = workspaceOrder.indexOf("workspace-rail-position-label")
+        val switchAction = workspaceOrder.indexOf("workspace-rail-switch-action-menu")
+        val minimized = workspaceOrder.indexOf("workspace-minimized-menu")
+        assertTrue("Rail position ($railLabel) -> Switch action ($switchAction) -> Minimized windows ($minimized) in $workspaceOrder",
             railLabel in 0 until switchAction && switchAction < minimized)
-        // Hidden standalone labels keep their testTag and fidelity-capture text (so testTag must precede saidElsewhere),
-        // while exposing no text on their AccessibilityNodeInfo for TalkBack.
+        assertHidden(view, mapOf("workspace-rail-switch-action-label" to "Switch action", "workspace-minimized-label" to "Minimized windows"))
+    }
+
+    private fun assertHidden(view: View, expectedHiddenLabels: Map<String, String>) {
         val capturedByTag = compose.taggedNodes().associateBy { it.tag }
-        val expectedHiddenLabels = mapOf(
-            "appearance-rail-switch-action-label" to "Switch action",
-            "appearance-minimized-label" to "Minimized windows",
-            "appearance-highlight-value" to "Accent",
-            "appearance-font-size-label" to "Font size",
-            "appearance-font-size-value" to "13",
-        )
         for ((tag, words) in expectedHiddenLabels) {
             assertEquals("$tag keeps its fidelity-capture text at $width", words, capturedByTag[tag]?.text)
             val id = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().id

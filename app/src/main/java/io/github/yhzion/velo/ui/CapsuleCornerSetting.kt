@@ -23,9 +23,9 @@ fun pickedCorner(choice: CapsuleCorner, shown: CapsuleCorner): CapsuleCorner? = 
 @Composable
 internal fun CapsuleCornerRow(shown: CapsuleCorner, onPick: (CapsuleCorner) -> Unit) {
     var choosing by remember { mutableStateOf(false) }
-    SettingRow("Minimized windows", tag = "appearance-minimized", saidByControl = true) {
+    SettingRow("Minimized windows", tag = "workspace-minimized", saidByControl = true) {
         Box {
-            MenuButton(shown.label, { choosing = true }, contentDescription = "Minimized windows: ${shown.label}", tag = "appearance-minimized-menu")
+            MenuButton(shown.label, { choosing = true }, contentDescription = "Minimized windows: ${shown.label}", tag = "workspace-minimized-menu")
             SelectMenu(choosing, { choosing = false }, CapsuleCorner.entries, shown, { it.label }, onPick = { choice ->
                 pickedCorner(choice, shown)?.let(onPick)
             })

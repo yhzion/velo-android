@@ -35,7 +35,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Settings › Appearance › Interface › Balance splits after opening or closing (#666): off until the person turns it
+ * Settings › Workspace › Tabs & splits › Balance splits after opening or closing (#666): off until the person turns it
  * on, kept, and every remote's core hears each change (`setting{autoBalanceSplits}`), which does the balancing.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -67,24 +67,24 @@ class AutoBalanceSplitsSettingTest {
             CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
                 VeloTheme(UiSize.Medium) {
                     OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
-                        SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Appearance))
+                        SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Workspace))
                     }
                 }
             }
         }
         compose.waitForIdle()
         assertFalse(fake.settings.autoBalanceSplits)
-        compose.onNodeWithTag("appearance-auto-balance-label", useUnmergedTree = true)
+        compose.onNodeWithTag("workspace-auto-balance-label", useUnmergedTree = true)
             .assertTextEquals("Balance splits after opening or closing")
-        compose.onNodeWithTag("appearance-auto-balance-row").performScrollTo().assertIsOff().performClick()
+        compose.onNodeWithTag("workspace-auto-balance-row").performScrollTo().assertIsOff().performClick()
         compose.waitForIdle()
-        compose.onNodeWithTag("appearance-auto-balance-row").assertIsOn()
+        compose.onNodeWithTag("workspace-auto-balance-row").assertIsOn()
         assertTrue(fake.settings.autoBalanceSplits)
         assertEquals(listOf<Pair<String, Any>>("autoBalanceSplits" to true), pushed)
 
-        compose.onNodeWithTag("appearance-auto-balance-row").performClick()
+        compose.onNodeWithTag("workspace-auto-balance-row").performClick()
         compose.waitForIdle()
-        compose.onNodeWithTag("appearance-auto-balance-row").assertIsOff()
+        compose.onNodeWithTag("workspace-auto-balance-row").assertIsOff()
         assertFalse(fake.settings.autoBalanceSplits)
         assertEquals(listOf<Pair<String, Any>>("autoBalanceSplits" to true, "autoBalanceSplits" to false), pushed)
     }

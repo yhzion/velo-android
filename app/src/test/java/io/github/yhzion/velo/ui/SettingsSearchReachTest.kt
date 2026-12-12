@@ -137,6 +137,7 @@ class SettingsSearchReachTest {
         "Highlight color" to route(Appearance, Highlight),
         "Custom color" to route(Appearance, Highlight, "appearance-highlight-picker"),
         "Font" to route(Appearance, Font),
+        "Import font…" to route(Appearance, Font, "font-import-button"),
         "Text style" to route(Appearance, Font, "font-slot"),
         "Font size" to route(Appearance, setting = "appearance-font-size"),
         "Line height" to route(Appearance, setting = "appearance-line-height"),
@@ -226,7 +227,7 @@ class SettingsSearchReachTest {
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
         return when {
-            hit.route.setting != null && asked != hit.route.setting?.let(::rowTagToday) -> "${hit.title}: asked for $asked"
+            hit.route.setting != null && asked != hit.route.setting -> "${hit.title}: asked for $asked"
             session.shown.tag != null -> "${hit.title}: no row ${session.shown.tag} on ${hit.route}"
             hit.route.setting == null && topAsked == null -> "${hit.title}: the page was not asked for its top"
             hit.route.setting == null && session.top != null -> "${hit.title}: the page kept its ask for its top"
@@ -344,7 +345,7 @@ class SettingsSearchReachTest {
     )
 
     /** A row that a setting the catalog has goes to, by its tag today. */
-    private fun isSettingRow(row: String) = SettingsCatalog.any { it.tag?.let(::rowTagToday) == row }
+    private fun isSettingRow(row: String) = SettingsCatalog.any { it.tag == row }
 
     /**
      * What the pages draw is read from the pages, not from the catalog: every switch, which must have a tag, and every
@@ -385,7 +386,7 @@ class SettingsSearchReachTest {
             val (row, line) = key
             val hit = find(line).firstOrNull() ?: return@mapNotNull "$row: \"$line\" finds nothing"
             val page = hit.route.copy(setting = null)
-            val reached = hit.route.setting?.let(::rowTagToday)
+            val reached = hit.route.setting
             val owner = ownedBy[row] ?: row
             val right = when {
                 key in switches || row in ownedBy || isSettingRow(row) -> reached == owner && page in on

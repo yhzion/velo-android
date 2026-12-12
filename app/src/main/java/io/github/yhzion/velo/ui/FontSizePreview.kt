@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -62,9 +65,13 @@ internal fun FontSizePreview(host: SettingsHost) {
     val settings = host.settings
     val font = settings.font
     val rasterizer = host.rasterizer
-    val face by produceState<Typeface?>(null, font.id) {
-        value = withContext(host.io) { runCatching { synchronized(rasterizer) { rasterizer.regularFaceOf(font) } }.getOrNull() }
+    val loaded by key(font.id) {
+        produceState<Result<Typeface>?>(null) {
+            value = withContext(host.io) { runCatching { synchronized(rasterizer) { rasterizer.regularFaceOf(font) } } }
+        }
     }
+    val face = loaded?.getOrNull()
+    val failure = if (loaded?.isFailure == true) "Could not load the preview of ${font.label}." else null
     val metrics = remember(face) { face?.let(::faceMetrics) }
     val density = LocalDensity.current
     val backdrop = VeloTheme.colors.backdrop
@@ -83,17 +90,22 @@ internal fun FontSizePreview(host: SettingsHost) {
     val cellH = ceil(fontPx * lineHeight)
     val space = VeloTheme.space
     val shape = rounded(VeloTheme.medium(10.dp))
-    // As tall as three of the board's lines at the top of the Line height slider's range (#907), so that the box keeps
+    // As tall as two sample lines at the top of the Line height slider's range (#907), so that the box keeps
     // its height and the rows under it hold still while the slider moves; the lines in it keep the terminal's own height.
     val tallest = ceil(fontPx * effectiveLineHeight(fontLineHeight, LineHeightScaleRange.endInclusive))
-    val least = with(density) { (tallest * 3).toDp() } + space.s12 * 2
-    Column(Modifier.fillMaxWidth().padding(top = space.s4)) {
+    val least = with(density) { (tallest * 2).toDp() } + space.s4 * 2
+    Column(Modifier.fillMaxWidth()) {
         Box(
             Modifier.fillMaxWidth().testTag("appearance-font-sample").heightIn(min = least).clip(shape).background(backdrop.surface)
-                .border(sizes.edge, VeloTheme.surface.divider, shape).padding(horizontal = VeloTheme.medium(14.dp), vertical = space.s12)
-                .clearAndSetSemantics { contentDescription = "Preview of ${font.label} at $shown" },
+                .border(sizes.edge, VeloTheme.surface.divider, shape).padding(horizontal = VeloTheme.medium(14.dp), vertical = space.s4)
+                .clearAndSetSemantics {
+                    if (failure != null) liveRegion = LiveRegionMode.Polite
+                    contentDescription = failure ?: if (face == null) "Loading preview" else "Preview of ${font.label} at $shown"
+                },
         ) {
-            if (face != null && metrics != null) {
+            if (failure != null) {
+                Text(failure, style = VeloTheme.type.caption, color = VeloTheme.surface.dangerText)
+            } else if (face != null && metrics != null) {
                 val accent = VeloTheme.colors.chrome.accent
                 val sample = buildAnnotatedString {
                     withStyle(SpanStyle(color = accent)) { append("~/src/web") }
@@ -101,12 +113,12 @@ internal fun FontSizePreview(host: SettingsHost) {
                     withStyle(SpanStyle(color = backdrop.secondary)) { append("$ ") }
                     append("ls\n")
                     withStyle(SpanStyle(color = accent)) { append("app  docs  native") }
-                    append("  README.md\n0O 1lI {}[] -> != 한글")
+                    append("  0O 1lI 한글")
                 }
                 Text(
-                    sample, maxLines = 3, softWrap = false, overflow = TextOverflow.Clip, color = backdrop.text,
+                    sample, maxLines = 2, softWrap = false, overflow = TextOverflow.Clip, color = backdrop.text,
                     style = TextStyle(
-                        fontFamily = remember(face) { FontFamily(face!!) },
+                        fontFamily = remember(face) { FontFamily(face) },
                         // As the rasterizer does: the face's 'M' fills a cell, and a line is a cell high.
                         // px.toSp() undoes Compose's own scaling, so the px come out as the terminal's.
                         fontSize = with(density) { (cellW / metrics.advance.coerceAtLeast(0.1f)).toSp() },
@@ -120,7 +132,7 @@ internal fun FontSizePreview(host: SettingsHost) {
             val grid = gridFit(paneSize.width, paneSize.height, fontPx, lineHeight, pad * density.density)
             Text(
                 "About ${grid.cols} columns × ${grid.rows} rows in the current pane",
-                Modifier.padding(top = sizes.menuPadding).testTag("appearance-font-grid"), style = VeloTheme.type.caption, color = VeloTheme.surface.secondary,
+                Modifier.padding(top = space.s4).testTag("appearance-font-grid"), style = VeloTheme.type.caption, color = VeloTheme.surface.secondary,
             )
         }
     }

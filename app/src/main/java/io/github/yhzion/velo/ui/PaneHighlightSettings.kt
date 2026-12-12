@@ -10,8 +10,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -105,7 +107,7 @@ internal fun PaneHighlightSettings(settings: Settings) {
     val space = VeloTheme.space
     // Here, not in the picker: choosing a preset and Custom again keeps the hue a grey or black left.
     val picker = rememberSaveable(saver = HsvSaver) { mutableStateOf(hsvOf(highlight.custom ?: highlight.rgb)) }
-    GroupHeader("Active pane", Modifier.testTag("appearance-active-pane-header"))
+    GroupHeader("Active pane", Modifier.testTag("appearance-active-pane-header"), first = true)
     GroupCard(Modifier.testTag("appearance-active-pane-group")) {
         Row(
             Modifier.groupBleed().testTag("appearance-highlight-row").fillMaxWidth().heightIn(min = VeloTheme.sizes.row).groupInset().padding(end = space.s4),
@@ -254,14 +256,19 @@ private fun CustomHighlightPicker(rgb: Int, picker: MutableState<Hsv>, onPick: (
     val c = VeloTheme.surface
     val sizes = VeloTheme.sizes
     var hsv by picker
-    var draft by remember { mutableStateOf(hexOf(rgb)) }
+    val hex: MutableState<String> = LocalSettingsSession.current?.slot(HexDraft) { mutableStateOf(hexOf(rgb)) }
+        ?: remember { mutableStateOf(hexOf(rgb)) }
+    var draft by hex
     // A colour that came from elsewhere moves the picker and the field; the picker's own colour does not.
     LaunchedEffect(rgb) {
-        if (hsv.rgb() != rgb) hsv = hsvOf(rgb)
-        if (parseHex(draft) != rgb) draft = hexOf(rgb)
+        if (hsv.rgb() != rgb) {
+            hsv = hsvOf(rgb)
+            draft = hexOf(rgb)
+        }
     }
     fun set(next: Hsv) {
         hsv = next
+        draft = hexOf(next.rgb())
         onPick(next.rgb())
     }
     // The search's "Custom color" ([SettingsCatalog]) is this picker: a page opened at it marks it.
@@ -287,17 +294,19 @@ private fun CustomHighlightPicker(rgb: Int, picker: MutableState<Hsv>, onPick: (
                 }
             },
             Modifier.fillMaxWidth(),
-            placeholder = "#7FA6F5", label = "Hex",
+            placeholder = "#7FA6F5", label = "Hex", tagPrefix = "highlight-hex",
             error = if (wrong) "Enter six hex digits, like #7FA6F5." else null,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false,
                 keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
         )
         if (isLowContrast(rgb)) Row(horizontalArrangement = Arrangement.spacedBy(sizes.menuPadding), verticalAlignment = Alignment.Top) {
             Icon(Icons.Default.Warning, null, Modifier.size(sizes.iconSmall), tint = c.warning)
-            Text(HighlightLowContrastNote, style = VeloTheme.type.caption, color = c.warning)
+            Text(HighlightLowContrastNote, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = VeloTheme.type.caption, color = c.warning)
         }
     }
 }
+
+private val HexDraft = SettingsSlot<MutableState<String>>("highlight hex")
 
 /**
  * The square of the custom picker: white to the hue across, to black down. A tap or a drag sets
@@ -309,15 +318,19 @@ private fun SaturationBrightness(hsv: Hsv, onChange: (Hsv) -> Unit) {
     val change by rememberUpdatedState(onChange)
     val hue = opaque(Hsv(hsv.h, 1f, 1f).rgb())
     Box(
-        Modifier.fillMaxWidth().height(148.dp).clip(rounded(VeloTheme.radii.paneCompact))
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("highlight-sv").height(148.dp).clip(rounded(VeloTheme.radii.paneCompact))
             .clearAndSetSemantics {}
-            // A tap sets the colour when the finger lifts, a drag once it has moved past the touch slop:
-            // a finger put down here on the way to scrolling the sheet changes nothing.
-            .pointerInput(Unit) { detectTapGestures { change(current.at(it, size.width, size.height)) } }
+            // Only drags starting on the square belong to it. Leave a gutter on either side for scrolling.
             .pointerInput(Unit) {
-                detectDragGestures(onDragStart = { change(current.at(it, size.width, size.height)) }) { pointer, _ ->
-                    pointer.consume()
-                    change(current.at(pointer.position, size.width, size.height))
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    down.consume()
+                    do {
+                        val pointer = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        if (pointer.isConsumed) break
+                        pointer.consume()
+                        change(current.at(pointer.position, size.width, size.height))
+                    } while (pointer.pressed)
                 }
             }
             .drawBehind {
