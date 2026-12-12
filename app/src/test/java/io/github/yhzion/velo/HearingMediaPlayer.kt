@@ -7,6 +7,7 @@ import android.net.Uri
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
+import java.io.IOException
 
 /**
  * Android's media player as a JVM test has it: no sound is made, and each player is written down with what it was
@@ -26,7 +27,11 @@ class HearingMediaPlayer {
 
     @Implementation fun __constructor__() { players += this }
     @Implementation fun setAudioAttributes(attributes: AudioAttributes) {}
-    @Implementation fun setDataSource(context: Context, uri: Uri) { source = uri }
+    @Implementation fun setDataSource(context: Context, uri: Uri) {
+        // A source in [unopenable] throws as it is given, as one whose file is gone does on Android.
+        if (uri in unopenable) throw IOException("cannot open $uri")
+        source = uri
+    }
     @Implementation fun setVolume(left: Float, right: Float) { gain = left }
     @Implementation fun setOnPreparedListener(listener: MediaPlayer.OnPreparedListener) { prepared = listener }
     @Implementation fun setOnCompletionListener(listener: MediaPlayer.OnCompletionListener) {}
@@ -39,6 +44,9 @@ class HearingMediaPlayer {
     companion object {
         /** Every player made since the list was last emptied, oldest first. */
         val players = mutableListOf<HearingMediaPlayer>()
+
+        /** The sources that cannot be opened while they are listed: a player given one throws, and is never started. */
+        val unopenable = mutableSetOf<Uri>()
 
         @JvmStatic @Implementation fun __staticInitializer__() {}
     }

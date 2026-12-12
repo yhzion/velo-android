@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioManager
 import android.net.Uri
+import android.provider.Settings as AndroidSettings
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.*
 import org.junit.Before
@@ -21,7 +22,8 @@ import java.time.Duration
 /**
  * The sounds alerts make and the sounds played to hear a pick, each on a player of its own (#921): stopping a sound
  * played to hear it ends that one and no sound an alert is making, a sound played to hear it is what an alert of the
- * kind would make (and nothing where that would be silent), and it does not wait for the pause between alerts' sounds.
+ * kind would make (and nothing where that would be silent), each pick ends the sound played to hear before it whatever
+ * becomes of the new one, and it does not wait for the pause between alerts' sounds.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, shadows = [HearingMediaPlayer::class])
@@ -33,6 +35,7 @@ class PaneNotificationsSoundTest {
 
     @Before fun aPhoneThatRings() {
         HearingMediaPlayer.players.clear()
+        HearingMediaPlayer.unopenable.clear()
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
         manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
@@ -112,16 +115,17 @@ class PaneNotificationsSoundTest {
     }
 
     @Test fun `where the user set the channel's sound in android, an alert and a pick both play that`() {
-        val own = Uri.parse("content://settings/system/notification_sound")
+        // Not the sound a channel starts with, Android's own default notification sound: one the user picked on the channel's page.
+        val own = Uri.parse("content://media/external/audio/media/7")
+        assertFalse("the user's sound is not the one a channel starts with", AndroidSettings.System.DEFAULT_NOTIFICATION_URI == own)
         val kind = PaneAlertKind.Done
-        // The channel as it was made is replaced by the user's: Android keeps a channel's sound once the user set it.
-        manager.deleteNotificationChannel(kind.channel)
-        manager.createNotificationChannel(NotificationChannel(kind.channel, kind.label, NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(own, null) })
-        // What Android does as the user picks a sound on the channel's page: the channel's sound is the user's. Its lock flags are not
-        // public, and the manager keeps a copy of the channel, so the flag is set on the copy.
+        // What Android does as the user picks a sound there: the channel's sound is the user's, and no app may set it again. The
+        // manager keeps the channel itself, so that is what is changed; the lock flags are not public, so one is set by reflection.
         val stored = checkNotNull(manager.getNotificationChannel(kind.channel))
+        stored.setSound(own, null)
         NotificationChannel::class.java.getDeclaredMethod("lockFields", Int::class.javaPrimitiveType).apply { isAccessible = true }
             .invoke(stored, NotificationChannel::class.java.getField("USER_LOCKED_SOUND").getInt(null))
+        assertEquals("the channel as Android keeps it has the user's sound", own, manager.getNotificationChannel(kind.channel).sound)
         val alert = alert(kind, ActivitySound.Success)
         val heard = heard(kind, ActivitySound.Success)
         assertEquals(own, alert.source)
@@ -149,6 +153,55 @@ class PaneNotificationsSoundTest {
         silent { sounds.preview(done, ActivitySound.Success, 1f) }
         silent { sounds.play(done, ActivitySound.Success, 1f) }
         heard(PaneAlertKind.Error, ActivitySound.Warning)
+    }
+
+    @Test fun `a pick that would not be heard ends the sound played to hear before it, and no sound an alert is making`() {
+        val done = PaneAlertKind.Done
+        val error = PaneAlertKind.Error
+        // An alert's sound is making throughout: it is for none of these picks to end.
+        val alert = alert(done)
+        // A sound played to hear Done while the phone rings; then [hold] keeps the kind picked silent, and the pick is made.
+        fun endsTheSoundBefore(hold: () -> Unit, letGo: () -> Unit, pick: () -> Unit) {
+            val heard = heard(done, ActivitySound.Ready)
+            hold()
+            val before = HearingMediaPlayer.players.size
+            pick()
+            assertEquals("no player was made for a pick that would not be heard", before, HearingMediaPlayer.players.size)
+            assertEquals("the sound played to hear before it is ended by the pick", 1, heard.released)
+            assertEquals("the alert's sound is left to finish", 0, alert.released)
+            letGo()
+        }
+        val ringing = AudioManager.RINGER_MODE_NORMAL
+        // The phone on vibrate, on silent and in Do Not Disturb.
+        for (mode in listOf(AudioManager.RINGER_MODE_VIBRATE, AudioManager.RINGER_MODE_SILENT)) {
+            endsTheSoundBefore({ audio.ringerMode = mode }, { audio.ringerMode = ringing }) { sounds.preview(error, ActivitySound.Warning, 1f) }
+        }
+        endsTheSoundBefore(
+            { manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY) },
+            { manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL) },
+        ) { sounds.preview(error, ActivitySound.Warning, 1f) }
+        // The volume at 0, and the kind picked having its channel turned off in Android.
+        endsTheSoundBefore({}, {}) { sounds.preview(error, ActivitySound.Warning, 0f) }
+        manager.createNotificationChannel(NotificationChannel(error.channel, error.label, NotificationManager.IMPORTANCE_NONE))
+        endsTheSoundBefore({}, {}) { sounds.preview(error, ActivitySound.Warning, 1f) }
+    }
+
+    @Test fun `a pick whose source cannot be opened ends the sound played to hear before it, and starts nothing`() {
+        val alert = alert(PaneAlertKind.Done)
+        val heard = heard(PaneAlertKind.Done, ActivitySound.Ready)
+        // A sound the user picked whose file is gone: Android throws as the player is given it.
+        val gone = Uri.parse("android.resource://${app.packageName}/${ActivitySound.Warning.resource}")
+        HearingMediaPlayer.unopenable += gone
+        val failed = made { sounds.preview(PaneAlertKind.Error, ActivitySound.Warning, 1f) }
+        assertEquals("the sound played to hear before it is ended by the pick", 1, heard.released)
+        assertEquals("nothing is started for the pick", 0, failed.started)
+        assertEquals("the player that could not be set up is released", 1, failed.released)
+        assertEquals("the alert's sound is left to finish", 0, alert.released)
+        // A stop after that ends nothing more.
+        sounds.stopPreview()
+        assertEquals(0, alert.released)
+        assertEquals(1, heard.released)
+        assertEquals(1, failed.released)
     }
 
     @Test fun `release ends a sound an alert is making and a sound played to hear it`() {

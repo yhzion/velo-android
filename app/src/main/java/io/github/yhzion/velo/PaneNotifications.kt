@@ -319,9 +319,11 @@ internal class PaneNotifications(private val context: Context, store: HostStore,
      * Plays [sound] to hear it: the sound an alert of [kind] makes at [volume] — the sound its channel has in Android's
      * settings where the user set one there, else [sound] — and nothing where the phone, Android or the volume keeps an
      * alert of that kind silent. Each pick is a tap of its own, so it does not wait for the pause [play] keeps between
-     * alerts' sounds, and it ends the sound played to hear before it.
+     * alerts' sounds, and it ends the sound played to hear before it whatever becomes of the new one: a pick that would
+     * be silent, or whose source cannot be opened, leaves no older sound sounding as if it were that pick.
      */
     fun preview(kind: PaneAlertKind, sound: ActivitySound, volume: Float) {
+        hearing.release()
         soundOf(kind, sound, volume)?.let { hearing.start(it, volume) }
     }
 
