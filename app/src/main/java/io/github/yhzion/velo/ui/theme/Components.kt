@@ -199,7 +199,8 @@ fun AttentionBadge(tint: Color, modifier: Modifier = Modifier, ring: Color = Vel
 
 /**
  * A full-width row of a list: [leading], the [title] with an optional [subtitle] under it, and
- * [trailing]. The selected row has the pill behind it. The list gives the rows their inset
+ * [trailing]. The selected row has the pill behind it, ringed with the selected edge, which says
+ * the row is chosen where the pill alone is too faint (#917). The list gives the rows their inset
  * from its edge (`VeloTheme.sizes.rowInset`); a row adds nothing outside its pill.
  * [dimmed] draws the title as secondary text: a remote that is offline, a tab that is not the current one.
  * [titleFont] draws the title and subtitle in another family: a font list shows each font in itself.
@@ -223,6 +224,8 @@ fun ListRow(
     Row(
         modifier.fillMaxWidth().heightIn(min = minHeight.coerceAtLeast(MinTouch)).clip(Capsule)
             .background(if (selected) c.selected else Color.Transparent)
+            // The pill alone is 1.1 over the surface: the ring of the selected edge says which row is chosen (#917).
+            .then(if (selected) Modifier.border(hairline(), c.selectedEdge, Capsule) else Modifier)
             .combinedClickable(enabled = enabled, onClickLabel = onClickLabel, onLongClickLabel = onLongClickLabel, onLongClick = onLongClick, onClick = onClick)
             .semantics { contentDescription = title; if (selected) this.selected = true }
             .padding(horizontal = s.rowPadding),

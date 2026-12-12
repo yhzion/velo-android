@@ -9,6 +9,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Ports: the command palette lists the running port forwards of every connected remote, from any session, and closes one, some, or all of them.
 - Terminal: Appearance has the cursor's thickness, rounded corners and smooth movement.
 
+### Changed
+
+- Settings: a group's border and the selected option in a row of choices now stand out clearly, a slider shows a blue ring when it has the keyboard's focus, and a long option wraps to a second line.
+
 ### Fixed
 
 - Hardware keyboard: dead accent keys now reach Kitty-protocol programs as combining key events and compose the accented letter on the next key.
