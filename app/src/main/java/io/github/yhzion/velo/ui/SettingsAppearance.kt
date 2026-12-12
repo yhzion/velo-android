@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -41,11 +42,15 @@ private val PaneStyles = listOf("comfortable", "compact")
  * rail sits, where minimized windows sit, what closing a session's last tab does, balancing splits after this phone's
  * split or close and keeping the screen on;
  * the active pane's highlight; the terminal's font, which opens Terminal Font ([openFont]), its size with a sample,
- * improving the contrast of text that is hard to read, and the cursor's shape with Force style.
+ * improving the contrast of text that is hard to read, and the cursor's shape, thickness, corners and movement with Force style.
  */
 @Composable
 internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
     val s = host.settings
+    // The system's animations decide whether a cursor glides (#906): Reduce Motion turns Smooth movement off, so
+    // each core hears the setting again when the scale changes.
+    val motion = rememberAnimatorScale()
+    LaunchedEffect(motion) { host.pushSetting(CURSOR_SETTING, cursorSetting(s, motion)) }
     Column(Modifier.fillMaxWidth().testTag("appearance-content").padding(bottom = VeloTheme.space.s24)) {
         GroupHeader("Interface", Modifier.testTag("appearance-interface-header"), first = true)
         GroupCard(Modifier.testTag("appearance-interface-group")) {
@@ -107,14 +112,26 @@ internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
                 VeloSegmented(CursorStyle.entries, s.cursorStyle, { it.name }, Modifier.testTag("appearance-cursor-style-options"),
                     optionTag = { "appearance-cursor-style-${it.saved}" }) {
                     s.saveCursorStyle(it)
-                    host.pushSetting(CURSOR_SETTING, cursorSetting(s))
+                    host.pushSetting(CURSOR_SETTING, cursorSetting(s, motion))
                 }
             }
             GroupDivider()
             SwitchRow("Force style", s.forceCursorStyle, {
                 s.saveForceCursorStyle(it)
-                host.pushSetting(CURSOR_SETTING, cursorSetting(s))
+                host.pushSetting(CURSOR_SETTING, cursorSetting(s, motion))
             }, subtitle = "Keep this cursor when a program asks for another", tag = "appearance-force-cursor-style")
+            GroupDivider()
+            CursorThicknessSetting(host, motion)
+            GroupDivider()
+            SwitchRow("Rounded corners", s.cursorRounded, { on ->
+                s.saveCursorRounded(on)
+                host.pushSetting(CURSOR_SETTING, cursorSetting(s, motion))
+            }, subtitle = "Round the corners of the cursor's block, bar and underline", tag = "appearance-cursor-rounded")
+            GroupDivider()
+            SwitchRow("Smooth movement", s.cursorSmooth, { on ->
+                s.saveCursorSmooth(on)
+                host.pushSetting(CURSOR_SETTING, cursorSetting(s, motion))
+            }, subtitle = "Glide between cells; Reduce Motion turns it off", tag = "appearance-cursor-smooth")
         }
     }
 }
@@ -143,11 +160,28 @@ enum class CursorStyle(val saved: String) {
 /** The core setting that carries the cursor's shape and Force style. */
 internal const val CURSOR_SETTING = "cursor"
 
-/** The value of [CURSOR_SETTING]: the chosen shape and whether a program's own shape gives way to it. */
-internal fun cursorSetting(s: Settings): JsonObject = buildJsonObject {
+/**
+ * Whether a cursor glides between cells (#906): the person's Smooth movement switch, and only while the system's
+ * animations move at all — Reduce Motion turns a glide off, as it turns a tab's bounce off.
+ */
+internal fun cursorSmooth(toggle: Boolean, animatorScale: Float): Boolean = toggle && animates(animatorScale)
+
+/**
+ * The value of [CURSOR_SETTING]: the chosen shape and whether a program's own shape gives way to it, and the cursor's
+ * thickness, corners and movement (#906). The thickness is left out until the person moves the slider, so the core's
+ * thin bar — and every older version's — stays as it was.
+ */
+internal fun cursorSetting(s: Settings, animatorScale: Float): JsonObject = buildJsonObject {
     put("style", s.cursorStyle.saved)
     put("force", s.forceCursorStyle)
+    if (s.cursorThickness > 0f) put("thickness", s.cursorThickness)
+    put("rounded", s.cursorRounded)
+    put("smooth", cursorSmooth(s.cursorSmooth, animatorScale))
 }
+
+/** What the Thickness row says: the fraction of the cell, or Default until the slider is moved. */
+internal fun cursorThicknessValue(thickness: Float): String =
+    if (thickness > 0f) "${(thickness * 100).roundToInt()}%" else "Default"
 
 /**
  * The terminal's font size: its value beside its name, a slider under them that has the row's width, and the sample.
@@ -185,3 +219,38 @@ private const val FontSizeName = "Font size"
 
 /** The font size as a whole number: the text beside the slider and the slider's own state say it alike. */
 fun fontSizeValue(size: Float): String = size.roundToInt().toString()
+
+/**
+ * The cursor's thickness (Appearance › Terminal, #906): its value beside its name, and a slider under them from a tenth
+ * of the cell to all of it. Until the slider is moved the value says Default, which is the thin bar the cursor had
+ * before; a moved slider saves a fraction and hands it to every core.
+ */
+@Composable
+private fun CursorThicknessSetting(host: SettingsHost, motion: Float) {
+    val s = host.settings
+    val space = VeloTheme.space
+    val value = cursorThicknessValue(s.cursorThickness)
+    Row(
+        Modifier.fillMaxWidth().testTag("appearance-cursor-thickness-row").padding(end = space.s4, top = VeloTheme.medium(14.dp)),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(CursorThicknessName, Modifier.testTag("appearance-cursor-thickness-label").saidElsewhere(CursorThicknessName), style = VeloTheme.type.body, color = VeloTheme.surface.text)
+        Text(value, Modifier.testTag("appearance-cursor-thickness-value").saidElsewhere(value), style = VeloTheme.type.value, color = VeloTheme.surface.secondary)
+    }
+    Column(Modifier.fillMaxWidth().padding(end = space.s4, bottom = space.s16)) {
+        VeloSlider(
+            // Default has never been between the slider's ends: its first stop shows until it is moved.
+            if (s.cursorThickness > 0f) s.cursorThickness else 0.1f,
+            { s.saveCursorThickness(it) },
+            Modifier.fillMaxWidth().testTag("appearance-cursor-thickness-slider").semantics {
+                contentDescription = CursorThicknessName
+                stateDescription = value
+            },
+            valueRange = 0.1f..1f, steps = 8,
+            onValueChangeFinished = { host.pushSetting(CURSOR_SETTING, cursorSetting(s, motion)) },
+        )
+    }
+}
+
+/** What the cursor's thickness slider is called, by a screen reader as on the row. */
+private const val CursorThicknessName = "Thickness"

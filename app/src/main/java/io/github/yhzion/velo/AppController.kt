@@ -101,6 +101,18 @@ class Settings internal constructor(
     /** Keeps [cursorStyle] when a program asks for another shape (Appearance › Terminal › Force style). */
     var forceCursorStyle by mutableStateOf(prefs.getBoolean("forceCursorStyle", false))
         private set
+    /**
+     * The cursor's thickness as a fraction of its cell (Appearance › Terminal › Thickness, #906): 0 until the person
+     * moves the slider, which is the thin bar the cursor always had.
+     */
+    var cursorThickness by mutableStateOf(prefs.getFloat("cursorThickness", 0f))
+        private set
+    /** Rounded corners on the cursor's block, bar and underline (Appearance › Terminal, #906). */
+    var cursorRounded by mutableStateOf(prefs.getBoolean("cursorRounded", false))
+        private set
+    /** Whether a cursor that moves between cells glides there (Appearance › Terminal › Smooth movement, #906); off for Reduce Motion. */
+    var cursorSmooth by mutableStateOf(prefs.getBoolean("cursorSmooth", true))
+        private set
     /** How large the app's own controls and text are; the terminal's text has [fontSize]. */
     var uiSize by mutableStateOf(UiSize.parse(prefs.getString("uiSize", null)))
         private set
@@ -328,6 +340,9 @@ class Settings internal constructor(
     fun savePaneStyle(v: String) { paneStyle = v; prefs.edit().putString("paneStyle", v).apply() }
     fun saveCursorStyle(v: CursorStyle) { cursorStyle = v; prefs.edit().putString("cursorStyle", v.saved).apply() }
     fun saveForceCursorStyle(v: Boolean) { forceCursorStyle = v; prefs.edit().putBoolean("forceCursorStyle", v).apply() }
+    fun saveCursorThickness(v: Float) { cursorThickness = v; prefs.edit().putFloat("cursorThickness", v).apply() }
+    fun saveCursorRounded(on: Boolean) { cursorRounded = on; prefs.edit().putBoolean("cursorRounded", on).apply() }
+    fun saveCursorSmooth(on: Boolean) { cursorSmooth = on; prefs.edit().putBoolean("cursorSmooth", on).apply() }
     fun saveUiSize(v: UiSize) { uiSize = v; prefs.edit().putString("uiSize", v.saved).apply() }
     fun saveOverviewLayout(v: OverviewLayout) { overviewLayout = v; prefs.edit().putString("overviewLayout", v.saved).apply() }
     fun saveLastTabClose(v: LastTabClose) { lastTabClose = v; prefs.edit().putString("lastTabClose", v.saved).apply() }
@@ -717,6 +732,25 @@ class AppController(
         SystemCalls.submit {
             exported.whenReady { readDeviceName { cas.open() } }
         }
+    }
+
+    /**
+     * Android's animator duration scale (#906): the cursor's Smooth movement follows it, so every core hears the cursor
+     * setting again when it changes. Read here rather than by the settings screen, since Reduce Motion reaches the panes
+     * whether or not Settings is open.
+     */
+    private fun readAnimatorScale() {
+        val scale = Global.getFloat(resolver, Global.ANIMATOR_DURATION_SCALE, 1f)
+        if (scale == env.animatorScale) return
+        env.animatorScale = scale
+        remotes.all.forEach { it.pushCursorSetting() }
+    }
+    private val animatorObserver = object : ContentObserver(main) {
+        override fun onChange(selfChange: Boolean) = readAnimatorScale()
+    }
+    init {
+        env.animatorScale = Global.getFloat(resolver, Global.ANIMATOR_DURATION_SCALE, 1f)
+        resolver.registerContentObserver(Global.getUriFor(Global.ANIMATOR_DURATION_SCALE), false, animatorObserver)
     }
     private val tailnetDir = File(context.filesDir, "tailscale")
     private val sshDir = File(context.filesDir, "ssh")
@@ -1495,6 +1529,7 @@ class AppController(
         Tailnet.removeStateListener(onTailnetState)
         // Queued after its registration, so it takes back what was registered even when that still waited.
         SystemCalls.submit { resolver.unregisterContentObserver(deviceNameObserver) }
+        resolver.unregisterContentObserver(animatorObserver)
         defaultNetwork.close()
         main.removeCallbacks(sshPoll)
         // No key try of this controller runs later: the next one's pool gets its own keys.

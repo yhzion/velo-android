@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Terminal: Appearance has the cursor's thickness, rounded corners and smooth movement.
+
 ## 2.36.0 - 2026-12-12
 
 ### Added

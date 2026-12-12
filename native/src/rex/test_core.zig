@@ -5222,6 +5222,42 @@ test "Core: the cursor setting reaches every pane, and a malformed one changes n
     try testing.expect(!core.cursor_force);
 }
 
+test "Core: the cursor look arrives with the cursor setting, and an unusable value keeps it (#906)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const p = core.entries.get(term_block).?.pane;
+    try testing.expectEqual(@as(?f32, null), p.cursor_look.thickness);
+    try testing.expect(!p.cursor_look.rounded);
+    try testing.expect(!p.cursor_look.smooth);
+
+    core.command("{\"op\":\"setting\",\"key\":\"cursor\",\"value\":{\"style\":\"bar\",\"force\":false," ++
+        "\"thickness\":0.5,\"rounded\":true,\"smooth\":true}}");
+    try testing.expectEqual(@as(?f32, 0.5), p.cursor_look.thickness);
+    try testing.expect(p.cursor_look.rounded);
+    try testing.expect(p.cursor_look.smooth);
+    // The look is kept on the core, so a pane made later draws it too.
+    try testing.expectEqual(@as(?f32, 0.5), core.cursor_look.thickness);
+
+    // An older app's two fields still apply, and the look it does not send stays as it was.
+    core.command("{\"op\":\"setting\",\"key\":\"cursor\",\"value\":{\"style\":\"underline\",\"force\":true}}");
+    try testing.expectEqual(@as(?f32, 0.5), p.cursor_look.thickness);
+    try testing.expect(p.cursor_look.rounded and p.cursor_look.smooth);
+    try testing.expectEqual(pane.CursorStyle.underline, core.cursor_style);
+
+    // A thickness outside the range is taken as its nearest end; one that is not a number keeps the value.
+    core.command("{\"op\":\"setting\",\"key\":\"cursor\",\"value\":{\"style\":\"bar\",\"force\":false,\"thickness\":5}}");
+    try testing.expectEqual(@as(?f32, 1), p.cursor_look.thickness);
+    core.command("{\"op\":\"setting\",\"key\":\"cursor\",\"value\":{\"style\":\"bar\",\"force\":false,\"thickness\":-2,\"rounded\":false}}");
+    try testing.expectEqual(@as(?f32, 0.05), p.cursor_look.thickness);
+    try testing.expect(!p.cursor_look.rounded);
+    core.command("{\"op\":\"setting\",\"key\":\"cursor\",\"value\":{\"style\":\"bar\",\"force\":false,\"thickness\":\"half\"}}");
+    try testing.expectEqual(@as(?f32, 0.05), p.cursor_look.thickness);
+    core.command("{\"op\":\"setting\",\"key\":\"cursor\",\"value\":{\"style\":\"bar\",\"force\":false,\"smooth\":false}}");
+    try testing.expect(!p.cursor_look.smooth);
+}
+
 test "Core: a new display scale fits every pane once, at its new font size and padding" {
     var recorder: Recorder = .{};
     defer recorder.deinit();

@@ -1962,6 +1962,8 @@ pub const Core = struct {
     /// gives way to it (setting `cursor`, #652).
     cursor_style: pane.CursorStyle = .block,
     cursor_force: bool = false,
+    /// The cursor's thickness, corners and gliding besides its shape (setting `cursor`, #906).
+    cursor_look: pane.CursorLook = .{},
 
     pane_watches: ?pane_events.Watches = null,
     terminal_alerts: pane_events.TerminalAlerts = .{},
@@ -5132,13 +5134,26 @@ pub const Core = struct {
             var it = self.entries.valueIterator();
             while (it.next()) |entry| entry.*.pane.setTextContrast(on);
         } else if (std.mem.eql(u8, name, "cursor")) {
-            // Appearance › Cursor style and Force style: every pane draws it from its next frame.
+            // Appearance › Cursor shape, Force style and the cursor's thickness, corners and
+            // gliding (#652, #906): every pane draws it from its next frame. The three look
+            // fields are optional, so an older app's {style, force} still applies; a value that
+            // is absent or unusable keeps what the panes were given last.
             const style = std.meta.stringToEnum(pane.CursorStyle, model.str(model.get(value, "style")) orelse return) orelse return;
             const force = model.boolean(model.get(value, "force")) orelse return;
             self.cursor_style = style;
             self.cursor_force = force;
+            if (model.num(model.get(value, "thickness"))) |raw| {
+                // A fraction of the cell; a value outside 5%–100% is taken as the nearest end, so
+                // the cursor stays visible. A number that is not finite proves nothing and is ignored.
+                if (std.math.isFinite(raw)) self.cursor_look.thickness = @floatCast(std.math.clamp(raw, 0.05, 1.0));
+            }
+            if (model.boolean(model.get(value, "rounded"))) |on| self.cursor_look.rounded = on;
+            if (model.boolean(model.get(value, "smooth"))) |on| self.cursor_look.smooth = on;
             var it = self.entries.valueIterator();
-            while (it.next()) |entry| entry.*.pane.setCursorStyle(style, force);
+            while (it.next()) |entry| {
+                entry.*.pane.setCursorStyle(style, force);
+                entry.*.pane.setCursorLook(self.cursor_look);
+            }
         } else if (std.mem.eql(u8, name, "remoteControl")) {
             // Off, nothing is declared again, and each request from here on is answered
             // `not_supported`: the server keeps a declared list until the client ends.
@@ -9582,6 +9597,7 @@ pub const Core = struct {
         p.setPaddingPx(self.pad_px);
         p.setTextContrast(self.text_contrast);
         p.setCursorStyle(self.cursor_style, self.cursor_force);
+        p.setCursorLook(self.cursor_look);
         const entry = gpa.create(Entry) catch return p.destroy();
         const id = gpa.dupe(u8, block) catch {
             gpa.destroy(entry);
