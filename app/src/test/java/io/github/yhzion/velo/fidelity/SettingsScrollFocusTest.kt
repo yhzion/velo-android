@@ -27,9 +27,18 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.performScrollTo
+import io.github.yhzion.velo.ui.SettingsCategory
+import io.github.yhzion.velo.ui.SettingsLevel
+import org.robolectric.RuntimeEnvironment
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.height
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.ui.BoardKeyRules
 import io.github.yhzion.velo.ui.LocalKeyLayoutRules
@@ -187,6 +196,118 @@ class SettingsScrollFocusTest(private val width: ScanWidth) {
         assertTrue("Rail position ($railLabel) -> Switch action ($switchAction) -> Minimized windows ($minimized) in $workspaceOrder",
             railLabel in 0 until switchAction && switchAction < minimized)
         assertHidden(view, mapOf("workspace-rail-switch-action-label" to "Switch action", "workspace-minimized-label" to "Minimized windows"))
+    }
+
+    // Keep the original all-scene scan at the board sizes. Also sweep Settings at the two actual Fold sizes,
+    // checking the page before scrolling: an empty page or one left at its parent can pass a speech scan.
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test fun theSettingsScenesOpenTheirOwnPagesWithoutExtraFocusStops() {
+        foldSize()
+        val titles = mapOf(
+            "appearance" to "Appearance", "workspace" to "Workspace", "keyboard" to "Keyboard",
+            "notif" to "Notifications", "remotes" to "Remotes", "about" to "About",
+            "highlight" to "Highlight color", "cursor" to "Cursor", "font" to "Terminal Font",
+            "keybar" to "Key bar", "keyboard-one-row" to "Key bar", "macros" to "Macros",
+            "keyfeel" to "Key feel & sounds", "tap-gestures" to "Tap gestures", "alert-types" to "Alert types",
+            "alerts" to "Alert types", "remote-details" to "studio-mac", "tailscale" to "Tailscale",
+            "tailscale-cant-connect" to "Tailscale", "ssh" to SettingsLevel.SshKey.title,
+            "updates" to "Updates", "licenses" to "Open source licenses", "license" to "Ghostty (libghostty-vt)",
+        )
+        var scene by mutableStateOf("settings-home")
+        lateinit var view: View
+        compose.setContent {
+            view = LocalView.current
+            Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
+                key(scene) { SettingsScenes.getValue(scene)() }
+            }
+        }
+        for (name in SettingsScenes.keys) {
+            scene = name
+            val id = name.removePrefix("settings-")
+            val title = when {
+                id == "home" || id == "search" -> if (width == ScanWidth.Phone) "Settings" else "Appearance"
+                id.startsWith("typing-") -> "Key feel & sounds"
+                id.startsWith("rail-") -> "Workspace"
+                id == "add-remote" -> "Remotes"
+                else -> titles.getValue(id)
+            }
+            compose.onNodeWithTag("settings-page-title", true).assertTextEquals(title).assertIsDisplayed()
+            when (id) {
+                "search" -> compose.onNodeWithTag("settings-search-hit-cursor").assertHasClickAction().assertIsDisplayed()
+                "remote-details" -> compose.onNodeWithTag("remote-details-diagnostics-group", true).assertIsDisplayed()
+                "keyboard-one-row" -> compose.onNodeWithTag("keyboard-layout-one-row", true).assertIsDisplayed()
+                "add-remote" -> compose.onNodeWithTag("add-remote-dialog", true).assertIsDisplayed()
+            }
+            ScrollSweep(compose, view).sweep {
+                val bad = scrollChildrenWithSpeakingDescendants(view) + unownedNonActionableSpeakingNodes(view)
+                assertTrue("$name: $bad", bad.isEmpty())
+            }
+        }
+    }
+
+    private fun foldSize() = RuntimeEnvironment.setQualifiers(
+        if (width == ScanWidth.Phone) "w393dp-h852dp-420dpi" else "w900dp-h760dp-420dpi",
+    )
+
+    @Test fun theLongestRailChoiceAndTheScrollingAppearanceTitleFitTheirPages() {
+        foldSize()
+        val cover = width == ScanWidth.Phone
+        val name = if (cover) "settings-rail-no-sensor" else "settings-appearance"
+        compose.setContent { SettingsScenes.getValue(name)() }
+        fun bounds(tag: String) = compose.onNodeWithTag(tag, true).getUnclippedBoundsInRoot()
+        if (cover) {
+            val height = bounds("workspace-content").height.value
+            assertTrue("Workspace: $height dp", height <= 700f)
+            val label = bounds("workspace-rail-switch-action-label")
+            val menu = bounds("workspace-rail-switch-action-menu")
+            assertTrue("$label beside $menu", label.right <= menu.left && label.bottom > menu.top && menu.bottom > label.top)
+        } else {
+            val viewport = bounds("settings-detail").height
+            val content = bounds("appearance-content").bottom - bounds("settings-page-title").top
+            assertTrue("Appearance: $content in $viewport", content <= viewport * 1.1f)
+        }
+    }
+
+    @Test fun smallNavigationRowsOpenTheirPageAndBackReturnsToTheParent() {
+        foldSize()
+        compose.setContent {
+            val context = LocalContext.current
+            val host = remember { FakeSettingsHost(context) }
+            VeloTheme(UiSize.Small) {
+                CompositionLocalProvider(LocalTypingFeelRules provides FakeTypingFeelRules(), LocalKeyLayoutRules provides BoardKeyRules,
+                    LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
+                    OverlayLayerBox(remember { OverlayLayer() }, Modifier.fillMaxSize()) { SettingsPanel(host, onClose = {}) }
+                }
+            }
+        }
+        fun open(tag: String) {
+            val row = compose.onNodeWithTag(tag, true).performScrollTo().assertIsDisplayed().assertHasClickAction()
+            val height = row.getUnclippedBoundsInRoot().height.value
+            assertTrue("$tag is $height dp tall", height >= 48f)
+            row.performClick()
+        }
+        fun page(title: String) = compose.onNodeWithTag("settings-page-title", true).assertTextEquals(title).assertIsDisplayed()
+        val rows = mapOf(
+            SettingsLevel.Highlight to "appearance-highlight", SettingsLevel.Font to "appearance-font",
+            SettingsLevel.Cursor to "appearance-cursor", SettingsLevel.KeyBar to "keyboard-key-bar-nav",
+            SettingsLevel.Macros to "keyboard-macros-nav", SettingsLevel.KeyFeel to "keyboard-key-feel-nav",
+            SettingsLevel.TapGestures to "keyboard-tap-gestures-nav", SettingsLevel.AlertTypes to "notifications-alert-types-nav",
+            SettingsLevel.Device to "remotes-tailscale", SettingsLevel.SshKey to "remotes-ssh-key",
+            SettingsLevel.Updates to "about-updates", SettingsLevel.Licenses to "about-licenses",
+        )
+        for (category in SettingsCategory.entries) {
+            open("settings-nav-${category.id}")
+            page(category.title)
+            for ((level, row) in rows.filterKeys { it.category == category }) {
+                open("$row-row")
+                page(level.title)
+                val back = compose.onNodeWithTag("settings-back")
+                if (width == ScanWidth.Unfolded) back.assertTextEquals(category.title)
+                back.performClick()
+                page(category.title)
+            }
+            if (width == ScanWidth.Phone) compose.onNodeWithTag("settings-back").performClick()
+        }
     }
 
     private fun assertHidden(view: View, expectedHiddenLabels: Map<String, String>) {

@@ -299,7 +299,9 @@ internal fun searchSettings(query: String, settings: Settings, saved: List<Remot
         when {
             remotes == null -> offer(entry.title, entry.ko, others) {
                 val waits = entry.needs(settings, tailnet)
-                SettingsHit(keyOf(entry.title), entry.title, place, waits?.hint,
+                // A page result already names the page. Its children still need the full path.
+                val parent = if (entry.title == entry.level?.title) entry.category.title else place
+                SettingsHit(keyOf(entry.title), entry.title, parent, waits?.hint,
                     waits?.route ?: SettingsRoute(entry.category, entry.level, setting = entry.tag))
             }
             remotes.isEmpty() -> offer(entry.title, entry.ko, others) {

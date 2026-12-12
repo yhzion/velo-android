@@ -42,7 +42,7 @@ internal const val TAB_STARTS_TITLE = "New Tab with"
 internal const val TAB_START_BLANK = "Enter a shell or a command."
 
 /** What the list is for, under its name. */
-internal const val TAB_STARTS_NOTE = "Shells and commands that New Tab with… in a tab's menu and the palette starts on this remote. Kept on this phone."
+internal const val TAB_STARTS_NOTE = "Start shells and commands on this remote from the tab menu or command palette. Saved on this phone."
 
 /** The words of a [TabStart.Kind], on its choice and as its field's label. */
 internal fun tabStartKindLabel(kind: TabStart.Kind): String = when (kind) {

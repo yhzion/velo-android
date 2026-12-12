@@ -850,6 +850,8 @@ As the redesign's Controls board draws them, at Medium. A switch's knob is white
 | Menu button | `MenuButton(text, onClick, modifier, enabled = true, contentDescription = null, tag = null, small = false)` | a 44 high glass pill with the current choice and a chevron; it opens a `SelectMenu`. `small` is the 40 high pill with 14 words of a row that holds a switch too (an alert's sound) |
 | Close button | `CloseButton(onClick, modifier, contentDescription = "Close")` | the 48 glass disc of a sheet's header, with a light line along its top |
 
+On [About](settings-design.md#about), Updates pairs a `body` download line in `text` (percentage, MB so far for an unknown length, then verification) with a text `VeloButton` **Cancel**, at least 48dp high. An installed build ahead of its channel gets an explicit no-downgrade note. **Search licenses** and the nested **Search Go modules** use `SearchField`. The selectable license text uses the sheet's `groupEdge` (`#61656E`), `group` radius and `edge` width for its outer frame, not the quieter row `divider`.
+
 ### Cards (`ui/theme/Cards.kt`)
 
 | component | signature | what it is |
