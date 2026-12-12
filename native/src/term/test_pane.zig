@@ -3925,9 +3925,9 @@ test "find options: a resource limit makes the search unavailable, clears hits, 
     defer pane.destroy();
     pane.resize(80, 6, 6, 12);
     pane.write("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!\r\n");
-    // A matching line below the failing one gives the scan a real segment to clear, so
-    // `totalMatches() == 0` after the refusal is not vacuous.
-    pane.write("aaaa");
+    // More than one 1024-row chunk of matches below the failing line: the earlier chunk's hits are
+    // accumulated before the failing chunk, so clearing them at the limit is observable.
+    for (0..1100) |_| pane.write("aaaa\r\n");
 
     // Lower match limit through the deterministic test seam for fast proof, then also verify the
     // production limit. A limit must not be reported as "No matches": it is unavailable.
