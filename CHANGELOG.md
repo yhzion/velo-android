@@ -8,6 +8,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - Ports: the command palette lists the running port forwards of every connected remote, from any session, and closes one, some, or all of them.
 - Terminal: Appearance has the cursor's thickness, rounded corners and smooth movement.
+- Terminal: bold text can use the theme's bright colors — always, or only in light or dark themes — chosen in Appearance.
 
 ## 2.36.0 - 2026-12-12
 

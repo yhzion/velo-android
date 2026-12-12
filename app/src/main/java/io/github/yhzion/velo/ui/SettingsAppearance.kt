@@ -119,6 +119,15 @@ internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
                 host.pushSetting("textContrast", on)
             }, subtitle = TEXT_CONTRAST_LINE, tag = "appearance-text-contrast")
             GroupDivider()
+            SettingRow(BOLD_BRIGHT, tag = "appearance-bold-bright") {
+                VeloSegmented(BoldBright.entries, s.boldBright, { it.label }, Modifier.testTag("appearance-bold-bright-options"),
+                    optionTag = { "appearance-bold-bright-${it.saved}" }) {
+                    s.saveBoldBright(it)
+                    // Every remote's core draws its bold text by it.
+                    host.pushSetting(BOLD_BRIGHT_SETTING, it.saved)
+                }
+            }
+            GroupDivider()
             SettingRow("Cursor style", tag = "appearance-cursor-style") {
                 VeloSegmented(CursorStyle.entries, s.cursorStyle, { it.name }, Modifier.testTag("appearance-cursor-style-options"),
                     optionTag = { "appearance-cursor-style-${it.saved}" }) {
@@ -167,6 +176,23 @@ enum class CursorStyle(val saved: String) {
         fun parse(saved: String?): CursorStyle = entries.firstOrNull { it.saved == saved } ?: Block
     }
 }
+
+/**
+ * Which themes draw bold text in their bright colors ([Settings.boldBright], #908); [saved] is also its value in the
+ * core's `boldBright` setting. Off until the person chooses, as every version before it drew bold by weight alone.
+ */
+enum class BoldBright(val saved: String, val label: String) {
+    Off("off", "Off"), Always("always", "Always"), Light("light", "Light themes"), Dark("dark", "Dark themes");
+
+    companion object {
+        fun parse(saved: String?): BoldBright = entries.firstOrNull { it.saved == saved } ?: Off
+    }
+}
+
+/** The core setting that carries which themes draw bold text in their bright colors. */
+internal const val BOLD_BRIGHT_SETTING = "boldBright"
+
+internal const val BOLD_BRIGHT = "Bold text uses bright colors"
 
 /** The core setting that carries the cursor's shape and Force style. */
 internal const val CURSOR_SETTING = "cursor"

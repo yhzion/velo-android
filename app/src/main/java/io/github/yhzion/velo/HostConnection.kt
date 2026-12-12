@@ -27,6 +27,7 @@ import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.steady
 import io.github.yhzion.velo.core.PlaceVisits
 import io.github.yhzion.velo.core.hostKey
+import io.github.yhzion.velo.ui.BOLD_BRIGHT_SETTING
 import io.github.yhzion.velo.ui.CURSOR_SETTING
 import io.github.yhzion.velo.ui.UNDO_CLOSE_SETTING
 import io.github.yhzion.velo.ui.cursorSetting
@@ -560,6 +561,7 @@ open class HostConnection(
         setting("fontSize", env.settings.fontSize)
         pushLineHeight()
         setting("textContrast", env.settings.textContrast)
+        setting(BOLD_BRIGHT_SETTING, env.settings.boldBright.saved)
         pushCursorSetting()
         // Off until the person turns it on for this remote: the core answers every `rex open` itself until then (#546, #557).
         setting("remoteControl", openLinks)

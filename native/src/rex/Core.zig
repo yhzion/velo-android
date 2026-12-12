@@ -1964,6 +1964,9 @@ pub const Core = struct {
     cursor_force: bool = false,
     /// The cursor's thickness, corners and gliding besides its shape (setting `cursor`, #906).
     cursor_look: pane.CursorLook = .{},
+    /// Whether bold text is drawn in the theme's bright palette (setting `boldBright`, #908):
+    /// off, always, or only in a light or a dark theme.
+    bold_bright: pane.BoldBright = .off,
 
     pane_watches: ?pane_events.Watches = null,
     terminal_alerts: pane_events.TerminalAlerts = .{},
@@ -5133,6 +5136,13 @@ pub const Core = struct {
             self.text_contrast = on;
             var it = self.entries.valueIterator();
             while (it.next()) |entry| entry.*.pane.setTextContrast(on);
+        } else if (std.mem.eql(u8, name, "boldBright")) {
+            // Every pane draws its rows again: which colour a bold cell is drawn in depends on it
+            // (#908). A string that is none of the four keeps the value the panes were given last.
+            const mode = std.meta.stringToEnum(pane.BoldBright, model.str(value) orelse return) orelse return;
+            self.bold_bright = mode;
+            var it = self.entries.valueIterator();
+            while (it.next()) |entry| entry.*.pane.setBoldBright(mode);
         } else if (std.mem.eql(u8, name, "cursor")) {
             // Appearance › Cursor shape, Force style and the cursor's thickness, corners and
             // gliding (#652, #906): every pane draws it from its next frame. The three look
@@ -9596,6 +9606,7 @@ pub const Core = struct {
         p.setFont(self.line_height);
         p.setPaddingPx(self.pad_px);
         p.setTextContrast(self.text_contrast);
+        p.setBoldBright(self.bold_bright);
         p.setCursorStyle(self.cursor_style, self.cursor_force);
         p.setCursorLook(self.cursor_look);
         const entry = gpa.create(Entry) catch return p.destroy();
