@@ -13,11 +13,11 @@ import io.github.yhzion.velo.Settings
 import io.github.yhzion.velo.ui.theme.GroupDivider
 import io.github.yhzion.velo.ui.theme.MenuButton
 import io.github.yhzion.velo.ui.theme.SelectMenu
-import io.github.yhzion.velo.ui.theme.SettingRow
 import io.github.yhzion.velo.ui.theme.VeloSegmented
+import io.github.yhzion.velo.ui.theme.VeloTheme
 
 /**
- * Where the workspace rail sits (Appearance → Interface → Rail position); phone only, not sent with `app.setting`.
+ * Where the workspace rail sits (Workspace → Layout → Rail position); phone only, not sent with `app.setting`.
  * It ties the [saved] string and the [label] to the core's [code] (`input/RailSide.zig`, `Position`).
  */
 enum class RailPosition(
@@ -136,7 +136,7 @@ object NativeRailRules : RailRules {
 const val NoMotionSensorNote = "No motion sensor on this device"
 
 /**
- * The Rail position row of the Interface card: Left, Right or Dynamic, and in Dynamic the Switch action row under it.
+ * The Rail position row of the Layout card: Left, Right or Dynamic, and in Dynamic the Switch action row under it.
  * The [rules] say which action the button shows and which choices can be picked on this device ([shakeSensor]); one
  * that cannot is listed but cannot be picked, with the reason's note under it ([RailUnselectable.note]). They also say
  * what a choice saves: the side to keep as the position changes ([RailRules.enter]: entering Dynamic keeps the rail
@@ -144,9 +144,9 @@ const val NoMotionSensorNote = "No motion sensor on this device"
  */
 @Composable
 internal fun RailPositionSetting(s: Settings, rules: RailRules, shakeSensor: Int) {
-    SettingRow("Rail position", tag = "appearance-rail-position") {
-        VeloSegmented(RailPosition.entries, s.railPosition, { it.label }, Modifier.testTag("appearance-rail-position-options"),
-            optionTag = { "appearance-rail-position-${it.saved}-option" }, onPick = { to ->
+    WorkspaceChoice("Rail position", RailCaption, tag = "workspace-rail-position") {
+        VeloSegmented(RailPosition.entries, s.railPosition, { it.label }, Modifier.testTag("workspace-rail-position-options"),
+            cellPadding = VeloTheme.space.s16, optionTag = { "workspace-rail-position-${it.saved}-option" }, onPick = { to ->
                 s.saveRailOnLeft(rules.enter(s.railPosition, to, s.railOnLeft))
                 s.saveRailPosition(to)
             })
@@ -169,9 +169,9 @@ private fun RailSwitchActionRow(shown: RailSwitchAction, unselectable: (RailSwit
     // A test draws the menu open, as the board that shows it does (SettingsOpen).
     val opensMenu = LocalSettingsOpen.current.railSwitchActionMenu
     var choosing by remember { mutableStateOf(opensMenu) }
-    SettingRow("Switch action", tag = "appearance-rail-switch-action", saidByControl = true) {
+    WorkspaceChoice("Switch action", SwitchCaption, tag = "workspace-rail-switch-action", saidByControl = true) {
         Box {
-            MenuButton(shown.label, { choosing = true }, contentDescription = "Switch action: ${shown.label}", tag = "appearance-rail-switch-action-menu")
+            MenuButton(shown.label, { choosing = true }, contentDescription = "Switch action: ${shown.label}. $SwitchCaption", tag = "workspace-rail-switch-action-menu")
             SelectMenu(choosing, { choosing = false }, RailSwitchAction.entries, shown, { it.label },
                 modifier = Modifier.testTag("select-menu"),
                 onPick = onPick,

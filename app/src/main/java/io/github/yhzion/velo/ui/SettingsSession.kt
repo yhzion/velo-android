@@ -100,7 +100,7 @@ internal class SettingsSession(start: SettingsRoute, generation: Int) {
         license = to.license
         remoteId = to.remoteId
         top = null
-        shown = ShownSetting(to.setting?.let(::rowTagToday))
+        shown = ShownSetting(to.setting)
         return to
     }
 

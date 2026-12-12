@@ -26,11 +26,28 @@ import kotlinx.coroutines.withTimeoutOrNull
 private const val MAX_APK_BYTES = 256L * 1024 * 1024
 private val sha256Hex = Regex("[0-9a-f]{64}")
 
+/** Where [UpdateInstaller.verifiedUpdate] sends the bytes it reads of a cached APK to check its checksum. */
+private val nowhere = object : OutputStream() {
+    override fun write(b: Int) {}
+    override fun write(b: ByteArray, off: Int, len: Int) {}
+}
+
 object UpdateInstaller {
     // Serializing writers also lets the next download safely remove a partial left by process death.
     private val writer = Mutex()
 
-    suspend fun download(context: Context, release: AppRelease): File = withContext(Dispatchers.IO) {
+    /**
+     * Downloads [release]'s APK into the cache and verifies it. [onProgress] is told, on the thread that reads the
+     * APK, how many bytes were read and how many the server said it sends (-1 when it did not), so the Updates page
+     * shows the download's own progress (#923).
+     */
+    suspend fun download(context: Context, release: AppRelease, onProgress: (read: Long, expected: Long) -> Unit = { _, _ -> }): File =
+        download(context, release, onProgress) { it.toURL().openConnection() as HttpsURLConnection }
+
+    /** [download], reading each address through [open]: GitHub's, or the connection a test gives. */
+    internal suspend fun download(
+        context: Context, release: AppRelease, onProgress: (read: Long, expected: Long) -> Unit, open: (URI) -> HttpsURLConnection,
+    ): File = withContext(Dispatchers.IO) {
         writer.withLock {
             withTimeoutOrNull(5 * 60_000L) {
                 requireArm64Device()
@@ -38,7 +55,7 @@ object UpdateInstaller {
                 val dir = requireNotNull(target.parentFile)
                 check(dir.mkdir() || dir.isDirectory) { "Cannot create the update cache." }
                 stageUpdate(target) { partial ->
-                    fetchApk(release, partial) { ensureActive() }
+                    fetchApk(release, partial, { ensureActive() }, onProgress, open)
                     ensureActive()
                     verifyArchive(context, partial, release)
                     ensureActive()
@@ -48,12 +65,32 @@ object UpdateInstaller {
         }
     }
 
-    /** Called only for an explicit Install update. Android owns the session after commit. */
-    internal suspend fun install(context: Context, file: File, release: AppRelease, result: IntentSender) = withContext(Dispatchers.IO) {
-        requireArm64Device()
+    /**
+     * The APK an earlier [download] left for [release] in the cache, when it is still there and still passes every
+     * check a new one passes and [install] makes of a file: its own place and a whole APK's size, the bytes of the
+     * release's checksum, the newer version of this app signed as it is, and its ARM64 libraries. Null when there is
+     * no such file and when one fails a check, so a page that would offer to install it again asks this first (#923).
+     */
+    internal fun verifiedUpdate(context: Context, release: AppRelease): File? = try {
+        val file = updateTarget(context.cacheDir, release)
+        requireCachedUpdate(context, file, release)
+        file.inputStream().use { verifyStream(it, nowhere, -1L, MAX_APK_BYTES, release.sha256) {} }
+        verifyArchive(context, file, release)
+        file
+    } catch (_: Exception) { null }
+
+    /** That [file] is where [release]'s APK is downloaded to and is a whole APK's size, which it returns. */
+    private fun requireCachedUpdate(context: Context, file: File, release: AppRelease): Long {
         requireUpdatePath(context.cacheDir, file, release)
         val size = file.length()
         require(size in 1..MAX_APK_BYTES) { "Invalid update size." }
+        return size
+    }
+
+    /** Called only for an explicit Install update. Android owns the session after commit. */
+    internal suspend fun install(context: Context, file: File, release: AppRelease, result: IntentSender) = withContext(Dispatchers.IO) {
+        requireArm64Device()
+        val size = requireCachedUpdate(context, file, release)
         check(context.packageManager.canRequestPackageInstalls()) { "Velo is not allowed to install updates." }
         verifyArchive(context, file, release)
 
@@ -130,12 +167,16 @@ internal fun assetRedirect(from: URI, location: String): URI {
     return next
 }
 
-private fun fetchApk(release: AppRelease, partial: File, checkActive: () -> Unit) {
+/** [onProgress] gets the bytes read of the APK and the bytes the server said it sends, as [verifyStream] reads them. */
+private fun fetchApk(
+    release: AppRelease, partial: File, checkActive: () -> Unit, onProgress: (read: Long, expected: Long) -> Unit,
+    open: (URI) -> HttpsURLConnection,
+) {
     // updateTarget already checked the initial URL against the exact release and repository.
     var uri = URI(release.apkUrl)
     for (hop in 0..5) {
         checkActive()
-        val connection = uri.toURL().openConnection() as HttpsURLConnection
+        val connection = open(uri)
         try {
             connection.instanceFollowRedirects = false
             connection.useCaches = false
@@ -149,7 +190,7 @@ private fun fetchApk(release: AppRelease, partial: File, checkActive: () -> Unit
                 200 -> {
                     val length = connection.contentLengthLong
                     connection.inputStream.use { input -> partial.outputStream().use { output ->
-                        verifyStream(input, output, length, MAX_APK_BYTES, release.sha256, checkActive)
+                        verifyStream(input, output, length, MAX_APK_BYTES, release.sha256, onProgress, checkActive)
                     } }
                     return
                 }
@@ -163,7 +204,7 @@ private fun fetchApk(release: AppRelease, partial: File, checkActive: () -> Unit
 }
 
 internal fun verifyStream(input: InputStream, output: OutputStream, length: Long, limit: Long,
-                         sha256: String, checkActive: () -> Unit) {
+                         sha256: String, onProgress: (read: Long, expected: Long) -> Unit = { _, _ -> }, checkActive: () -> Unit) {
     require(length == -1L || length in 1..limit) { "Invalid update size." }
     val digest = MessageDigest.getInstance("SHA-256")
     val buffer = ByteArray(64 * 1024)
@@ -176,6 +217,7 @@ internal fun verifyStream(input: InputStream, output: OutputStream, length: Long
         require(total <= limit && (length < 0 || total <= length)) { "Update exceeds its size limit." }
         digest.update(buffer, 0, read)
         output.write(buffer, 0, read)
+        onProgress(total, length)
     }
     checkActive()
     require(total > 0 && (length < 0 || total == length)) { "Incomplete update." }

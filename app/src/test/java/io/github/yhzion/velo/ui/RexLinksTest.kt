@@ -88,6 +88,11 @@ class RexLinksTest {
         // The link of Rex's changelog: the Cursor page of its Terminal area, which is Velo's Cursor page at Cursor style.
         val cursor = SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Cursor, setting = "appearance-cursor-style")
         assertEquals(cursor, rexSettingsRoute(settings("terminal", "cursor")))
+        assertEquals(cursor, rexSettingsRoute(settings("cursor")))
+        assertEquals(cursor.copy(setting = "appearance-cursor-thickness"), rexSettingsRoute(settings("terminal", "cursor", "thickness")))
+        assertEquals(cursor.copy(setting = "appearance-cursor-smooth"), rexSettingsRoute(settings("cursor", "smooth-movement")))
+        assertEquals(cursor, rexSettingsRoute(settings("cursor", "key-bar", "key-bar-layout")))
+        assertEquals(SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Font), rexSettingsRoute(settings("typography", "cursor", "thickness")))
         assertEquals(cursor, rexSettingsRoute(settings("terminal", "cursor", "cursor-style")))
         assertEquals(SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Cursor, setting = "appearance-force-cursor-style"), rexSettingsRoute(settings("terminal", "force-style")))
         assertEquals(SettingsRoute(SettingsCategory.Appearance, setting = "appearance-font-size"), rexSettingsRoute(settings("terminal", "font-size")))

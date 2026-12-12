@@ -41,10 +41,8 @@ import io.github.yhzion.velo.ui.SettingsSheet
 import io.github.yhzion.velo.ui.SshQuestionDialog
 import io.github.yhzion.velo.ui.RexLink
 import io.github.yhzion.velo.ui.RexLinks
-import io.github.yhzion.velo.ui.SettingsRoute
 import io.github.yhzion.velo.ui.asText
-import io.github.yhzion.velo.ui.rexSettingsRoute
-import io.github.yhzion.velo.ui.settingsLinkPath
+import io.github.yhzion.velo.ui.settingsStart
 import io.github.yhzion.velo.ui.OpeningView
 import io.github.yhzion.velo.ui.Splash
 import io.github.yhzion.velo.ui.SplashSeen
@@ -195,6 +193,8 @@ class MainActivity : ComponentActivity() {
         // Counts every opening: a link that comes while Settings is open goes to its page, the same link again too (#918).
         var settingsOpening by rememberSaveable { mutableIntStateOf(0) }
         fun openSettings(link: String?) {
+            // The offer of a remote added before is not for this request, and not for the next opening of a new screen either.
+            app.clearAddedRemoteOffer()
             settingsLink = link
             settingsOpening++
             settings = true
@@ -256,8 +256,9 @@ class MainActivity : ComponentActivity() {
                     onSettings = { link -> openSettings(link?.asText()) }, onTailscale = { tailscale = true })
             }
         }
-        if (settings && !notice && !pairing && !tailscale && paired == null) SettingsSheet(app, onClose = { settings = false },
-            start = settingsLink?.let { rexSettingsRoute(settingsLinkPath(it)) } ?: SettingsRoute(), startGeneration = settingsOpening)
+        // The settings are made again after the connection screen of a remote they added: at Remotes, where its details are offered.
+        if (settings && !notice && !pairing && !tailscale && paired == null) SettingsSheet(app, onClose = { settings = false; app.clearAddedRemoteOffer() },
+            start = settingsStart(settingsLink, app.addedRemoteOffer, settingsOpening), startGeneration = settingsOpening)
         // First time a remote is connected: ask whether Velo may stay connected off screen.
         if (!notice && !pairing && !tailscale && paired == null && conn?.connected == true) BackgroundPrompt(app)
         // An SSH login that waits for the user (a host key, a password): over whatever screen is up.

@@ -70,29 +70,12 @@ internal class SettingEntry(
 private fun until(prerequisite: Prerequisite, on: (Settings) -> Boolean): (Settings, TailnetState) -> Prerequisite? =
     { s, _ -> prerequisite.takeUnless { on(s) } }
 
-/**
- * The tag each Workspace row has until Workspace has a page of its own (#919): the rows still sit on the Appearance
- * page under their old tags, so a jump marks the row by the tag it carries today.
- */
-private val workspaceRowsToday = mapOf(
-    "workspace-overview" to "appearance-overview",
-    "workspace-rail-position" to "appearance-rail-position",
-    "workspace-rail-switch-action" to "appearance-rail-switch-action",
-    "workspace-minimized" to "appearance-minimized",
-    "workspace-last-tab" to "appearance-last-tab",
-    "workspace-undo-close" to "appearance-undo-close",
-    "workspace-auto-balance" to "appearance-auto-balance",
-    "workspace-keep-screen-on" to "appearance-keep-screen-on",
-)
-
-/** The tag the row of the setting [tag] carries on its page today. */
-internal fun rowTagToday(tag: String): String = workspaceRowsToday[tag] ?: tag
-
 private val railDynamic = Prerequisite("Shown when Rail position is Dynamic", "workspace-rail-position", Workspace)
 private val tapsOn = Prerequisite("Shown when Use tap gestures is on", "keyboard-tap-gestures", Keyboard, SettingsLevel.TapGestures)
 private val soundsOn = Prerequisite("Shown when Play activity sounds is on", "notifications-sounds", Notifications)
 private val stayOn = Prerequisite("Shown when Stay connected in the background is on", "notifications-stay-connected", Notifications)
 private val customHighlight = Prerequisite("Shown when Custom is chosen", "appearance-highlight-custom", Appearance, SettingsLevel.Highlight)
+private val loggedIn = Prerequisite("Shown after you log in to Tailscale", "tailscale-node", Remotes, SettingsLevel.Device)
 private val twoRowsEdited = Prerequisite("Shown after you move a key in Two rows", "keyboard-layout", Keyboard, SettingsLevel.KeyBar)
 
 /**
@@ -142,7 +125,8 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
     SettingEntry("Custom color", "사용자 지정 색", Appearance, SettingsLevel.Highlight, "appearance-highlight-picker",
         words = "custom, highlight, color picker, saturation, brightness, 사용자 지정, 색상 선택",
         notes = listOf("Hue", "Hex", HighlightLowContrastNote), needs = until(customHighlight) { it.paneHighlight.isCustom }),
-    SettingEntry("Font", "글꼴", Appearance, SettingsLevel.Font, words = "terminal font, typeface, import font, 폰트, 서체"),
+    SettingEntry("Font", "글꼴", Appearance, SettingsLevel.Font, words = "terminal font, typeface, 폰트, 서체"),
+    SettingEntry(ImportFont, "글꼴 가져오기", Appearance, SettingsLevel.Font, "font-import-button", words = "ttf, otf, ttc, 폰트 가져오기"),
     SettingEntry("Text style", "글꼴 스타일", Appearance, SettingsLevel.Font, "font-slot",
         words = "bold, italic, bold italic, font style, face, 굵게, 기울임, 스타일"),
     SettingEntry("Font size", "글꼴 크기", Appearance, tag = "appearance-font-size", words = "text size, zoom, 글자 크기"),
@@ -161,16 +145,16 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
     SettingEntry("Smooth movement", "부드러운 이동", Appearance, SettingsLevel.Cursor, "appearance-cursor-smooth",
         subtitle = "Glide between cells; Reduce Motion turns it off", words = "cursor, animation, glide, reduce motion, 커서, 애니메이션"),
 
-    SettingEntry("Overview", "전체 보기", Workspace, tag = "workspace-overview", words = "overview layout, grid, windows, 개요, 창 목록"),
-    SettingEntry("Rail position", "레일 위치", Workspace, tag = "workspace-rail-position",
+    SettingEntry("Overview", "전체 보기", Workspace, tag = "workspace-overview", subtitle = OverviewCaption, words = "overview layout, grid, windows, 개요, 창 목록"),
+    SettingEntry("Rail position", "레일 위치", Workspace, tag = "workspace-rail-position", subtitle = RailCaption,
         words = "rail, sidebar, left, right, dynamic, 레일, 사이드바, 왼쪽, 오른쪽"),
-    SettingEntry("Switch action", "전환 동작", Workspace, tag = "workspace-rail-switch-action", words = "rail, shake, double tap, 레일, 흔들기",
+    SettingEntry("Switch action", "전환 동작", Workspace, tag = "workspace-rail-switch-action", subtitle = SwitchCaption, words = "rail, shake, double tap, 레일, 흔들기",
         needs = until(railDynamic) { it.railPosition == RailPosition.Dynamic }),
     SettingEntry("Minimized windows", "최소화된 창", Workspace, tag = "workspace-minimized", words = "capsule, corner, minimize, 캡슐, 최소화"),
-    SettingEntry("Closing last tab", "마지막 탭 닫기", Workspace, tag = "workspace-last-tab", words = "close tab, session, 탭 닫기"),
+    SettingEntry("Closing last tab", "마지막 탭 닫기", Workspace, tag = "workspace-last-tab", subtitle = LastTabCaption, words = "close tab, session, 탭 닫기"),
     SettingEntry("Undo Close lasts", "닫기 취소 시간", Workspace, tag = "workspace-undo-close",
         words = "undo, restore, reopen, 되돌리기, 실행 취소, 복원"),
-    SettingEntry("Balance splits after opening or closing", "분할 균형 맞추기", Workspace, tag = "workspace-auto-balance",
+    SettingEntry("Balance splits after opening or closing", "분할 균형 맞추기", Workspace, tag = "workspace-auto-balance", subtitle = BalanceCaption,
         words = "split, balance, panes, 분할, 균형"),
     SettingEntry("Keep screen on while using Velo", "화면 켜짐 유지", Workspace, tag = "workspace-keep-screen-on",
         words = "screen on, sleep, timeout, display, 화면, 절전"),
@@ -235,13 +219,16 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
     SettingEntry("Control server", "제어 서버", Remotes, SettingsLevel.Device, CONTROL_SERVER,
         words = "tailscale, headscale, login server, 로그인 서버", needs = ::controlServerNeeds, notes = listOf(ControlServerHelp)),
     SettingEntry("Send logs to Tailscale", "Tailscale에 로그 보내기", Remotes, SettingsLevel.Device, "tailscale-send-logs",
-        subtitle = SendLogsExplanation, words = "tailscale, logs, flow logs, telemetry, 로그, 테일스케일"),
+        subtitle = SendLogsExplanation, words = "tailscale, logs, flow logs, telemetry, 로그, 테일스케일", notes = listOf(SEND_LOGS_RESTART_NOTE, SEND_LOGS_NODE_OFF_NOTE, SEND_LOGS_SAVED_NOTE)),
     SettingEntry("Node name", "노드 이름", Remotes, SettingsLevel.Device, "tailscale-name",
         words = "rename, this node, device name, machine name, magicdns, 이름 바꾸기, 기기 이름"),
     SettingEntry("Sidebar icon", "사이드바 아이콘", Remotes, SettingsLevel.Device, "tailscale-icon",
         words = "this device, icon, change icon, 아이콘, 이 기기"),
     SettingEntry(SSH_KEY_ROW, "SSH 키", Remotes, SettingsLevel.SshKey, words = "ssh, key, fingerprint, public key, 공개 키, 지문",
         notes = listOf(AUTHORIZED_KEYS_TEXT)),
+    SettingEntry("Log out", "로그아웃", Remotes, SettingsLevel.Device, "tailscale-log-out",
+        words = "sign out, log out of tailscale, every remote disconnects, 로그아웃, 로그 아웃",
+        notes = listOf(tailnetQuestion(TailnetAction.LogOut, "").text), needs = until(loggedIn) { it.tailnetControlLocked }),
     SettingEntry(KeyPageAction.Import.label, "키 가져오기", Remotes, SettingsLevel.SshKey, "ssh-import-key",
         words = "import, private key, key file, 개인 키, 키 파일"),
     SettingEntry(KeyPageAction.Replace.label, "키 교체", Remotes, SettingsLevel.SshKey, "ssh-replace-key", subtitle = REPLACE_KEY_NOTE,
@@ -249,17 +236,19 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
     SettingEntry("Add Remote", "원격 추가", Remotes, tag = "remotes-add-remote-row",
         words = "add host, server, pair, qr code, new remote, 서버 추가, 페어링", notes = listOf(AddRemoteCommand)),
     SettingEntry(REMOTE_PROGRAM_COPY, "프로그램이 이 폰에 복사", Remotes, tag = "remotes-program-copy", subtitle = REMOTE_PROGRAM_COPY_LINE,
-        words = "clipboard, copy, osc 52, remote control, 클립보드, 복사"),
+        words = "clipboard, copy, osc 52, remote control, 클립보드, 복사", notes = listOf(REMOTE_PROGRAM_COPY_NOTE)),
     SettingEntry(REMOTE_OPEN_LINKS, "Rex의 링크와 질문", Remotes, SettingsLevel.RemoteDetails, "remote-details-open-links",
         subtitle = REMOTE_OPEN_LINKS_LINE, words = "open links, rex open, remote control, 링크", perRemote = PerRemote.Any),
-    SettingEntry(TAB_STARTS_TITLE, "새 탭 시작 명령", Remotes, SettingsLevel.RemoteDetails, words = "tab starts, startup command, 새 탭",
+    SettingEntry(TAB_STARTS_TITLE, "새 탭 시작 명령", Remotes, SettingsLevel.RemoteDetails, "remote-details-tab-starts", words = "tab starts, startup command, 새 탭",
         perRemote = PerRemote.Any, notes = listOf(TAB_STARTS_NOTE)),
     SettingEntry("Proxy", "프록시", Remotes, SettingsLevel.RemoteDetails, "remote-details-advanced", words = "socks, socks5, http proxy",
-        perRemote = PerRemote.Ssh, notes = listOf(ROUTE_NOTE, PROXY_HOST, PROXY_PORT, PROXY_USERNAME, PROXY_MISSING_NOTE)),
+        perRemote = PerRemote.Ssh, notes = listOf(ROUTE_NOTE, PROXY_HOST, PROXY_PORT, PROXY_USERNAME, PROXY_MISSING_NOTE, PROXY_SIGNIN_NOTE)),
+    SettingEntry("Add jump host", "점프 호스트 추가", Remotes, SettingsLevel.RemoteDetails, "remote-details-advanced",
+        words = "jump, bastion, hop, proxyjump, user@host, 경유 호스트", perRemote = PerRemote.Ssh, notes = listOf(ROUTE_NOTE)),
     SettingEntry("Jump hosts", "점프 호스트", Remotes, SettingsLevel.RemoteDetails, "remote-details-advanced",
         words = "jump, bastion, proxyjump, 경유 호스트", perRemote = PerRemote.Ssh, notes = listOf(ROUTE_NOTE)),
-    SettingEntry("Host key", "호스트 키", Remotes, SettingsLevel.RemoteDetails, words = "fingerprint, known hosts, forget, 지문",
-        perRemote = PerRemote.Ssh),
+    SettingEntry("Host key", "호스트 키", Remotes, SettingsLevel.RemoteDetails, "remote-details-host-key", words = "fingerprint, known hosts, forget, 지문",
+        perRemote = PerRemote.Ssh, notes = listOf(HOST_KEY_FORGET_TEXT)),
 
     SettingEntry("Updates", "업데이트", About, SettingsLevel.Updates, words = "update, upgrade, new version, 새 버전"),
     SettingEntry("Check for updates automatically", "업데이트 자동 확인", About, SettingsLevel.Updates, "updates-auto-check",

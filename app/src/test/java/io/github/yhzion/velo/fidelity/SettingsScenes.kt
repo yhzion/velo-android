@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.unit.dp
+import io.github.yhzion.velo.AddedRemoteOffer
 import io.github.yhzion.velo.FakeReplyRules
 import io.github.yhzion.velo.ui.FakeTypingFeelRules
 import io.github.yhzion.velo.ui.SilenceNote
@@ -41,7 +42,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -119,7 +123,9 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
     override var saved: List<Remote> = emptyList()
     override fun forwards(remote: Remote) = emptyList<ForwardInfo>()
     override fun stopForward(remote: Remote, block: String) {}
-    override fun addRemote(label: String, url: String, route: SshRouteDraft): String? = null
+    override fun addRemote(label: String, url: String, route: SshRouteDraft, opening: Int): String? = null
+    override var addedOffer: AddedRemoteOffer? by mutableStateOf(null)
+    override fun clearAddedOffer() { addedOffer = null }
     override fun renameRemote(id: String, label: String) {}
     override fun removeRemote(id: String) {}
     override fun moveRemote(id: String, before: String?) {}
@@ -281,16 +287,16 @@ internal val SettingsScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
     "settings-appearance" to { SettingsScene(SettingsRoute(SettingsCategory.Appearance)) },
     // The rail's boards (#297, #298): the rail on the right, Dynamic with its Switch action, its menu open, and the
     // menu on a device without a motion sensor, where Shake is listed but dimmed with the reason under it.
-    "settings-rail-right" to { SettingsScene(SettingsRoute(SettingsCategory.Appearance)) { settings.saveRailPosition(RailPosition.Right) } },
-    "settings-rail-dynamic" to { SettingsScene(SettingsRoute(SettingsCategory.Appearance)) { railDynamic(RailSwitchAction.DoubleTapRail) } },
+    "settings-rail-right" to { SettingsScene(SettingsRoute(SettingsCategory.Workspace)) { settings.saveRailPosition(RailPosition.Right) } },
+    "settings-rail-dynamic" to { SettingsScene(SettingsRoute(SettingsCategory.Workspace)) { railDynamic(RailSwitchAction.DoubleTapRail) } },
     "settings-rail-menu" to {
         // MenuSpeechTest opens the menu itself.
         val open = SettingsOpen(railSwitchActionMenu = !LocalMenusShut.current)
-        SettingsScene(SettingsRoute(SettingsCategory.Appearance, open = open)) { railDynamic(RailSwitchAction.DoubleTapRail) }
+        SettingsScene(SettingsRoute(SettingsCategory.Workspace, open = open)) { railDynamic(RailSwitchAction.DoubleTapRail) }
     },
     "settings-rail-no-sensor" to {
         val open = SettingsOpen(railSwitchActionMenu = !LocalMenusShut.current)
-        SettingsScene(SettingsRoute(SettingsCategory.Appearance, open = open)) {
+        SettingsScene(SettingsRoute(SettingsCategory.Workspace, open = open)) {
             railDynamic(RailSwitchAction.LongPressSidebar)
             // The core's answers without a sensor, as the test chose them: a saved Shake shows as the double tap, and
             // Shake cannot be picked for the missing sensor.

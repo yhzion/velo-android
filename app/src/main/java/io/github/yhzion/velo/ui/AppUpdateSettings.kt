@@ -2,6 +2,8 @@ package io.github.yhzion.velo.ui
 
 import io.github.yhzion.velo.ui.theme.textAt
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
@@ -22,6 +24,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.Stable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,9 +39,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.yhzion.velo.ui.theme.*
 import io.github.yhzion.velo.updates.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -99,31 +108,92 @@ internal fun lastCheckedText(at: Long, now: Long, zone: ZoneId = ZoneId.systemDe
 }
 
 /**
+ * What the page says of the APK of [tag] while it comes and is checked: the share of its bytes that were read when
+ * the server said how many it sends, else the megabytes read so far and no share, since nothing here knows how long
+ * the whole is. All the bytes of a known length are in before its checks are done, which are then what it says (#923).
+ */
+internal fun downloadProgressText(received: Long, expected: Long, tag: String, locale: Locale = Locale.getDefault()): String {
+    val downloading = "Downloading and verifying $tag…"
+    if (expected <= 0L) return "$downloading ${String.format(locale, "%.1f", received / MEGABYTE.toDouble())} MB so far"
+    val percent = (received * 100 / expected).coerceIn(0L, 100L)
+    return if (percent == 100L) "Verifying $tag…" else "$downloading $percent%"
+}
+
+/** What the page says of a download or of an install; a [failed] one is written in the red (#923). */
+internal class UpdateNotice(val text: String, val failed: Boolean = false)
+
+/** The Updates page's [UpdateController], kept in the open settings ([SettingsSession.slot]) until they close. */
+internal val UpdateSlot = SettingsSlot<UpdateController>("updates")
+
+/**
+ * Where the installed build stands to the latest release of the channel a check finished asking: it is behind it, so
+ * the page offers a release; even with it; ahead of it, which the page says, since Android installs no older build
+ * over a newer one; or the channel has no release (#923).
+ */
+internal enum class ReleaseStanding { Newer, Same, Older, None }
+
+/**
  * Settings → About → Updates (canvas SetUpdates block): a newer release first, in its card
- * ([ChannelRelease]); then this phone's version; then how Velo checks: automatically, with a
- * notification, on which channel; then when it last checked, and Check for updates.
+ * ([ChannelRelease]), or why there is no card when this build is ahead of the channel; then this
+ * phone's version; then how Velo checks: automatically, with a notification, on which channel; then
+ * when it last checked, and Check for updates.
  */
 @Composable
 internal fun AppUpdateSettings(host: SettingsHost) {
     val ctx = LocalContext.current
-    var channel by remember { mutableStateOf(UpdateSettings.channel(ctx)) }
+    val session = LocalSettingsSession.current
+    val installed = remember(ctx) { ctx.packageManager.getPackageInfo(ctx.packageName, 0) }
+    // The check, the download and the verified APK belong to the open settings, not to this page: folding the screen
+    // or leaving Updates and coming back keep a finished download, and GitHub is not asked twice for a channel (H1).
+    val pageScope = rememberCoroutineScope()
+    val controller = session?.slot(UpdateSlot) { UpdateController(ctx.applicationContext, host, installed.longVersionCode, session.scope) }
+        ?: remember(ctx, host) { UpdateController(ctx.applicationContext, host, installed.longVersionCode, pageScope) }
     var automatic by remember { mutableStateOf(UpdateSettings.automatic(ctx)) }
     var enabled by remember { mutableStateOf(UpdateSettings.enabled(ctx)) }
-    var notice by remember { mutableStateOf("") }
+    var notice by remember { mutableStateOf<UpdateNotice?>(null) }
+    // The update notification was refused: Android's settings are where that is changed.
+    var blocked by remember { mutableStateOf(false) }
+    fun allowed() = ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     fun toggle(on: Boolean) {
         try {
             UpdateSettings.enable(ctx, on)
-            enabled = UpdateSettings.enabled(ctx)
-            notice = ""
-        } catch (_: Exception) { notice = "Couldn’t change the background check schedule." }
+            blocked = false
+            notice = null
+        } catch (_: Exception) { notice = UpdateNotice("Couldn’t change the background check schedule.", failed = true) }
+        // Android can refuse the schedule and say so by no exception, which [UpdateSettings.enable] stores as off: the switch
+        // stays off, and the page says why (#923).
+        enabled = UpdateSettings.enabled(ctx)
+        if (on && !enabled && notice == null) notice = UpdateNotice(SCHEDULE_REFUSED, failed = true)
+    }
+    fun pick(next: UpdateChannel) {
+        controller.select(next)
+        // A channel picked has the background check scheduled again for it, and that schedule can be refused as the switch's can be.
+        val was = enabled
+        enabled = UpdateSettings.enabled(ctx)
+        if (was && !enabled) notice = UpdateNotice(SCHEDULE_REFUSED, failed = true)
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) toggle(true) else notice = "Notifications are blocked. You can still check manually."
+        if (granted) toggle(true)
+        else {
+            notice = UpdateNotice("Notifications are blocked. You can still check manually.", failed = true)
+            blocked = true
+        }
     }
-    val installed = remember(ctx) { ctx.packageManager.getPackageInfo(ctx.packageName, 0) }
+    // Back from Android's settings with the notification allowed, the refusal is over; whether to be told is still the switch's.
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && blocked && allowed()) {
+                blocked = false
+                notice = UpdateNotice("Notifications are allowed. Turn “Notify me about updates” on to be told of a new release.")
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
     val c = VeloTheme.surface
-    // The previous channel's coroutine scope and its install button disappear together.
-    key(channel) { ChannelRelease(host, channel, installed) {
+    val space = VeloTheme.space
+    ChannelRelease(controller, host, installed) {
         GroupHeader("This phone", Modifier.testTag("updates-this-phone-header"))
         GroupCard(Modifier.testTag("updates-this-phone-group")) {
             SettingRow("Installed", tag = "updates-installed", labelFills = false) {
@@ -140,75 +210,281 @@ internal fun AppUpdateSettings(host: SettingsHost) {
             }, subtitle = "When Velo opens, at most every 12 hours", tag = "updates-auto-check")
             GroupDivider()
             SwitchRow("Notify me about updates", enabled, { on ->
-                if (on && Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-                    permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                if (on && Build.VERSION.SDK_INT >= 33 && !allowed()) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 else toggle(on)
             }, subtitle = "An Android notification, even when Velo is closed", tag = "updates-notify")
             GroupDivider()
             var choosing by remember { mutableStateOf(false) }
             SettingRow("Channel", tag = "updates-channel", labelFills = false, saidByControl = true) {
                 Box {
+                    // The channel as the controller holds it, which is seen to change: the button and the menu say the one picked.
+                    val channel = controller.channel
                     MenuButton(channel.name, { choosing = true }, contentDescription = "Channel: ${channel.name}", tag = "updates-channel-menu")
-                    SelectMenu(choosing, { choosing = false }, UpdateChannel.entries, channel, { it.name }, onPick = { next ->
-                        if (next != channel) { UpdateSettings.select(ctx, next); channel = next }
-                    })
+                    SelectMenu(choosing, { choosing = false }, UpdateChannel.entries, channel, { it.name }, onPick = ::pick)
                 }
             }
-            if (notice.isNotEmpty()) Text(notice, Modifier.padding(bottom = VeloTheme.space.s12), style = VeloTheme.type.caption, color = c.secondary)
+            notice?.let {
+                Text(it.text, Modifier.padding(bottom = space.s12).testTag("updates-notify-problem"), style = VeloTheme.type.caption,
+                    color = if (it.failed) c.dangerText else c.secondary)
+            }
+            // The refusal is Android's to take back, on its own screen for this app's notifications (#923).
+            if (blocked) VeloButton("Open Android settings", {
+                if (!openNotificationSettings(ctx)) notice = UpdateNotice("Couldn’t open Android’s settings. Allow notifications for Velo there.", failed = true)
+            }, Modifier.heightIn(min = MinTouch), kind = ButtonKind.Text, icon = rememberVectorPainter(Icons.AutoMirrored.Filled.OpenInNew), iconAtEnd = true,
+                tag = "updates-open-notification-settings")
         }
-    } }
+    }
+}
+
+/** Opens Android's settings for this app's notifications; false when nothing on the phone takes them. */
+private fun openNotificationSettings(context: Context): Boolean = try {
+    context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+    true
+} catch (_: ActivityNotFoundException) { false }
+
+/** What a check brings back: the channel's latest release, those newer than this build, and the checked APK of the first of them. */
+private class ChannelReleases(val latest: AppRelease?, val newer: List<AppRelease>, val apk: File?)
+
+private const val MEGABYTE = 1_048_576L
+
+/** Why the page could not offer the release's APK to install, in words that say what to do about it. */
+internal const val DOWNLOAD_FAILED = "Couldn’t download or verify this APK. Check your connection and use a build signed by the same publisher."
+
+/** What the page says when Android took no schedule for the background check, so the update notification stays off (#923). */
+internal const val SCHEDULE_REFUSED = "Android didn’t accept the background check schedule, so notifications stay off. Try again later."
+
+/**
+ * Updates' work while the settings stay open (#923): the check of the selected channel, the download of its release
+ * and the APK that passed. A page keeps it in the [SettingsSession] ([UpdateSlot]), so folding the screen, leaving
+ * Updates and coming back find a finished download where it was and never ask GitHub again for a channel they asked;
+ * a download under way goes on while another page is shown. Its jobs run in the session's [scope] and stop when the
+ * settings close. Written on the main thread.
+ */
+@Stable
+internal class UpdateController(
+    context: Context,
+    private val host: SettingsHost,
+    /** The installed build's version code. */
+    private val installed: Long,
+    private val scope: CoroutineScope,
+    /** Brings a release's APK to this phone and checks it, telling [progress] the bytes read and the bytes to read. */
+    private val fetch: suspend (release: AppRelease, progress: (read: Long, expected: Long) -> Unit) -> File =
+        { release, progress -> UpdateInstaller.download(context, release, progress) },
+    /** The APK an earlier [fetch] left for a release, when it is still one; null when there is none. */
+    private val kept: (AppRelease) -> File? = { UpdateInstaller.verifiedUpdate(context, it) },
+) {
+    private val context: Context = context.applicationContext
+
+    /** The channel asked of. It changes as the page's menu does, and the page is told ([select]). */
+    var channel by mutableStateOf(UpdateSettings.channel(context))
+        private set
+    /** A check of the channel is under way. */
+    var checking by mutableStateOf(false)
+        private set
+    /** A check of the channel finished and said what the channel has; false again once the channel changes. */
+    var checked by mutableStateOf(false)
+        private set
+    /** The channel's releases newer than the installed build, newest first: the first is the update the page offers. */
+    var releases by mutableStateOf(emptyList<AppRelease>())
+        private set
+    /** The channel's latest release as the check found it; null when the channel has none. Says nothing until [checked]. */
+    var latest by mutableStateOf<AppRelease?>(null)
+        private set
+    /** Why the last check could not say: no network, GitHub's limit, no ARM64. Null after a check that worked. */
+    var problem by mutableStateOf<String?>(null)
+        private set
+    var lastCheck by mutableStateOf(UpdateSettings.lastCheck(context))
+        private set
+    /** The offered release's APK, downloaded and checked: the page offers to install it. */
+    var verified by mutableStateOf<File?>(null)
+        private set
+    var downloading by mutableStateOf(false)
+        private set
+    /** Of the APK under way, the bytes read and the bytes the server said it sends (-1 when it did not). */
+    var received by mutableStateOf(0L)
+        private set
+    var expected by mutableStateOf(-1L)
+        private set
+    /** What the page says of the download or the install. */
+    var notice by mutableStateOf<UpdateNotice?>(null)
+        private set
+
+    private var checkJob: Job? = null
+    private var downloadJob: Job? = null
+
+    /** A check or a download is under way: the page's buttons wait for it. */
+    val busy: Boolean get() = checking || downloading
+
+    /** Where the installed build stands to the channel's latest release; null until a check of the channel finished. */
+    val standing: ReleaseStanding?
+        get() {
+            if (!checked) return null
+            val found = latest ?: return ReleaseStanding.None
+            return when {
+                found.versionCode > installed -> ReleaseStanding.Newer
+                found.versionCode == installed -> ReleaseStanding.Same
+                else -> ReleaseStanding.Older
+            }
+        }
+
+    init { check() }
+
+    /**
+     * Asks GitHub for the channel's releases, as the page first opens and as Check for updates asks. It takes every
+     * release the channel has, newest first: the first says where this build stands to the channel, and those newer
+     * than the build are what the page offers and records; the first of them counts as seen once its card is drawn.
+     * Asked for the newer ones alone, a channel with none and a channel whose latest is older than the build both
+     * answer nothing (#923). A check dropped while it read, as the channel changed or it was asked again, writes
+     * nothing when its answer comes, its failures included.
+     */
+    fun check() {
+        checkJob?.cancel()
+        val asked = channel
+        releases = emptyList()
+        latest = null
+        verified = null
+        notice = null
+        problem = null
+        checked = false
+        checking = true
+        // Lazy, and started once it is the page's job: begun at once, it could run to its end before it was, and
+        // so not know itself as the check whose wait it has to take.
+        val started = scope.launch(start = CoroutineStart.LAZY) {
+            val mine = coroutineContext[Job]
+            try {
+                if (!host.installsReleases) { problem = "Release APKs require an ARM64 device."; return@launch }
+                val startedAt = System.currentTimeMillis()
+                val found = withContext(host.io) {
+                    val all = host.newerReleases(asked, 0L)
+                    val newer = all.filter { it.versionCode > installed }
+                    ChannelReleases(all.firstOrNull(), newer, newer.firstOrNull()?.let(kept))
+                }
+                if (checkJob !== mine) return@launch
+                UpdateSettings.record(context, asked, startedAt, found.newer.firstOrNull())
+                latest = found.latest
+                releases = found.newer
+                // The download made for this release before, when it is still good.
+                verified = found.apk
+                lastCheck = UpdateSettings.lastCheck(context)
+                checked = true
+            } catch (e: CancellationException) { throw e }
+            catch (limited: RateLimitedException) {
+                // The feed stored the limit as the API told it ([UpdateSettings.apiSeen]).
+                if (checkJob === mine) problem = rateLimitText(limited.resetAt)
+            } catch (_: Exception) { if (checkJob === mine) problem = "Couldn’t check for updates. Try again later." }
+            finally { if (checkJob === mine) { checking = false; checkJob = null } }
+        }
+        checkJob = started
+        started.start()
+    }
+
+    /** Picks another channel: what the last one found, downloaded or is still asking for is dropped, and the new one is checked. */
+    fun select(next: UpdateChannel) {
+        if (next == channel) return
+        UpdateSettings.select(context, next)
+        channel = next
+        checkJob?.let { checkJob = null; it.cancel() }
+        downloadJob?.let { downloadJob = null; it.cancel() }
+        checking = false
+        downloading = false
+        received = 0
+        expected = -1
+        verified = null
+        notice = null
+        lastCheck = UpdateSettings.lastCheck(context)
+        check()
+    }
+
+    /** Downloads the release the page offers; [downloading] says it is under way, and [cancelDownload] stops it. */
+    fun download() {
+        val release = releases.firstOrNull() ?: return
+        if (downloadJob != null) return
+        verified = null
+        notice = null
+        received = 0
+        expected = -1
+        downloading = true
+        val meter = Share()
+        val started = scope.launch(start = CoroutineStart.LAZY) {
+            val mine = coroutineContext[Job]
+            try {
+                val file = fetch(release) { read, expected -> meter.step(read, expected, mine) }
+                // A download dropped as its channel changed, or canceled, can still end: its fetch may finish what it
+                // was doing before it sees the cancellation. None of what it brings is kept.
+                if (downloadJob !== mine) return@launch
+                verified = file
+                notice = UpdateNotice("Verified ${release.tag}. Ready to install.")
+            } catch (e: CancellationException) { throw e }
+            // A read dropped, by Cancel or by a channel change, can still fail once it ends: that failure is not the page's.
+            catch (_: Exception) { if (downloadJob === mine) notice = UpdateNotice(DOWNLOAD_FAILED, failed = true) }
+            finally { if (downloadJob === mine) { downloading = false; downloadJob = null } }
+        }
+        downloadJob = started
+        started.start()
+    }
+
+    /** Stops the download under way: the part of the APK read so far is thrown away, and the page offers the download again. */
+    fun cancelDownload() {
+        val job = downloadJob ?: return
+        downloadJob = null
+        job.cancel()
+        downloading = false
+        received = 0
+        expected = -1
+        notice = UpdateNotice("Download canceled.")
+    }
+
+    /** The page found something to say of the download or the install. */
+    fun say(notice: UpdateNotice) { this.notice = notice }
+
+    /**
+     * Tells the page where a download is, from the thread that reads the APK: a hundredth of it at a time when its
+     * length is known, a megabyte at a time when it is not, so the page is not redrawn for every chunk read. The
+     * place reaches the page only while the download it tells of is still the page's ([downloadJob]).
+     */
+    private inner class Share {
+        private var at = -1
+
+        fun step(read: Long, expected: Long, job: Job?) {
+            val now = if (expected > 0) (read * 100 / expected).toInt() else (read / MEGABYTE).toInt()
+            if (now == at) return
+            at = now
+            scope.launch { if (downloadJob === job) { received = read; this@UpdateController.expected = expected } }
+        }
+    }
 }
 
 /**
- * The selected channel's release: when one is newer than [installed], a card with its version,
- * what changed since the installed build ([whatsNew]) and the download and install buttons; then
- * the [settings]; then the check itself. Opening the page checks GitHub Releases, and a release it
- * shows counts as seen ([UpdateSettings.seen]).
+ * The selected channel's release, as [controller] holds it: when one is newer than [installed], a card with its
+ * version, what changed since the installed build ([whatsNew]) and the download and install buttons; when this
+ * build is ahead of the channel, a line that says why there is no card. Then the [settings]; then the check itself.
+ * The controller's check ran as the settings first showed this page, and a release the page shows counts as seen.
  */
 @Composable
-private fun ChannelRelease(host: SettingsHost, channel: UpdateChannel, installed: PackageInfo, settings: @Composable () -> Unit) {
+private fun ChannelRelease(controller: UpdateController, host: SettingsHost, installed: PackageInfo, settings: @Composable () -> Unit) {
     val ctx = LocalContext.current
     val activity = LocalActivity.current as ComponentActivity
     val installation = remember(activity) { activity.updateInstallation() }
     val installStatus = installation.status
     val installing = installStatus?.active == true
-    val scope = rememberCoroutineScope()
-    var check by remember { mutableIntStateOf(0) }
-    var busy by remember { mutableStateOf(true) }
-    var releases by remember { mutableStateOf(emptyList<AppRelease>()) }
-    var verified by remember { mutableStateOf<File?>(null) }
-    // Why the last check found nothing to say: no ARM64, no network; null after a check that worked.
-    var problem by remember { mutableStateOf<String?>(null) }
-    var progress by remember { mutableStateOf("") }
-    var lastCheck by remember { mutableLongStateOf(UpdateSettings.lastCheck(ctx)) }
-    val arm64 = host.installsReleases
-    LaunchedEffect(check) {
-        releases = emptyList()
-        verified = null
-        progress = ""
-        busy = true
-        problem = null
-        try {
-            if (!arm64) { problem = "Release APKs require an ARM64 device."; return@LaunchedEffect }
-            val startedAt = System.currentTimeMillis()
-            val found = withContext(host.io) { host.newerReleases(channel, installed.longVersionCode) }
-            UpdateSettings.record(ctx, channel, startedAt, found.firstOrNull())
-            found.firstOrNull()?.let { UpdateSettings.seen(ctx, channel, it.versionCode) }
-            releases = found
-            lastCheck = UpdateSettings.lastCheck(ctx)
-        } catch (e: CancellationException) { throw e }
-        catch (limited: RateLimitedException) {
-            // The feed stored the limit as the API told it ([UpdateSettings.apiSeen]).
-            problem = rateLimitText(limited.resetAt)
-        }
-        catch (_: Exception) { problem = "Couldn’t check for updates. Try again later." }
-        finally { busy = false }
-    }
     val s = VeloTheme.sizes
     val space = VeloTheme.space
     val colors = VeloTheme.surface
+    val candidate = controller.releases.firstOrNull()
+    // A release is seen once its card is drawn, not once a check found it: a check that ends while another page is
+    // shown is no seeing, and the dot on About and Home waits for the card (#923).
+    if (candidate != null) {
+        val channel = controller.channel
+        LaunchedEffect(candidate.versionCode, channel) { UpdateSettings.seen(ctx, channel, candidate.versionCode) }
+    }
     Column(Modifier.fillMaxWidth().testTag("updates-content").padding(top = space.s8, bottom = space.s24)) {
-        releases.firstOrNull()?.let { candidate ->
+        // Android installs no build over a newer one, which "No newer release" did not say (H11).
+        if (controller.standing == ReleaseStanding.Older) Text(
+            "Installed build is newer than the latest ${controller.channel.name} release; Android does not downgrade in place",
+            Modifier.fillMaxWidth().padding(start = space.s4, end = space.s4, top = space.s4, bottom = space.s4).testTag("updates-downgrade-note"),
+            style = VeloTheme.type.value.paragraph(1.45.em), color = colors.text,
+        )
+        candidate?.let { candidate ->
             RaisedCard(Modifier.testTag("new-version-card"), padding = VeloTheme.medium(18.dp) + s.edge) {
                 val label = remember(ctx) { ctx.applicationInfo.loadLabel(ctx.packageManager).toString() }
                 Column(verticalArrangement = Arrangement.spacedBy(space.s4)) {
@@ -219,54 +495,70 @@ private fun ChannelRelease(host: SettingsHost, channel: UpdateChannel, installed
                         style = textAt(14f), color = colors.secondary)
                 }
                 Box(Modifier.fillMaxWidth().height(hairline()).background(colors.divider))
-                WhatsNew(whatsNew(releases))
-                val message = installStatus?.takeIf { it.digest == candidate.sha256 }?.message ?: progress
-                if (message.isNotEmpty()) Text(message, style = VeloTheme.type.body, color = colors.text)
-                val file = verified
-                if (file == null) VeloButton("Download update", {
-                    installation.clearFinished()
-                    busy = true
-                    progress = "Downloading and verifying ${candidate.tag}…"
-                    scope.launch {
-                        try { verified = UpdateInstaller.download(ctx, candidate); progress = "Verified ${candidate.tag}. Ready to install." }
-                        catch (e: CancellationException) { throw e }
-                        catch (_: Exception) { progress = "Couldn’t download or verify this APK. Check your connection and use a build signed by the same publisher." }
-                        finally { busy = false }
-                    }
-                }, Modifier.fillMaxWidth(), kind = ButtonKind.Primary, enabled = !busy && !installing, icon = rememberVectorPainter(Icons.Default.Download),
-                    tag = "download-update-button")
-                else VeloButton("Install update", {
-                    if (ctx.packageManager.canRequestPackageInstalls()) {
-                        installation.start(activity, file, candidate)
-                    } else {
+                WhatsNew(whatsNew(controller.releases))
+                if (controller.downloading) DownloadUnderWay(controller, candidate)
+                else {
+                    val installSaid = installStatus?.takeIf { it.digest == candidate.sha256 }?.message
+                    val said = installSaid ?: controller.notice?.text
+                    val failed = installSaid == null && controller.notice?.failed == true
+                    if (said != null) Text(said, Modifier.testTag("updates-download-message"), style = VeloTheme.type.body,
+                        color = if (failed) colors.dangerText else colors.text)
+                    val file = controller.verified
+                    if (file == null) VeloButton("Download update", {
                         installation.clearFinished()
-                        progress = "Allow installs from this app, then return and tap Install update."
-                        try { ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))) }
-                        catch (_: Exception) { progress = "Allow Velo to install apps in Android settings." }
-                    }
-                }, Modifier.fillMaxWidth(), kind = ButtonKind.Primary, enabled = !busy && !installing, tag = "download-update-button")
+                        controller.download()
+                    }, Modifier.fillMaxWidth(), kind = ButtonKind.Primary, enabled = !controller.busy && !installing, icon = rememberVectorPainter(Icons.Default.Download),
+                        tag = "download-update-button")
+                    else VeloButton("Install update", {
+                        if (ctx.packageManager.canRequestPackageInstalls()) {
+                            installation.start(activity, file, candidate)
+                        } else {
+                            installation.clearFinished()
+                            controller.say(UpdateNotice("Allow installs from this app, then return and tap Install update."))
+                            try { ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))) }
+                            catch (_: Exception) { controller.say(UpdateNotice("Allow Velo to install apps in Android settings.", failed = true)) }
+                        }
+                    }, Modifier.fillMaxWidth(), kind = ButtonKind.Primary, enabled = !controller.busy && !installing, tag = "download-update-button")
+                }
                 VeloButton("Full release notes on GitHub", {
                     try { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(candidate.notesUrl))) }
-                    catch (_: android.content.ActivityNotFoundException) { progress = "No browser available." }
+                    catch (_: ActivityNotFoundException) { controller.say(UpdateNotice("No browser available.", failed = true)) }
                 }, Modifier.fillMaxWidth(), kind = ButtonKind.Text, icon = rememberVectorPainter(Icons.AutoMirrored.Filled.OpenInNew), iconAtEnd = true,
                     tag = "release-notes-link")
             }
         }
         settings()
         val status = when {
-            busy -> "Checking GitHub Releases…"
-            problem != null -> problem!!
-            else -> listOfNotNull(if (releases.isEmpty()) "No newer release" else null, lastCheckedText(lastCheck, System.currentTimeMillis()))
-                .joinToString(" · ")
+            controller.checking -> "Checking GitHub Releases…"
+            controller.problem != null -> controller.problem!!
+            // A check that finished: a newer release's card says so itself, and a build ahead of the channel said so above.
+            else -> listOfNotNull(if (controller.releases.isEmpty() && controller.standing != ReleaseStanding.Older) "No newer release" else null,
+                lastCheckedText(controller.lastCheck, System.currentTimeMillis())).joinToString(" · ")
         }
         Row(
             Modifier.fillMaxWidth().testTag("updates-check-status").padding(start = space.s4, end = space.s4, top = space.s8),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(status, Modifier.weight(1f, fill = false).padding(end = space.s12).testTag("updates-last-checked"), style = VeloTheme.type.caption, color = colors.secondary)
-            VeloButton("Check for updates", { installation.clearFinished(); busy = true; check++ }, kind = ButtonKind.Text, enabled = !busy && !installing && arm64, tag = "updates-check-now-button")
+            Text(status, Modifier.weight(1f, fill = false).padding(end = space.s12).testTag("updates-last-checked"), style = VeloTheme.type.caption,
+                color = if (controller.problem != null) colors.dangerText else colors.secondary)
+            VeloButton("Check for updates", { installation.clearFinished(); controller.check() }, kind = ButtonKind.Text,
+                enabled = !controller.busy && !installing && host.installsReleases, tag = "updates-check-now-button")
         }
+    }
+}
+
+/** The download under way: how far it is, as [downloadProgressText] says, and Cancel. */
+@Composable
+private fun DownloadUnderWay(controller: UpdateController, release: AppRelease) {
+    Row(
+        Modifier.fillMaxWidth().testTag("updates-download"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(VeloTheme.space.s12),
+    ) {
+        Text(downloadProgressText(controller.received, controller.expected, release.tag), Modifier.weight(1f).testTag("updates-download-progress"),
+            style = VeloTheme.type.body, color = VeloTheme.surface.text)
+        VeloButton("Cancel", controller::cancelDownload, Modifier.heightIn(min = MinTouch), kind = ButtonKind.Text, tag = "updates-cancel-download")
     }
 }
 
@@ -283,14 +575,14 @@ internal const val WHATS_NEW_PREVIEW_CHARS = 400
 /**
  * The "Show all N changes" / "Show less" control: a left-aligned row with a triangle that turns
  * over when open, as the approved mockup draws it (#892). It keeps a touch target's height even
- * though its words are one line.
+ * though its words are one line: 48 at the least, whatever the UI size (#923).
  */
 @Composable
 private fun ShowAllChanges(expanded: Boolean, total: Int, onToggle: () -> Unit) {
     val accent = VeloTheme.surface.accent
     val kind = if (expanded) "show-less" else "show-all"
     Row(
-        Modifier.fillMaxWidth().heightIn(min = VeloTheme.medium(44.dp)).clip(rounded(VeloTheme.medium(10.dp)))
+        Modifier.fillMaxWidth().heightIn(min = VeloTheme.medium(44.dp).coerceAtLeast(MinTouch)).clip(rounded(VeloTheme.medium(10.dp)))
             .clickable(role = Role.Button, onClickLabel = null, onClick = onToggle)
             .testTag("whats-new-$kind").padding(horizontal = VeloTheme.space.s4),
         verticalAlignment = Alignment.CenterVertically,

@@ -99,6 +99,10 @@ class SshRouteDetailsPushTest {
         compose.setContent { VeloTheme(UiSize.Medium) { RemoteDetailsPanel(app, app.saved.single()) {} } }
         // The Host key row is the hop's while that is the remote's last failure, and its Forget forgets that key.
         compose.onNodeWithContentDescription(SshDetail.HostKey.forgetDescription).performScrollTo().performClick()
+        // It asks first, and names the host whose key it would forget: the jump host's, not the remote's own.
+        compose.onNodeWithText(hostKeyForgetQuestion("bastion.example:22")).assertExists()
+        assertEquals(trusted, app.sshSecrets.hostKey("bastion.example:22"))
+        compose.onNodeWithTag("forget-host-key-confirm").performClick()
         val until = System.currentTimeMillis() + 5_000
         while (app.sshSecrets.hostKey("bastion.example:22") != null) {
             shadowOf(Looper.getMainLooper()).idle()
@@ -129,6 +133,10 @@ class SshRouteDetailsPushTest {
         compose.waitForIdle()
         compose.onNodeWithText("bastion.example:22 · ED25519", substring = true).assertExists()
         compose.onNodeWithContentDescription(SshDetail.HostKey.forgetDescription).performScrollTo().performClick()
+        // It asks first, and names the host whose key it would forget: the jump host's, not the remote's own.
+        compose.onNodeWithText(hostKeyForgetQuestion("bastion.example:22")).assertExists()
+        assertEquals(trusted, app.sshSecrets.hostKey("bastion.example:22"))
+        compose.onNodeWithTag("forget-host-key-confirm").performClick()
         val until = System.currentTimeMillis() + 5_000
         while (app.sshSecrets.hostKey("bastion.example:22") != null) {
             shadowOf(Looper.getMainLooper()).idle()
@@ -137,5 +145,24 @@ class SshRouteDetailsPushTest {
         }
         assertEquals("the remote's own key stays", trusted, app.sshSecrets.hostKey("studio.example:2222"))
         ConnectionEnds.forget(LAB)
+    }
+
+    @Test fun cancellingTheHostKeyQuestionForgetsNothing() {
+        HostStore(context.getSharedPreferences("velo", Context.MODE_PRIVATE)).also { it.migrate() }.saveRemote("Lab", LAB)
+        PoolRecorder.events.clear()
+        ShadowVeloCore.onConnect = { }
+        app = AppController(context, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore())
+        val trusted = "ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
+        app.sshSecrets.trustHostKey(sshHostPort(LAB)!!, trusted)
+        compose.setContent { VeloTheme(UiSize.Medium) { RemoteDetailsPanel(app, app.saved.single()) {} } }
+        compose.onNodeWithContentDescription(SshDetail.HostKey.forgetDescription).performScrollTo().performClick()
+        // The question names both what goes: the key and the saved passwords (the words say so; nothing is erased yet).
+        compose.onNodeWithText(HOST_KEY_FORGET_TITLE).assertExists()
+        compose.onNodeWithText(hostKeyForgetQuestion("studio.example:2222")).assertExists()
+        compose.onNodeWithTag("forget-host-key-cancel").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(HOST_KEY_FORGET_TITLE).assertDoesNotExist()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(trusted, app.sshSecrets.hostKey("studio.example:2222"))
     }
 }

@@ -7,6 +7,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Changed
 
 - Keyboard: the key bar, macros, key feel and tap gestures have their own pages. Keys on the bar stay bright. Velo asks before resetting two rows or discarding a macro draft.
+- Settings: Appearance opens separate pages for Highlight color and Cursor. Terminal Font limits new imports to 32 MiB and lets you remove imported fonts after confirmation.
+- Settings: a saved remote opens its own details page; Add Remote is a short form that keeps what you typed; Forget host key and Stop forwarding ask first; the unused proxy password field is gone.
+- Settings: a downloaded update stays ready to install after folding or leaving Updates, with progress and Cancel; Updates says when your build is ahead of its channel; the license list has a search.
 - Settings: Notifications says what Android holds back, with the way to allow it, and why the phone is silent; Alert types has its own page, where a kind's switches dim under the switches above.
 - Settings: Sound volume of the activity sounds moves in steps of 10 %, from 0 % to 200 %.
 

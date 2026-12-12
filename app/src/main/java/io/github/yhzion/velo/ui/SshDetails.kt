@@ -15,12 +15,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -43,11 +46,15 @@ import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.isSshLocator
 import io.github.yhzion.velo.core.sshHostPort
 import io.github.yhzion.velo.core.usableUrl
+import io.github.yhzion.velo.ui.theme.GroupCard
 import io.github.yhzion.velo.ui.theme.GroupDivider
+import io.github.yhzion.velo.ui.theme.GroupHeader
 import io.github.yhzion.velo.ui.theme.OverlayHost
 import io.github.yhzion.velo.ui.theme.PopoverSurface
 import io.github.yhzion.velo.ui.theme.SwitchRow
 import io.github.yhzion.velo.ui.theme.VeloButton
+import io.github.yhzion.velo.ui.theme.VeloDialog
+import io.github.yhzion.velo.ui.theme.shownSetting
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -116,6 +123,18 @@ internal const val HOST_KEYS_DIFFER_TEXT = "This phone keeps two different keys 
  */
 internal const val HOST_KEY_FORGET_TEXT = "Forget also forgets the passwords saved for this host."
 
+/** What the host key's Forget asks first, and the button that confirms it. */
+internal const val HOST_KEY_FORGET_TITLE = "Forget host key and saved passwords?"
+
+/**
+ * What the question before the host key's Forget says of what goes ([hostPort]: the host and port its key is kept under,
+ * null while that is not known): the host's key, and every password saved for it (#29). Nothing else is forgotten, and the
+ * next login shows the key again and asks for the password.
+ */
+internal fun hostKeyForgetQuestion(hostPort: String?): String =
+    "This phone stops trusting the host key of ${hostPort ?: "this host"} and erases every password saved for it. " +
+        "The next login shows the key and asks for the password again."
+
 /** The Password row's value while one is saved: sealed with the Keystore's key ([SshSecrets]). */
 internal const val PASSWORD_SAVED = "Saved on this phone, encrypted"
 
@@ -128,14 +147,15 @@ internal const val FORGET = "Forget"
 /**
  * What the phone remembers for an ssh remote, one row each: its [label], what a screen reader
  * says of its Forget button ([forgetDescription]), and the notice once it is forgotten ([notice]).
- * No Forget asks first: each only makes the next login ask or probe again.
+ * Only the host key's Forget asks first ([hostKeyForgetQuestion]): it erases the key and every password saved for the host;
+ * the others only make the next login ask or probe again. The [tag] is the row's setting when the search goes to it.
  */
-internal enum class SshDetail(val label: String, val forgetDescription: String, val notice: String) {
+internal enum class SshDetail(val label: String, val forgetDescription: String, val notice: String, val tag: String? = null) {
     /**
      * The key trusted for the remote's `host:port`. Forgotten, the next login asks the user to check
      * it again, and to type the password: the passwords saved for the host go with its key (#29).
      */
-    HostKey("Host key", "Forget host key and the passwords saved for this host", "Forgot the host key and the passwords saved for this host"),
+    HostKey("Host key", "Forget host key and the passwords saved for this host", "Forgot the host key and the passwords saved for this host", "remote-details-host-key"),
     /** The pool's server socket and a refusal of its forward. Forgotten, the next login probes again. */
     ServerSocket("Server socket", "Forget server socket", "Forgot the server socket"),
     /** The saved password. Forgotten, the next login that needs one asks for it. */
@@ -179,6 +199,39 @@ internal fun parseRemembered(json: String?): RememberedSocket? {
  * whether the pool runs ([poolRuns]): it alone forgets a server socket, since it keeps their file.
  */
 internal data class SshKept(val hostPort: String?, val hostKey: String?, val remembered: String?, val password: Boolean, val poolRuns: Boolean = true)
+
+/** What [SshKept] was read for: the Host key row shows [kept]'s key, the key of the login [host] (a jump host's while its key is the changed one, #887). */
+internal class KeptRead(val host: String, val kept: SshKept?)
+
+/**
+ * What the host key's Forget question was asked about: the remote ([remoteId], [remoteUrl]) and the host whose key it
+ * forgets, with the words it showed of it ([shown]). The question forgets that host and no other, and it stands only while the
+ * row it was asked on is still of that remote ([stands]) and that host.
+ */
+internal class HostKeyAsk(val remoteId: String, val remoteUrl: String, val host: String, val shown: String?) {
+    /** Still about [remote] and about the host [keyHost], the one whose key the row forgets now. */
+    fun stands(remote: Remote, keyHost: String) = remoteId == remote.id && remoteUrl == remote.url && host == keyHost
+}
+
+/**
+ * What the panel reads the phone keeps for a login: [AppController.sshKept] unless a test gives another reader.
+ */
+internal val LocalSshKeptReader = staticCompositionLocalOf<((String) -> SshKept?)?> { null }
+
+/**
+ * [read] as the Host key row may show it now: only the rows of [keyHost], the host whose key the row shows and forgets now. A read
+ * that was started for another host (a Forget's, while the changed key moved to or from a jump host) ends after the rows of the
+ * current host and must not take their place.
+ */
+internal fun currentKeptRead(keyHost: String, read: KeptRead?): KeptRead? = read?.takeIf { it.host == keyHost }
+
+/**
+ * The question for the Forget of the Host key row of [remote], about [keyHost]'s key; null while [read] is the rows of another
+ * host (the changed key just moved to or from a jump host, and the rows are read again): its words would name a key that is not
+ * the one forgotten.
+ */
+internal fun askAboutHostKey(remote: Remote, keyHost: String, read: KeptRead?): HostKeyAsk? =
+    read?.takeIf { it.host == keyHost }?.let { HostKeyAsk(remote.id, remote.url, keyHost, it.kept?.hostPort) }
 
 /**
  * What the phone keeps for the login [url], from [secrets] (plain prefs: nothing is opened) and
@@ -347,9 +400,9 @@ private fun dateAndTime(context: Context, seconds: Long): String =
  * alone: on, it declares its actions; off, it answers each request itself (`setting{remoteControl}`).
  */
 @Composable
-private fun OpenLinksRow(app: AppController, remote: Remote) {
+private fun OpenLinksRow(app: AppController, remote: Remote, divided: Boolean = true) {
     var on by remember(remote.id) { mutableStateOf(app.store.openLinks(remote.id)) }
-    GroupDivider()
+    if (divided) GroupDivider()
     OpenLinksSwitch(on) { value ->
         on = value
         app.store.saveOpenLinks(remote.id, value)
@@ -369,16 +422,84 @@ internal fun OpenLinksSwitch(on: Boolean, onChange: (Boolean) -> Unit) =
  */
 private const val NOTICE_STEP_MS = 200L
 
-/** The details of [remote] from its menu: the running server's version and API revision, and for an ssh remote its jump hosts and proxy ([SshRouteSetting]) and what the phone remembers for its login ([SshDetails]). */
+/** The Details page's section of what the phone keeps for the login: its jump hosts, proxy and what it remembers ([SshRouteSetting], [SshDetails]). */
+internal const val SECURITY_ROUTE = "Security & route"
+
+/** The Details page's section of what Velo does on the remote's behalf: its links and questions and its New Tab with list. */
+internal const val AUTOMATION = "Automation"
+
+/** The Details page's first section: what is known of the remote's server and of how its connection last ended. */
+internal const val DIAGNOSTICS = "Diagnostics"
+
+/**
+ * What the Last connection ended line says for [remote], and the built-in node at that time when one is recorded.
+ */
+private fun lastEnded(app: AppController, remote: Remote, state: UiState?, context: Context): Pair<List<String>, String?> {
+    val end = ConnectionEnds[remote.url]
+    val lines = when {
+        end != null -> listOfNotNull(dateAndTime(context, end.at / 1000), end.reason?.words, end.phase.words)
+        state?.status == "connected" -> listOf("No disconnect yet")
+        app.rexServers.kept(remote.id) != null -> listOf("No disconnect recorded this run")
+        else -> listOf("Never connected")
+    }
+    return lines to end?.node
+}
+
+/**
+ * The details of [remote]: the running server's version and API revision, and for an ssh remote its jump hosts and proxy
+ * ([SshRouteSetting]) and what the phone remembers for its login ([SshDetails]). In the settings they are a page of their own
+ * ([RemoteDetailsPage]), which the page's title and Back and Escape close; anywhere else, as the sidebar's menu opens them,
+ * they are a popover with a Done button.
+ */
 @Composable
 internal fun RemoteDetailsPanel(app: AppController, remote: Remote, onDismiss: () -> Unit) {
+    if (LocalSettingsSession.current != null) RemoteDetailsPage(app, remote) else RemoteDetailsPopover(app, remote, onDismiss)
+}
+
+/**
+ * A saved remote's page in the settings, in three groups: [DIAGNOSTICS] (the server, and how the connection last ended),
+ * [SECURITY_ROUTE] for an ssh login (its jump hosts, proxy and what the phone remembers) and [AUTOMATION] (links and
+ * questions from Rex, and New Tab with). The page's name and Back are the shell's.
+ */
+@Composable
+private fun RemoteDetailsPage(app: AppController, remote: Remote) {
+    val c = VeloTheme.surface
+    val ssh = isSshLocator(remote.url)
+    val state = app.connectionOf(remote)?.steady
+    val (ended, node) = lastEnded(app, remote, state, LocalContext.current)
+    Column(Modifier.fillMaxWidth().testTag("remote-details-content").padding(bottom = VeloTheme.space.s24)) {
+        Text(if (ssh) sshLogin(remote.url) else remote.url, Modifier.fillMaxWidth().testTag("remote-details-address").padding(horizontal = VeloTheme.medium(4.dp)),
+            style = VeloTheme.type.caption.copy(fontFamily = FontFamily.Monospace), color = c.secondary)
+        GroupHeader(DIAGNOSTICS, Modifier.testTag("remote-details-diagnostics-header"), first = true)
+        GroupCard(Modifier.testTag("remote-details-diagnostics-group")) {
+            ServerDiagnostics(app.rexServers.server(remote.id, state), app.rexServers.stable, divided = false)
+            ServerDetail("Last connection ended", ended)
+            node?.let { ServerDetail("Built-in node at that time", listOf(it)) }
+        }
+        if (ssh) {
+            GroupHeader(SECURITY_ROUTE, Modifier.testTag("remote-details-security-header"))
+            GroupCard(Modifier.testTag("remote-details-security-group")) {
+                SshRouteSetting(app, remote)
+                SshDetails(app, remote)
+            }
+        }
+        GroupHeader(AUTOMATION, Modifier.testTag("remote-details-automation-header"))
+        GroupCard(Modifier.testTag("remote-details-automation-group")) {
+            OpenLinksRow(app, remote, divided = false)
+            TabStartsEditor(app.store, remote)
+        }
+    }
+}
+
+/** The details as the sidebar's menu opens them: a popover over the workspace, closed by Done, Back or a tap beside it. */
+@Composable
+private fun RemoteDetailsPopover(app: AppController, remote: Remote, onDismiss: () -> Unit) {
     val s = VeloTheme.sizes
     val c = VeloTheme.surface
     val ssh = isSshLocator(remote.url)
     val address = if (ssh) sshLogin(remote.url) else remote.url
     val state = app.connectionOf(remote)?.steady
-    val end = ConnectionEnds[remote.url]
-    val context = LocalContext.current
+    val (ended, node) = lastEnded(app, remote, state, LocalContext.current)
     OverlayHost(onDismiss) {
         PopoverSurface(Modifier.align(Alignment.Center).padding(s.overlayMargin).width(s.dialogWidth)) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(s.menuPadding), verticalArrangement = Arrangement.spacedBy(s.menuPadding)) {
@@ -386,14 +507,8 @@ internal fun RemoteDetailsPanel(app: AppController, remote: Remote, onDismiss: (
                 Text(listOf(remote.label, address).filter { it.isNotBlank() }.distinct().joinToString(" · "),
                     style = VeloTheme.type.caption, color = c.secondary)
                 ServerDiagnostics(app.rexServers.server(remote.id, state), app.rexServers.stable)
-                val lastEnd = when {
-                    end != null -> listOfNotNull(dateAndTime(context, end.at / 1000), end.reason?.words, end.phase.words)
-                    state?.status == "connected" -> listOf("No disconnect yet")
-                    app.rexServers.kept(remote.id) != null -> listOf("No disconnect recorded this run")
-                    else -> listOf("Never connected")
-                }
-                ServerDetail("Last connection ended", lastEnd)
-                end?.node?.let { ServerDetail("Built-in node at that time", listOf(it)) }
+                ServerDetail("Last connection ended", ended)
+                node?.let { ServerDetail("Built-in node at that time", listOf(it)) }
                 OpenLinksRow(app, remote)
                 TabStartsEditor(app.store, remote)
                 if (ssh) SshRouteSetting(app, remote)
@@ -427,15 +542,16 @@ internal fun agoText(epochMs: Long, now: Long = System.currentTimeMillis()): Str
  * compared with ([stable]), and the server's own API revision ([io.github.yhzion.velo.ServerSeen.apiRevision], from
  * `server.version`: the welcome's is the revision Velo asked for). A remote that is not connected shows what its server
  * said when it last was, and when ([ago]). [NOT_KNOWN_YET] for what is not known. A server older than the latest Stable
- * has a caution dot and a note on how to update it on that device: no button, since Rex cannot update a server from afar.
+ * has a caution dot and a note on how to update it on that device: no button, since Rex cannot update a server from afar. The
+ * first line has no hairline over it when it is [divided] false, as at the top of a group.
  */
 @Composable
-internal fun ServerDiagnostics(server: RemoteServer?, stable: StableRex?, ago: (Long) -> String = { agoText(it) }) {
+internal fun ServerDiagnostics(server: RemoteServer?, stable: StableRex?, ago: (Long) -> String = { agoText(it) }, divided: Boolean = true) {
     // Shown after a " · ", said after a comma.
     val lastSeen = server?.takeIf { !it.live }?.let { "last seen ${ago(it.seen.seenAt)}" }
     fun line(value: Any?) = value?.let { listOfNotNull("$it", lastSeen) } ?: listOf(NOT_KNOWN_YET)
     val older = server?.mark == ServerMark.Older
-    ServerDetail("Rex Server version", line(server?.seen?.version), if (older) "older than the latest Stable" else null, marked = older)
+    ServerDetail("Rex Server version", line(server?.seen?.version), if (older) "older than the latest Stable" else null, marked = older, divided = divided)
     ServerDetail(LATEST_STABLE, listOf(stable?.version ?: NOT_KNOWN_YET))
     ServerDetail("Control API revision", line(server?.seen?.apiRevision))
     if (server != null && older) UpdateNote(server)
@@ -474,10 +590,10 @@ private fun UpdateNote(server: RemoteServer) {
  * before it.
  */
 @Composable
-private fun ServerDetail(label: String, value: List<String>, said: String? = null, marked: Boolean = false) {
+private fun ServerDetail(label: String, value: List<String>, said: String? = null, marked: Boolean = false, divided: Boolean = true) {
     val s = VeloTheme.sizes
     val c = VeloTheme.surface
-    GroupDivider()
+    if (divided) GroupDivider()
     Column(Modifier.fillMaxWidth().heightIn(min = s.row).padding(vertical = s.cellInset)
         .clearAndSetSemantics { contentDescription = (listOf(label) + value + listOfNotNull(said)).joinToString(", ") }, verticalArrangement = Arrangement.Center) {
         Text(label, style = VeloTheme.type.bodyStrong, color = c.text)
@@ -490,7 +606,8 @@ private fun ServerDetail(label: String, value: List<String>, said: String? = nul
 
 /**
  * "SSH details" of the ssh remote [remote], from its menu in the sidebar or in Settings: what the
- * phone remembers for its login ([sshDetailRows]), each with a Forget that asks nothing. What
+ * phone remembers for its login ([sshDetailRows]), each with a Forget: the host key's asks first
+ * ([hostKeyForgetQuestion], bound to the remote and the host it was asked about, [HostKeyAsk]). What
  * touches the pool or the prefs runs off the main thread; the password goes through
  * [io.github.yhzion.velo.SshQuestions], which lives on the main thread and only edits the prefs there
  * (their write to disk is Android's own, off the main thread).
@@ -519,42 +636,58 @@ private fun SshDetails(app: AppController, remote: Remote) {
     val scope = rememberCoroutineScope()
     val c = VeloTheme.surface
     // Of this remote: a panel given another remote starts from nothing, not from the last one's rows.
-    var kept by remember(remote.url) { mutableStateOf<SshKept?>(null) }
+    var read by remember(remote.id, remote.url) { mutableStateOf<KeptRead?>(null) }
+    val kept = read?.kept
 
     /** The host whose key the **Host key** row shows and forgets: a jump host's while the remote's last reported failure was its changed key (#887), else the remote's own. */
     val keyHost = ConnectionEnds.changedKeyHost(remote.url) ?: remote.url
 
-    /** What the phone keeps now, read off the main thread; [before] when it cannot be read (the rows stay as they were). The host key is [keyHost]'s; the rest the remote's own. */
-    suspend fun readKept(before: SshKept?): SshKept? = withContext(Dispatchers.IO) {
+    /** What the phone keeps now, read off the main thread; null when it cannot be read (the rows stay as they were). The host key is [host]'s; the rest the remote's own. */
+    val keptOf = LocalSshKeptReader.current ?: app::sshKept
+    suspend fun readKept(host: String): KeptRead? = withContext(Dispatchers.IO) {
         try {
-            val own = app.sshKept(remote.url)
-            val key = if (keyHost == remote.url) own else app.sshKept(keyHost)
-            if (key === own) own else own?.copy(hostPort = key?.hostPort, hostKey = key?.hostKey)
+            val own = keptOf(remote.url)
+            val key = if (host == remote.url) own else keptOf(host)
+            KeptRead(host, if (key === own) own else own?.copy(hostPort = key?.hostPort, hostKey = key?.hostKey))
         } catch (_: Exception) {
-            before
+            null
         } catch (_: LinkageError) {
-            before
+            null
         }
     }
-    var loaded by remember(remote.url) { mutableStateOf(false) }
+    var loaded by remember(remote.id, remote.url) { mutableStateOf(false) }
+    // The host the row shows now, for a read that ends later: it is kept only if it is of that host.
+    val currentKeyHost by rememberUpdatedState(keyHost)
+    // The rows as the last read of the current host gives them; a read of another host leaves them as they are.
+    fun show(now: KeptRead?): Boolean {
+        val current = currentKeptRead(currentKeyHost, now) ?: return false
+        read = current
+        return true
+    }
     // Read again once the pool runs (#292): the panel may open before it does, and until then
     // the server socket has no Forget ([SshKept.poolRuns]).
     val poolReady = app.sshPoolReady
-    LaunchedEffect(remote.url, poolReady, keyHost) {
-        kept = readKept(kept)
+    LaunchedEffect(remote.id, remote.url, poolReady, keyHost) {
+        show(readKept(keyHost))
         loaded = true
     }
-    var forgetting by remember { mutableStateOf(false) }
+    var forgetting by remember(remote.id, remote.url) { mutableStateOf(false) }
+    // The host key's Forget, waiting for its question's answer ([hostKeyForgetQuestion]): of the remote and the host it was asked about.
+    var asking by remember(remote.id, remote.url) { mutableStateOf<HostKeyAsk?>(null) }
+    // The question stands only while it is about what the row forgets now: another remote or host (the changed key moved to or from a jump host) closes it.
+    val question = asking?.takeIf { it.stands(remote, keyHost) }
+    if (asking != null && question == null) SideEffect { asking = null }
     // The last notice, numbered, so each one gets its own time on screen; null: the notice is empty.
-    var notice by remember { mutableStateOf<Pair<Int, String>?>(null) }
-    var notices by remember { mutableIntStateOf(0) }
+    var notice by remember(remote.id, remote.url) { mutableStateOf<Pair<Int, String>?>(null) }
+    var notices by remember(remote.id, remote.url) { mutableIntStateOf(0) }
     val rowFocus = remember { SshDetail.entries.associateWith { FocusRequester() } }
     // The row of the last Forget, which alone can take the focus until the focus leaves it.
-    var focusRow by remember { mutableStateOf<SshDetail?>(null) }
+    var focusRow by remember(remote.id, remote.url) { mutableStateOf<SshDetail?>(null) }
     // The row that has the focus now; read by the Forget's steps only, so it recomposes nothing.
     val focused = remember { arrayOfNulls<SshDetail>(1) }
 
-    fun forget(detail: SshDetail) {
+    /** Forget [detail]; the host key's is [host]'s, the one its question named. */
+    fun forget(detail: SshDetail, host: String) {
         if (forgetting) return
         forgetting = true
         notice = null
@@ -562,17 +695,17 @@ private fun SshDetails(app: AppController, remote: Remote) {
         scope.launch {
             forgetAndSay(detail, forget = {
                 when (detail) {
-                    SshDetail.HostKey -> withContext(Dispatchers.IO) { app.forgetHostKey(keyHost) }.let { 0 }
+                    SshDetail.HostKey -> withContext(Dispatchers.IO) { app.forgetHostKey(host) }.let { 0 }
                     SshDetail.ServerSocket -> withContext(Dispatchers.IO) { app.forgetServerSocket(remote.url) }
                     SshDetail.Password -> app.forgetPassword(remote.url).let { 0 }
                 }
             }, say = { words ->
-                val now = readKept(kept)
-                kept = now
+                // The rows of the host the row shows by now, which is not [host] when the changed key moved meanwhile.
+                val shown = show(readKept(currentKeyHost))
                 // Set a step before the move: the row can take the focus once it is composed so.
                 focusRow = detail
                 delay(NOTICE_STEP_MS)
-                if (now != null) try {
+                if (shown) try {
                     rowFocus.getValue(detail).requestFocus()
                 } catch (_: IllegalStateException) {
                     // The row is not on screen (the panel is closing): there is no focus to move.
@@ -600,11 +733,22 @@ private fun SshDetails(app: AppController, remote: Remote) {
     sshDetailsUnread(loaded, kept)?.let { Text(it, style = VeloTheme.type.body, color = c.text) }
     for (row in rows.orEmpty()) {
         GroupDivider()
+        // The host key's Forget waits until the row is of the host it would forget: after the changed key moves to or from a jump host, the rows are read again first.
+        val forgettable = !forgetting && (row.detail != SshDetail.HostKey || askAboutHostKey(remote, keyHost, read) != null)
         DetailRow(row, rowFocus.getValue(row.detail), takesFocus = focusRow == row.detail,
             onFocus = { has ->
                 if (has) focused[0] = row.detail else if (focused[0] == row.detail) focused[0] = null
                 if (!has && focusRow == row.detail) focusRow = null
-            }, forgetEnabled = !forgetting) { forget(row.detail) }
+            }, forgetEnabled = forgettable) {
+            if (row.detail == SshDetail.HostKey) asking = askAboutHostKey(remote, keyHost, read) else forget(row.detail, keyHost)
+        }
+    }
+    question?.let { ask ->
+        VeloDialog(HOST_KEY_FORGET_TITLE, onDismissRequest = { asking = null }, text = hostKeyForgetQuestion(ask.shown),
+            confirmText = FORGET, destructive = true, tagPrefix = "forget-host-key", onConfirm = {
+                asking = null
+                forget(SshDetail.HostKey, ask.host)
+            })
     }
     // Always there, a line high, so the Done button does not move when a notice comes. A screen
     // reader hears its content description: Compose reports a change of it with the words
@@ -632,7 +776,7 @@ internal fun DetailRow(row: SshDetailRow, focus: FocusRequester, takesFocus: Boo
     val c = VeloTheme.surface
     // Not read while composing: a change recomposes nothing.
     var focused by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().heightIn(min = s.row), verticalAlignment = Alignment.CenterVertically,
+    Row(Modifier.fillMaxWidth().shownSetting(row.detail.tag).heightIn(min = s.row), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(s.rowGap)) {
         Column(Modifier.weight(1f).focusRequester(focus).focusProperties { canFocus = takesFocus }
             .onFocusChanged {

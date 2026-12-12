@@ -72,6 +72,7 @@ private val areas: Map<String, SettingsRoute> = mapOf(
 
 /** A page under a category by the name a link gives it, where Velo has the page. */
 private val pages: Map<String, SettingsRoute> = mapOf(
+    "cursor" to settingRoute("appearance-cursor-style"),
     "terminalfont" to SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Font),
     "typography" to SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Font),
     "highlightcolor" to SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Highlight),
@@ -89,7 +90,6 @@ private val pages: Map<String, SettingsRoute> = mapOf(
  * ([settingRoute]) says which page holds the row, a page under a category when it has one (Cursor's rows, the key bar's).
  */
 private val settings: Map<String, SettingsRoute> = mapOf(
-    "cursor" to settingRoute("appearance-cursor-style"),
     "cursorstyle" to settingRoute("appearance-cursor-style"),
     "forcestyle" to settingRoute("appearance-force-cursor-style"),
     "thickness" to settingRoute("appearance-cursor-thickness"),

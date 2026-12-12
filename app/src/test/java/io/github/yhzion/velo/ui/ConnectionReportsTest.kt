@@ -98,10 +98,11 @@ class ConnectionReportsTest {
             app.moveRemote(added.id, remote.id)
         }
         val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-        for ((tag, toast) in listOf("version" to "Version info copied", "debug" to "Debug info copied")) {
+        for (tag in listOf("version", "debug")) {
             compose.onNodeWithTag("about-copy-$tag").performScrollTo().performClick()
             compose.runOnIdle {
-                assertEquals(toast, ShadowToast.getTextOfLatestToast())
+                // Android 13 says what was copied itself, so the app says it nowhere else (#923).
+                assertNull(ShadowToast.getTextOfLatestToast())
                 val clip = context.getSystemService(ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString()
                 assertEquals("Velo "+(packageInfo.versionName ?: "unknown")+" ("+packageInfo.longVersionCode+")", clip.lineSequence().first())
                 assertEquals(listOf("Remote 1 · Rex Server: unknown", "Remote 2 · Rex Server: 1.0.2-preview.1"),

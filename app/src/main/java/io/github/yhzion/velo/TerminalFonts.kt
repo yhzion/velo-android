@@ -6,6 +6,7 @@ import android.graphics.fonts.Font
 import android.graphics.fonts.FontStyle
 import android.graphics.fonts.SystemFonts
 import android.net.Uri
+import android.provider.OpenableColumns
 import java.io.File
 import java.nio.ByteOrder
 import java.security.DigestInputStream
@@ -149,6 +150,19 @@ private fun describe(font: Font): FaceInfo {
     return FaceInfo(label ?: font.file?.nameWithoutExtension ?: error("Unnamed font"), fixed, color)
 }
 
+internal const val MaxFontBytes = 32L * 1024 * 1024
+internal class FontTooLarge : IllegalArgumentException()
+
+private val Digest = Regex("[a-f0-9]{64}")
+
+/** Only the digest names a file. A collection's family names may themselves contain colons or slashes. */
+internal fun importDigest(id: String): String? {
+    if (!id.startsWith("import:")) return null
+    val rest = id.removePrefix("import:")
+    if (rest.substringAfter(':', "").isBlank()) return null
+    return rest.substringBefore(':').takeIf(Digest::matches)
+}
+
 class TerminalFonts(private val context: Context) {
     private val directory = File(context.filesDir, "terminal-fonts")
     private val device by lazy {
@@ -159,11 +173,13 @@ class TerminalFonts(private val context: Context) {
         }.sortedBy { it.label.lowercase() }
     }
 
-    private fun imported(file: File, digest: String): List<TerminalFont> {
+    private fun imported(file: File, digest: String, newImport: Boolean = false): List<TerminalFont> {
         val first = Font.Builder(file).build()
         val data = first.buffer.duplicate().order(ByteOrder.BIG_ENDIAN)
         val count = if (data.getInt(0) == 0x74746366) data.getInt(8) else 1
-        require(count in 1..((data.limit() - 12) / 4))
+        require(count in 1..(data.limit() - 12) / 4)
+        // Bound the work a new document can request without dropping a previously accepted collection.
+        if (newImport) require(count <= 256)
         val faces = (0 until count).map { index ->
             val font = if (index == 0) first else Font.Builder(file).setTtcIndex(index).build()
             describe(font) to font
@@ -175,35 +191,68 @@ class TerminalFonts(private val context: Context) {
     }
 
     fun available() = TerminalFont.bundled + directory.listFiles().orEmpty()
-        .filter { it.extension == "font" }.flatMap { runCatching { imported(it, it.nameWithoutExtension) }.getOrDefault(emptyList()) } + device
+        .filter { it.extension == "font" && Digest.matches(it.nameWithoutExtension) && stored(it) }.flatMap { runCatching { imported(it, it.nameWithoutExtension) }.getOrDefault(emptyList()) } + device
 
     fun find(id: String?): TerminalFont? {
         TerminalFont.bundledFor(id)?.let { return it }
         if (id?.startsWith("device:") == true) return device.firstOrNull { it.id == id }
-        if (id?.startsWith("import:") == true) {
-            val digest = id.removePrefix("import:").substringBefore(':')
-            if (digest.matches(Regex("[a-f0-9]{64}"))) {
-                return runCatching { imported(File(directory, "$digest.font"), digest).firstOrNull { it.id == id } }.getOrNull()
+        val digest = id?.let(::importDigest) ?: return null
+        val file = File(directory, "$digest.font")
+        if (!stored(file)) return null
+        return runCatching { imported(file, digest).firstOrNull { it.id == id } }.getOrNull()
+    }
+
+    private fun stored(file: File): Boolean = file.isFile && file.canonicalFile == File(directory.canonicalFile, file.name) &&
+        directory.canonicalFile == File(context.filesDir.canonicalFile, directory.name)
+
+    /** One imported file may supply several families. Deleting any one removes that whole file. */
+    fun deleteImported(id: String): Boolean {
+        val digest = importDigest(id) ?: return false
+        val file = File(directory, "$digest.font")
+        return runCatching { stored(file) && file.delete() }.getOrDefault(false)
+    }
+
+    private fun reportedSize(uri: Uri): Long? {
+        if (uri.scheme == "file") return uri.path?.let { File(it).length() }
+        return runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                val col = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (col >= 0 && cursor.moveToFirst() && !cursor.isNull(col)) cursor.getLong(col) else null
             }
-        }
-        return null
+        }.getOrNull()
     }
 
     /** The private copy keeps a selection usable after the document provider goes offline. */
     fun importFile(uri: Uri): List<TerminalFont> {
+        if ((reportedSize(uri) ?: 0L) > MaxFontBytes) throw FontTooLarge()
         directory.mkdirs()
+        check(directory.canonicalFile == File(context.filesDir.canonicalFile, directory.name))
         val temp = File.createTempFile("incoming-", ".tmp", directory)
         try {
             val sha = MessageDigest.getInstance("SHA-256")
             requireNotNull(context.contentResolver.openInputStream(uri)).use { source ->
-                temp.outputStream().use { target -> DigestInputStream(source, sha).copyTo(target) }
+                // Providers can omit the size or report a shorter stream. Never write the excess byte.
+                val input = DigestInputStream(source, sha)
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var left = MaxFontBytes
+                temp.outputStream().use { target ->
+                    while (true) {
+                        val n = input.read(buffer, 0, minOf(buffer.size.toLong(), left + 1).toInt())
+                        if (n < 0) break
+                        if (n > left) throw FontTooLarge()
+                        check(n > 0)
+                        target.write(buffer, 0, n)
+                        left -= n
+                    }
+                }
             }
             val digest = sha.digest().joinToString("") { "%02x".format(it) }
             val dest = File(directory, "$digest.font")
             if (!dest.exists()) {
-                imported(temp, digest) // Validate every face before publishing it.
+                imported(temp, digest, newImport = true) // Validate every face before publishing it.
                 check(temp.renameTo(dest))
             }
+            check(stored(dest))
             return imported(dest, digest)
         } finally { temp.delete() }
     }

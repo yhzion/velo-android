@@ -36,7 +36,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Settings › Appearance › Interface › Undo Close lasts (#793): the row after Closing last tab, with Rex's range and a
+ * Settings › Workspace › Tabs & splits › Undo Close lasts (#793): the row after Closing last tab, with Rex's range and a
  * minute picked until the person picks another. Each pick is kept, and every remote's core hears it
  * (`setting{undoCloseSecs}`), with 0 for Off.
  */
@@ -49,7 +49,7 @@ class UndoCloseLastsSettingTest {
 
     /** A segment of Undo Close lasts: the tag is on a node inside the selectable one, which holds the state. */
     private fun option(lasts: UndoCloseLasts) =
-        compose.onNode(isSelectable() and hasAnyDescendant(hasTestTag("appearance-undo-close-${lasts.saved}-option")), useUnmergedTree = true)
+        compose.onNode(isSelectable() and hasAnyDescendant(hasTestTag("workspace-undo-close-${lasts.saved}-option")), useUnmergedTree = true)
 
     @Test fun theRowFollowsClosingLastTabAndEachPickIsKeptAndHeardByEveryCore() {
         val pushed = mutableListOf<Pair<String, Any>>()
@@ -66,17 +66,17 @@ class UndoCloseLastsSettingTest {
             CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
                 VeloTheme(UiSize.Medium) {
                     OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
-                        SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Appearance))
+                        SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Workspace))
                     }
                 }
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithTag("appearance-undo-close-row").performScrollTo()
-        compose.onNodeWithTag("appearance-undo-close-label", useUnmergedTree = true).assertTextEquals("Undo Close lasts")
+        compose.onNodeWithTag("workspace-undo-close-row").performScrollTo()
+        compose.onNodeWithTag("workspace-undo-close-label", useUnmergedTree = true).assertTextEquals("Undo Close lasts")
         // Right after Closing last tab, and before Balance splits: read with the three rows on the screen together.
         fun top(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().positionInRoot.y
-        assertTrue(top("appearance-last-tab-row") < top("appearance-undo-close-row") && top("appearance-undo-close-row") < top("appearance-auto-balance-row"))
+        assertTrue(top("workspace-last-tab-row") < top("workspace-undo-close-row") && top("workspace-undo-close-row") < top("workspace-auto-balance-row"))
         // Rex's range, each said in words, and a minute picked until the person picks another.
         for (lasts in UndoCloseLasts.entries) option(lasts).performScrollTo().assertContentDescriptionEquals(lasts.label)
         option(UndoCloseLasts.Minute).assertIsSelected()
