@@ -39,6 +39,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.yhzion.velo.ui.theme.*
 import io.github.yhzion.velo.updates.*
 import kotlinx.coroutines.CancellationException
@@ -145,19 +148,29 @@ internal fun AppUpdateSettings(host: SettingsHost) {
     val pageScope = rememberCoroutineScope()
     val controller = session?.slot(UpdateSlot) { UpdateController(ctx.applicationContext, host, installed.longVersionCode, session.scope) }
         ?: remember(ctx, host) { UpdateController(ctx.applicationContext, host, installed.longVersionCode, pageScope) }
-    val channel = controller.channel
     var automatic by remember { mutableStateOf(UpdateSettings.automatic(ctx)) }
     var enabled by remember { mutableStateOf(UpdateSettings.enabled(ctx)) }
     var notice by remember { mutableStateOf<UpdateNotice?>(null) }
     // The update notification was refused: Android's settings are where that is changed.
     var blocked by remember { mutableStateOf(false) }
+    fun allowed() = ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     fun toggle(on: Boolean) {
         try {
             UpdateSettings.enable(ctx, on)
-            enabled = UpdateSettings.enabled(ctx)
-            notice = null
             blocked = false
+            notice = null
         } catch (_: Exception) { notice = UpdateNotice("Couldn’t change the background check schedule.", failed = true) }
+        // Android can refuse the schedule and say so by no exception, which [UpdateSettings.enable] stores as off: the switch
+        // stays off, and the page says why (#923).
+        enabled = UpdateSettings.enabled(ctx)
+        if (on && !enabled && notice == null) notice = UpdateNotice(SCHEDULE_REFUSED, failed = true)
+    }
+    fun pick(next: UpdateChannel) {
+        controller.select(next)
+        // A channel picked has the background check scheduled again for it, and that schedule can be refused as the switch's can be.
+        val was = enabled
+        enabled = UpdateSettings.enabled(ctx)
+        if (was && !enabled) notice = UpdateNotice(SCHEDULE_REFUSED, failed = true)
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) toggle(true)
@@ -165,6 +178,18 @@ internal fun AppUpdateSettings(host: SettingsHost) {
             notice = UpdateNotice("Notifications are blocked. You can still check manually.", failed = true)
             blocked = true
         }
+    }
+    // Back from Android's settings with the notification allowed, the refusal is over; whether to be told is still the switch's.
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && blocked && allowed()) {
+                blocked = false
+                notice = UpdateNotice("Notifications are allowed. Turn “Notify me about updates” on to be told of a new release.")
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
     }
     val c = VeloTheme.surface
     val space = VeloTheme.space
@@ -185,16 +210,17 @@ internal fun AppUpdateSettings(host: SettingsHost) {
             }, subtitle = "When Velo opens, at most every 12 hours", tag = "updates-auto-check")
             GroupDivider()
             SwitchRow("Notify me about updates", enabled, { on ->
-                if (on && Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-                    permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                if (on && Build.VERSION.SDK_INT >= 33 && !allowed()) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 else toggle(on)
             }, subtitle = "An Android notification, even when Velo is closed", tag = "updates-notify")
             GroupDivider()
             var choosing by remember { mutableStateOf(false) }
             SettingRow("Channel", tag = "updates-channel", labelFills = false, saidByControl = true) {
                 Box {
+                    // The channel as the controller holds it, which is seen to change: the button and the menu say the one picked.
+                    val channel = controller.channel
                     MenuButton(channel.name, { choosing = true }, contentDescription = "Channel: ${channel.name}", tag = "updates-channel-menu")
-                    SelectMenu(choosing, { choosing = false }, UpdateChannel.entries, channel, { it.name }, onPick = controller::select)
+                    SelectMenu(choosing, { choosing = false }, UpdateChannel.entries, channel, { it.name }, onPick = ::pick)
                 }
             }
             notice?.let {
@@ -224,6 +250,9 @@ private const val MEGABYTE = 1_048_576L
 /** Why the page could not offer the release's APK to install, in words that say what to do about it. */
 internal const val DOWNLOAD_FAILED = "Couldn’t download or verify this APK. Check your connection and use a build signed by the same publisher."
 
+/** What the page says when Android took no schedule for the background check, so the update notification stays off (#923). */
+internal const val SCHEDULE_REFUSED = "Android didn’t accept the background check schedule, so notifications stay off. Try again later."
+
 /**
  * Updates' work while the settings stay open (#923): the check of the selected channel, the download of its release
  * and the APK that passed. A page keeps it in the [SettingsSession] ([UpdateSlot]), so folding the screen, leaving
@@ -246,7 +275,8 @@ internal class UpdateController(
 ) {
     private val context: Context = context.applicationContext
 
-    var channel: UpdateChannel = UpdateSettings.channel(context)
+    /** The channel asked of. It changes as the page's menu does, and the page is told ([select]). */
+    var channel by mutableStateOf(UpdateSettings.channel(context))
         private set
     /** A check of the channel is under way. */
     var checking by mutableStateOf(false)
@@ -302,9 +332,10 @@ internal class UpdateController(
     /**
      * Asks GitHub for the channel's releases, as the page first opens and as Check for updates asks. It takes every
      * release the channel has, newest first: the first says where this build stands to the channel, and those newer
-     * than the build are what the page offers, records and shows as seen. Asked for the newer ones alone, a channel
-     * with none and a channel whose latest is older than the build both answer nothing (#923). A job cancelled as the
-     * channel changed writes nothing when its answer comes.
+     * than the build are what the page offers and records; the first of them counts as seen once its card is drawn.
+     * Asked for the newer ones alone, a channel with none and a channel whose latest is older than the build both
+     * answer nothing (#923). A check dropped while it read, as the channel changed or it was asked again, writes
+     * nothing when its answer comes, its failures included.
      */
     fun check() {
         checkJob?.cancel()
@@ -328,8 +359,8 @@ internal class UpdateController(
                     val newer = all.filter { it.versionCode > installed }
                     ChannelReleases(all.firstOrNull(), newer, newer.firstOrNull()?.let(kept))
                 }
+                if (checkJob !== mine) return@launch
                 UpdateSettings.record(context, asked, startedAt, found.newer.firstOrNull())
-                found.newer.firstOrNull()?.let { UpdateSettings.seen(context, asked, it.versionCode) }
                 latest = found.latest
                 releases = found.newer
                 // The download made for this release before, when it is still good.
@@ -339,8 +370,8 @@ internal class UpdateController(
             } catch (e: CancellationException) { throw e }
             catch (limited: RateLimitedException) {
                 // The feed stored the limit as the API told it ([UpdateSettings.apiSeen]).
-                problem = rateLimitText(limited.resetAt)
-            } catch (_: Exception) { problem = "Couldn’t check for updates. Try again later." }
+                if (checkJob === mine) problem = rateLimitText(limited.resetAt)
+            } catch (_: Exception) { if (checkJob === mine) problem = "Couldn’t check for updates. Try again later." }
             finally { if (checkJob === mine) { checking = false; checkJob = null } }
         }
         checkJob = started
@@ -384,7 +415,8 @@ internal class UpdateController(
                 verified = file
                 notice = UpdateNotice("Verified ${release.tag}. Ready to install.")
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { notice = UpdateNotice(DOWNLOAD_FAILED, failed = true) }
+            // A read dropped, by Cancel or by a channel change, can still fail once it ends: that failure is not the page's.
+            catch (_: Exception) { if (downloadJob === mine) notice = UpdateNotice(DOWNLOAD_FAILED, failed = true) }
             finally { if (downloadJob === mine) { downloading = false; downloadJob = null } }
         }
         downloadJob = started
@@ -439,6 +471,12 @@ private fun ChannelRelease(controller: UpdateController, host: SettingsHost, ins
     val space = VeloTheme.space
     val colors = VeloTheme.surface
     val candidate = controller.releases.firstOrNull()
+    // A release is seen once its card is drawn, not once a check found it: a check that ends while another page is
+    // shown is no seeing, and the dot on About and Home waits for the card (#923).
+    if (candidate != null) {
+        val channel = controller.channel
+        LaunchedEffect(candidate.versionCode, channel) { UpdateSettings.seen(ctx, channel, candidate.versionCode) }
+    }
     Column(Modifier.fillMaxWidth().testTag("updates-content").padding(top = space.s8, bottom = space.s24)) {
         // Android installs no build over a newer one, which "No newer release" did not say (H11).
         if (controller.standing == ReleaseStanding.Older) Text(

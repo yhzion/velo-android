@@ -3,12 +3,15 @@ package io.github.yhzion.velo.ui
 import android.Manifest
 import android.app.Activity
 import android.app.Application
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -21,12 +24,17 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -36,6 +44,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleRegistry
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.fidelity.FakeSettingsHost
 import io.github.yhzion.velo.fidelity.HostActivityRule
@@ -52,11 +62,14 @@ import io.github.yhzion.velo.updates.UpdateSettings
 import io.github.yhzion.velo.updates.apkBytes
 import io.github.yhzion.velo.updates.appIdentity
 import io.github.yhzion.velo.updates.updateTarget
+import io.github.yhzion.velo.updates.versionLabel
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
@@ -77,6 +90,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
 
@@ -85,6 +100,9 @@ import org.robolectric.util.ReflectionHelpers
  * the page keep them and GitHub is asked once for a channel; a download says how far it is and can be canceled; a
  * channel whose latest release is not newer than this build says which of the two it is, and a check that could not
  * say is read as neither; and what went wrong is written in the red.
+ *
+ * GitHub is answered by channel, each answer on a thread of its own where a test holds it, so that what a check or a
+ * download dropped while it read brings back late, a failure included, is seen to say nothing.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -107,9 +125,10 @@ class UpdatesStateTest {
     /** The red the page writes an error in. */
     private var red by mutableStateOf(Color.Unspecified)
     private var width by mutableStateOf(FoldedWidth)
-    /** How often GitHub was asked, and what an answer does before it is given. */
+    /** How often GitHub was asked, for which channel and installed code, and what an answer does before it is given. */
     private val checks = AtomicInteger()
-    private var answer: () -> Unit = {}
+    private val asked = CopyOnWriteArrayList<Pair<UpdateChannel, Long>>()
+    private var answer: (UpdateChannel) -> List<AppRelease> = { fake.releases }
     private val made = mutableListOf<File>()
 
     @Before fun thisBuild() {
@@ -130,8 +149,11 @@ class UpdatesStateTest {
     private inner class Download(val survivesCancel: Boolean = false) {
         var place = 0L to -1L
         val gate = CompletableDeferred<Unit>()
+        /** What the download ends with past its [gate] instead of the file: a read that fails late. */
+        var lateFailure: Exception? = null
         var started = 0
         var ended = 0
+        var finished = 0
         var cancelled = 0
         val file = File.createTempFile("velo-update", ".apk").also { made += it }
         suspend fun fetch(release: AppRelease, progress: (Long, Long) -> Unit): File {
@@ -139,25 +161,60 @@ class UpdatesStateTest {
             progress(place.first, place.second)
             try {
                 if (survivesCancel) withContext(NonCancellable) { gate.await() } else gate.await()
+                lateFailure?.let { throw it }
+                ended++
+                return file
             } catch (e: CancellationException) { cancelled++; throw e }
-            ended++
-            return file
+            finally { finished++ }
         }
     }
 
-/**
- * The settings at [route], with [releases] what GitHub answers and [download] what it gives. With [plant], Updates'
- * controller is the test's, placed in the session before the page can make its own.
- */
-private fun show(
-    releases: List<AppRelease>, download: Download = Download(), io: CoroutineContext? = null,
-    route: SettingsRoute = SettingsRoute(SettingsCategory.About, SettingsLevel.Updates), plant: Boolean = true,
-) {
+    /**
+     * GitHub's thread for a test: each answer runs on a thread of its own, and [back] says once as many as [n] have
+     * left it for the page's, their work on it done.
+     */
+    private class Github : CoroutineDispatcher() {
+        private val left = Semaphore(0)
+        fun back(n: Int) = left.tryAcquire(n, 10, TimeUnit.SECONDS)
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            thread { block.run(); left.release() }
+        }
+    }
+
+    /**
+     * Android's job scheduler as a test needs it. It shadows the class the app is given (`android.app.JobSchedulerImpl`,
+     * for a shadow set by [Config] is taken by that class alone): it takes a job until a test makes [refuses] true, then
+     * says it took none by [JobScheduler.schedule]'s result alone, with no exception, as Android does.
+     */
+    @Implements(className = "android.app.JobSchedulerImpl")
+    class TestJobs {
+        companion object { var refuses = false }
+        @Implementation protected fun schedule(job: JobInfo) = if (refuses) JobScheduler.RESULT_FAILURE else JobScheduler.RESULT_SUCCESS
+        @Implementation protected fun getPendingJob(jobId: Int): JobInfo? = null
+        @Implementation protected fun cancel(jobId: Int) {}
+    }
+
+    /**
+     * The settings at [route], with [releases] what GitHub answers and [download] what it gives. With [plant], Updates'
+     * controller is the test's, placed in the session before the page can make its own.
+     */
+    private fun show(
+        releases: List<AppRelease>, download: Download = Download(), io: CoroutineContext? = null,
+        route: SettingsRoute = SettingsRoute(SettingsCategory.About, SettingsLevel.Updates), plant: Boolean = true,
+    ) {
         compose.setContent {
             val context = LocalContext.current
-            val f = remember { FakeSettingsHost(context).apply { this.releases = releases; onCheck = { checks.incrementAndGet(); answer() } } }
+            val f = remember { FakeSettingsHost(context).apply { this.releases = releases } }
             fake = f
-            val host = remember { object : SettingsHost by f { override val io: CoroutineContext = io ?: f.io } }
+            val host = remember { object : SettingsHost by f {
+                override val io: CoroutineContext = io ?: f.io
+                // GitHub as the controller asks it, remembered, and answered as the test says.
+                override fun newerReleases(channel: UpdateChannel, installed: Long): List<AppRelease> {
+                    asked += channel to installed
+                    checks.incrementAndGet()
+                    return answer(channel)
+                }
+            } }
             session = rememberSettingsSession(route)
             if (plant) controller = session.slot(UpdateSlot) {
                 UpdateController(context.applicationContext, host, installedCode, session.scope, fetch = download::fetch)
@@ -195,6 +252,12 @@ private fun show(
     }
 
     private fun nothingSays(text: String) = compose.onAllNodesWithText(text, substring = true).assertCountEquals(0)
+
+    /** Picks [channel] in the page's menu, as a finger does. */
+    private fun pick(channel: String) {
+        compose.onNodeWithTag("updates-channel-menu").performScrollTo().performClick()
+        compose.onNode(hasText(channel) and isSelectable()).performClick()
+    }
 
     @Test fun foldingUnfoldingAndLeavingUpdatesKeepADownloadedApkToInstallAndAskGitHubOnce() {
         val download = Download().apply { gate.complete(Unit) }
@@ -289,12 +352,15 @@ private fun show(
         button().assertDoesNotExist()
         nothingSays("No newer release")
         assertEquals(ReleaseStanding.Older, controller.standing)
+        // GitHub is asked for all the channel has, whatever this build is: the page is what compares.
+        assertEquals(listOf(UpdateChannel.Stable to 0L), asked.toList())
 
         // Another channel, with a release this build is behind: its card is there and the line is gone.
         compose.runOnIdle { fake.releases = listOf(edge); controller.select(UpdateChannel.Edge) }
         buttonSays("Download update")
         compose.onNodeWithTag("updates-downgrade-note").assertDoesNotExist()
         compose.onNodeWithTag("new-version-title").assertTextContains("2.40.0-edge.2", substring = true)
+        assertEquals(UpdateChannel.Edge to 0L, asked.last())
         assertEquals(2, checks.get())
     }
 
@@ -374,48 +440,171 @@ private fun show(
         assertEquals(2, checks.get())
     }
 
-    @Test fun aCheckStillWaitingWhenTheChannelChangesIsDroppedWithoutEndingTheNewOnesWait() {
-        val stableGiven = CountDownLatch(1)
-        val stable = CountDownLatch(1)
+    @Test fun aChannelPickedInTheMenuIsTheOneTheButtonTheMenuAndTheNoteSay() {
+        val oldEdge = release("v2.38.0-edge.3", 2_380_003, UpdateChannel.Edge)
+        UpdateSettings.select(context, UpdateChannel.Edge)
+        answer = { if (it == UpdateChannel.Edge) listOf(oldEdge) else listOf(older) }
+        show(listOf(oldEdge))
+        checked()
+        compose.onNodeWithTag("updates-channel-menu").assertContentDescriptionEquals("Channel: Edge")
+        compose.onNodeWithTag("updates-downgrade-note").assertTextEquals(
+            "Installed build is newer than the latest Edge release; Android does not downgrade in place")
+
+        pick("Stable")
+        checked()
+        // The page says the channel picked everywhere at once: the button's name, the note, and the menu opened again.
+        compose.onNodeWithTag("updates-channel-menu").assertContentDescriptionEquals("Channel: Stable")
+        compose.onNodeWithTag("updates-downgrade-note").assertTextEquals(
+            "Installed build is newer than the latest Stable release; Android does not downgrade in place")
+        compose.onNodeWithTag("updates-channel-menu").performScrollTo().performClick()
+        compose.onNode(hasText("Stable") and isSelectable()).assertIsSelected()
+        compose.onNode(hasText("Edge") and isSelectable()).assertIsNotSelected()
+        compose.onNode(hasText("Stable") and isSelectable()).performClick()
+        assertEquals(listOf(UpdateChannel.Edge to 0L, UpdateChannel.Stable to 0L), asked.toList())
+    }
+
+    /** Edge's answer is still being read as Stable is picked and answers; Edge's read then ends with [late]. */
+    private fun aLateEndOfTheReadLeftBehindSaysNothing(late: Exception) {
+        val github = Github()
         val edgeBegun = CountDownLatch(1)
         val edgeGiven = CountDownLatch(1)
-        // Stable's answer leaves GitHub's thread for the page's once this opens.
-        val stableBack = CountDownLatch(1)
-        val answers = AtomicInteger()
-        val io = object : CoroutineDispatcher() {
-            override fun dispatch(context: CoroutineContext, block: Runnable) {
-                thread {
-                    block.run()
-                    if (answers.incrementAndGet() == 1) stableBack.countDown()
-                }
+        answer = { channel ->
+            if (channel == UpdateChannel.Edge) {
+                edgeBegun.countDown()
+                if (!edgeGiven.await(10, TimeUnit.SECONDS)) throw IOException("the test never let Edge's answer go")
+                throw late
+            }
+            listOf(older)
+        }
+        UpdateSettings.select(context, UpdateChannel.Edge)
+        try {
+            show(listOf(older), io = github)
+            assertTrue("Edge was asked", edgeBegun.await(10, TimeUnit.SECONDS))
+            compose.waitForIdle()
+            compose.onNodeWithTag("updates-last-checked").assertTextEquals("Checking GitHub Releases…")
+
+            pick("Stable")
+            checked()
+            compose.onNodeWithTag("updates-downgrade-note").assertTextEquals(
+                "Installed build is newer than the latest Stable release; Android does not downgrade in place")
+            compose.onNodeWithTag("updates-last-checked").assertTextContains("Last checked:", substring = true)
+
+            // Edge's read ends now, with a failure: it is no answer of the page's, and says nothing.
+            compose.runOnIdle { edgeGiven.countDown() }
+            assertTrue("Edge's ended read is back on the page's thread", github.back(2))
+            compose.waitForIdle()
+            assertNull(controller.problem)
+            nothingSays("Couldn’t check for updates")
+            nothingSays("hourly limit")
+            compose.onNodeWithTag("updates-last-checked").assertTextContains("Last checked:", substring = true)
+            compose.onNodeWithTag("updates-downgrade-note").assertTextEquals(
+                "Installed build is newer than the latest Stable release; Android does not downgrade in place")
+        } finally { edgeGiven.countDown() }
+    }
+
+    @Test fun aCheckLeftBehindWhoseReadFailsLateSaysNothingOverTheNewChannelsAnswer() =
+        aLateEndOfTheReadLeftBehindSaysNothing(IOException("late"))
+
+    @Test fun aCheckLeftBehindWhoseReadEndsInGithubsLimitLateSaysNothingOverTheNewChannelsAnswer() =
+        aLateEndOfTheReadLeftBehindSaysNothing(RateLimitedException(System.currentTimeMillis() + 3_600_000L))
+
+    @Test fun aDownloadCanceledWhoseReadFailsLateKeepsSayingItWasCanceled() {
+        val download = Download(survivesCancel = true).apply { lateFailure = IOException("cut off late") }
+        show(listOf(newer), download)
+        buttonSays("Download update")
+        button().performClick()
+        compose.onNodeWithTag("updates-cancel-download").performClick()
+        compose.onNodeWithTag("updates-download-message").assertTextEquals("Download canceled.")
+
+        // The read was under way, and ends now with a failure: it is not the page's to say.
+        compose.runOnIdle { download.gate.complete(Unit) }
+        until { download.finished == 1 }
+        compose.waitForIdle()
+        compose.onNodeWithTag("updates-download-message").assertTextEquals("Download canceled.")
+        nothingSays(DOWNLOAD_FAILED)
+        buttonSays("Download update")
+    }
+
+    @Test fun aCheckStillWaitingWhenTheChannelChangesIsDroppedWithoutEndingTheNewOnesWait() {
+        val stableBegun = CountDownLatch(1)
+        val stableGiven = CountDownLatch(1)
+        val edgeBegun = CountDownLatch(1)
+        val edgeGiven = CountDownLatch(1)
+        val github = Github()
+        // Each channel's answer waits on its own thread for the test to let it go: Stable's first, Edge's last.
+        answer = { channel ->
+            if (channel == UpdateChannel.Stable) {
+                stableBegun.countDown()
+                if (!stableGiven.await(10, TimeUnit.SECONDS)) throw IOException("the test never let Stable's answer go")
+                listOf(older)
+            } else {
+                edgeBegun.countDown()
+                if (!edgeGiven.await(10, TimeUnit.SECONDS)) throw IOException("the test never let Edge's answer go")
+                listOf(edge)
             }
         }
-        // Each answer waits on its own thread for the test to let it go: Stable's first, Edge's last.
-        answer = {
-            if (checks.get() == 1) { stable.await(); stableGiven.countDown() } else { edgeBegun.countDown(); edgeGiven.await() }
+        try {
+            show(listOf(older), io = github)
+            // Stable was asked, and holds its answer, before its channel is left.
+            assertTrue("Stable was asked", stableBegun.await(10, TimeUnit.SECONDS))
+            compose.waitForIdle()
+            compose.onNodeWithTag("updates-last-checked").assertTextEquals("Checking GitHub Releases…")
+
+            compose.runOnIdle { controller.select(UpdateChannel.Edge) }
+            assertTrue("Edge was asked", edgeBegun.await(10, TimeUnit.SECONDS))
+            compose.waitForIdle()
+            assertEquals(2, checks.get())
+            compose.onNodeWithTag("updates-last-checked").assertTextEquals("Checking GitHub Releases…")
+
+            // Stable's answer arrives now, after its channel was left, and is back on the page's thread: it is not shown,
+            // and Edge's check is still on.
+            stableGiven.countDown()
+            assertTrue("Stable's answer is back on the page's thread", github.back(1))
+            compose.waitForIdle()
+            compose.onNodeWithTag("updates-last-checked").assertTextEquals("Checking GitHub Releases…")
+            compose.onNodeWithTag("updates-downgrade-note").assertDoesNotExist()
+            compose.onNodeWithTag("updates-check-now-button").assertIsNotEnabled()
+
+            edgeGiven.countDown()
+            buttonSays("Download update")
+            compose.onNodeWithTag("new-version-title").assertTextContains("2.40.0-edge.2", substring = true)
+        } finally {
+            stableGiven.countDown()
+            edgeGiven.countDown()
         }
-        show(listOf(older), io = io)
-        compose.waitForIdle()
-        compose.onNodeWithTag("updates-last-checked").assertTextEquals("Checking GitHub Releases…")
+    }
 
-        compose.runOnIdle { fake.releases = listOf(edge); controller.select(UpdateChannel.Edge) }
-        assertTrue("Edge was asked", edgeBegun.await(10, TimeUnit.SECONDS))
-        compose.waitForIdle()
-        assertEquals(2, checks.get())
-        compose.onNodeWithTag("updates-last-checked").assertTextEquals("Checking GitHub Releases…")
+    @Test fun aReleaseCountsAsSeenOnceItsCardIsDrawnNotOnceACheckFindsIt() {
+        val given = CountDownLatch(1)
+        val github = Github()
+        answer = {
+            if (!given.await(10, TimeUnit.SECONDS)) throw IOException("the test never let the answer go")
+            listOf(newer)
+        }
+        try {
+            show(listOf(newer), io = github)
+            compose.waitForIdle()
+            compose.onNodeWithTag("settings-back").performClick()
+            compose.onNodeWithTag("about-updates-dot", useUnmergedTree = true).assertDoesNotExist()
 
-        // Stable's answer arrives now, after its channel was left: it is not shown, and Edge's check is still on.
-        stable.countDown()
-        assertTrue("Stable's answer was given", stableGiven.await(10, TimeUnit.SECONDS))
-        assertTrue("and is back on the page's thread", stableBack.await(10, TimeUnit.SECONDS))
-        compose.waitForIdle()
-        compose.onNodeWithTag("updates-last-checked").assertTextEquals("Checking GitHub Releases…")
-        compose.onNodeWithTag("updates-downgrade-note").assertDoesNotExist()
-        compose.onNodeWithTag("updates-check-now-button").assertIsNotEnabled()
+            // The check ends while About is shown: the release is found, which About's dot says, and is not seen.
+            given.countDown()
+            until { !controller.checking }
+            compose.waitForIdle()
+            val found = UpdateSettings.status(context)
+            assertEquals(newer.versionCode, found.code)
+            assertEquals("seen while another page is shown", 0L, found.seen)
+            compose.onNodeWithTag("about-updates-dot", useUnmergedTree = true).assertContentDescriptionEquals("Update available")
 
-        edgeGiven.countDown()
-        buttonSays("Download update")
-        compose.onNodeWithTag("new-version-title").assertTextContains("2.40.0-edge.2", substring = true)
+            // Updates draws its card: seen from then on.
+            compose.onNodeWithTag("about-updates-row").performClick()
+            buttonSays("Download update")
+            compose.waitForIdle()
+            assertEquals(newer.versionCode, UpdateSettings.status(context).seen)
+            compose.onNodeWithTag("settings-back").performClick()
+            compose.onNodeWithTag("about-updates-dot", useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithTag("about-updates-available", useUnmergedTree = true).assertTextEquals("${versionLabel(newer.tag)} available")
+        } finally { given.countDown() }
     }
 
     @Test fun anApkDownloadedBeforeIsOfferedToInstallAgainOnlyWhileItIsStillGood() {
@@ -474,7 +663,8 @@ private fun show(
     @Test fun aRefusedNotificationPermissionIsWrittenInTheRedWithAWayToAndroidsSettings() {
         show(emptyList())
         checked()
-        val activity = fake.context as Activity
+        compose.onNodeWithTag("updates-notify-row").assertIsOff()
+        val activity = fake.context as ComponentActivity
         compose.onNodeWithTag("updates-notify-row").performClick()
         // Android is asked for the permission, and refuses it.
         assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), shadowOf(activity).lastRequestedPermission.requestedPermissions.toList())
@@ -484,11 +674,73 @@ private fun show(
         compose.waitForIdle()
         compose.onNodeWithTag("updates-notify-problem").assertTextEquals("Notifications are blocked. You can still check manually.")
         assertEquals(red, ink("updates-notify-problem"))
+        compose.onNodeWithTag("updates-notify-row").assertIsOff()
         assertFalse(UpdateSettings.enabled(context))
 
         compose.onNodeWithTag("updates-open-notification-settings").performScrollTo().performClick()
         val opened = shadowOf(activity).nextStartedActivity
         assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, opened.action)
         assertEquals(context.packageName, opened.getStringExtra(Settings.EXTRA_APP_PACKAGE))
+
+        val lifecycle = activity.lifecycle as LifecycleRegistry
+        // Back with the notification still refused: the refusal stays.
+        compose.runOnIdle { lifecycle.currentState = Lifecycle.State.STARTED }
+        compose.runOnIdle { lifecycle.currentState = Lifecycle.State.RESUMED }
+        compose.waitForIdle()
+        compose.onNodeWithTag("updates-open-notification-settings").assertExists()
+        compose.onNodeWithTag("updates-notify-problem").assertTextEquals("Notifications are blocked. You can still check manually.")
+
+        // Back with the notification allowed: the refusal is over, and the switch is the user's to turn.
+        shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        compose.runOnIdle { lifecycle.currentState = Lifecycle.State.STARTED }
+        compose.runOnIdle { lifecycle.currentState = Lifecycle.State.RESUMED }
+        compose.waitForIdle()
+        compose.onNodeWithTag("updates-open-notification-settings").assertDoesNotExist()
+        compose.onNodeWithTag("updates-notify-problem").assertTextEquals(
+            "Notifications are allowed. Turn “Notify me about updates” on to be told of a new release.")
+        compose.onNodeWithTag("updates-notify-row").assertIsOff()
+        assertFalse(UpdateSettings.enabled(context))
+
+        // Turned now, it asks nothing more.
+        compose.onNodeWithTag("updates-notify-row").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("updates-notify-row").assertIsOn()
+        compose.onNodeWithTag("updates-notify-problem").assertDoesNotExist()
+        assertTrue(UpdateSettings.enabled(context))
+    }
+
+    @Test @Config(shadows = [TestJobs::class]) fun aBackgroundScheduleAndroidRefusesIsSaidInTheRedAndTheSwitchStaysOff() {
+        TestJobs.refuses = true
+        shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        show(emptyList())
+        checked()
+        compose.onNodeWithTag("updates-notify-row").performScrollTo().performClick()
+        compose.waitForIdle()
+        // Android said no to the schedule by its result alone: the switch stays off, and the page says why.
+        compose.onNodeWithTag("updates-notify-row").assertIsOff()
+        compose.onNodeWithTag("updates-notify-problem").assertTextEquals(SCHEDULE_REFUSED)
+        assertEquals(red, ink("updates-notify-problem"))
+        assertFalse(UpdateSettings.enabled(context))
+    }
+
+    @Test @Config(shadows = [TestJobs::class]) fun aChannelPickedWhileNotificationsAreOnSaysWhenAndroidRefusesTheNewSchedule() {
+        TestJobs.refuses = false
+        shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        show(listOf(newer))
+        checked()
+        compose.onNodeWithTag("updates-notify-row").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("updates-notify-row").assertIsOn()
+        compose.onNodeWithTag("updates-notify-problem").assertDoesNotExist()
+        assertTrue(UpdateSettings.enabled(context))
+
+        // A channel picked has the background check scheduled again for it; Android can refuse that as it refused the switch.
+        TestJobs.refuses = true
+        pick("Edge")
+        checked()
+        compose.onNodeWithTag("updates-notify-row").assertIsOff()
+        compose.onNodeWithTag("updates-notify-problem").assertTextEquals(SCHEDULE_REFUSED)
+        assertEquals(red, ink("updates-notify-problem"))
+        assertFalse(UpdateSettings.enabled(context))
     }
 }
