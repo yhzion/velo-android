@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.ComposeView
 import io.github.yhzion.velo.ui.KeyBarLayout
 import io.github.yhzion.velo.ui.KeyStroke
 import io.github.yhzion.velo.ui.KeyboardSettings
+import io.github.yhzion.velo.ui.SettingsLevel
 import io.github.yhzion.velo.ui.LocalSettingsOpen
 import io.github.yhzion.velo.ui.SettingsOpen
 import io.github.yhzion.velo.ui.SilenceNote
@@ -102,7 +103,7 @@ class KeyBarEditorInstrumentation : Instrumentation() {
                     setContent {
                         CompositionLocalProvider(LocalSettingsOpen provides SettingsOpen(keyBarLayout = layout)) {
                             VeloTheme(UiSize.Medium) {
-                                Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())) { KeyboardSettings(settings, NoTypingSounds) }
+                                Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())) { KeyboardSettings(settings, NoTypingSounds, SettingsLevel.KeyBar) }
                             }
                         }
                     }

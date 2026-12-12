@@ -68,7 +68,7 @@ class KeyboardPageScrollTest {
                     LocalKeyFeelRules provides FakeKeyFeelRules(byMoment = mapOf(KeyMoment.Lift to Haptic.Constant(HapticFeedbackConstants.LONG_PRESS))),
                 ) {
                     OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
-                        SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Keyboard, open = SettingsOpen(keyBarLayout = layout)))
+                        SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyBar, open = SettingsOpen(keyBarLayout = layout)))
                     }
                 }
             }

@@ -96,7 +96,7 @@ class TryItSendsNothingTest {
                 Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
                     settingsOpen = settingsOpen, onSettings = {}, onTailscale = {})
                 if (settingsOpen) OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
-                    Box(Modifier.fillMaxSize()) { SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Keyboard)) }
+                    Box(Modifier.fillMaxSize()) { SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyFeel)) }
                 }
             } }
         }
