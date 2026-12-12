@@ -9,14 +9,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import io.github.yhzion.velo.TailnetState
+import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.fidelity.CorePackage
+import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.FakeSettingsHost
 import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.ui.theme.OverlayLayer
 import io.github.yhzion.velo.ui.theme.OverlayLayerBox
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -72,5 +84,141 @@ class SettingsShownSettingTest {
         show(setting = null)
         compose.onNodeWithTag("appearance-size-row", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("appearance-cursor-style-row", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test @Config(qualifiers = "w393dp-h852dp-420dpi", shadows = [ShadowVeloCore::class], instrumentedPackages = [CorePackage])
+    fun everyFindShowsItsSettingOnTheCover() = followFinds()
+
+    @Test @Config(qualifiers = "w900dp-h760dp-420dpi", shadows = [ShadowVeloCore::class], instrumentedPackages = [CorePackage])
+    fun everyFindShowsItsSettingBesideTheSearch() = followFinds()
+
+    // SettingsSearchReachTest checks the catalog against an independent route list. Here pick the actual result
+    // button, then require both a visible destination (without scrolling it ourselves) and a consumed request.
+    private fun followFinds() {
+        val lab = Remote("lab", "Lab", "ssh://me@lab.example")
+        // General automation must work without SSH. SSH-only results must skip this first saved remote.
+        val web = Remote("web", "Web", "https://web.example")
+        lateinit var session: SettingsSession
+        lateinit var host: FakeSettingsHost
+        compose.setContent {
+            val context = LocalContext.current
+            host = remember {
+                FakeSettingsHost(context).apply {
+                    saved = listOf(web, lab)
+                    settings.saveRailPosition(RailPosition.Dynamic)
+                    settings.savePaneHighlight(PaneHighlight(null, 0x7FA6F5))
+                    settings.saveKeyBarGrid("Esc;Tab")
+                    settings.saveTapGestures(true)
+                    settings.saveActivitySounds(true)
+                    settings.saveStayConnected(true)
+                    settings.saveTailnet(true)
+                    settings.tailnetControl.select("https://hs.example")
+                    settings.tailnetControl.signedIn()
+                    tailnetState = TailnetState.Running("phone", listOf("100.101.12.7"))
+                }
+            }
+            session = rememberSettingsSession()
+            VeloTheme(UiSize.Medium) {
+                CompositionLocalProvider(
+                    LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalReorderRules provides FakeReorderRules(),
+                    LocalTypingFeelRules provides FakeTypingFeelRules(), LocalKeyLayoutRules provides host.keyLayoutRules,
+                ) {
+                    OverlayLayerBox(remember { OverlayLayer() }, Modifier.fillMaxSize()) {
+                        SettingsPanel(host, onClose = {}, session = session)
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        fun pick(words: String, expected: SettingsRoute, hint: Boolean = false) {
+            compose.runOnIdle {
+                session.toCategories()
+                session.query = words
+            }
+            val hits = searchSettings(words, host.settings, host.saved, host.tailnetState)
+            val hit = hits.first { it.route.remoteId == expected.remoteId }
+            assertEquals(words, expected, hit.route)
+            assertEquals(words, hint, hit.hint != null)
+            compose.onNodeWithTag("settings-search-hit-${hit.key}").performScrollTo().assertIsDisplayed().performClick()
+            compose.waitForIdle()
+            assertEquals(words, expected.category, session.category)
+            assertEquals(words, expected.level, session.level)
+            assertEquals(words, expected.remoteId, session.remoteId)
+            val title = expected.remoteId?.let { id -> host.saved.single { it.id == id }.label }
+                ?: expected.level?.title ?: expected.category!!.title
+            compose.onNodeWithTag("settings-page-title", true).assertTextEquals(title)
+            val tag = expected.setting
+            if (tag == null) {
+                assertNull(words, session.top)
+                compose.onNodeWithTag("settings-page-title", true).assertIsDisplayed()
+            } else {
+                assertEquals(words, tag, session.shown.tag)
+                compose.mainClock.advanceTimeBy(3_500)
+                compose.waitForIdle()
+                assertNull("$words did not mark $tag", session.shown.tag)
+                val visible = if (tag != CONTROL_SERVER) tag else when (controlServerRow(host.settings, host.tailnetState)) {
+                    ControlServerRow.Field -> tag
+                    ControlServerRow.Advanced -> "tailscale-advanced"
+                    ControlServerRow.LogOut -> "tailscale-log-out"
+                    ControlServerRow.Node -> "tailscale-node"
+                }
+                assertVisible(visible)
+            }
+        }
+        for (entry in SettingsCatalog) {
+            val id = when (entry.perRemote) {
+                PerRemote.Any -> web.id
+                PerRemote.Ssh -> lab.id
+                null -> null
+            }
+            pick(entry.title, SettingsRoute(entry.category, entry.level, remoteId = id, setting = entry.tag))
+            if (entry.perRemote == PerRemote.Any) {
+                pick(entry.title, SettingsRoute(entry.category, entry.level, remoteId = lab.id, setting = entry.tag))
+            }
+        }
+        pick(lab.label, SettingsRoute(SettingsCategory.Remotes, SettingsLevel.RemoteDetails, remoteId = lab.id))
+        pick(web.url, SettingsRoute(SettingsCategory.Remotes, SettingsLevel.RemoteDetails, remoteId = web.id))
+        pick("Every remote disconnects", settingRoute("tailscale-log-out"))
+        compose.runOnIdle {
+            host.saved = emptyList()
+            host.tailnetState = TailnetState.Off
+            with(host.settings) {
+                saveRailPosition(RailPosition.Right)
+                savePaneHighlight(PaneHighlight(HighlightPreset.Accent, null))
+                saveKeyBarGrid(null)
+                saveTapGestures(false)
+                saveActivitySounds(false)
+                saveStayConnected(false)
+                saveTailnet(false)
+                with(tailnetControl) { signedOut(login, origin); select("") }
+            }
+        }
+        for (entry in SettingsCatalog) {
+            val prerequisite = entry.needs(host.settings, host.tailnetState)
+            if (entry.perRemote != null) pick(entry.title, settingRoute("remotes-add-remote-row"), hint = true)
+            else if (prerequisite != null) pick(entry.title, prerequisite.route, hint = true)
+        }
+        compose.runOnIdle { host.tailnetState = TailnetState.Running("phone", listOf("100.101.12.7")) }
+        pick("Control server", settingRoute(CONTROL_SERVER), hint = true)
+        compose.runOnIdle { host.settings.tailnetControl.signedIn() }
+        pick("Control server", settingRoute(CONTROL_SERVER), hint = true)
+    }
+
+    private fun assertVisible(tag: String) {
+        val target = when (tag) {
+            "remote-details-host-key" -> hasText("Host key") and hasAnyAncestor(hasTestTag("remote-details-security-group"))
+            "remote-details-tab-starts" -> hasText(TAB_STARTS_TITLE) and hasAnyAncestor(hasTestTag("remote-details-automation-group"))
+            "appearance-highlight-picker" -> hasTestTag("highlight-sv")
+            "font-slot" -> hasTestTag("font-slot-menu")
+            "keyboard-feel" -> hasTestTag("keyboard-feel-list")
+            "ssh-import-key", "ssh-replace-key", "tailscale-log-out", SplitAgainRow -> hasTestTag("$tag-button")
+            "appearance-highlight-custom", "about-copy-version", "about-copy-debug", "font-import-button" -> hasTestTag(tag)
+            else -> when {
+                tag.endsWith("-row") -> hasTestTag(tag)
+                tag.startsWith("alert-") && !tag.endsWith("-notification") && !tag.endsWith("-sound") -> hasTestTag("$tag-title")
+                else -> hasTestTag("$tag-row")
+            }
+        }
+        compose.onNode(target, useUnmergedTree = true).assertIsDisplayed()
     }
 }

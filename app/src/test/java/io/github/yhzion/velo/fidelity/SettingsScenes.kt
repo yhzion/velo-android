@@ -1,11 +1,17 @@
 package io.github.yhzion.velo.fidelity
 
 import android.media.AudioManager
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.DisposableEffect
+import io.github.yhzion.velo.AppController
+import io.github.yhzion.velo.FakeKeySoundCore
+import io.github.yhzion.velo.TerminalFonts
+import io.github.yhzion.velo.ui.FakeRailShake
+import io.github.yhzion.velo.ui.FakeRailTapJudges
+import io.github.yhzion.velo.ui.LocalSshKeptReader
+import io.github.yhzion.velo.ui.PaneHighlight
+import io.github.yhzion.velo.ui.RemoteDetailsPanel
+import io.github.yhzion.velo.ui.SshKept
+import io.github.yhzion.velo.ui.rememberSettingsSession
 import io.github.yhzion.velo.AddedRemoteOffer
 import io.github.yhzion.velo.FakeReplyRules
 import io.github.yhzion.velo.ui.FakeTypingFeelRules
@@ -13,8 +19,6 @@ import io.github.yhzion.velo.ui.SilenceNote
 import io.github.yhzion.velo.ui.RecordingTypingSounds
 import io.github.yhzion.velo.ui.TryHint
 import io.github.yhzion.velo.ui.TypingGroup
-import io.github.yhzion.velo.ui.TypingSettings
-import io.github.yhzion.velo.ui.theme.SettingsPanelSurface
 import io.github.yhzion.velo.ui.LocalTypingFeelRules
 import io.github.yhzion.velo.ui.BoardKeyGroups
 import io.github.yhzion.velo.ui.KeyBarLayout
@@ -97,8 +101,8 @@ import org.robolectric.RuntimeEnvironment
 import kotlin.coroutines.CoroutineContext
 
 /**
- * The settings without an [io.github.yhzion.velo.AppController]: real preferences, fonts,
- * notifications and SSH keys (with the test sealer and key tool), and the rest as given. What a
+ * Settings with real preferences, fonts, notifications and SSH keys (with the test sealer and key tool).
+ * Only Remote Details needs an [AppController]; the other pages use the values given here. What a
  * page reads runs in place ([io]), so the first frame captured has it.
  */
 internal class FakeSettingsHost(val context: Context) : SettingsHost {
@@ -106,6 +110,7 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
     override val io: CoroutineContext = Dispatchers.Unconfined
     override val rasterizer = GlyphRasterizer(context.assets)
     var fonts: List<TerminalFont> = TerminalFont.bundled
+    override var fontStore: TerminalFonts? = null
     override fun fontChoices() = fonts
     override fun importFont(uri: Uri) = emptyList<TerminalFont>()
     override fun pushDisplay() {}
@@ -130,7 +135,18 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
     override fun removeRemote(id: String) {}
     override fun moveRemote(id: String, before: String?) {}
     override val reorderRules: ReorderRules = FakeReorderRules()
-    @Composable override fun RemoteDetails(remote: Remote, onDismiss: () -> Unit) {}
+    // The page needs the controller's stores, not a live connection. Only reading the SSH record is staged.
+    @Composable override fun RemoteDetails(remote: Remote, onDismiss: () -> Unit) {
+        val app = remember {
+            AppController(context.applicationContext, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore())
+        }
+        DisposableEffect(app) { onDispose { app.destroy() } }
+        CompositionLocalProvider(LocalSshKeptReader provides { url ->
+            SshKept("${Uri.parse(url).host}:22", "ssh-ed25519 SHA256:example", null, password = false)
+        }) {
+            RemoteDetailsPanel(app, remote, onDismiss)
+        }
+    }
     override var tailnetState: TailnetState = TailnetState.Off
     override val tailnetPaused = false
     /** What the node shows of its connection (#788); the board sample's node is on the tailnet. */
@@ -228,7 +244,10 @@ private fun FakeSettingsHost.boardSample(context: Context) {
     // The board predates the Connection part (#788): the app draws it for a node that is on, so the canvas follows it.
     tailnetConnection = TailnetConnection(TailnetStep.Connected, TailnetRelay.Region("fra"), visible = 2, udp = TailnetUdp.Works, warnings = emptyList())
     settings.saveTailnet(true)
+    settings.tailnetControl.signedIn()
     settings.saveTailnetName("velo-phone")
+    settings.saveHaptics(true)
+    settings.saveKeySounds(true)
     settings.saveTapGestures(true)
     settings.saveDoubleTapKey(TapKey.Tab)
     settings.saveTripleTapKey(TapKey.Enter)
@@ -244,38 +263,31 @@ private fun FakeSettingsHost.railDynamic(action: RailSwitchAction) {
     settings.saveRailSwitchAction(action)
 }
 
-/**
- * The Keyboard page's Typing group alone, 16 from the sides of the sheet, shown as [group] (the rules' answer for the
- * state the scene draws) with the settings [prepare] leaves.
- */
+/** Each typing state belongs on the Key feel & sounds page, including its breadcrumb on the wide sheet. */
 @Composable
 private fun TypingScene(group: TypingGroup, prepare: Settings.() -> Unit = {}) {
-    val context = LocalContext.current
-    val host = remember { FakeSettingsHost(context).apply { settings.prepare() } }
-    val rules = remember { FakeTypingFeelRules(group) }
-    VeloTheme(UiSize.Medium) {
-        CompositionLocalProvider(LocalKeyLayoutRules provides host.keyLayoutRules, LocalTypingFeelRules provides rules) {
-            SettingsPanelSurface(Modifier.fillMaxSize(), fullScreen = true) {
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) { TypingSettings(host.settings, host.typingSounds) }
-            }
-        }
-    }
+    SettingsScene(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyFeel), typing = group) { settings.prepare() }
 }
 
 /** The settings at [route] as the app draws them, over the black the boards put around the sheet. */
 @Composable
-private fun SettingsScene(route: SettingsRoute, prepare: FakeSettingsHost.() -> Unit = {}) {
+private fun SettingsScene(
+    route: SettingsRoute, query: String = "", typing: TypingGroup? = null, prepare: FakeSettingsHost.() -> Unit = {},
+) {
     val context = LocalContext.current
     val host = remember { FakeSettingsHost(context).apply { boardSample(context); prepare() } }
     val layer = remember { OverlayLayer() }
+    val session = rememberSettingsSession(route)
+    remember(session) { session.query = query }
+    val rules = remember { if (typing == null) FakeTypingFeelRules() else FakeTypingFeelRules(typing) }
     VeloTheme(UiSize.Medium) {
         CompositionLocalProvider(
             LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
-            LocalTypingFeelRules provides FakeTypingFeelRules(), LocalKeyLayoutRules provides host.keyLayoutRules,
+            LocalTypingFeelRules provides rules, LocalKeyLayoutRules provides host.keyLayoutRules,
             LocalReorderRules provides FakeReorderRules(),
         ) {
             OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
-                SettingsPanel(host, onClose = {}, start = route)
+                SettingsPanel(host, onClose = {}, start = route, session = session)
             }
         }
     }
@@ -284,7 +296,15 @@ private fun SettingsScene(route: SettingsRoute, prepare: FakeSettingsHost.() -> 
 /** Every settings screen of the canvas (page "4 설정"), by its screen id. */
 internal val SettingsScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
     "settings-home" to { SettingsScene(SettingsRoute()) },
+    "settings-search" to { SettingsScene(SettingsRoute(), query = "cursor") },
     "settings-appearance" to { SettingsScene(SettingsRoute(SettingsCategory.Appearance)) },
+    "settings-highlight" to {
+        SettingsScene(SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Highlight)) {
+            settings.savePaneHighlight(PaneHighlight(null, 0x7FA6F5))
+        }
+    },
+    "settings-cursor" to { SettingsScene(SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Cursor)) },
+    "settings-workspace" to { SettingsScene(SettingsRoute(SettingsCategory.Workspace)) },
     // The rail's boards (#297, #298): the rail on the right, Dynamic with its Switch action, its menu open, and the
     // menu on a device without a motion sensor, where Shake is listed but dimmed with the reason under it.
     "settings-rail-right" to { SettingsScene(SettingsRoute(SettingsCategory.Workspace)) { settings.saveRailPosition(RailPosition.Right) } },
@@ -305,19 +325,28 @@ internal val SettingsScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
             shakeSensor = 0
         }
     },
-    "settings-font" to { SettingsScene(SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Font)) { fonts = SampleFonts } },
+    "settings-font" to {
+        SettingsScene(SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Font)) {
+            fonts = SampleFonts
+            fontStore = TerminalFonts(context)
+        }
+    },
     "settings-keyboard" to { SettingsScene(SettingsRoute(SettingsCategory.Keyboard)) },
+    "settings-keybar" to { SettingsScene(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyBar)) },
+    "settings-macros" to { SettingsScene(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.Macros)) },
+    "settings-keyfeel" to { SettingsScene(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyFeel)) },
+    "settings-tap-gestures" to { SettingsScene(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.TapGestures)) },
     // The key bar's editor (#382, key bar canvas): the one row to edit, on a screen whose bar has two rows (board
     // SetClosedKeyboard). The lifted key and the remove zone are drawn by a touch (KeyBarEditorTest, the device).
     "settings-keyboard-one-row" to {
-        SettingsScene(SettingsRoute(SettingsCategory.Keyboard, open = SettingsOpen(keyBarLayout = KeyBarLayout.OneRow))) {
+        SettingsScene(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyBar, open = SettingsOpen(keyBarLayout = KeyBarLayout.OneRow))) {
             keyLayoutRules = FakeKeyLayoutRules(grid = true, groups = BoardKeyGroups)
             // The board's twelve keys.
             settings.saveKeyBar(listOf("/", "Ctrl", "Esc", "Tab", "Left", "Down", "Up", "Right", "Enter", "Shift", "Space", "Backspace"))
         }
     },
     // The Typing group in each of its states (#402, key bar canvas: SetTypingSound, SetTypingVibrate, SetTypingMute,
-    // SetTypingSoundsOff, SetTypingOff), alone on the sheet as those boards draw it. What a state dims and says is the
+    // SetTypingSoundsOff, SetTypingOff). What a state dims and says is the
     // core's rule (TypingFeel.zig); its answer for the board's state is written out here.
     "settings-typing-sound" to { TypingScene(TypingGroup(volumeDimmed = false, feelDimmed = false, note = SilenceNote.None, hint = TryHint.Press)) },
     "settings-typing-vibrate" to { TypingScene(TypingGroup(volumeDimmed = false, feelDimmed = false, note = SilenceNote.Vibrate, hint = TryHint.Vibrate)) },
@@ -336,6 +365,10 @@ internal val SettingsScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
     "settings-notif" to { SettingsScene(SettingsRoute(SettingsCategory.Notifications)) { boardNotifications() } },
     // The kinds of alert on their own page (#921), in the board's state: nothing holds a switch back, so no line says why one would.
     "settings-alerts" to { SettingsScene(SettingsRoute(SettingsCategory.Notifications, SettingsLevel.AlertTypes)) { boardNotifications() } },
+    "settings-alert-types" to { SettingsScene(SettingsRoute(SettingsCategory.Notifications, SettingsLevel.AlertTypes)) { boardNotifications() } },
+    "settings-remote-details" to {
+        SettingsScene(SettingsRoute(SettingsCategory.Remotes, SettingsLevel.RemoteDetails, remoteId = "studio-mac"))
+    },
     "settings-remotes" to {
         // Only the unfolded board draws studio-mac's menu open; MenuSpeechTest opens it itself.
         val wide = LocalConfiguration.current.screenWidthDp >= 600 && !LocalMenusShut.current
@@ -385,7 +418,7 @@ private val SampleFonts = listOf(
     TerminalFont("sarasa-term-k-velo", "Sarasa Term K Velo", true, hangul = true),
     TerminalFont("device:Droid Sans Mono", "Droid Sans Mono", true),
     TerminalFont("device:Noto Sans Mono", "Noto Sans Mono", true),
-    TerminalFont("import:ab12:Iosevka Term", "Iosevka Term", true),
+    TerminalFont("import:${"ab12".repeat(16)}:Iosevka Term", "Iosevka Term", true),
 )
 
 /** The SetNotifications block's state: notifications allowed, the battery unrestricted, Work started quiet. */
