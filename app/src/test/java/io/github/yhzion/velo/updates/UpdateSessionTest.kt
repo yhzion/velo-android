@@ -21,6 +21,7 @@ import java.net.URL
 import java.nio.file.Files
 import java.security.cert.Certificate
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.runBlocking
 import javax.net.ssl.HttpsURLConnection
@@ -194,18 +195,18 @@ class UpdateSessionTest {
     @Test fun aDownloadCanceledUnderwayLeavesNeitherItsStagedPartNorTheFile() {
         val bytes = apkBytes()
         val release = releaseOf(bytes)
-        // The server sends its first chunk, then the rest only once the download is canceled.
+        // The server sends its first chunk, holds the next until the download is canceled, then gives all it is asked for.
         val rest = CountDownLatch(1)
+        val sent = AtomicInteger()
         val connection = object : Answer(bytes, bytes.size.toLong()) {
             override fun getInputStream(): InputStream = object : InputStream() {
-                var sent = 0
                 override fun read(): Int = throw UnsupportedOperationException()
                 override fun read(b: ByteArray, off: Int, len: Int): Int {
-                    if (sent > 0) rest.await()
-                    val n = minOf(len, bytes.size - sent)
+                    if (sent.get() > 0) rest.await()
+                    val n = minOf(len, bytes.size - sent.get())
                     if (n == 0) return -1
-                    System.arraycopy(bytes, sent, b, off, n)
-                    sent += n
+                    System.arraycopy(bytes, sent.get(), b, off, n)
+                    sent.addAndGet(n)
                     return n
                 }
             }
@@ -223,6 +224,8 @@ class UpdateSessionTest {
         }
         val left = updateTarget(context.cacheDir, release).parentFile!!.list()
         assertTrue("the canceled download left ${left?.toList()}", left == null || left.isEmpty())
+        // It stopped in the chunk it was holding: that read ended, and no other began.
+        assertTrue("the canceled download read ${sent.get()} of ${bytes.size} bytes", sent.get() <= 2 * 64 * 1024)
     }
 
     @Test fun aCachedApkCountsAsVerifiedOnlyWhileItIsStillTheWholeSignedNewerRelease() {
