@@ -27,6 +27,7 @@ import androidx.compose.ui.test.performScrollTo
 import io.github.yhzion.velo.Settings
 import io.github.yhzion.velo.ui.BoardTheme
 import io.github.yhzion.velo.ui.SettingsCategory
+import io.github.yhzion.velo.ui.SettingsLevel
 import io.github.yhzion.velo.ui.SettingsPanel
 import io.github.yhzion.velo.ui.SettingsRoute
 import io.github.yhzion.velo.ui.theme.OverlayLayer
@@ -64,7 +65,7 @@ class SpaceKeyChipTest {
             CompositionLocalProvider(LocalTypingFeelRules provides FakeTypingFeelRules(), LocalKeyLayoutRules provides keyRules, LocalReorderRules provides FakeReorderRules()) {
                 VeloTheme(UiSize.Medium) {
                     OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
-                        SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Keyboard, open = SettingsOpen(keyBarLayout = KeyBarLayout.OneRow)))
+                        SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyBar, open = SettingsOpen(keyBarLayout = KeyBarLayout.OneRow)))
                     }
                 }
             }

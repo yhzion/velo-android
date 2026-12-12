@@ -19,6 +19,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Terminal: pane search now highlights every match in theme colors, floats its bar over the pane without shrinking it, updates counts without flicker, and keeps your query across panes.
 - Settings: window, tab and screen behaviour have a Workspace category; folding or unfolding keeps the open page, its scroll and what was typed.
 - Settings: a rex://settings link reaches open Settings, once any dialog open in them is closed.
+- Keyboard: the key bar, macros, key feel and tap gestures have their own pages. Keys on the bar stay bright. Velo asks before resetting two rows or discarding a macro draft.
 
 ### Fixed
 

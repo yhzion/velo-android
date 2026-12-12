@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import io.github.yhzion.velo.ui.BoardTheme
 import io.github.yhzion.velo.ui.SettingsCategory
+import io.github.yhzion.velo.ui.SettingsLevel
 import io.github.yhzion.velo.ui.SettingsPanel
 import io.github.yhzion.velo.ui.SettingsRoute
 import io.github.yhzion.velo.ui.TapKey
@@ -52,7 +53,7 @@ class TapKeyMenuSpeechTest {
             val layer = remember { OverlayLayer() }
             BoardTheme {
                 OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
-                    SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Keyboard))
+                    SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.TapGestures))
                 }
             }
         }

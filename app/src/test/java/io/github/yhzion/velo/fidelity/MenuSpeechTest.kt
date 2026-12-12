@@ -35,6 +35,12 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.platform.LocalContext
+import io.github.yhzion.velo.ui.BoardTheme
+import io.github.yhzion.velo.ui.SettingsCategory
+import io.github.yhzion.velo.ui.SettingsLevel
+import io.github.yhzion.velo.ui.SettingsPanel
+import io.github.yhzion.velo.ui.SettingsRoute
 import io.github.yhzion.velo.ui.CameraUnavailableMessage
 import io.github.yhzion.velo.ui.BoardKeyRules
 import io.github.yhzion.velo.ui.LocalKeyLayoutRules
@@ -188,7 +194,13 @@ class MenuSpeechTest(private val width: ScanWidth) {
         Required.map { null to it } + InScene + if (width == ScanWidth.Unfolded) OnlyUnfolded else emptyList()
 
     @Test fun noOptionOfAMenuInAnySceneSaysAThingTwice() {
-        val opened = openEachMenu(FidelityScenes)
+        // The tap menus are on their own page, no longer drawn by the Keyboard category (#920).
+        val taps: @Composable () -> Unit = {
+            val context = LocalContext.current
+            val host = remember { FakeSettingsHost(context).apply { settings.saveTapGestures(true) } }
+            BoardTheme { SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.TapGestures)) }
+        }
+        val opened = openEachMenu(FidelityScenes + ("keyboard-tap-menus" to taps))
         val twiceSaid = opened.flatMap { menu -> menu.options.filter(Speech::saysTwice).map { "${menu.scene}, ${menu.by}: \"${it.joinToString(" | ")}\"" } }
         assertTrue("Said twice in a menu at $width (scene, button, words):\n" + twiceSaid.joinToString("\n"), twiceSaid.isEmpty())
         // Every button opens a menu, but those under a sheet ([Covered]), so none is skipped unseen.

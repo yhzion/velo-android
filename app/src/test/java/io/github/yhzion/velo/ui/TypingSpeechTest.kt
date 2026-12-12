@@ -5,6 +5,8 @@ import android.content.Context
 import android.media.AudioManager
 import android.view.View
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -61,7 +63,7 @@ class TypingSpeechTest {
                 LocalKeyLayoutRules provides BoardKeyRules, LocalReorderRules provides FakeReorderRules(), LocalTypingFeelRules provides typing,
                 LocalKeyFeelRules provides FakeKeyFeelRules(), LocalKeyStrokeRules provides FakeKeyStrokeRules(), LocalHapticOutput provides RecordingHapticOutput(),
             ) {
-                VeloTheme(UiSize.Medium) { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings, sounds) } }
+                VeloTheme(UiSize.Medium) { Column(Modifier.heightIn(max = if (inView == "keyboard-volume-row") 450.dp else 894.dp).fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings, sounds, SettingsLevel.KeyFeel) } }
             }
         }
         compose.waitForIdle()
@@ -72,8 +74,8 @@ class TypingSpeechTest {
     private val polite = View.ACCESSIBILITY_LIVE_REGION_POLITE
 
     @Test fun thePhonePutOnVibrateIsSaidOnceUnderKeySoundsAndOnceUnderTheBar() {
-        // The group under Typing at the view's bottom: the note, as it comes, pushes the bar's line down and not out.
-        show(inView = "keyboard-joystick-group")
+        // The Try it bar in view: the note, as it comes, pushes the bar's line down and not out.
+        show()
         val from = live.mark()
         // The gate hears of the ringer, the group asks the rules again, and their answer names the phone's state.
         sounds.ringerMode = AudioManager.RINGER_MODE_VIBRATE
