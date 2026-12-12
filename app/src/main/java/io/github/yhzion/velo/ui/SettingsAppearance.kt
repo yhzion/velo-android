@@ -24,6 +24,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.yhzion.velo.Settings
@@ -100,7 +102,7 @@ internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
             GroupDivider()
             // The four choices need the whole line. Keep the label close without taking room from the cells.
             Column(Modifier.groupBleed().shownSetting("appearance-bold-bright").testTag("appearance-bold-bright-row")
-                .groupInset().padding(top = VeloTheme.space.s4)) {
+                .groupInset().padding(vertical = VeloTheme.space.s4)) {
                 Text(BOLD_BRIGHT, Modifier.testTag("appearance-bold-bright-label"), style = VeloTheme.type.body, color = VeloTheme.surface.text)
                 BoxWithConstraints {
                     val share = maxWidth >= VeloTheme.medium(280.dp) && LocalDensity.current.fontScale <= 1f
@@ -242,14 +244,20 @@ internal fun cursorThicknessValue(thickness: Float): String =
  * The slider alone says the name and value, even when the words move above it (#200).
  */
 @Composable
-private fun TerminalSlider(tag: String, label: String, value: String, slider: @Composable (Modifier) -> Unit) {
+private fun TerminalSlider(tag: String, label: String, value: String, stops: String, slider: @Composable (Modifier) -> Unit) {
     val space = VeloTheme.space
     val minimum = VeloTheme.sizes.sliderKnob * 7
+    // Measure the stops as separate lines once per text style and scale. Crossing from 9 to 10 must
+    // neither shorten the track nor move it to the next line under the finger (#919).
+    val valueStyle = VeloTheme.type.value
+    val measurer = rememberTextMeasurer(cacheSize = 0)
+    val valueWidth = remember(measurer, valueStyle, stops) { measurer.measure(stops, valueStyle).size.width }
     Layout(
         modifier = Modifier.groupBleed().shownSetting(tag).testTag("$tag-row").fillMaxWidth().groupInset().padding(end = space.s4),
         content = {
             Text(label, Modifier.testTag("$tag-label").saidElsewhere(label), style = VeloTheme.type.body, color = VeloTheme.surface.text)
-            Text(value, Modifier.testTag("$tag-value").saidElsewhere(value), style = VeloTheme.type.value, color = VeloTheme.surface.secondary)
+            Text(value, Modifier.testTag("$tag-value").saidElsewhere(value), style = valueStyle,
+                textAlign = TextAlign.End, color = VeloTheme.surface.secondary)
             slider(Modifier.testTag("$tag-slider").semantics {
                 contentDescription = label
                 stateDescription = value
@@ -259,7 +267,7 @@ private fun TerminalSlider(tag: String, label: String, value: String, slider: @C
         val width = constraints.maxWidth
         val gap = space.s12.roundToPx()
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val end = children[1].measure(loose)
+        val end = children[1].measure(loose.copy(minWidth = valueWidth.coerceAtMost(width)))
         val name = children[0].measure(loose.copy(maxWidth = (width - end.width - gap).coerceAtLeast(0)))
         val remaining = width - name.width - end.width - gap * 2
         val beside = remaining >= minimum.roundToPx()
@@ -277,15 +285,18 @@ private fun TerminalSlider(tag: String, label: String, value: String, slider: @C
     }
 }
 
+private val FontSizes = 8..24
+private val FontSizeStops = FontSizes.joinToString("\n") { fontSizeValue(it.toFloat()) }
+
 @Composable
 private fun FontSizeSetting(host: SettingsHost) {
     val s = host.settings
     val space = VeloTheme.space
-    TerminalSlider("appearance-font-size", FontSizeName, fontSizeValue(s.fontSize)) { modifier ->
+    TerminalSlider("appearance-font-size", FontSizeName, fontSizeValue(s.fontSize), FontSizeStops) { modifier ->
         VeloSlider(
             s.fontSize, { s.saveFontSize(it.roundToInt().toFloat()) },
             modifier,
-            valueRange = 8f..24f, steps = 15,
+            valueRange = FontSizes.first.toFloat()..FontSizes.last.toFloat(), steps = FontSizes.last - FontSizes.first - 1,
             onValueChangeFinished = { host.pushSetting("fontSize", s.fontSize) },
         )
     }
@@ -307,6 +318,7 @@ private const val LineHeightName = "Line height"
  * the range, so the row under it holds still while the slider moves.
  */
 internal val LineHeightScaleRange = 0.9f..1.5f
+private val LineHeightStops = (9..15).joinToString("\n") { lineHeightValue(it / 10f) }
 
 /** The factor as the row and the slider say it: one decimal and a times sign, "1.0×" at the default. */
 internal fun lineHeightValue(scale: Float): String = String.format(Locale.US, "%.1f×", scale)
@@ -319,7 +331,7 @@ internal fun lineHeightValue(scale: Float): String = String.format(Locale.US, "%
 @Composable
 private fun LineHeightSetting(host: SettingsHost) {
     val s = host.settings
-    TerminalSlider("appearance-line-height", LineHeightName, lineHeightValue(s.lineHeightScale)) { modifier ->
+    TerminalSlider("appearance-line-height", LineHeightName, lineHeightValue(s.lineHeightScale), LineHeightStops) { modifier ->
         VeloSlider(
             s.lineHeightScale, { s.saveLineHeightScale(it) },
             modifier,

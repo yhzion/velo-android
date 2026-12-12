@@ -7,6 +7,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Changed
 
 - Keyboard: the key bar, macros, key feel and tap gestures have their own pages. Keys on the bar stay bright. Velo asks before resetting two rows or discarding a macro draft.
+- Settings: Appearance opens separate pages for Highlight color and Cursor. Terminal Font limits new imports to 32 MiB and lets you remove imported fonts after confirmation.
 
 ## 2.37.0 - 2026-12-12
 
@@ -24,7 +25,6 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - Settings: a group's border and the selected option in a row of choices (in popovers too) now stand out clearly; a keyboard-focused slider shows a blue ring; long options wrap at a large text size.
 - Terminal: pane search now highlights every match in theme colors, floats its bar over the pane without shrinking it, updates counts without flicker, and keeps your query across panes.
-- Settings: Appearance opens separate pages for Highlight color and Cursor. Terminal Font limits new imports to 32 MiB and lets you remove imported fonts after confirmation.
 - Settings: window, tab and screen behaviour have a Workspace category; folding or unfolding keeps the open page, its scroll and what was typed.
 - Settings: a rex://settings link reaches open Settings, once any dialog open in them is closed.
 

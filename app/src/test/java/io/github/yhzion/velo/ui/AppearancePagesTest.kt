@@ -92,6 +92,12 @@ class AppearancePagesTest {
         val appearance = tag("appearance-content").getUnclippedBoundsInRoot()
         println("Appearance ${appearance.bottom - appearance.top} $appearance")
         spacing("appearance", "interface", "terminal")
+        val bold = tag("appearance-bold-bright-row").getUnclippedBoundsInRoot()
+        val above = tag("appearance-bold-bright-label").getUnclippedBoundsInRoot().top - bold.top
+        val below = bold.bottom - tag("appearance-bold-bright-options").getUnclippedBoundsInRoot().bottom
+        println("Bold text insets: $above above, $below below")
+        assertEquals("Bold text top inset", 4f, above.value, .5f)
+        assertEquals("Bold text bottom inset", above.value, below.value, .01f)
         uncut("appearance-bold-bright-options", BoldBright.entries.map { it.label })
         tag("appearance-font-grid").assertExists()
         tag("workspace-overview-row").assertDoesNotExist()
@@ -121,6 +127,33 @@ class AppearancePagesTest {
         assertEquals(!kept, fake.settings.keepScreenOn)
         assertEquals(OverviewLayout.Grid, fake.settings.overviewLayout)
         assertEquals(LastTabClose.CloseSession, fake.settings.lastTabClose)
+    }
+
+    @Test fun theFontSizeTrackHoldsStillAcrossNineAndTenAtTheWrappingBoundary() {
+        var scale by mutableFloatStateOf(1.5f)
+        compose.setContent {
+            val route = rememberSettingsSession(SettingsRoute(SettingsCategory.Appearance))
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale), LocalSettingsSession provides route) {
+                VeloTheme(UiSize.Medium) {
+                    Column(Modifier.width(361.dp).verticalScroll(rememberScrollState())) { AppearanceSettings(fake) {} }
+                }
+            }
+        }
+        val slider = tag("appearance-font-size-slider")
+        fun at(size: Int) = slider.performSemanticsAction(SemanticsActions.SetProgress) { it(size.toFloat()) }
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, size.toString())).getUnclippedBoundsInRoot().also {
+                println("Font size $size at ${scale}x: $it")
+            }
+        // At the boundary, a single digit would leave room alongside the label but two would not.
+        for (factor in listOf(1.5f, 1.45f, 1f)) {
+            compose.runOnIdle { scale = factor }
+            val nine = at(9)
+            assertEquals("9 to 10 at $factor", nine, at(10))
+            assertEquals("10 to 9 at $factor", nine, at(9))
+            val label = tag("appearance-font-size-label").getUnclippedBoundsInRoot()
+            if (factor == 1f) assertTrue(nine.left >= label.right)
+            else assertTrue("$factor: $label above $nine", nine.top >= label.bottom)
+        }
     }
 
     @Test fun bothSlidersUseTheWholeLineAtDoubleTextSize() {
