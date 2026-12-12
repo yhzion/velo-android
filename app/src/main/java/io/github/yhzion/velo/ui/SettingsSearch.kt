@@ -90,6 +90,7 @@ private val railDynamic = Prerequisite("Shown when Rail position is Dynamic", "w
 private val tapsOn = Prerequisite("Shown when Use tap gestures is on", "keyboard-tap-gestures", Keyboard, SettingsLevel.TapGestures)
 private val soundsOn = Prerequisite("Shown when Play activity sounds is on", "notifications-sounds", Notifications)
 private val stayOn = Prerequisite("Shown when Stay connected in the background is on", "notifications-stay-connected", Notifications)
+private val customHighlight = Prerequisite("Shown when Custom is chosen", "appearance-highlight-custom", Appearance, SettingsLevel.Highlight)
 
 /**
  * What the control server waits for: nothing while a server of the person's own is its row; else the row that stands
@@ -105,7 +106,10 @@ private fun controlServerNeeds(s: Settings, state: TailnetState): Prerequisite? 
     return Prerequisite(hint, CONTROL_SERVER, Remotes, SettingsLevel.Device)
 }
 
-private const val AlertWords = "alert type, background notification, notification, activity sound, sound, 알림 종류, 백그라운드 알림, 활동 소리"
+// Each alert row's own words, so a name shared with its kind's other rows (활동 소리) names none of them first.
+private const val KindWords = "alert type, 알림 종류"
+private const val NoticeWords = "background notification, notification, 백그라운드 알림, 알림"
+private const val SoundWords = "activity sound, sound, 활동 소리, 소리"
 
 /**
  * A kind of alert and its two switches, each found by what a screen reader says of it ("Activity sound, Work
@@ -115,14 +119,14 @@ private const val AlertWords = "alert type, background notification, notificatio
 private fun alertKind(kind: PaneAlertKind, ko: String): List<SettingEntry> {
     val id = alertTagId(kind)
     val sound = SettingEntry("Activity sound, ${kind.label}", "$ko 활동 소리", Notifications, SettingsLevel.AlertTypes, "alert-$id-sound",
-        words = AlertWords)
+        words = SoundWords)
     if (kind == PaneAlertKind.Terminal) {
-        return listOf(SettingEntry(kind.label, ko, Notifications, SettingsLevel.AlertTypes, "alert-$id-notification", words = AlertWords), sound)
+        return listOf(SettingEntry(kind.label, ko, Notifications, SettingsLevel.AlertTypes, "alert-$id-notification", words = NoticeWords), sound)
     }
     return listOf(
-        SettingEntry(kind.label, ko, Notifications, SettingsLevel.AlertTypes, "alert-$id", words = AlertWords),
+        SettingEntry(kind.label, ko, Notifications, SettingsLevel.AlertTypes, "alert-$id", words = KindWords),
         SettingEntry("Background notification, ${kind.label}", "$ko 백그라운드 알림", Notifications, SettingsLevel.AlertTypes,
-            "alert-$id-notification", words = AlertWords),
+            "alert-$id-notification", words = NoticeWords),
         sound,
     )
 }
@@ -132,6 +136,9 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
     SettingEntry("Size", "크기", Appearance, tag = "appearance-size", words = "interface size, ui size, scale, 화면 크기, 인터페이스"),
     SettingEntry("Pane style", "창 스타일", Appearance, tag = "appearance-pane-style", words = "padding, compact, comfortable, 여백"),
     SettingEntry("Highlight color", "강조 색", Appearance, SettingsLevel.Highlight, words = "accent, active pane, colour, 활성 창, 색상, 하이라이트"),
+    SettingEntry("Custom color", "사용자 지정 색", Appearance, SettingsLevel.Highlight, "appearance-highlight-picker",
+        words = "custom, highlight, color picker, saturation, brightness, 사용자 지정, 색상 선택",
+        notes = listOf("Hue", "Hex", HighlightLowContrastNote), needs = until(customHighlight) { it.paneHighlight.isCustom }),
     SettingEntry("Font", "글꼴", Appearance, SettingsLevel.Font, words = "terminal font, typeface, import font, 폰트, 서체"),
     SettingEntry("Text style", "글꼴 스타일", Appearance, SettingsLevel.Font, "font-slot",
         words = "bold, italic, bold italic, font style, face, 굵게, 기울임, 스타일"),
@@ -184,12 +191,13 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
         words = "keep keyboard open, soft keyboard, ime, 키보드 열기, 키보드 유지"),
     SettingEntry("Open keyboard from its button only", "버튼으로만 키보드 열기", Keyboard, tag = "keyboard-button-only",
         subtitle = KeyboardButtonOnlyCaption, words = "keyboard button, manual, ime, 수동"),
-    SettingEntry("Key feel & sounds", "키감과 소리", Keyboard, SettingsLevel.KeyFeel, "keyboard-haptics",
-        words = "key feel, feel, sound, haptics, 키감, 소리, 진동"),
+    SettingEntry("Key feel & sounds", "키감과 소리", Keyboard, SettingsLevel.KeyFeel, words = "key feel, feel, sound, haptics, 키감, 소리, 진동"),
+    SettingEntry("Key feel", "키감", Keyboard, SettingsLevel.KeyFeel, "keyboard-feel", words = "feel, pebbles, switches, domes, 조약돌, 스위치",
+        notes = KeyFeelPreset.entries.flatMap { listOf(it.label, it.line) } + FeelOffNote),
     SettingEntry("Haptic feedback", "햅틱 피드백", Keyboard, SettingsLevel.KeyFeel, "keyboard-haptics", subtitle = HapticsCaption,
         words = "vibration, haptics, 진동"),
     SettingEntry("Key sounds", "키 소리", Keyboard, SettingsLevel.KeyFeel, "keyboard-key-sounds", subtitle = KeySoundsCaption,
-        words = "click, typing sound, 타자 소리"),
+        words = "click, typing sound, 타자 소리", notes = SilenceNote.entries.mapNotNull { it.words }),
     SettingEntry("Volume", "키 소리 음량", Keyboard, SettingsLevel.KeyFeel, "keyboard-volume", words = "soft, medium, loud, 볼륨"),
     SettingEntry("Tap gestures", "탭 제스처", Keyboard, SettingsLevel.TapGestures, "keyboard-tap-gestures",
         words = "gesture, use tap gestures, double tap, triple tap, 제스처", notes = listOf(EnterWarning)),
@@ -216,9 +224,9 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
 
     SettingEntry("Tailscale", "테일스케일", Remotes, SettingsLevel.Device, words = "vpn, tailnet, this device, node, 이 기기, 노드"),
     SettingEntry("Connect through Velo's own Tailscale node", "Velo 자체 Tailscale 노드로 연결", Remotes, SettingsLevel.Device, "tailscale-node",
-        subtitle = NodeOffExplanation, words = "tailscale, tailnet, vpn, node, on, off, 테일스케일, 노드, 켜기"),
+        subtitle = NodeOffExplanation, words = "tailscale, tailnet, vpn, node, on, off, 테일스케일, 노드, 켜기", notes = listOf(TailnetPausedLine)),
     SettingEntry("Control server", "제어 서버", Remotes, SettingsLevel.Device, CONTROL_SERVER,
-        words = "tailscale, headscale, login server, 로그인 서버", needs = ::controlServerNeeds),
+        words = "tailscale, headscale, login server, 로그인 서버", needs = ::controlServerNeeds, notes = listOf(ControlServerHelp)),
     SettingEntry("Send logs to Tailscale", "Tailscale에 로그 보내기", Remotes, SettingsLevel.Device, "tailscale-send-logs",
         subtitle = SendLogsExplanation, words = "tailscale, logs, flow logs, telemetry, 로그, 테일스케일"),
     SettingEntry("Node name", "노드 이름", Remotes, SettingsLevel.Device, "tailscale-name",
@@ -236,7 +244,7 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
     SettingEntry(TAB_STARTS_TITLE, "새 탭 시작 명령", Remotes, SettingsLevel.RemoteDetails, words = "tab starts, startup command, 새 탭",
         perRemote = PerRemote.Any, notes = listOf(TAB_STARTS_NOTE)),
     SettingEntry("Proxy", "프록시", Remotes, SettingsLevel.RemoteDetails, "remote-details-advanced", words = "socks, socks5, http proxy",
-        perRemote = PerRemote.Ssh, notes = listOf(ROUTE_NOTE)),
+        perRemote = PerRemote.Ssh, notes = listOf(ROUTE_NOTE, PROXY_HOST, PROXY_PORT, PROXY_USERNAME, PROXY_MISSING_NOTE)),
     SettingEntry("Jump hosts", "점프 호스트", Remotes, SettingsLevel.RemoteDetails, "remote-details-advanced",
         words = "jump, bastion, proxyjump, 경유 호스트", perRemote = PerRemote.Ssh, notes = listOf(ROUTE_NOTE)),
     SettingEntry("Host key", "호스트 키", Remotes, SettingsLevel.RemoteDetails, words = "fingerprint, known hosts, forget, 지문",
@@ -277,30 +285,30 @@ internal fun searchSettings(query: String, settings: Settings, saved: List<Remot
     val words = query.trim().lowercase()
     if (words.isEmpty()) return emptyList()
     val found = mutableListOf<Pair<Int, SettingsHit>>()
-    fun offer(title: String, others: List<String?>, hit: () -> SettingsHit) {
-        score(words, title, others.filterNotNull())?.let { found += it to hit() }
+    fun offer(title: String, ko: String, others: List<String?>, hit: () -> SettingsHit) {
+        score(words, title, ko, others.filterNotNull())?.let { found += it to hit() }
     }
     for (entry in SettingsCatalog) {
         val place = placeOf(entry.category, entry.level)
-        val others = listOf(entry.ko, entry.words, entry.subtitle, place) + entry.notes
+        val others = listOf(entry.words, entry.subtitle, place) + entry.notes
         val remotes = when (entry.perRemote) {
             null -> null
             PerRemote.Any -> saved
             PerRemote.Ssh -> saved.filter { isSshLocator(it.url) }
         }
         when {
-            remotes == null -> offer(entry.title, others) {
+            remotes == null -> offer(entry.title, entry.ko, others) {
                 val waits = entry.needs(settings, tailnet)
                 SettingsHit(keyOf(entry.title), entry.title, place, waits?.hint,
                     waits?.route ?: SettingsRoute(entry.category, entry.level, setting = entry.tag))
             }
-            remotes.isEmpty() -> offer(entry.title, others) {
+            remotes.isEmpty() -> offer(entry.title, entry.ko, others) {
                 val hint = if (entry.perRemote == PerRemote.Ssh) "In an SSH remote's details" else "In a saved remote's details"
                 SettingsHit(keyOf(entry.title), entry.title, Remotes.title, hint, settingRoute("remotes-add-remote-row"))
             }
             else -> for (remote in remotes) {
                 val name = remoteName(remote)
-                offer(entry.title, others + name) {
+                offer(entry.title, entry.ko, others + name) {
                     SettingsHit(keyOf(entry.title) + "@" + remote.id, entry.title, "${Remotes.title} › $name", null,
                         SettingsRoute(Remotes, SettingsLevel.RemoteDetails, remoteId = remote.id, setting = entry.tag))
                 }
@@ -309,7 +317,7 @@ internal fun searchSettings(query: String, settings: Settings, saved: List<Remot
     }
     for (remote in saved) {
         val name = remoteName(remote)
-        offer(name, listOf(remote.url, "remote, host, server, 원격, 서버")) {
+        offer(name, "", listOf(remote.url, "remote, host, server, 원격, 서버")) {
             SettingsHit("remote@" + remote.id, name, Remotes.title, null, SettingsRoute(Remotes, SettingsLevel.RemoteDetails, remoteId = remote.id))
         }
     }
@@ -324,16 +332,19 @@ private fun placeOf(category: SettingsCategory, level: SettingsLevel?): String =
 
 private fun keyOf(title: String) = title.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
 
-/** How well [words] name a setting called [title] whose [others] are its other words; null when they do not. */
-private fun score(words: String, title: String, others: List<String>): Int? {
-    val name = title.lowercase()
+/**
+ * How well [words] name a setting called [title] and, in Korean, [ko], whose [others] are its other words; null when
+ * they do not. Either name that is the words comes first, then one that starts with them, then one holding them.
+ */
+private fun score(words: String, title: String, ko: String, others: List<String>): Int? {
+    val names = listOf(title.lowercase(), ko.lowercase()).filter { it.isNotEmpty() }
     val tokens = words.split(' ').filter { it.isNotEmpty() }
-    val all = (listOf(name) + others.map { it.lowercase() }).joinToString(" ")
+    val all = (names + others.map { it.lowercase() }).joinToString(" ")
     if (!tokens.all { it in all } && words.replace(" ", "") !in all.replace(" ", "")) return null
     return when {
-        name == words -> 0
-        name.startsWith(words) -> 1
-        tokens.all { it in name } -> 2
+        names.any { it == words } -> 0
+        names.any { it.startsWith(words) } -> 1
+        names.any { name -> tokens.all { it in name } } -> 2
         else -> 3
     }
 }

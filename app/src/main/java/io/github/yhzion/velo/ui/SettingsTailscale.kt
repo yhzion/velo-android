@@ -145,6 +145,9 @@ internal fun controlServerRow(s: Settings, state: TailnetState): ControlServerRo
 /** The tag the search and links give the control server: the row standing for it marks itself by it ([controlServerRow]). */
 internal const val CONTROL_SERVER = "tailscale-control-server"
 
+/** What the control server's field says under itself; the search finds Control server by it too. */
+internal const val ControlServerHelp = "For Headscale or another control server you run. Sign out before you change it."
+
 /** The Connection part's word for the relay in use ([TailnetRelay]): a region's code as the node writes it. */
 internal fun relayText(relay: TailnetRelay): String = when (relay) {
     TailnetRelay.None -> "None yet"
@@ -347,7 +350,7 @@ internal fun ControlLoginAction(
             modifier = Modifier.shownSetting(marks).semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
             icon = if (expanded) Icons.Default.ExpandMore else Icons.AutoMirrored.Filled.KeyboardArrowRight)
         if (expanded) VeloTextField(draft, { draft = it }, Modifier.fillMaxWidth(), label = "Control server", placeholder = "Tailscale",
-            help = "For Headscale or another control server you run. Sign out before you change it.",
+            help = ControlServerHelp,
             error = if (origin == null) ControlUrlError else null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             tagPrefix = "tailscale-control-server")
     }

@@ -39,6 +39,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import io.github.yhzion.velo.TerminalFont
 import io.github.yhzion.velo.core.Remote
 import androidx.compose.ui.test.onChildAt
 import io.github.yhzion.velo.fidelity.FakeSettingsHost
@@ -88,12 +89,12 @@ class SettingsShellTest {
         }
     }
 
-    private fun show(at: Int, route: SettingsRoute, remotes: List<Remote> = listOf(lab)) {
+    private fun show(at: Int, route: SettingsRoute, remotes: List<Remote> = listOf(lab), fontList: List<TerminalFont>? = null) {
         width = at
         start = route
         compose.setContent {
             val context = LocalContext.current
-            val fake = remember { FakeSettingsHost(context).apply { saved = remotes } }
+            val fake = remember { FakeSettingsHost(context).apply { saved = remotes; fontList?.let { fonts = it } } }
             val host = remember { probing(fake) }
             session = rememberSettingsSession(start, generation)
             SettingsShellFrame(host, fake, width, session, start = start, generation = generation)
@@ -364,6 +365,28 @@ class SettingsShellTest {
         compose.onNodeWithTag("settings-search-hit-font").performClick()
         compose.waitForIdle()
         assertEquals(0f, scrolledList(), 0.5f)
+    }
+
+    @Test fun textStyleFoundWhileTheFontListIsScrolledPastItsMenuBringsTheMenuBackAndMarksIt() {
+        // Enough fonts that the list scrolls its first item, which holds the menu, out of what it composes.
+        show(UnfoldedWidth, SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Font),
+            fontList = TerminalFont.bundled + (1..40).map { TerminalFont("test-mono-$it", "Test Mono $it", true) })
+        val list = compose.onNodeWithTag("font-picker-content")
+        repeat(8) { list.performTouchInput { swipeUp() } }
+        compose.waitForIdle()
+        // The list's first item, which holds the menu, is no longer composed.
+        compose.onNodeWithTag("font-slot-menu").assertDoesNotExist()
+        compose.searchInput().performTextInput("text style")
+        compose.waitForIdle()
+        compose.onNodeWithTag("settings-search-hit-text-style").performClick()
+        compose.waitForIdle()
+        assertEquals("font-slot", session.shown.tag)
+        compose.mainClock.autoAdvance = false
+        compose.mainClock.advanceTimeBy(3_500)
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithTag("font-slot-menu").assertIsDisplayed()
+        // Only the menu's own showing disarms the ask: it was drawn, brought into view and marked.
+        assertNull(session.shown.tag)
     }
 
     @Test fun aSavedRemoteFoundAgainWhileItIsOpenKeepsWhatItsPageHolds() {

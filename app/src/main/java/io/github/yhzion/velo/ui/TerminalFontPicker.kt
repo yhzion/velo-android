@@ -161,6 +161,10 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
     // A search for the Font page shows it from its top ([PageTopEffect]).
     val list = rememberLazyListState()
     PageTopEffect { list.scrollToItem(0) }
+    // A find of Text style, whose menu is the list's first item: the item is brought back first, so the menu is
+    // drawn and takes the ask however far the list was scrolled.
+    val shown = LocalShownSetting.current
+    LaunchedEffect(shown) { if (shown?.tag == "font-slot") list.scrollToItem(0) }
     LazyColumn(Modifier.weight(1f, fill = false).testTag("font-picker-content"), state = list, contentPadding = PaddingValues(bottom = space.s24)) {
         item {
             Column(Modifier.fillMaxWidth().padding(top = space.s8), verticalArrangement = Arrangement.spacedBy(space.s12)) {

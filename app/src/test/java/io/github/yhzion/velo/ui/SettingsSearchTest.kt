@@ -126,6 +126,40 @@ class SettingsSearchTest {
         assertEquals(SettingsLevel.SshKey, first("authorized_keys").route.level)
     }
 
+    @Test fun aSettingsExactEnglishOrKoreanNameFindsItFirst() {
+        // A kind's three rows share their words (활동 소리): the exact name of one of them names that row.
+        assertEquals("alert-work-completed-sound", first("작업 완료 활동 소리").route.setting)
+        assertEquals("alert-work-completed-notification", first("작업 완료 백그라운드 알림").route.setting)
+        assertEquals("alert-work-completed", first("작업 완료").route.setting)
+        assertEquals("alert-work-completed-sound", first("Activity sound, Work completed").route.setting)
+        val saved = listOf(ssh)
+        for (entry in SettingsCatalog) {
+            assertEquals(entry.title, entry.title, first(entry.title, saved).title)
+            assertEquals(entry.ko, entry.title, first(entry.ko, saved).title)
+        }
+    }
+
+    @Test fun aKeyFeelIsFoundByItsNameAndLineAndGoesToTheFeelsNotToHaptics() {
+        val feels = SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyFeel, setting = "keyboard-feel")
+        assertEquals(feels, first("key feel").route)
+        assertEquals(feels, first("Pebbles in hand").route)
+        assertEquals(feels, first("smooth stones meeting").route)
+        assertEquals("keyboard-key-sounds", first("on vibrate").route.setting)
+        assertEquals(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyFeel), first("key feel & sounds").route)
+    }
+
+    @Test fun theCustomHighlightPickerWaitsForCustomAndIsFoundByItsParts() {
+        val hidden = first("hue")
+        assertEquals("Custom color", hidden.title)
+        assertEquals("Shown when Custom is chosen", hidden.hint)
+        assertEquals(SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Highlight, setting = "appearance-highlight-custom"), hidden.route)
+        settings.savePaneHighlight(PaneHighlight(null, 0x7FA6F5))
+        assertEquals(SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Highlight, setting = "appearance-highlight-picker"), first("hard to see").route)
+        assertEquals("remote-details-advanced", first("proxy username", listOf(ssh)).route.setting)
+        assertEquals(CONTROL_SERVER, first("sign out before").route.setting)
+        assertEquals("tailscale-node", first("paused while velo").route.setting)
+    }
+
     @Test fun eachCopyCommandGoesToItsOwnRow() {
         assertEquals("about-copy-version", first("copy version").route.setting)
         assertEquals("about-copy-debug", first("copy debug").route.setting)

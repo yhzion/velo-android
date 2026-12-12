@@ -50,6 +50,7 @@ import io.github.yhzion.velo.ui.theme.groupBleed
 import io.github.yhzion.velo.ui.theme.paragraph
 import io.github.yhzion.velo.ui.theme.rounded
 import io.github.yhzion.velo.ui.theme.textAt
+import io.github.yhzion.velo.ui.theme.shownSetting
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -229,7 +230,9 @@ private fun KeyFeelList(chosen: KeyFeelPreset, dimmed: Boolean, onPick: (KeyFeel
         .padding(start = space.s16, end = space.s16, top = space.s12, bottom = space.s4).semantics { heading() }, style = caption, color = c.secondary)
     if (dimmed) Text(FeelOffNote, Modifier.groupBleed().testTag("keyboard-feel-off-note").fillMaxWidth()
         .padding(start = space.s16, end = space.s16, bottom = space.s4), style = caption, color = c.secondary)
-    Column(Modifier.groupBleed().testTag("keyboard-feel-list").fillMaxWidth().padding(start = space.s4, end = space.s4, bottom = space.s8).selectableGroup()) {
+    // The search's "Key feel" ([SettingsCatalog]) is this list: a page opened at it marks it.
+    Column(Modifier.groupBleed().shownSetting("keyboard-feel").testTag("keyboard-feel-list").fillMaxWidth()
+        .padding(start = space.s4, end = space.s4, bottom = space.s8).selectableGroup()) {
         for (choice in KeyFeelPreset.entries) {
             val checked = choice == chosen
             Row(
