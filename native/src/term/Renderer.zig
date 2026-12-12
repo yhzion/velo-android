@@ -233,6 +233,10 @@ const R = struct {
     glide_start_ns: i128 = 0,
     glide_shown: [2]f32 = .{ 0, 0 },
     glide_have: bool = false,
+    /// The terminal cell the glide's state belongs to: its column, and its row counted from the
+    /// scrollable area's first row, so a row scroll under the cursor is not another cell but the
+    /// same one drawn elsewhere (#906).
+    glide_cell: [2]i64 = .{ 0, 0 },
     glide_active: bool = false,
     /// The next frame the glide asks for, as `Pane.frame_due_ns` has it; 0 when it asks for none.
     glide_due_ns: i128 = 0,
@@ -1076,8 +1080,11 @@ fn buildRows(r: *R) !c.GhosttyRenderStateColors {
     r.viewport = .{ -shift, @as(f32, @floatFromInt(nrows)) * ch - shift };
 
     if (c.ghostty_render_state_get(r.state, c.GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, @ptrCast(&r.rows_it)) != c.GHOSTTY_SUCCESS) return error.Update;
+    // The viewport's first row in the scrollable area: a search hit and a link mark are named by
+    // their row of it, and the glide by the cell's row, which a row scroll moves under the pane
+    // without moving the cursor off its cell (#906).
     var scroll: c.GhosttyTerminalScrollbar = .{};
-    if (p.search_hit != null or p.link_mark != null) _ = c.ghostty_terminal_get(p.term, c.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &scroll);
+    if (p.search_hit != null or p.link_mark != null or p.cursor_look.smooth) _ = c.ghostty_terminal_get(p.term, c.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &scroll);
     r.top = @intCast(scroll.offset);
     while (c.ghostty_render_state_row_iterator_next(r.rows_it)) {
         var y: i32 = 0;
@@ -1133,6 +1140,11 @@ fn assembleFrame(r: *R, colors: c.GhosttyRenderStateColors) !void {
     if (!try appendPreedit(r, colors)) {
         try appendCursor(r, colors);
         r.preedit_start = r.frame.items.len;
+    } else {
+        // The composition draws the cursor itself, so no glide asks for a frame under it: one
+        // left from a glide that began before it would come due once per frame of the text, a
+        // wake whose time has already passed (#906).
+        r.glide_due_ns = 0;
     }
     r.bg_count = bg_end;
     // They are on a row too: cut like one.
@@ -1344,14 +1356,34 @@ const glide_frame_ns: i128 = 16 * std.time.ns_per_ms;
 /// A cursor that moves further than this many cells at once (a scroll) arrives without gliding.
 const glide_cells_max: f32 = 10;
 
+/// Where a running glide draws the cursor at `now` (#906): between from and to on the ease-out
+/// curve, or on the target when the cursor rests. Ease-out cubic: quick off the old cell,
+/// resting on the new one.
+fn glideAt(r: *const R, now: i128) [2]f32 {
+    if (!r.glide_active) return r.glide_to;
+    const elapsed = now - r.glide_start_ns;
+    if (elapsed <= 0) return r.glide_from;
+    if (elapsed >= glide_ns) return r.glide_to;
+    const t: f32 = @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(glide_ns));
+    const left = 1 - t;
+    const eased = 1 - left * left * left;
+    return .{
+        r.glide_from[0] + (r.glide_to[0] - r.glide_from[0]) * eased,
+        r.glide_from[1] + (r.glide_to[1] - r.glide_from[1]) * eased,
+    };
+}
+
 /// Where the cursor is drawn this frame (#906): its cell, or a place on the way there while a
 /// glide runs. Called with the pane lock held, once the cell is known. It keeps the glide's state
 /// and, while the glide runs, asks the pane for its next frame through `Pane.frame_due_ns`, the
-/// loop's wake, so a pane that prints nothing still draws the movement.
-fn glidePosition(r: *R, target: [2]f32, cw: f32, ch: f32) [2]f32 {
+/// loop's wake, so a pane that prints nothing still draws the movement. `cell` is the terminal
+/// cell the cursor is on, so the state follows the text and not the viewport it is drawn in.
+fn glidePosition(r: *R, target: [2]f32, cell: [2]i64, cw: f32, ch: f32) [2]f32 {
+    const now = r.clockNow();
     // A cursor shown for the first time, or one whose Smooth Movement is off, arrives at its
     // cell: a glide from a place the cursor was never seen at would be a rectangle moving alone.
     if (!r.pane.cursor_look.smooth or !r.glide_have) {
+        r.glide_cell = cell;
         r.glide_active = false;
         r.glide_due_ns = 0;
         r.glide_to = target;
@@ -1359,12 +1391,27 @@ fn glidePosition(r: *R, target: [2]f32, cw: f32, ch: f32) [2]f32 {
         r.glide_have = true;
         return target;
     }
-    if (target[0] != r.glide_to[0] or target[1] != r.glide_to[1]) {
-        // A move starts from where the cursor is drawn now, so one that comes mid-glide
-        // continues from there rather than jumping to the old cell or to the new one at once.
-        r.glide_from = r.glide_shown;
+    if (cell[0] == r.glide_cell[0] and cell[1] == r.glide_cell[1]) {
+        // The same cell, drawn somewhere else: the viewport moved under it or the cells were
+        // resized (a row scroll, a pan, a pinch). The cursor belongs to that cell, so its whole
+        // glide goes with it; retargeting here would slide it against text that has already
+        // moved, a row's jump and a slower catch-up the text never made (#906).
+        const dx = target[0] - r.glide_to[0];
+        const dy = target[1] - r.glide_to[1];
+        r.glide_from[0] += dx;
+        r.glide_from[1] += dy;
+        r.glide_shown[0] += dx;
+        r.glide_shown[1] += dy;
         r.glide_to = target;
-        r.glide_start_ns = r.clockNow();
+    } else {
+        // A move starts from where the cursor is at this instant — not where the last frame drew
+        // it, which a target that changes every frame (a pinch, streaming output) would leave it
+        // stuck at — so one that comes mid-glide continues from there rather than jumping to the
+        // old cell or to the new one at once.
+        r.glide_from = glideAt(r, now);
+        r.glide_cell = cell;
+        r.glide_to = target;
+        r.glide_start_ns = now;
         // The cursor of a scroll sweeps many cells: it arrives without dragging across them.
         r.glide_active = @abs(target[0] - r.glide_from[0]) <= glide_cells_max * cw and
             @abs(target[1] - r.glide_from[1]) <= glide_cells_max * ch;
@@ -1374,23 +1421,15 @@ fn glidePosition(r: *R, target: [2]f32, cw: f32, ch: f32) [2]f32 {
         r.glide_shown = target;
         return target;
     }
-    const elapsed = r.clockNow() - r.glide_start_ns;
-    if (elapsed >= glide_ns) {
+    if (now - r.glide_start_ns >= glide_ns) {
         r.glide_active = false;
         r.glide_due_ns = 0;
         r.glide_shown = target;
         return target;
     }
-    // Ease-out cubic: quick off the old cell, resting on the new one.
-    const t: f32 = if (elapsed <= 0) 0 else @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(glide_ns));
-    const left = 1 - t;
-    const eased = 1 - left * left * left;
-    const pos = [2]f32{
-        r.glide_from[0] + (r.glide_to[0] - r.glide_from[0]) * eased,
-        r.glide_from[1] + (r.glide_to[1] - r.glide_from[1]) * eased,
-    };
+    const pos = glideAt(r, now);
     r.glide_shown = pos;
-    const at = r.clockNow() + glide_frame_ns;
+    const at = now + glide_frame_ns;
     r.glide_due_ns = at;
     r.due_ns = at;
     r.pane.frame_due_ns = at;
@@ -1416,7 +1455,10 @@ fn appendCursor(r: *R, colors: c.GhosttyRenderStateColors) !void {
     const w = if (cur.wide_tail or wideAt(r.pane.term, cur.viewport_x, cur.viewport_y)) 2 * cw else cw;
     const y = @as(f32, @floatFromInt(cur.viewport_y)) * ch;
     const look = r.pane.cursor_look;
-    const pos = glidePosition(r, .{ x, y }, cw, ch);
+    // The cell the cursor is on, by its row of the scrollable area: a row scroll moves the
+    // viewport under the cursor without moving the cursor to another cell (#906).
+    const cell = [2]i64{ @as(i64, cur.viewport_x), r.top + @as(i64, cur.viewport_y) };
+    const pos = glidePosition(r, .{ x, y }, cell, cw, ch);
     const moving = r.glide_active;
     x = pos[0];
     const gy = pos[1];
@@ -1452,14 +1494,14 @@ fn appendCursor(r: *R, colors: c.GhosttyRenderStateColors) !void {
         else => {
             try r.frame.append(r.gpa, quad(x, gy, w, ch, rgba(col, 255), if (look.rounded) @min(cw, ch) * 0.25 else null));
             // A block on its way between cells covers a glyph only in part: it is redrawn in its
-            // own colour until the cursor rests on the cell it belongs to.
-            if (moving) return;
+            // own colour until the cursor rests, when the cell it belongs to is drawn in the
+            // background's instead so the glyph under it reads again (#352, #906).
             const cur_col: u16 = if (cur.wide_tail and cur.viewport_x > 0) cur.viewport_x - 1 else cur.viewport_x;
             // In the row's order, so that ink which overlaps keeps its order.
             if (rowAt(r, cur.viewport_y)) |row| for (row.fg.items, row.fg_col.items) |g, cell_col| {
                 if (g.mode != 1) continue;
                 var part = cutX(g, x, x + w) orelse continue;
-                if (cell_col == cur_col) part.color = rgba(colors.background, 255);
+                if (!moving and cell_col == cur_col) part.color = rgba(colors.background, 255);
                 try r.frame.append(r.gpa, part);
             };
         },
@@ -2242,6 +2284,9 @@ test "a cursor with smooth movement glides between cells and asks for its frames
     defer t.deinit();
     t.r.now_fn = Clock.now;
     p.setCursorLook(.{ .smooth = true });
+    // A bar draws the cursor alone, so the frame's last quad is the cursor and not a glyph a
+    // moving block redraws under it.
+    p.setCursorStyle(.bar, true);
     const last = struct {
         fn quad(tt: *TestRenderer) Inst {
             return tt.r.frame.items[tt.r.frame.items.len - 1];
@@ -2290,6 +2335,8 @@ test "a cursor whose smooth movement is off arrives at its cell and asks for no 
     defer t.deinit();
     t.r.now_fn = Clock.now;
     p.setCursorLook(.{ .smooth = false });
+    // A bar draws the cursor alone: the frame's last quad is the cursor.
+    p.setCursorStyle(.bar, true);
     const last = struct {
         fn quad(tt: *TestRenderer) Inst {
             return tt.r.frame.items[tt.r.frame.items.len - 1];
@@ -2322,6 +2369,8 @@ test "a cursor moved again while it glides continues from where it is drawn, and
     defer t.deinit();
     t.r.now_fn = Clock.now;
     p.setCursorLook(.{ .smooth = true });
+    // A bar draws the cursor alone: the frame's last quad is the cursor.
+    p.setCursorStyle(.bar, true);
     const last = struct {
         fn quad(tt: *TestRenderer) Inst {
             return tt.r.frame.items[tt.r.frame.items.len - 1];
@@ -2351,6 +2400,150 @@ test "a cursor moved again while it glides continues from where it is drawn, and
     _ = try t.frame(null);
     try std.testing.expectEqual(@as(f32, 228), last(&t).rect[1]);
     try std.testing.expectEqual(@as(i128, 0), t.r.pane.frame_due_ns);
+}
+
+test "a cursor moved again mid-glide starts from where it is at that instant, not from the last frame's place (#906)" {
+    const Clock = struct {
+        var ns: i128 = 0;
+        fn now() i128 {
+            return ns;
+        }
+    };
+    var source: CountingSource = .{};
+    const p = try Pane.create(std.testing.allocator, .{ .ctx = &source, .rasterize = CountingSource.raster });
+    defer p.destroy();
+    p.setFontSizePx(10); // cell 6x12
+    p.surface_w = 640;
+    p.surface_h = 400;
+    p.write("$ ");
+    var t = try TestRenderer.init(p);
+    defer t.deinit();
+    t.r.now_fn = Clock.now;
+    p.setCursorLook(.{ .smooth = true });
+    // A bar draws the cursor alone: the frame's last quad is the cursor.
+    p.setCursorStyle(.bar, true);
+    const last = struct {
+        fn quad(tt: *TestRenderer) Inst {
+            return tt.r.frame.items[tt.r.frame.items.len - 1];
+        }
+    }.quad;
+
+    _ = try t.frame(null); // the cursor arrives at 12
+    p.write("x"); // to 18: the glide begins from 12
+    _ = try t.frame(null);
+    Clock.ns = glide_ns / 2;
+    _ = try t.frame(null); // drawn between the two cells
+    const drawn = last(&t).rect[0];
+    try std.testing.expect(drawn > 12 and drawn < 18);
+
+    // A third move a moment after the frame that drew it: that frame's place is already behind
+    // the cursor, so the new glide must begin strictly past it instead of at it.
+    Clock.ns = glide_ns * 3 / 4;
+    p.write("y"); // to 24
+    _ = try t.frame(null);
+    try std.testing.expect(last(&t).rect[0] > drawn);
+}
+
+test "a row scroll under a gliding cursor moves it with the text, not one row against it (#906)" {
+    const Clock = struct {
+        var ns: i128 = 0;
+        fn now() i128 {
+            return ns;
+        }
+    };
+    var source: CountingSource = .{};
+    const p = try paneWithHistory(&source); // 24 rows of a 100-line history
+    defer p.destroy();
+    var t = try TestRenderer.init(p);
+    defer t.deinit();
+    t.r.now_fn = Clock.now;
+    p.setCursorStyle(.bar, true);
+    p.setCursorLook(.{ .smooth = true });
+    const last = struct {
+        fn quad(tt: *TestRenderer) Inst {
+            return tt.r.frame.items[tt.r.frame.items.len - 1];
+        }
+    }.quad;
+
+    p.write("\x1b[11;1H"); // the cursor on row 10 of the viewport
+    _ = try t.frame(null); // it arrives there, at y 120
+    p.write("x"); // one cell right: the glide begins
+    _ = try t.frame(null);
+    try std.testing.expectEqual(@as(f32, 120), last(&t).rect[1]);
+
+    // A finger scrolls the history back one whole row: the same cell is drawn a row lower, and
+    // the text with it, so the cursor must be there at once rather than slide down after it.
+    _ = p.pan(0, 12, 0, 0);
+    _ = try t.frame(null);
+    try std.testing.expectEqual(@as(f32, 132), last(&t).rect[1]);
+    try std.testing.expectEqual(@as(f32, 0), last(&t).rect[0]); // still at the start of its glide
+}
+
+test "a composition drawn after a glide leaves no past-due frame behind it (#906)" {
+    const Clock = struct {
+        var ns: i128 = 0;
+        fn now() i128 {
+            return ns;
+        }
+    };
+    var source: CountingSource = .{};
+    const p = try Pane.create(std.testing.allocator, .{ .ctx = &source, .rasterize = CountingSource.raster });
+    defer p.destroy();
+    p.setFontSizePx(10);
+    p.surface_w = 640;
+    p.surface_h = 400;
+    p.write("$ ");
+    var t = try TestRenderer.init(p);
+    defer t.deinit();
+    t.r.now_fn = Clock.now;
+    p.setCursorLook(.{ .smooth = true });
+
+    _ = try t.frame(null);
+    p.write("x"); // a glide begins and asks for its next frame
+    _ = try t.frame(null);
+    try std.testing.expect(t.r.glide_due_ns != 0);
+
+    _ = p.setPreedit("\xed\x95\x9c");
+    p.setPreeditVisible(true);
+    _ = try t.frame(null);
+    // The composition drew the cursor itself, and nothing is left asking for a frame past due.
+    try std.testing.expect(t.r.preedit_start < t.r.frame.items.len);
+    try std.testing.expectEqual(@as(i128, 0), t.r.glide_due_ns);
+}
+
+test "a block on its way between cells redraws the glyph it covers in the glyph's own colour (#906)" {
+    var source: CountingSource = .{};
+    const p = try Pane.create(std.testing.allocator, .{ .ctx = &source, .rasterize = CountingSource.raster });
+    defer p.destroy();
+    p.setFontSizePx(10); // cell 6x12
+    p.surface_w = 640;
+    p.surface_h = 400;
+    p.setTheme(.{ .foreground = .{ 200, 200, 200 }, .background = .{ 10, 10, 10 }, .cursor = .{ 255, 0, 0 } });
+    p.write("ab\x1b[1;1H");
+    var t = try TestRenderer.init(p);
+    defer t.deinit();
+    p.setCursorStyle(.block, true);
+    p.setCursorLook(.{ .smooth = true });
+    const Clock = struct {
+        var ns: i128 = 0;
+        fn now() i128 {
+            return ns;
+        }
+    };
+    t.r.now_fn = Clock.now;
+
+    _ = try t.frame(null); // resting on "a"
+    p.write("\x1b[1;2H"); // one cell right: the glide begins where it was drawn
+    _ = try t.frame(null);
+    const items = t.r.frame.items;
+    try std.testing.expect(items.len >= 2);
+    const block = items[items.len - 2];
+    const glyph = items[items.len - 1];
+    try std.testing.expectEqual(@as(f32, 0), block.rect[0]);
+    try std.testing.expectEqual(@as(f32, 0), glyph.rect[0]);
+    try std.testing.expect(glyph.rect[2] <= 6);
+    try std.testing.expectEqual([4]u8{ 255, 0, 0, 255 }, block.color);
+    try std.testing.expectEqual(t.glyph(0).color, glyph.color);
 }
 
 /// A glyph source that counts what it is asked to draw: every glyph is a full cell of ink.

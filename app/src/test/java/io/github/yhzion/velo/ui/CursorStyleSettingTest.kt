@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.Settings
@@ -70,8 +72,9 @@ class CursorStyleSettingTest {
             }
         }
         compose.waitForIdle()
-        // The panel hands every core the cursor setting as it opens, before any row is touched (#906).
-        pushed.clear()
+        // Opening the page sends nothing: a remote that connects is given the cursor setting with its other settings
+        // (`pushSettings`), so a page opened and left alone moves no state on any core (#906).
+        assertEquals(emptyList<Pair<String, String>>(), pushed)
         fun option(style: CursorStyle) =
             compose.onNode(isSelectable() and hasAnyDescendant(hasTestTag("appearance-cursor-style-${style.saved}")), useUnmergedTree = true)
         option(CursorStyle.Block).performScrollTo().assertIsSelected()
@@ -124,5 +127,68 @@ class CursorStyleSettingTest {
         assertEquals("""{"style":"block","force":false,"thickness":0.5,"rounded":true,"smooth":false}""", cursorSetting(s, 1f).toString())
         assertEquals("50%", cursorThicknessValue(0.5f))
         assertEquals("Default", cursorThicknessValue(0f))
+    }
+
+    /** The Appearance page open on a host that records every setting it hands to a core (#906). */
+    private fun showAppearance(pushed: MutableList<Pair<String, String>>): FakeSettingsHost {
+        lateinit var real: FakeSettingsHost
+        compose.setContent {
+            val context = LocalContext.current
+            val host = remember {
+                real = FakeSettingsHost(context)
+                object : SettingsHost by real {
+                    override fun pushSetting(key: String, value: Any) { pushed += key to value.toString() }
+                }
+            }
+            val layer = remember { OverlayLayer() }
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
+                VeloTheme(UiSize.Medium) {
+                    OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
+                        SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Appearance))
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        return real
+    }
+
+    @Test fun theThicknessSliderSendsTheStopItIsLetGoAtAndItsFirstStopIsDefaultAgain() {
+        val pushed = mutableListOf<Pair<String, String>>()
+        val fake = showAppearance(pushed)
+        // Default: the slider's first stop, the thin bar the cursor had before.
+        assertEquals("Default", cursorThicknessValue(fake.settings.cursorThickness))
+
+        // Let go at half of the cell: the slider's stop, a fraction of it, goes to every core.
+        val slider = compose.onNodeWithTag("appearance-cursor-thickness-slider")
+        slider.performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
+        compose.waitForIdle()
+        assertEquals("cursor" to """{"style":"block","force":false,"thickness":0.5,"rounded":false,"smooth":true}""", pushed.last())
+        assertEquals("50%", cursorThicknessValue(fake.settings.cursorThickness))
+
+        // Its first stop is Default: no thickness in the setting, and the legacy thin bar again.
+        slider.performSemanticsAction(SemanticsActions.SetProgress) { it(0f) }
+        compose.waitForIdle()
+        assertEquals("cursor" to """{"style":"block","force":false,"rounded":false,"smooth":true}""", pushed.last())
+        // Its first stop puts Default back: the setting carries no thickness again.
+        assertEquals("Default", cursorThicknessValue(fake.settings.cursorThickness))
+    }
+
+    @Test fun theRoundedAndSmoothSwitchesAreSentAndSmoothIsOnUntilItIsTurnedOff() {
+        val pushed = mutableListOf<Pair<String, String>>()
+        val fake = showAppearance(pushed)
+        assertTrue(fake.settings.cursorSmooth) // on until the person turns it off
+        compose.onNodeWithTag("appearance-cursor-smooth-row").performScrollTo().assertIsOn()
+        assertEquals(emptyList<Pair<String, String>>(), pushed)
+
+        compose.onNodeWithTag("appearance-cursor-rounded-row").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals("cursor" to """{"style":"block","force":false,"rounded":true,"smooth":true}""", pushed.last())
+
+        compose.onNodeWithTag("appearance-cursor-smooth-row").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals("cursor" to """{"style":"block","force":false,"rounded":true,"smooth":false}""", pushed.last())
+        compose.onNodeWithTag("appearance-cursor-smooth-row").assertIsOff()
+        assertEquals(2, pushed.size)
     }
 }

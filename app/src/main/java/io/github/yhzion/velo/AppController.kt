@@ -737,20 +737,27 @@ class AppController(
     /**
      * Android's animator duration scale (#906): the cursor's Smooth movement follows it, so every core hears the cursor
      * setting again when it changes. Read here rather than by the settings screen, since Reduce Motion reaches the panes
-     * whether or not Settings is open.
+     * whether or not Settings is open. The remotes belong to the main thread, so the setting is re-sent there, as
+     * [readDeviceName] tells them a new name.
      */
     private fun readAnimatorScale() {
         val scale = Global.getFloat(resolver, Global.ANIMATOR_DURATION_SCALE, 1f)
         if (scale == env.animatorScale) return
         env.animatorScale = scale
-        remotes.all.forEach { it.pushCursorSetting() }
+        main.post { if (!destroyed) remotes.all.forEach { it.pushCursorSetting() } }
     }
     private val animatorObserver = object : ContentObserver(main) {
         override fun onChange(selfChange: Boolean) = readAnimatorScale()
     }
     init {
-        env.animatorScale = Global.getFloat(resolver, Global.ANIMATOR_DURATION_SCALE, 1f)
-        resolver.registerContentObserver(Global.getUriFor(Global.ANIMATOR_DURATION_SCALE), false, animatorObserver)
+        // Both on [SystemCalls], as the device name is (#336): registering an observer on the main thread held the
+        // first frame, and the first read is a binder call of its own. Until the read lands a remote is dialed with
+        // the animations' default; a scale that differs re-sends the cursor setting to every remote when it arrives,
+        // and the observer covers what changes after the registration.
+        SystemCalls.submit {
+            if (!destroyed) resolver.registerContentObserver(Global.getUriFor(Global.ANIMATOR_DURATION_SCALE), false, animatorObserver)
+        }
+        SystemCalls.submit { if (!destroyed) readAnimatorScale() }
     }
     private val tailnetDir = File(context.filesDir, "tailscale")
     private val sshDir = File(context.filesDir, "ssh")
@@ -1527,9 +1534,9 @@ class AppController(
         background.update(enabled = false, foreground = false, remotes = 0)
         rexServers.close()
         Tailnet.removeStateListener(onTailnetState)
-        // Queued after its registration, so it takes back what was registered even when that still waited.
+        // Queued after their registrations, so they take back what was registered even when that still waited.
         SystemCalls.submit { resolver.unregisterContentObserver(deviceNameObserver) }
-        resolver.unregisterContentObserver(animatorObserver)
+        SystemCalls.submit { resolver.unregisterContentObserver(animatorObserver) }
         defaultNetwork.close()
         main.removeCallbacks(sshPoll)
         // No key try of this controller runs later: the next one's pool gets its own keys.
