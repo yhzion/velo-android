@@ -1650,6 +1650,116 @@ test "encodeKey" {
     try std.testing.expectEqualStrings("\x1bOA", p.encodeKey(&out, Keys.KEYCODE_DPAD_UP, 0, 0, 0));
 }
 
+test "encodeKey: mode 9001 encodes the five Rex keys as win32 records, and off keeps legacy and Kitty bytes" {
+    const p = try newPane();
+    defer p.destroy();
+    var out: [64]u8 = undefined;
+    const ctrl_shift = Keys.META_CTRL_ON | Keys.META_SHIFT_ON;
+
+    // With mode 9001 off, the five keys keep their legacy encoding.
+    try std.testing.expectEqualStrings("\x1b[27;5;13~", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_CTRL_ON, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[27;2;13~", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_SHIFT_ON, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[27;5;9~", p.encodeKey(&out, Keys.KEYCODE_TAB, Keys.META_CTRL_ON, 0, 0));
+    try std.testing.expectEqualStrings("", p.encodeKey(&out, Keys.KEYCODE_BREAK, Keys.META_CTRL_ON, 0, 0));
+    try std.testing.expectEqualStrings("", p.encodeKey(&out, Keys.KEYCODE_A, ctrl_shift, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[97;6u", p.encodeKey(&out, Keys.KEYCODE_A, ctrl_shift, 'A', 0));
+    try std.testing.expectEqualStrings("", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_CTRL_ON, 0, 1));
+
+    // Kitty keyboard mode with mode 9001 off stays unchanged.
+    p.write("\x1b[>1u");
+    try std.testing.expectEqualStrings("\x1b[13;5u", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_CTRL_ON, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[13;2u", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_SHIFT_ON, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[9;5u", p.encodeKey(&out, Keys.KEYCODE_TAB, Keys.META_CTRL_ON, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[97;6u", p.encodeKey(&out, Keys.KEYCODE_A, ctrl_shift, 0, 0));
+    p.write("\x1b[<u");
+
+    // Mode 9001 on: each of the five Rex keys encodes as a win32 key record
+    // (`CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`), matching libghostty-vt 1.1.0.
+    p.write("\x1b[?9001h");
+    // Ctrl+Enter: VK_RETURN(13), sc 28, LF(10), left_ctrl(8).
+    try std.testing.expectEqualStrings("\x1b[13;28;10;1;8;1_", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_CTRL_ON, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[13;28;10;1;8;1_", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_CTRL_ON, '\n', 0));
+    try std.testing.expectEqualStrings("\x1b[13;28;10;1;8;1_", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_CTRL_ON, 0, 2));
+    try std.testing.expectEqualStrings("\x1b[13;28;10;0;8;1_", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_CTRL_ON, 0, 1));
+    // Shift+Enter: VK_RETURN(13), sc 28, CR(13), shift(16).
+    try std.testing.expectEqualStrings("\x1b[13;28;13;1;16;1_", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_SHIFT_ON, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[13;28;13;1;16;1_", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_SHIFT_ON, '\r', 0));
+    try std.testing.expectEqualStrings("\x1b[13;28;13;0;16;1_", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_SHIFT_ON, 0, 1));
+    // Ctrl+Tab: VK_TAB(9), sc 15, uc 0, left_ctrl(8).
+    try std.testing.expectEqualStrings("\x1b[9;15;0;1;8;1_", p.encodeKey(&out, Keys.KEYCODE_TAB, Keys.META_CTRL_ON, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[9;15;0;1;8;1_", p.encodeKey(&out, Keys.KEYCODE_TAB, Keys.META_CTRL_ON, '\t', 0));
+    try std.testing.expectEqualStrings("\x1b[9;15;0;0;8;1_", p.encodeKey(&out, Keys.KEYCODE_TAB, Keys.META_CTRL_ON, 0, 1));
+    // Ctrl+Break: VK_CANCEL(3), sc 0x46(70), uc 3, enhanced(256)|left_ctrl(8)=264;
+    // Pause alone stays VK_PAUSE(19), sc 69, uc 0, cs 0.
+    try std.testing.expectEqualStrings("\x1b[19;69;0;1;0;1_", p.encodeKey(&out, Keys.KEYCODE_BREAK, 0, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[3;70;3;1;264;1_", p.encodeKey(&out, Keys.KEYCODE_BREAK, Keys.META_CTRL_ON, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[3;70;3;0;264;1_", p.encodeKey(&out, Keys.KEYCODE_BREAK, Keys.META_CTRL_ON, 0, 1));
+    // Ctrl+Shift+letter: VK_A(65), sc 30, uc 1, shift(16)|left_ctrl(8)=24, with or without unicode.
+    try std.testing.expectEqualStrings("\x1b[65;30;1;1;24;1_", p.encodeKey(&out, Keys.KEYCODE_A, ctrl_shift, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[65;30;1;1;24;1_", p.encodeKey(&out, Keys.KEYCODE_A, ctrl_shift, 'A', 0));
+    try std.testing.expectEqualStrings("\x1b[65;30;1;0;24;1_", p.encodeKey(&out, Keys.KEYCODE_A, ctrl_shift, 0, 1));
+    try std.testing.expectEqualStrings("\x1b[67;46;3;1;24;1_", p.encodeKey(&out, Keys.KEYCODE_A + 2, ctrl_shift, 0, 0));
+
+    // Kitty keyboard flags take precedence while mode 9001 stays set, and
+    // popping Kitty resumes win32 records.
+    p.write("\x1b[>1u");
+    try std.testing.expectEqualStrings("\x1b[13;5u", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_CTRL_ON, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[97;6u", p.encodeKey(&out, Keys.KEYCODE_A, ctrl_shift, 0, 0));
+    p.write("\x1b[<u");
+    try std.testing.expectEqualStrings("\x1b[13;28;10;1;8;1_", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_CTRL_ON, 0, 0));
+
+    // Mode 9001 off again: `set_from_terminal` resets the option, so keys
+    // return to legacy and Kitty bytes and releases produce nothing.
+    p.write("\x1b[?9001l");
+    try std.testing.expectEqualStrings("\x1b[27;5;13~", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_CTRL_ON, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[27;2;13~", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_SHIFT_ON, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[27;5;9~", p.encodeKey(&out, Keys.KEYCODE_TAB, Keys.META_CTRL_ON, 0, 0));
+    try std.testing.expectEqualStrings("", p.encodeKey(&out, Keys.KEYCODE_BREAK, Keys.META_CTRL_ON, 0, 0));
+    try std.testing.expectEqualStrings("", p.encodeKey(&out, Keys.KEYCODE_A, ctrl_shift, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[97;6u", p.encodeKey(&out, Keys.KEYCODE_A, ctrl_shift, 'A', 0));
+    try std.testing.expectEqualStrings("A", p.encodeKey(&out, Keys.KEYCODE_A, Keys.META_SHIFT_ON, 'A', 0));
+    try std.testing.expectEqualStrings(" ", p.encodeKey(&out, Keys.KEYCODE_SPACE, Keys.META_SHIFT_ON, ' ', 0));
+    try std.testing.expectEqualStrings("", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_CTRL_ON, 0, 1));
+    p.write("\x1b[>1u");
+    try std.testing.expectEqualStrings("\x1b[13;5u", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_CTRL_ON, 0, 0));
+}
+
+test "encodeKey: win32 modifier bits follow libghostty-vt's ControlKeyState table" {
+    const p = try newPane();
+    defer p.destroy();
+    var out: [64]u8 = undefined;
+    p.write("\x1b[?9001h");
+
+    // Cs bits from libghostty-vt ControlKeyState: left_alt=2, left_ctrl=8,
+    // shift=16, num_lock=32, caps_lock=128, enhanced=256.
+    try std.testing.expectEqualStrings("\x1b[65;30;97;1;0;1_", p.encodeKey(&out, Keys.KEYCODE_A, 0, 'a', 0));
+    try std.testing.expectEqualStrings("\x1b[65;30;1;1;8;1_", p.encodeKey(&out, Keys.KEYCODE_A, Keys.META_CTRL_ON, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[65;30;65;1;16;1_", p.encodeKey(&out, Keys.KEYCODE_A, Keys.META_SHIFT_ON, 'A', 0));
+    try std.testing.expectEqualStrings("\x1b[65;30;1;1;24;1_", p.encodeKey(&out, Keys.KEYCODE_A, Keys.META_CTRL_ON | Keys.META_SHIFT_ON, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[65;30;97;1;2;1_", p.encodeKey(&out, Keys.KEYCODE_A, Keys.META_ALT_ON, 'a', 0));
+    try std.testing.expectEqualStrings("\x1b[13;28;0;1;26;1_", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_CTRL_ON | Keys.META_SHIFT_ON | Keys.META_ALT_ON, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[65;30;65;1;128;1_", p.encodeKey(&out, Keys.KEYCODE_A, Keys.META_CAPS_LOCK_ON, 'A', 0));
+    try std.testing.expectEqualStrings("\x1b[65;30;97;1;32;1_", p.encodeKey(&out, Keys.KEYCODE_A, Keys.META_NUM_LOCK_ON, 'a', 0));
+    try std.testing.expectEqualStrings("\x1b[3;70;3;1;264;1_", p.encodeKey(&out, Keys.KEYCODE_BREAK, Keys.META_CTRL_ON, 0, 0));
+}
+
+test "encodeKey: a text-only key event still goes out as text while mode 9001 is on" {
+    const p = try newPane();
+    defer p.destroy();
+    var out: [64]u8 = undefined;
+
+    try std.testing.expectEqualStrings("a", p.encodeKey(&out, 0, 0, 'a', 0));
+    try std.testing.expectEqualStrings("한", p.encodeKey(&out, 0, 0, 0xD55C, 0));
+
+    p.write("\x1b[?9001h");
+    // Unidentified key carrying text (committed text with no physical key code)
+    // and composed text on a function key go out verbatim as UTF-8.
+    try std.testing.expectEqualStrings("a", p.encodeKey(&out, 0, 0, 'a', 0));
+    try std.testing.expectEqualStrings("한", p.encodeKey(&out, 0, 0, 0xD55C, 0));
+    try std.testing.expectEqualStrings("한", p.encodeKey(&out, Keys.KEYCODE_ENTER, 0, 0xD55C, 0));
+    try std.testing.expectEqualStrings("", p.encodeKey(&out, 0, 0, 'a', 1));
+}
+
 var window_a: u8 = 0;
 var window_b: u8 = 0;
 

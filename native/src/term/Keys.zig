@@ -37,6 +37,7 @@ pub const KEYCODE_PAGE_UP: i32 = 92;
 pub const KEYCODE_PAGE_DOWN: i32 = 93;
 pub const KEYCODE_ESCAPE: i32 = 111;
 pub const KEYCODE_FORWARD_DEL: i32 = 112;
+pub const KEYCODE_BREAK: i32 = 121;
 pub const KEYCODE_MOVE_HOME: i32 = 122;
 pub const KEYCODE_MOVE_END: i32 = 123;
 pub const KEYCODE_INSERT: i32 = 124;
@@ -85,6 +86,7 @@ pub fn mapKey(code: i32) Mapped {
         KEYCODE_PAGE_DOWN => .{ c.GHOSTTY_KEY_PAGE_DOWN, 0 },
         KEYCODE_ESCAPE => .{ c.GHOSTTY_KEY_ESCAPE, 0 },
         KEYCODE_FORWARD_DEL => .{ c.GHOSTTY_KEY_DELETE, 0 },
+        KEYCODE_BREAK => .{ c.GHOSTTY_KEY_PAUSE, 0 },
         KEYCODE_MOVE_HOME => .{ c.GHOSTTY_KEY_HOME, 0 },
         KEYCODE_MOVE_END => .{ c.GHOSTTY_KEY_END, 0 },
         KEYCODE_INSERT => .{ c.GHOSTTY_KEY_INSERT, 0 },
