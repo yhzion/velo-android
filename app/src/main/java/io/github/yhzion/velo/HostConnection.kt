@@ -161,6 +161,7 @@ open class HostConnection(
     private val coreLock = Any()
     /** Serializes off-UI-thread search finds and drops cancelled/stale queries before they reach [find] (#911). */
     internal val searchGate = SearchFindGate()
+    /** True while the first dial waits (for the node, or the SSH pool, to start): nothing dials yet. */
     val waitingToDial: Boolean get() = waiting
     /** The app's store of saved remotes ([CoreEnv.store]): the tabs muted on this remote are kept in it (#644). */
     val store: HostStore get() = env.store
@@ -788,10 +789,14 @@ open class HostConnection(
     fun selectAll(block: String): Boolean = copyModeKey(block, android.view.KeyEvent.KEYCODE_A, false)
     /** A palette jump of the pane's viewport; true when it moved. Local: nothing is sent to the program. */
     fun jump(block: String, to: PaneJump): Boolean = !destroyed && VeloCore.paneJump(core, block, to.ordinal)
-    fun find(block: String, needle: String, direction: Int = 0, topInsetPx: Int = 0): Long =
-        synchronized(coreLock) {
-            if (destroyed) -1 else VeloCore.paneFind(core, block, needle, direction, topInsetPx)
+    fun find(block: String, needle: String, direction: Int = 0, topInsetPx: Int = 0): Long {
+        // Early volatile check keeps main-thread cleanups from blocking on `coreLock` while
+        // `destroyCore` joins a slow dial thread; the in-lock re-check guards against UAF (#911).
+        if (destroyed) return -1L
+        return synchronized(coreLock) {
+            if (destroyed) -1L else VeloCore.paneFind(core, block, needle, direction, topInsetPx)
         }
+    }
     fun viewportText(block: String): String = if (destroyed) "" else VeloCore.paneCopy(core, block, true)
     /** Select the word at pane-local pixel (x, y), or clear on a blank cell. */
     fun selectWord(block: String, x: Float, y: Float) {

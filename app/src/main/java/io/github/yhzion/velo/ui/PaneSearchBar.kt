@@ -283,13 +283,17 @@ internal fun PaneSearchOverlay(
             wasActive = true
         } else if (wasActive) {
             wasActive = false
-            val clearEpoch = conn.searchGate.advance(block)
-            conn.searchGate.runClear(block, clearEpoch) { conn.find(block, "", 0, 0) }
+            if (host.targetBlock != block) {
+                val clearEpoch = conn.searchGate.advance(block)
+                conn.searchGate.runClear(block, clearEpoch) { conn.find(block, "", 0, 0) }
+            }
         }
     }
     DisposableEffect(conn, block) {
         onDispose {
-            if (wasActive) {
+            // Keep the native search and its selection alive if `PaneCard` merely remounted for
+            // the same target (zoom toggle, sibling close, docked<->floating, #911).
+            if (wasActive && host.targetBlock != block) {
                 wasActive = false
                 conn.searchGate.clearSync(block) { conn.find(block, "", 0, 0) }
             }

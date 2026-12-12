@@ -288,9 +288,11 @@ class ShadowVeloCore {
             pointerScrolls += "$block $dxPx $dyPx $xPx $yPx"
         }
 
-        /** Cores passed to `destroy`, in order, since a test last cleared it (#911). */
+        /** Cores passed to `destroy`, plus an optional hook [onDestroy] for lock-contention tests (#911). */
         val destroyedCores = CopyOnWriteArrayList<Long>()
+        @Volatile var onDestroy: (() -> Unit)? = null
         @JvmStatic @Implementation fun destroy(core: Long) {
+            onDestroy?.invoke()
             destroyedCores += core
         }
 

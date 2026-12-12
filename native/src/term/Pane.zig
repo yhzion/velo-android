@@ -692,6 +692,8 @@ pub const Pane = struct {
     search_hit: ?SearchHit = null,
     /// Matches on the visible viewport rows, in screen coordinates, owned by `gpa` (#911).
     search_hits: std.ArrayList(SearchHit) = .empty,
+    /// Monotonic timestamp (ns) of the last search feed/sync (`syncSearchLocked`, #911).
+    search_sync_ns: i128 = 0,
     /// Keyboard copy mode is open on this pane (`copyModeKey` 0 until Escape): a find moves its cursor.
     copy_mode: bool = false,
     /// The cursor's column before a whole-line extension put it at a row's edge; the next copy-mode move starts there.
@@ -933,12 +935,16 @@ pub const Pane = struct {
         defer self.lock.unlock();
         const screen = self.activeScreenLocked();
         c.ghostty_terminal_vt_write(self.term, bytes.ptr, bytes.len);
+        const screen_changed = self.activeScreenLocked() != screen;
         // Ghostty applies a default cursor shape to the active screen only, and a screen that
         // becomes active (`CSI ?1049 h`/`l`) keeps the shape it had. Apply it again there: a
         // shape the program chose stays, because Ghostty applies the default only while the
         // cursor follows it.
-        if (self.activeScreenLocked() != screen) self.applyCursorStyleLocked();
+        if (screen_changed) self.applyCursorStyleLocked();
         self.bump();
+        // Refresh a live search immediately on alternate-screen switch, else throttled to at most
+        // every `search_sync_interval_ns` so eviction or in-place overwrites do not paint stale cells.
+        self.syncSearchLocked(screen_changed);
     }
 
     fn activeScreenLocked(self: *const Pane) c.GhosttyTerminalScreen {
@@ -969,6 +975,8 @@ pub const Pane = struct {
         _ = c.ghostty_terminal_resize(self.term, cols, rows, @max(cell_w_px, 1), @max(cell_h_px, 1));
         self.pointer_off = null; // the lines are divided anew: the rows are others now
         self.bump();
+        // Reflow changes hit coordinates immediately: refresh both `search_hits` and `search_hit`.
+        self.syncSearchLocked(true);
     }
 
     /// The cursor shape a program that asks for none gets, and whether it stays when the
@@ -1492,7 +1500,7 @@ pub const Pane = struct {
             self.scroll_off -= @as(f32, @floatFromInt(rows)) * ch;
         }
         if (after.offset == 0) self.scroll_off = @min(self.scroll_off, 0);
-        if (rows != 0 and after.offset != before.offset) self.syncSearchViewportLocked();
+        if (rows != 0 and after.offset != before.offset) self.syncSearchLocked(true);
         if (after.offset + after.len == after.total) self.scroll_off = @max(self.scroll_off, 0);
         // After the ends had their say: a turn past either leaves nothing to take back.
         if (source == .pointer) self.pointer_off = if (left != 0) self.scroll_off else kept;
@@ -1789,7 +1797,7 @@ pub const Pane = struct {
             if (self.surface_h != 0) self.pan_y = revealCell(self.pan_y, self.pad, 0, self.cellSizeLocked().h, self.surface_h);
             self.clampPanBoundsLocked();
         }
-        if (row_moved) self.syncSearchViewportLocked();
+        if (row_moved) self.syncSearchLocked(true);
         if (!row_moved and self.pan_y == pan_y and self.scroll_off == scroll_off) return false;
         self.wake = true;
         self.lock.signal();
@@ -1816,7 +1824,7 @@ pub const Pane = struct {
             self.scrollRestLocked();
             self.pointer_off = null;
             _ = c.ghostty_terminal_scroll_viewport(self.term, .{ .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM });
-            self.syncSearchViewportLocked();
+            self.syncSearchLocked(true);
             self.reveal_ready_cursor = true;
             self.clampPanLocked();
             return true;
@@ -1883,7 +1891,7 @@ pub const Pane = struct {
             .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW,
             .value = .{ .row = @intCast(top) },
         });
-        if (top != bar.offset) self.syncSearchViewportLocked();
+        if (top != bar.offset) self.syncSearchLocked(true);
         self.scrollRestLocked();
         self.pointer_off = null;
         const cs = self.cellSizeLocked();
@@ -2240,19 +2248,65 @@ pub const Pane = struct {
         try self.replaceSearchHitsLocked(next.items);
     }
 
-    fn syncSearchViewportLocked(self: *Pane) void {
+    /// Minimum monotonic interval between search refreshes triggered by ordinary terminal writes (#911).
+    const search_sync_interval_ns: i128 = 100 * std.time.ns_per_ms;
+
+    fn refreshSelectedHitLocked(self: *Pane) void {
+        if (self.search == null) {
+            self.setSearchHitLocked(null);
+            return;
+        }
+        var match: c.GhosttySelection = .{};
+        var hit: SearchHit = undefined;
+        if (c.ghostty_search_get(self.search, c.GHOSTTY_SEARCH_DATA_SELECTED_MATCH, &match) == c.GHOSTTY_SUCCESS and
+            c.ghostty_terminal_point_from_grid_ref(self.term, &match.start, c.GHOSTTY_POINT_TAG_SCREEN, &hit.start) == c.GHOSTTY_SUCCESS and
+            c.ghostty_terminal_point_from_grid_ref(self.term, &match.end, c.GHOSTTY_POINT_TAG_SCREEN, &hit.end) == c.GHOSTTY_SUCCESS)
+        {
+            self.setSearchHitLocked(hit);
+        } else {
+            self.setSearchHitLocked(null);
+        }
+    }
+
+    /// Refresh `search_hits` and `search_hit` while a search is live without scrolling the
+    /// viewport (#911). When `force` is false (ordinary output), throttled by `search_sync_ns`
+    /// so a fast log does not feed on every write; resize, screen switch, and scroll pass true.
+    fn syncSearchLocked(self: *Pane, force: bool) void {
         if (self.search == null) return;
+        const now = monoNow();
+        if (!force and self.search_sync_ns != 0 and now - self.search_sync_ns < search_sync_interval_ns) return;
+        self.search_sync_ns = now;
         if (c.ghostty_search_feed(self.search) != c.GHOSTTY_SUCCESS) return;
+        self.search_gen = self.generation();
+        var status: c.GhosttySearchStatus = undefined;
+        for (0..4) |_| {
+            if (c.ghostty_search_tick(self.search, &status) != c.GHOSTTY_SUCCESS) break;
+            if (status != c.GHOSTTY_SEARCH_STATUS_RUNNING) break;
+        }
+        var count: usize = 0;
+        var index: usize = 0;
+        _ = c.ghostty_search_get(self.search, c.GHOSTTY_SEARCH_DATA_TOTAL_MATCHES, &count);
+        const selected = c.ghostty_search_get(self.search, c.GHOSTTY_SEARCH_DATA_SELECTED_INDEX, &index) == c.GHOSTTY_SUCCESS;
+        // If no selection survived (for example after resize reset `ScreenSearch`), pick the newest
+        // match without moving the viewport (`GHOSTTY_SEARCH_SCROLL_NONE`).
+        if (count > 0 and !selected) {
+            const none: c.GhosttySearchScroll = c.GHOSTTY_SEARCH_SCROLL_NONE;
+            const restore: c.GhosttySearchScroll = c.GHOSTTY_SEARCH_SCROLL_IF_NEEDED;
+            _ = c.ghostty_search_set(self.search, c.GHOSTTY_SEARCH_OPT_SELECT_SCROLL, &none);
+            _ = c.ghostty_search_select_next(self.search);
+            _ = c.ghostty_search_set(self.search, c.GHOSTTY_SEARCH_OPT_SELECT_SCROLL, &restore);
+        }
+        self.refreshSelectedHitLocked();
         self.refreshViewportHitsLocked() catch {};
     }
 
     fn closeSearchLocked(self: *Pane) void {
         c.ghostty_search_free(self.search);
         self.search = null;
+        self.search_sync_ns = 0;
         self.setSearchHitLocked(null);
         self.clearSearchHitsLocked();
     }
-
     /// One bounded step on the current screen and its local history. Selection is
     /// independent of touch selection. `top_inset_px` reserves the top of the pane
     /// surface (for the floating search bar) when scrolling to reveal a match (#911).
@@ -2274,6 +2328,7 @@ pub const Pane = struct {
         if (self.search_gen != self.generation() or status == c.GHOSTTY_SEARCH_STATUS_FEED_REQUIRED) {
             if (c.ghostty_search_feed(self.search) != c.GHOSTTY_SUCCESS) return error.SearchUnavailable;
             self.search_gen = self.generation();
+            self.search_sync_ns = monoNow();
         }
         for (0..4) |_| {
             if (c.ghostty_search_tick(self.search, &status) != c.GHOSTTY_SUCCESS) return error.SearchUnavailable;
@@ -2317,6 +2372,7 @@ pub const Pane = struct {
         // the earlier feed; re-feed so `VIEWPORT_MATCHES` reflects the viewport actually shown.
         if (navigate) {
             if (c.ghostty_search_feed(self.search) != c.GHOSTTY_SUCCESS) return error.SearchUnavailable;
+            self.search_sync_ns = monoNow();
             _ = c.ghostty_search_get(self.search, c.GHOSTTY_SEARCH_DATA_STATUS, &status);
             _ = c.ghostty_search_get(self.search, c.GHOSTTY_SEARCH_DATA_TOTAL_MATCHES, &count);
         }

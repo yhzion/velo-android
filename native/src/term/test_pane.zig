@@ -3359,6 +3359,55 @@ test "find survives terminal writes and re-feeds to count and highlight new matc
     try std.testing.expectEqual(@as(usize, 2), pane.search_hits.items.len);
 }
 
+test "find refreshes hit coordinates on resize, alt-screen switch, and throttled overwrite, and does nothing with no live search (#911)" {
+    // (c) No refresh runs when no search is live.
+    const idle = try newPane();
+    defer idle.destroy();
+    idle.resize(16, 4, 6, 12);
+    idle.write("needle here\r\n");
+    idle.resize(8, 4, 6, 12);
+    try std.testing.expectEqual(@as(i128, 0), idle.search_sync_ns);
+    try std.testing.expect(idle.search == null and idle.search_hit == null and idle.search_hits.items.len == 0);
+
+    // (b1) Resize reflows "needle" onto row 1: both `search_hit` and `search_hits` must move off row 0.
+    const pane = try newPane();
+    defer pane.destroy();
+    pane.setFontSizePx(10); // 6x12 cells
+    pane.resize(20, 6, 6, 12);
+    pane.surface_w = 120;
+    pane.surface_h = 72;
+    pane.write("0123456789needle");
+    _ = try findComplete(pane, "needle", 0);
+    try std.testing.expectEqual(@as(u32, 0), pane.search_hit.?.start.y);
+    try std.testing.expectEqual(@as(u16, 10), pane.search_hit.?.start.x);
+
+    // Narrowing to 10 cols pushes "needle" onto row 1 col 0..5.
+    pane.resize(10, 6, 6, 12);
+    try std.testing.expect(pane.search_hit != null);
+    try std.testing.expectEqual(@as(u32, 1), pane.search_hit.?.start.y);
+    try std.testing.expectEqual(@as(u16, 0), pane.search_hit.?.start.x);
+    try std.testing.expectEqual(@as(usize, 1), pane.search_hits.items.len);
+    for (pane.search_hits.items) |h| {
+        try std.testing.expectEqual(@as(u32, 1), h.start.y);
+        try std.testing.expect(!h.contains(10, 0));
+    }
+
+    // (b2) Alternate-screen switch clears primary hits immediately without waiting for `find`.
+    pane.write("\x1b[?1049h");
+    try std.testing.expect(pane.search_hit == null);
+    try std.testing.expectEqual(@as(usize, 0), pane.search_hits.items.len);
+    // Switching back restores primary hits immediately.
+    pane.write("\x1b[?1049l");
+    try std.testing.expect(pane.search_hit != null);
+    try std.testing.expectEqual(@as(usize, 1), pane.search_hits.items.len);
+
+    // (b3) In-place row overwrite after the throttle window clears the stale hit on `write`.
+    pane.search_sync_ns = 1; // simulate >= 100 ms elapsed since last sync
+    pane.write("\rplain     ");
+    try std.testing.expect(pane.search_hit == null);
+    try std.testing.expectEqual(@as(usize, 0), pane.search_hits.items.len);
+}
+
 test {
     _ = @import("test_links.zig");
     // The renderer's own tests (its GL-free part).

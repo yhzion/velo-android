@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -489,6 +491,143 @@ class PaneSearchBarTest {
         }
         assertEquals(null, lateResult)
         assertEquals(listOf("clear:"), calls.toList())
+    }
+
+    @Test fun findAfterDestroyReturnsImmediatelyWhileDestroyCoreHoldsLock() {
+        ShadowVeloCore.finds.clear()
+        ShadowVeloCore.destroyedCores.clear()
+        val window = WindowInfo("tab", layout = LayoutNode(block = "b1"))
+        val conn = fakeConnection(ApplicationProvider.getApplicationContext(), UiState(status = "connected", window = window.id, windows = listOf(window)))
+        val destroyEntered = CountDownLatch(1)
+        val destroyRelease = CountDownLatch(1)
+        ShadowVeloCore.onDestroy = {
+            destroyEntered.countDown()
+            destroyRelease.await(5, TimeUnit.SECONDS)
+        }
+        try {
+            conn.destroy()
+            assertTrue("destroyCore did not enter VeloCore.destroy", destroyEntered.await(2, TimeUnit.SECONDS))
+
+            // While `destroyCore` holds `coreLock`, a main-thread clear `find` must return -1
+            // immediately via the early `destroyed` check rather than blocking until destroy finishes.
+            val callDone = CountDownLatch(1)
+            var result = -99L
+            val caller = Thread {
+                result = conn.find("b1", "", 0, 0)
+                callDone.countDown()
+            }
+            caller.start()
+            assertTrue("find after destroy blocked on coreLock held by destroyCore", callDone.await(500, TimeUnit.MILLISECONDS))
+            assertEquals(-1L, result)
+            assertTrue("post-destroy find must not reach VeloCore.paneFind", ShadowVeloCore.finds.isEmpty())
+        } finally {
+            ShadowVeloCore.onDestroy = null
+            destroyRelease.countDown()
+            conn.destroy()
+        }
+    }
+
+    @Test fun remountingPaneSearchOverlayForSameTargetKeepsNativeSearchWhileClosingClearsIt() {
+        ShadowVeloCore.finds.clear()
+        val host = PaneSearchHost().apply {
+            targetBlock = "a"
+            query = "needle"
+        }
+        val window = WindowInfo("w1", layout = LayoutNode(block = "a"))
+        val conn = fakeConnection(ApplicationProvider.getApplicationContext(), UiState(status = "connected", window = window.id, windows = listOf(window)))
+        var remountKey by mutableStateOf(1)
+        try {
+            compose.setContent {
+                VeloTheme {
+                    Box {
+                        key(remountKey) {
+                            PaneSearchOverlay(host, conn, "a", "Pane A")
+                        }
+                    }
+                }
+            }
+            fun settle() {
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(300)
+                compose.waitForIdle()
+            }
+            settle()
+            ShadowVeloCore.finds.clear()
+
+            // Remounting the overlay while `host.targetBlock` is still "a" (e.g. zoom toggle or
+            // docked<->floating) must NOT clear the native search.
+            remountKey = 2
+            settle()
+            assertFalse("remounting the same target must not send a clear", ShadowVeloCore.finds.any { it.startsWith("a::") })
+
+            // Actually closing search (`targetBlock = null`) MUST send the clear.
+            host.targetBlock = null
+            settle()
+            assertTrue("closing search must send a clear", ShadowVeloCore.finds.any { it == "a::0:0" })
+        } finally {
+            conn.destroy()
+        }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test fun hostedCopyModeSearchOpensOverlayBarSharesQueryAndReturnsToCopyModeOnEscape() {
+        ShadowVeloCore.events.clear()
+        val block = "block:two"
+        val window = WindowInfo("tab", layout = LayoutNode(block = block))
+        val conn = fakeConnection(ApplicationProvider.getApplicationContext(), UiState(status = "connected", window = window.id, windows = listOf(window)))
+        val host = PaneSearchHost()
+        try {
+            compose.setContent {
+                var copySearching by remember { mutableStateOf(false) }
+                val target = if (copySearching) block else null
+                SideEffect {
+                    host.targetBlock = target
+                    host.onClose = { copySearching = false }
+                }
+                VeloTheme {
+                    Box {
+                        PaneCopyMode(
+                            conn, block, "Pane 1",
+                            searching = copySearching,
+                            onSearchingChange = { copySearching = it },
+                        ) {}
+                        PaneSearchOverlay(host, conn, block, "Pane 1")
+                    }
+                }
+            }
+            fun settle() {
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(300)
+                compose.waitForIdle()
+            }
+            settle()
+            compose.onNodeWithText("Pane 1 · Copy mode", substring = true).assertIsDisplayed()
+            compose.onNodeWithTag("pane-search-bar").assertDoesNotExist()
+
+            // Pressing `/` opens the hosted overlay bar and hides the bottom copy-mode bar without exiting copy mode.
+            compose.onNodeWithContentDescription("Copy selection").performKeyInput { pressKey(Key.Slash) }
+            settle()
+            compose.onNodeWithContentDescription("Exit copy mode").assertDoesNotExist()
+            val searchField = compose.onNode(hasSetTextAction() and hasContentDescription("Find in Pane 1"))
+            searchField.assertIsDisplayed()
+            searchField.performTextInput("copyneedle")
+            settle()
+            assertEquals("copyneedle", host.query)
+
+            // Pressing Escape closes the overlay bar and returns to copy mode without ending copy mode.
+            searchField.performKeyInput { pressKey(Key.Escape) }
+            settle()
+            compose.onNodeWithTag("pane-search-bar").assertDoesNotExist()
+            compose.onNodeWithText("Pane 1 · Copy mode", substring = true).assertIsDisplayed()
+            assertFalse(ShadowVeloCore.events.any { it.contains("copy-mode $block 111") })
+
+            // Reopening search from copy mode carries the retained query from PaneSearchHost.
+            compose.onNodeWithContentDescription("Copy selection").performKeyInput { pressKey(Key.Slash) }
+            settle()
+            compose.onNodeWithText("copyneedle").assertIsDisplayed()
+        } finally {
+            conn.destroy()
+        }
     }
 
     @OptIn(ExperimentalComposeUiApi::class)
