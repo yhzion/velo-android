@@ -37,7 +37,7 @@ class NativeSignaturesTest {
         // The eight that had no test of their own (#623, #419), among the ten that had.
         val seven = mapOf(
             "GlobalTabsNative" to 5, "KeyBoostNative" to 2, "KeyFeelNative" to 1, "RemoteIconNative" to 8,
-            "ReorderNative" to 9, "SidebarNative" to 2, "SshNative" to 11, "TailnetNative" to 6,
+            "ReorderNative" to 9, "SidebarNative" to 2, "SshNative" to 11, "TailnetNative" to 7,
         )
         for ((name, count) in seven) assertEquals("$name: its external funs are read", count, objects.getValue(name).size)
         for (name in listOf("FloatMoveNative", "KeyLayoutNative", "ShortcutNative", "ServerVersionNative", "RailNative")) {
@@ -47,6 +47,8 @@ class NativeSignaturesTest {
         assertEquals(listOf("jfloatArray" to "tops", "jfloatArray" to "heights").map { it.second to it.first }, objects.getValue("ReorderNative").getValue("slot").params.take(2))
         assertEquals("jobjectArray", objects.getValue("SshNative").getValue("decryptKey").params.last().second)
         assertEquals("void", objects.getValue("TailnetNative").getValue("stop").returns)
+        assertEquals("jstring", objects.getValue("TailnetNative").getValue("lockStatusJson").returns)
+        assertEquals(emptyList<Pair<String, String>>(), objects.getValue("TailnetNative").getValue("lockStatusJson").params)
     }
 
     @Test fun noExternalFunIsOutsideTheHeldObjects() {

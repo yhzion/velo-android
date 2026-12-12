@@ -224,7 +224,7 @@ internal fun PairingConnection(app: AppController, conn: HostConnection, onDone:
             VeloButton("Turn on", { opensTheHost = true; app.setTailnetSendLogs(true) }, kind = ButtonKind.Primary, tag = "pairing-send-logs-button")
             Text(SendLogsTurnOnNote, color = VeloTheme.surface.secondary)
         } else if (state is TailnetState.LockedOut) {
-            TailnetLockBlock(state.nodeKey)
+            TailnetLockBlock(state.nodeKey, state.rotationKey)
         } else if (offerLogin || waiting) {
             if (waiting) {
                 VeloButton("Open the login page again", { app.reopenTailnetPage(uri) },

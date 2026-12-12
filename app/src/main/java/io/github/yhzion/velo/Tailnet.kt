@@ -65,12 +65,30 @@ internal const val TailnetLockedOutKeyUnknown = "This device's node key is not k
 
 /**
  * The Tailscale CLI command to run on a trusted signing device so this node can join the tailnet
- * (`cmd/tailscale/cli/tailnet-lock.go`, `tailscale lock sign <node-key> [<rotation-key>]`); null while
- * [nodeKey] is blank (#889). Velo never runs this command.
+ * (`cmd/tailscale/cli/tailnet-lock.go:251,481`, `tailscale lock sign <node-key> [<rotation-key>]`):
+ * appends [rotationKey] (`tlpub:…`) when known so later key renewals do not re-lock the node,
+ * falls back to the one-argument form while [rotationKey] is blank, and returns null while
+ * [nodeKey] is blank (#889, #902). Velo never runs this command.
  */
-internal fun tailnetLockSignCommand(nodeKey: String): String? {
+internal fun tailnetLockSignCommand(nodeKey: String, rotationKey: String = ""): String? {
     val key = nodeKey.trim()
-    return if (key.isEmpty()) null else "tailscale lock sign $key"
+    if (key.isEmpty()) return null
+    val rotation = rotationKey.trim()
+    return if (rotation.isEmpty()) "tailscale lock sign $key" else "tailscale lock sign $key $rotation"
+}
+
+/**
+ * Adds the keys reported by `tka/status` ([lockStatusJson]: `{"node_key":"…","public_key":"…"}`)
+ * to a [TailnetState.LockedOut] read (#902): fills [TailnetState.LockedOut.rotationKey] from
+ * `public_key` and fills an empty [TailnetState.LockedOut.nodeKey] from `node_key`. A null,
+ * blank, or unreadable answer leaves [state] unchanged without surfacing an error.
+ */
+internal fun applyTailnetLockStatus(state: TailnetState, lockStatusJson: String?): TailnetState {
+    if (state !is TailnetState.LockedOut || lockStatusJson.isNullOrBlank()) return state
+    val obj = parseStatusObject(lockStatusJson) ?: return state
+    val nodeKey = state.nodeKey.ifEmpty { obj.string("node_key")?.trim().orEmpty() }
+    val rotationKey = obj.string("public_key")?.trim().orEmpty()
+    return TailnetState.LockedOut(nodeKey, rotationKey)
 }
 
 private fun lockedOutByTailnetLock(health: JsonArray?): Boolean = health?.any {
@@ -84,9 +102,10 @@ sealed interface TailnetState {
     data object NeedsLogs : TailnetState
     /**
      * Tailnet Lock keeps this node off the tailnet until a trusted signing device signs its [nodeKey]
-     * (`Self.PublicKey`, "" when the status did not name one yet) (#889).
+     * (`Self.PublicKey` or `tka/status`'s `node_key`, "" when not known yet) with optional
+     * [rotationKey] (`tka/status`'s `public_key` in `tlpub:…` form, "" when unknown) (#889, #902).
      */
-    data class LockedOut(val nodeKey: String) : TailnetState
+    data class LockedOut(val nodeKey: String, val rotationKey: String = "") : TailnetState
     /** The node needs its owner to log in at [url] (in a browser). */
     data class NeedsLogin(val url: String) : TailnetState {
         override fun toString() = "NeedsLogin" // A registration URL is a bearer secret, even in debug builds.
@@ -169,6 +188,8 @@ object TailnetNative {
     @JvmStatic external fun logout(): String?
     /** `{}` when stopped, else `{"statusError"?, "status": <tailscale status>}`. */
     @JvmStatic external fun statusJson(): String
+    /** `{"node_key":"…","public_key":"…"}` from `tka/status`, or null when stopped or unreadable (#902). */
+    @JvmStatic external fun lockStatusJson(): String?
     /** The body of a 200 answer to GET [url] through the node, else null. */
     @JvmStatic external fun get200(url: String, timeoutMs: Int): String?
     /**
@@ -545,7 +566,8 @@ object Tailnet {
         if (generation.get() != gen) return
         val text = TailnetNative.statusJson()
         val read = readTailnetStatus(text, loggedInBefore, controlUrl)
-        val next = read.state
+        val raw = read.state
+        val next = if (raw is TailnetState.LockedOut) applyTailnetLockStatus(raw, TailnetNative.lockStatusJson()) else raw
         val suffix = parseMagicDnsSuffix(text)
         val loggedIn = loggedInSince(loggedInBefore, next)
         // The gap is decided before the publish below can run, so it does not depend on whether the main thread

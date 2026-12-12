@@ -228,7 +228,7 @@ internal fun DeviceSettings(host: SettingsHost) {
             Box(Modifier.fillMaxWidth().height(hairline()).background(c.divider))
             NodeSwitch(s.tailnet, host::setTailnet, nodeCaption(state, host.tailnetPaused))
             if (state == TailnetState.NeedsLogs) NeedsLogsRow(host)
-            if (state is TailnetState.LockedOut) TailnetLockBlock(state.nodeKey)
+            if (state is TailnetState.LockedOut) TailnetLockBlock(state.nodeKey, state.rotationKey)
             if (state is TailnetState.NeedsLogin || state == TailnetState.LoggedOut ||
                 !s.tailnetControlLocked && (state == TailnetState.Off || state is TailnetState.Error)) {
                 ControlLoginAction(s.tailnetControlUrl, s.tailnetControlLocked,
@@ -392,22 +392,24 @@ private fun NeedsLogsRow(host: SettingsHost) {
 }
 
 /**
- * The named Tailnet Lock lockout block (#889): shown in Settings › Remotes › Tailscale, in place of
- * the sign-in button on the start screen and pairing screen, and when opened from Add Remote's
- * lockout warning. Names the lockout, shows the exact `tailscale lock sign <node-key>` command in a
- * selectable monospace block with a Copy command button (reusing [CodeBlock] and [COPY_COMMAND]),
- * or says that the node key is not known yet when [nodeKey] is empty. Velo never runs the command.
+ * The named Tailnet Lock lockout block (#889, #902): shown in Settings › Remotes › Tailscale, in
+ * place of the sign-in button on the start screen and pairing screen, and when opened from Add
+ * Remote's lockout warning. Names the lockout, shows `tailscale lock sign <node-key> <rotation-key>`
+ * (or the one-argument form while [rotationKey] is unknown) in a selectable monospace block with a
+ * Copy command button (reusing [CodeBlock] and [COPY_COMMAND]), or says that the node key is not
+ * known yet when [nodeKey] is empty. Velo never runs the command.
  */
 @Composable
 internal fun TailnetLockBlock(
     nodeKey: String,
+    rotationKey: String = "",
     modifier: Modifier = Modifier,
     tagPrefix: String = "tailscale-locked-out",
 ) {
     val c = VeloTheme.surface
     val space = VeloTheme.space
     val clipboard = LocalClipboardManager.current
-    val command = tailnetLockSignCommand(nodeKey)
+    val command = tailnetLockSignCommand(nodeKey, rotationKey)
     Column(
         modifier.fillMaxWidth().testTag(tagPrefix),
         verticalArrangement = Arrangement.spacedBy(space.s8),

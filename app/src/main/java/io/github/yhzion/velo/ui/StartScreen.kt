@@ -88,8 +88,8 @@ sealed interface StartStep {
     /** The node is starting: nothing to tap yet. */
     data object Starting : StartStep
     data object NeedsLogs : StartStep
-    /** Tailnet Lock keeps this node off the tailnet until a trusted device signs [nodeKey] (#889). */
-    data class LockedOut(val nodeKey: String) : StartStep
+    /** Tailnet Lock keeps this node off the tailnet until a trusted device signs [nodeKey] with optional [rotationKey] (#889, #902). */
+    data class LockedOut(val nodeKey: String, val rotationKey: String = "") : StartStep
     /** The node cannot run: say why and offer to try again. */
     data class Failed(val message: String) : StartStep
     /** On the tailnet: the Rex servers found on it. */
@@ -101,7 +101,7 @@ fun startStep(state: TailnetState): StartStep = when (state) {
     is TailnetState.NeedsLogin -> StartStep.LogIn(state.url)
     TailnetState.Starting -> StartStep.Starting
     TailnetState.NeedsLogs -> StartStep.NeedsLogs
-    is TailnetState.LockedOut -> StartStep.LockedOut(state.nodeKey)
+    is TailnetState.LockedOut -> StartStep.LockedOut(state.nodeKey, state.rotationKey)
     is TailnetState.Error -> StartStep.Failed(state.message)
     is TailnetState.Running -> StartStep.Found
 }
@@ -729,7 +729,7 @@ private fun StartAction(model: StartCardModel, current: Int, modifier: Modifier)
             // Tailnet Lock keeps this node off the tailnet: show the sign command in place of sign-in (#889).
             is StartStep.LockedOut -> StartCard(Modifier.testTag("tailscale-locked-out-card")) {
                 CardHeading("Log in to Tailscale") { TailscaleLogo() }
-                TailnetLockBlock(step.nodeKey)
+                TailnetLockBlock(step.nodeKey, step.rotationKey)
             }
             is StartStep.Failed -> StartCard {
                 CardHeading("Log in to Tailscale") { TailscaleLogo() }

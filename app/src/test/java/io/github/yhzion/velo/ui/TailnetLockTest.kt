@@ -83,7 +83,10 @@ class TailnetLockTest {
     private fun controller() = AppController(context, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore())
 
     private val nodeKey = "nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    private val rotationKey = "tlpub:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
     private val expectedCommand = "tailscale lock sign $nodeKey"
+    private val expectedTwoArgCommand = "tailscale lock sign $nodeKey $rotationKey"
+    private val lockStatusWithRotation = """{"node_key":"$nodeKey","public_key":"$rotationKey"}"""
     private val lockedStatus = """{"status":{"BackendState":"Running","TailscaleIPs":["100.64.0.9"],"Health":["$TailnetLockedOutHealth"],""" +
         """"Self":{"HostName":"velo-phone","DNSName":"velo-phone.tailnet.example.","PublicKey":"$nodeKey"}}}"""
     private val signedStatus = """{"status":{"BackendState":"Running","TailscaleIPs":["100.64.0.9"],"Health":[],""" +
@@ -142,6 +145,12 @@ class TailnetLockTest {
         assertNull(clipboard.copied)
         compose.onNodeWithTag("tailscale-locked-out-copy").performClick()
         assertEquals(expectedCommand, clipboard.copied?.text)
+
+        // With the rotation key known, the block shows the two-argument CLI command and copies the whole line.
+        compose.runOnIdle { shown = TailnetState.LockedOut(nodeKey, rotationKey) }
+        compose.onNodeWithTag("tailscale-locked-out-command", useUnmergedTree = true).assertTextEquals(expectedTwoArgCommand)
+        compose.onNodeWithTag("tailscale-locked-out-copy").performClick()
+        assertEquals(expectedTwoArgCommand, clipboard.copied?.text)
     }
 
     @Test fun settingsShowsKeyNotKnownYetAndNoBrokenCommandWhenTheKeyIsEmpty() {
@@ -183,6 +192,11 @@ class TailnetLockTest {
         compose.onNodeWithTag("tailscale-locked-out-command", useUnmergedTree = true).assertTextEquals(expectedCommand)
         compose.onNodeWithTag("tailscale-locked-out-copy").performClick()
         assertEquals(expectedCommand, clipboard.copied?.text)
+
+        compose.runOnIdle { current = model(StartStep.LockedOut(nodeKey, rotationKey)) }
+        compose.onNodeWithTag("tailscale-locked-out-command", useUnmergedTree = true).assertTextEquals(expectedTwoArgCommand)
+        compose.onNodeWithTag("tailscale-locked-out-copy").performClick()
+        assertEquals(expectedTwoArgCommand, clipboard.copied?.text)
 
         // Empty key on the sign-in sheet says the key is not known yet and renders no broken command.
         compose.runOnIdle { current = model(StartStep.LockedOut("")) }
@@ -238,6 +252,12 @@ class TailnetLockTest {
         compose.onNodeWithTag("add-remote-locked-out-command", useUnmergedTree = true).assertTextEquals(expectedCommand)
         compose.onNodeWithTag("add-remote-locked-out-copy").performClick()
         assertEquals(expectedCommand, clipboard.copied?.text)
+
+        // With the rotation key known, Add Remote's expanded block shows and copies the two-argument command.
+        compose.runOnIdle { tailnetState = TailnetState.LockedOut(nodeKey, rotationKey) }
+        compose.onNodeWithTag("add-remote-locked-out-command", useUnmergedTree = true).assertTextEquals(expectedTwoArgCommand)
+        compose.onNodeWithTag("add-remote-locked-out-copy").performClick()
+        assertEquals(expectedTwoArgCommand, clipboard.copied?.text)
 
         // Empty node key inside Add Remote shows the "not known yet" sentence with no broken command.
         compose.runOnIdle { tailnetState = TailnetState.LockedOut("") }
@@ -333,6 +353,76 @@ class TailnetLockTest {
             absent("tailscale-locked-out", "signed node no longer shows the lockout block")
         } finally {
             RecordingNode.statusOverride = null
+            end(app)
+        }
+    }
+
+    @Test fun lockedNodeReadsRotationKeyFromLockStatusAndCopiesTwoArgCommandWithoutPersistingIt() {
+        prefs.edit().putBoolean("tailnet", true).apply()
+        RecordingNode.statusOverride = lockedStatus
+        RecordingNode.lockStatusOverride = lockStatusWithRotation
+        val app = controller()
+        try {
+            awaitNode { Tailnet.state == TailnetState.LockedOut(nodeKey, rotationKey) }
+            assertTrue("lockStatusJson must be read while locked out", "lockStatus" in RecordingNode.operations)
+            assertFalse(prefs.all.values.any { rotationKey in it.toString() })
+            assertFalse(prefs.all.values.any { nodeKey in it.toString() })
+
+            val host = AppSettingsHost(app, context)
+            compose.setContent {
+                CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
+                    VeloTheme(UiSize.Medium) { DeviceSettings(host) }
+                }
+            }
+            compose.onNodeWithTag("tailscale-locked-out-command", useUnmergedTree = true).assertTextEquals(expectedTwoArgCommand)
+            compose.onNodeWithTag("tailscale-locked-out-copy").performClick()
+            val androidClipboard = context.getSystemService(ClipboardManager::class.java)
+            assertEquals(expectedTwoArgCommand, androidClipboard?.primaryClip?.getItemAt(0)?.text?.toString())
+        } finally {
+            RecordingNode.statusOverride = null
+            RecordingNode.lockStatusOverride = null
+            end(app)
+        }
+    }
+
+    @Test fun failedLockStatusReadFallsBackToOneArgumentWithoutShowingAnError() {
+        prefs.edit().putBoolean("tailnet", true).apply()
+        RecordingNode.statusOverride = lockedStatus
+        RecordingNode.lockStatusOverride = null
+        val app = controller()
+        try {
+            awaitNode { Tailnet.state == TailnetState.LockedOut(nodeKey, "") && "lockStatus" in RecordingNode.operations }
+            val host = AppSettingsHost(app, context)
+            compose.setContent {
+                CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
+                    VeloTheme(UiSize.Medium) { DeviceSettings(host) }
+                }
+            }
+            // Falls back cleanly to the one-argument command with no Error state or error caption.
+            compose.onNode(hasParent(hasTestTag("tailscale-state-chip")) and hasText("Locked out"), useUnmergedTree = true).assertExists()
+            compose.onNodeWithTag("tailscale-locked-out-command", useUnmergedTree = true).assertTextEquals(expectedCommand)
+            compose.onNodeWithText("Error", substring = true).assertDoesNotExist()
+            compose.onNodeWithTag("tailscale-locked-out-copy").performClick()
+            val androidClipboard = context.getSystemService(ClipboardManager::class.java)
+            assertEquals(expectedCommand, androidClipboard?.primaryClip?.getItemAt(0)?.text?.toString())
+        } finally {
+            RecordingNode.statusOverride = null
+            RecordingNode.lockStatusOverride = null
+            end(app)
+        }
+    }
+
+    @Test fun runningNodeNeverReadsTailnetLockStatus() {
+        prefs.edit().putBoolean("tailnet", true).apply()
+        RecordingNode.statusOverride = signedStatus
+        RecordingNode.lockStatusOverride = lockStatusWithRotation
+        val app = controller()
+        try {
+            awaitNode { Tailnet.state is TailnetState.Running }
+            assertFalse("lockStatusJson must only be read while LockedOut", "lockStatus" in RecordingNode.operations)
+        } finally {
+            RecordingNode.statusOverride = null
+            RecordingNode.lockStatusOverride = null
             end(app)
         }
     }

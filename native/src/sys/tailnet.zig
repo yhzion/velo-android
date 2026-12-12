@@ -39,6 +39,7 @@ const Api = struct {
     dial_timeout: *const fn (Sd, [*:0]const u8, c_int, *c_int) callconv(.c) c_int,
     logout: *const fn (Sd) callconv(.c) c_int,
     https_get: *const fn (Sd, [*:0]const u8, c_int, *c_int, *?[*:0]u8) callconv(.c) c_int,
+    lock_status_json: *const fn (Sd, *?[*:0]u8) callconv(.c) c_int,
 
     fn load() !Api {
         const lib = std.c.dlopen("libtailscale.so", .{ .NOW = true }) orelse {
@@ -291,6 +292,61 @@ pub fn statusJson(gpa: std.mem.Allocator) ![]u8 {
     if (status_error.len > 0) try w.print("\"statusError\":{f},", .{std.json.fmt(status_error, .{})});
     try w.print("\"status\":{s}}}", .{status});
     return out.toOwnedSlice();
+}
+
+/// The node's Tailnet Lock status from the local API (`tka/status`) as JSON:
+/// `{"node_key":"…","public_key":"…"}` (empty strings when absent), or null when the node is
+/// not running or the read fails (#902). Caller frees.
+pub fn lockStatusJson(gpa: std.mem.Allocator) ?[]u8 {
+    const sd = current(.lifecycle) orelse return null;
+    const a = api orelse return null;
+    return readLockStatusJson(gpa, sd, a.lock_status_json);
+}
+
+fn readLockStatusJson(gpa: std.mem.Allocator, sd: Sd, read: @FieldType(Api, "lock_status_json")) ?[]u8 {
+    var raw: ?[*:0]u8 = null;
+    const rc = read(sd, &raw);
+    defer if (raw) |r| std.c.free(r);
+    if (rc != 0 or raw == null) return null;
+    return gpa.dupe(u8, std.mem.span(raw.?)) catch null;
+}
+
+test "lockStatusJson: returns null when stopped, copies JSON on success, and drops failed reads" {
+    defer {
+        node = null;
+        running_at = null;
+        logout_only = false;
+    }
+    node = null;
+    try std.testing.expectEqual(@as(?[]u8, null), lockStatusJson(std.testing.allocator));
+
+    const fake = struct {
+        fn dupC(text: []const u8) ?[*:0]u8 {
+            const mem = std.c.malloc(text.len + 1) orelse return null;
+            const dst: [*]u8 = @ptrCast(mem);
+            @memcpy(dst[0..text.len], text);
+            dst[text.len] = 0;
+            return @ptrCast(dst);
+        }
+        fn ok(sd: Sd, out: *?[*:0]u8) callconv(.c) c_int {
+            if (sd != 9) return 1;
+            out.* = dupC("{\"node_key\":\"nodekey:aa\",\"public_key\":\"tlpub:bb\"}");
+            return 0;
+        }
+        fn fail(_: Sd, out: *?[*:0]u8) callconv(.c) c_int {
+            out.* = dupC("ignored");
+            return 1;
+        }
+        fn empty(_: Sd, out: *?[*:0]u8) callconv(.c) c_int {
+            out.* = null;
+            return 0;
+        }
+    };
+    const got = readLockStatusJson(std.testing.allocator, 9, fake.ok) orelse return error.TestUnexpectedResult;
+    defer std.testing.allocator.free(got);
+    try std.testing.expectEqualStrings("{\"node_key\":\"nodekey:aa\",\"public_key\":\"tlpub:bb\"}", got);
+    try std.testing.expectEqual(@as(?[]u8, null), readLockStatusJson(std.testing.allocator, 9, fake.fail));
+    try std.testing.expectEqual(@as(?[]u8, null), readLockStatusJson(std.testing.allocator, 9, fake.empty));
 }
 
 /// GET `url` (http or https, on the tailnet) through the node. The body when the answer

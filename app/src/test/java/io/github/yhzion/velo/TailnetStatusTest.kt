@@ -72,12 +72,46 @@ class TailnetStatusTest {
         assertEquals(TailnetState.Running("velo.tailnet.example", listOf("100.64.0.9")), parseTailnetStatus(signed))
     }
 
-    @Test fun tailnetLockSignCommandAppendsTheKeyAndRefusesAnEmptyOne() {
+    @Test fun tailnetLockSignCommandAppendsTheRotationKeyWhenKnownAndFallsBackOtherwise() {
         val key = "nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        val rotation = "tlpub:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+        assertEquals("tailscale lock sign $key $rotation", tailnetLockSignCommand(key, rotation))
+        assertEquals("tailscale lock sign $key $rotation", tailnetLockSignCommand("  $key  ", "  $rotation  "))
         assertEquals("tailscale lock sign $key", tailnetLockSignCommand(key))
-        assertEquals("tailscale lock sign $key", tailnetLockSignCommand("  $key  "))
+        assertEquals("tailscale lock sign $key", tailnetLockSignCommand(key, ""))
+        assertEquals("tailscale lock sign $key", tailnetLockSignCommand(key, "   "))
         assertEquals(null, tailnetLockSignCommand(""))
-        assertEquals(null, tailnetLockSignCommand("   "))
+        assertEquals(null, tailnetLockSignCommand("", rotation))
+        assertEquals(null, tailnetLockSignCommand("   ", rotation))
+    }
+
+    @Test fun lockStatusAddsRotationKeyAndMissingNodeKeyAndFallsBackSilentlyWhenAbsent() {
+        val key = "nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        val rotation = "tlpub:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+        val locked = TailnetState.LockedOut(key)
+        val both = applyTailnetLockStatus(locked, """{"node_key":"$key","public_key":"$rotation"}""") as TailnetState.LockedOut
+        assertEquals(TailnetState.LockedOut(key, rotation), both)
+        assertEquals("tailscale lock sign $key $rotation", tailnetLockSignCommand(both.nodeKey, both.rotationKey))
+
+        val onlyNode = applyTailnetLockStatus(locked, """{"node_key":"$key","public_key":""}""") as TailnetState.LockedOut
+        assertEquals(TailnetState.LockedOut(key, ""), onlyNode)
+        assertEquals("tailscale lock sign $key", tailnetLockSignCommand(onlyNode.nodeKey, onlyNode.rotationKey))
+
+        // Status without Self.PublicKey can still pick up both keys from tka/status.
+        val filledFromLock = applyTailnetLockStatus(TailnetState.LockedOut(""), """{"node_key":"$key","public_key":"$rotation"}""")
+        assertEquals(TailnetState.LockedOut(key, rotation), filledFromLock)
+
+        // Neither key known: command stays null so the "not known yet" sentence is shown.
+        val neither = applyTailnetLockStatus(TailnetState.LockedOut(""), """{"node_key":"","public_key":""}""") as TailnetState.LockedOut
+        assertEquals(TailnetState.LockedOut("", ""), neither)
+        assertEquals(null, tailnetLockSignCommand(neither.nodeKey, neither.rotationKey))
+
+        // Failed, blank, or unreadable lock status leaves the one-argument state intact with no error.
+        for (bad in listOf(null, "", "   ", "not json", "[]")) {
+            assertEquals(locked, applyTailnetLockStatus(locked, bad))
+        }
+        // Non-LockedOut states are untouched.
+        assertEquals(TailnetState.Running("velo", emptyList()), applyTailnetLockStatus(TailnetState.Running("velo", emptyList()), """{"node_key":"$key","public_key":"$rotation"}"""))
     }
 
     @Test fun stoppedNodeIsOff() = assertEquals(TailnetState.Off, parseTailnetStatus("{}"))

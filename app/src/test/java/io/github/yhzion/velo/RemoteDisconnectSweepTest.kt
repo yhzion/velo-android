@@ -301,6 +301,8 @@ class ProbingTailnet {
             return statusOverride ?: RUNNING_STATUS
         }
 
+        @JvmStatic @Implementation fun lockStatusJson(): String? = null
+
         /**
          * Each probe's address, in the order the sweep made it. The sweep adds to it while the test reads it, so an
          * iteration runs on a copy (#850).
