@@ -916,13 +916,15 @@ class TerminalInputView(context: Context) : View(context) {
         val connection: HostConnection,
         val block: String,
         val stickyMeta: Int,
+        val unicode: Int? = null,
     ) {
         fun send(event: KeyEvent) {
             val meta = event.metaState or stickyMeta
-            connection.key(block, event.keyCode, meta, event.getUnicodeChar(meta), event.action)
+            connection.key(block, event.keyCode, meta, unicode ?: event.getUnicodeChar(meta), event.action)
         }
     }
     private val hardwarePresses = mutableMapOf<Pair<Int, Int>, HardwarePress>()
+    private val hardwareDeadKey = HardwareDeadKey()
 
     init {
         isFocusable = true
@@ -982,6 +984,7 @@ class TerminalInputView(context: Context) : View(context) {
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         if (!gainFocus) {
+            hardwareDeadKey.clear()
             forgetImeContext()
             cancelImeInterruption()
             endKeyboardRequest()
@@ -994,6 +997,7 @@ class TerminalInputView(context: Context) : View(context) {
         // A window over the workspace (a menu, a dialog, the system's) takes the keys: a run of taps ends,
         // and so does a request for the keyboard.
         if (!hasWindowFocus) {
+            hardwareDeadKey.clear()
             taps.cancel()
             endKeyboardRequest()
         }
@@ -1026,6 +1030,7 @@ class TerminalInputView(context: Context) : View(context) {
      */
     internal fun onActivityPaused() {
         activityResumed = false
+        hardwareDeadKey.clear()
         taps.cancel()
         endKeyboardRequest()
         cancelImeInterruption()
@@ -1066,6 +1071,7 @@ class TerminalInputView(context: Context) : View(context) {
 
     internal fun disconnectInput() {
         workspaceAcceptsInput = false
+        hardwareDeadKey.clear()
         connection = null
         target = { null }
         panesPaused = { false }
@@ -1088,6 +1094,7 @@ class TerminalInputView(context: Context) : View(context) {
     internal fun refreshEditorTarget() {
         val block = if (workspaceAcceptsInput) target() else null
         if (editorConnection === connection && editorBlock == block) return
+        hardwareDeadKey.clear()
         // The workspace has taken the keys, or the pane that asked is left: the question holds the paste now.
         pasteAsking = false
         // Before the binding changes: the pane before still shows the composition that is dropped here.
@@ -1169,7 +1176,10 @@ class TerminalInputView(context: Context) : View(context) {
                     context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
                         ?.updateSelection(this, start, end, -1, -1)
                 }
-            }, preeditShown = { text -> boundPane { host, block -> host.preedit(block, text) } }).also {
+            }, preeditShown = { text ->
+                if (text.isNotEmpty()) hardwareDeadKey.clear()
+                boundPane { host, block -> host.preedit(block, text) }
+            }).also {
                 it.preeditHidden = !hasWindowFocus()
                 editors = it
             }
@@ -1246,6 +1256,7 @@ class TerminalInputView(context: Context) : View(context) {
      * unbracketed text must be confirmed. Without a confirmation handler the core refuses it.
      */
     internal fun pasteTextIntoPane(destination: HostConnection, block: String, text: String) {
+        hardwareDeadKey.clear()
         forgetImeContext()
         val title = pasteQuestion(text, destination.bracketedPaste(block))
         val ask = onPasteQuestion
@@ -1269,6 +1280,7 @@ class TerminalInputView(context: Context) : View(context) {
 
     /** Macro steps own their modifiers. Leave the bar latch alone for the next ordinary key. */
     internal fun sendMacro(host: HostConnection, steps: List<io.github.yhzion.velo.MacroStep>): Boolean {
+        hardwareDeadKey.clear()
         val block = target() ?: return false
         val session = host.state.session ?: return false
         // A key bar tap doesn't require the hidden IME view to have keyboard focus.
@@ -1290,6 +1302,7 @@ class TerminalInputView(context: Context) : View(context) {
     }
 
     private fun emitText(text: String) {
+        hardwareDeadKey.clear()
         val block = target() ?: return
         val a = connection ?: return
         if (stickyMeta != 0 && text.codePointCount(0, text.length) == 1) {
@@ -1310,6 +1323,7 @@ class TerminalInputView(context: Context) : View(context) {
     }
 
     private fun sendFieldText(host: HostConnection, block: String, text: String): Boolean {
+        hardwareDeadKey.clear()
         if (!host.sendText(block, text)) return false
         if (text.isNotEmpty()) notifyFieldChange(host, block)
         // Typed with no modifier waiting, it is a key between two taps of one: the next tap is a first tap (#654). Text
@@ -1324,6 +1338,7 @@ class TerminalInputView(context: Context) : View(context) {
     }
 
     fun sendKey(keyCode: Int, meta: Int, unicode: Int) {
+        hardwareDeadKey.clear()
         forgetImeContext()
         val block = target() ?: return
         val a = connection ?: return
@@ -1357,9 +1372,16 @@ class TerminalInputView(context: Context) : View(context) {
             val block = target() ?: return false
             forgetImeContext()
             // The key comes after the syllable the keyboard is still composing ([keyFlushesComposition]).
-            if (keyFlushesComposition(modifier = KeyEvent.isModifierKey(event.keyCode)) && finishBarComposition()) return true
-            withHardwareStickyMeta(stickyMeta, KeyEvent.isModifierKey(event.keyCode), ::consumeStickyMeta) { meta ->
-                val press = HardwarePress(destination, block, meta)
+            val modifier = KeyEvent.isModifierKey(event.keyCode)
+            if (keyFlushesComposition(modifier = modifier) && finishBarComposition()) return true
+            withHardwareStickyMeta(stickyMeta, modifier, ::consumeStickyMeta) { meta ->
+                val effectiveMeta = event.metaState or meta
+                val raw = event.getUnicodeChar(effectiveMeta)
+                val resolved = hardwareDeadKey.press(modifier, effectiveMeta, raw)
+                // Pin dead-key and composed code points across repeat and release so releasing Shift
+                // before the physical key still reports the dead accent on ACTION_UP (#910).
+                val pinned = resolved.takeIf { resolved != raw || isDeadKeyUnicode(resolved) }
+                val press = HardwarePress(destination, block, meta, pinned)
                 hardwarePresses[key] = press
                 press.send(event)
             }
@@ -1384,6 +1406,7 @@ class TerminalInputView(context: Context) : View(context) {
     }
 
     private fun forward(event: KeyEvent, destination: HostConnection, block: String) {
+        if (event.action == KeyEvent.ACTION_DOWN) hardwareDeadKey.clear()
         val meta = event.metaState or stickyMeta
         destination.key(block, event.keyCode, meta, event.getUnicodeChar(meta), event.action)
         if (event.action == KeyEvent.ACTION_UP) consumeStickyMeta()

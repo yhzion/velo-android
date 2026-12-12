@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- Hardware keyboard: dead accent keys now reach Kitty-protocol programs as combining key events and compose the accented letter on the next key.
+
 ## 2.36.0 - 2026-12-12
 
 ### Added

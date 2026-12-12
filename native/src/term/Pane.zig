@@ -2513,31 +2513,49 @@ pub const Pane = struct {
             const on = true;
             _ = c.ghostty_key_encoder_set(self.encoder, c.GHOSTTY_KEY_ENCODER_OPT_WIN32_INPUT, &on);
         }
-        const m = Keys.mapKey(key_code);
         const mods = Keys.mapMods(meta_state);
         const ev = self.key_event;
         _ = c.ghostty_key_event_set_action(ev, Keys.mapAction(action));
-        _ = c.ghostty_key_event_set_key(ev, m.key);
         _ = c.ghostty_key_event_set_mods(ev, mods);
-        _ = c.ghostty_key_event_set_unshifted_codepoint(ev, m.unshifted);
-        _ = c.ghostty_key_event_set_composing(ev, false);
 
-        // Text the key produces. Android reports the shifted character in `unicode`
-        // (0 for control/function keys and usually for Ctrl combinations).
+        // Keep text_buf in the outer scope: ghostty_key_event_set_utf8 borrows its pointer
+        // until ghostty_key_encoder_encode returns.
         var text_buf: [4]u8 = undefined;
-        var text: []const u8 = &.{};
-        if (unicode >= 0x20 and unicode != 0x7f and unicode <= 0x10FFFF) {
-            const cp: u21 = @intCast(unicode);
-            if (std.unicode.utf8CodepointSequenceLength(cp)) |len| {
-                _ = std.unicode.utf8Encode(cp, &text_buf) catch 0;
-                text = text_buf[0..len];
-            } else |_| {}
-        }
-        _ = c.ghostty_key_event_set_utf8(ev, .{ .ptr = if (text.len > 0) text.ptr else null, .len = text.len });
-        // Shift was used to produce the text, so the encoder must not report it again.
-        const consumed: c.GhosttyMods = if (text.len > 0) mods & @as(c.GhosttyMods, @intCast(c.GHOSTTY_MODS_SHIFT)) else 0;
-        _ = c.ghostty_key_event_set_consumed_mods(ev, consumed);
+        if (Keys.deadCombining(unicode)) |combining| {
+            // Neither Android nor pinned libghostty-vt 1.1.0 defines dead-key enum values.
+            // Report the dead key as unidentified with the combining diacritic as its
+            // unshifted code point (CSI <cp> u under Kitty) and no UTF-8 text. Outside
+            // Kitty mode, mark the event composing so legacy (including AltGr with
+            // alt-esc-prefix) and win32-input-mode emit nothing before the composed letter
+            // arrives (#910).
+            var kitty_flags: c.GhosttyKittyKeyFlags = 0;
+            _ = c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, &kitty_flags);
+            _ = c.ghostty_key_event_set_key(ev, c.GHOSTTY_KEY_UNIDENTIFIED);
+            _ = c.ghostty_key_event_set_unshifted_codepoint(ev, combining);
+            _ = c.ghostty_key_event_set_composing(ev, kitty_flags == 0);
+            _ = c.ghostty_key_event_set_utf8(ev, .{ .ptr = null, .len = 0 });
+            _ = c.ghostty_key_event_set_consumed_mods(ev, 0);
+        } else {
+            const m = Keys.mapKey(key_code);
+            _ = c.ghostty_key_event_set_key(ev, m.key);
+            _ = c.ghostty_key_event_set_unshifted_codepoint(ev, m.unshifted);
+            _ = c.ghostty_key_event_set_composing(ev, false);
 
+            // Text the key produces. Android reports the shifted character in `unicode`
+            // (0 for control/function keys and usually for Ctrl combinations).
+            var text: []const u8 = &.{};
+            if (unicode >= 0x20 and unicode != 0x7f and unicode <= 0x10FFFF) {
+                const cp: u21 = @intCast(unicode);
+                if (std.unicode.utf8CodepointSequenceLength(cp)) |len| {
+                    _ = std.unicode.utf8Encode(cp, &text_buf) catch 0;
+                    text = text_buf[0..len];
+                } else |_| {}
+            }
+            _ = c.ghostty_key_event_set_utf8(ev, .{ .ptr = if (text.len > 0) text.ptr else null, .len = text.len });
+            // Shift was used to produce the text, so the encoder must not report it again.
+            const consumed: c.GhosttyMods = if (text.len > 0) mods & @as(c.GhosttyMods, @intCast(c.GHOSTTY_MODS_SHIFT)) else 0;
+            _ = c.ghostty_key_event_set_consumed_mods(ev, consumed);
+        }
         var n: usize = 0;
         if (c.ghostty_key_encoder_encode(self.encoder, ev, out.ptr, out.len, &n) != c.GHOSTTY_SUCCESS) return out[0..0];
         return out[0..n];

@@ -1,6 +1,7 @@
 package io.github.yhzion.velo.ui
 
 import android.view.KeyEvent
+import android.view.KeyCharacterMap
 
 /**
  * Rules for the text the soft keyboard is still composing for the terminal (a Hangul syllable
@@ -146,3 +147,68 @@ fun keyFlushesComposition(modifier: Boolean): Boolean = !modifier
  */
 fun holdsTerminalComposition(preedit: CharSequence, deferredWrites: Int): Boolean =
     preedit.isNotEmpty() || deferredWrites > 0
+
+/**
+ * Whether [unicode] from `KeyEvent.getUnicodeChar(meta)` is a hardware dead accent: either flagged
+ * with [KeyCharacterMap.COMBINING_ACCENT] (AOSP's remapped combining marks) or a raw Unicode
+ * combining diacritical mark in U+0300–U+036F outside AOSP's remap table (#910).
+ */
+internal fun isDeadKeyUnicode(unicode: Int): Boolean =
+    (unicode and KeyCharacterMap.COMBINING_ACCENT) != 0 || unicode in 0x0300..0x036F
+
+/**
+ * Tracks a pending hardware dead accent between two presses of [TerminalInputView] (#910).
+ *
+ * Android declares no `KEYCODE_DEAD_*`: a dead accent key on a physical keyboard delivers its
+ * physical key code and sets [KeyCharacterMap.COMBINING_ACCENT] on `KeyEvent.getUnicodeChar(meta)`,
+ * with the low 31 bits carrying the spacing accent. When the IME does not intercept the dead key in
+ * `ImeInputStage`, Android's `KeyEvent` does not combine it with the next key on its own (`TextView`
+ * relies on `QwertyKeyListener` calling [KeyEvent.getDeadChar]). Keeping the pending accent here
+ * lets Shift+6 then `a` send the dead circumflex to the core first (for Kitty keyboard protocol;
+ * legacy mode emits nothing) and then send `KEYCODE_A` with `unicode = 'â'`, so neither legacy nor
+ * Kitty programs see a double accent.
+ */
+internal class HardwareDeadKey(
+    private val combine: (accent: Int, ch: Int) -> Int = KeyEvent::getDeadChar,
+) {
+    /** Spacing accent from the previous dead-key press (without `COMBINING_ACCENT`), or 0 when none. */
+    var pending: Int = 0
+        private set
+
+    fun clear() {
+        pending = 0
+    }
+
+    /**
+     * Resolves the `unicode` argument to pass to `VeloCore.key` for a fresh `ACTION_DOWN`
+     * (`repeatCount == 0`) with [modifier] (`KeyEvent.isModifierKey`), effective [meta] and raw
+     * [unicode] from `KeyEvent.getUnicodeChar(meta)`.
+     */
+    fun press(modifier: Boolean, meta: Int, unicode: Int): Int {
+        // Modifiers (Shift, AltGr, Ctrl) are pressed and released between a dead key and its base
+        // letter (for example Shift+6 then Shift+A for Â); never clear the pending accent on them.
+        if (modifier) return unicode
+
+        val dead = (unicode and KeyCharacterMap.COMBINING_ACCENT) != 0
+        val value = if (dead) unicode and KeyCharacterMap.COMBINING_ACCENT_MASK else unicode
+        val accent = pending
+
+        // Ctrl, Meta, or left Alt (never AltGr, which sets META_ALT_RIGHT_ON) is a terminal chord
+        // rather than a letter to combine with the pending accent.
+        val chord = (meta and (KeyEvent.META_CTRL_ON or KeyEvent.META_META_ON)) != 0 ||
+            ((meta and KeyEvent.META_ALT_ON) != 0 && (meta and KeyEvent.META_ALT_RIGHT_ON) == 0)
+
+        if (accent != 0) {
+            pending = 0
+            if (!chord && value >= 0x20) {
+                val composed = combine(accent, value)
+                if (composed != 0) return composed
+            }
+        }
+
+        if (dead && value > 0) {
+            pending = value
+        }
+        return unicode
+    }
+}

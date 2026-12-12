@@ -9,6 +9,14 @@ pub const META_META_ON: i32 = 0x10000;
 pub const META_CAPS_LOCK_ON: i32 = 0x100000;
 pub const META_NUM_LOCK_ON: i32 = 0x200000;
 
+/// android.view.KeyCharacterMap.COMBINING_ACCENT and COMBINING_ACCENT_MASK.
+/// Android declares no KEYCODE_DEAD_*; a dead key on a hardware keyboard
+/// delivers its physical key code and sets COMBINING_ACCENT on the value
+/// returned by KeyEvent.getUnicodeChar(meta), with the low 31 bits carrying
+/// the spacing accent from AOSP KeyCharacterMap.sCombiningToAccent (#910).
+pub const COMBINING_ACCENT: u32 = 0x8000_0000;
+pub const COMBINING_ACCENT_MASK: u32 = 0x7FFF_FFFF;
+
 /// android.view.KeyEvent key codes used here.
 pub const KEYCODE_0: i32 = 7;
 pub const KEYCODE_9: i32 = 16;
@@ -112,4 +120,48 @@ pub fn mapAction(action: u8) c.GhosttyKeyAction {
         2 => c.GHOSTTY_KEY_ACTION_REPEAT,
         else => c.GHOSTTY_KEY_ACTION_PRESS,
     });
+}
+
+/// The Unicode combining diacritical mark (U+0300–U+036F) for an Android dead
+/// key's `unicode` value, or null when `unicode` is not a dead accent (#910).
+///
+/// AOSP KeyCharacterMap.get() remaps 28 combining marks through
+/// sCombiningToAccent and ORs COMBINING_ACCENT (0x80000000); this reverses
+/// that table (matching KeyCharacterMap.sAccentToCombining) and also accepts
+/// a raw combining diacritic in U+0300–U+036F from a layout outside AOSP's
+/// remap table.
+pub fn deadCombining(unicode: u32) ?u21 {
+    if (unicode & COMBINING_ACCENT != 0) {
+        const accent = unicode & COMBINING_ACCENT_MASK;
+        return switch (accent) {
+            0x02CB, '`' => 0x0300, // combining grave accent
+            0x00B4, '\'' => 0x0301, // combining acute accent
+            0x02C6, '^' => 0x0302, // combining circumflex accent
+            0x02DC, '~' => 0x0303, // combining tilde
+            0x00AF => 0x0304, // combining macron
+            0x02D8 => 0x0306, // combining breve
+            0x02D9 => 0x0307, // combining dot above
+            0x00A8, '"' => 0x0308, // combining diaeresis
+            0x02C0 => 0x0309, // combining hook above
+            0x02DA => 0x030A, // combining ring above
+            0x02DD => 0x030B, // combining double acute accent
+            0x02C7 => 0x030C, // combining caron
+            0x02BB => 0x0312, // combining turned comma above
+            0x1FBD => 0x0313, // combining comma above
+            0x02BD => 0x0314, // combining reversed comma above
+            0x02BC => 0x0315, // combining comma above right
+            '.' => 0x0323, // combining dot below
+            0x00B8 => 0x0327, // combining cedilla
+            0x02DB => 0x0328, // combining ogonek
+            0x02CC => 0x0329, // combining vertical line below
+            0x02CD => 0x0331, // combining macron below
+            '-' => 0x0335, // combining short stroke overlay
+            else => if (accent >= 0x20 and accent != 0x7f and accent <= 0x10FFFF and (accent < 0xD800 or accent > 0xDFFF))
+                @intCast(accent)
+            else
+                null,
+        };
+    }
+    if (unicode >= 0x0300 and unicode <= 0x036F) return @intCast(unicode);
+    return null;
 }

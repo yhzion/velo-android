@@ -1,6 +1,7 @@
 package io.github.yhzion.velo.ui
 
 import android.view.KeyEvent
+import android.view.KeyCharacterMap
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -234,5 +235,97 @@ class TerminalCompositionTest {
         assertTrue(keyFlushesComposition(modifier = false))
         // Shift held to type a doubled final consonant must not end the syllable.
         assertFalse(keyFlushesComposition(modifier = true))
+    }
+
+    @Test
+    fun aDeadAccentComposesWithTheNextLetterAndSurvivesModifiers() {
+        val table = mapOf(
+            (0x02C6 to 'a'.code) to 'â'.code,
+            (0x02C6 to 'A'.code) to 'Â'.code,
+            (0x02C6 to ' '.code) to 0x02C6,
+            (0x02C6 to 0x02C6) to 0x02C6,
+            (0x00B4 to 'e'.code) to 'é'.code,
+            (0x02DC to 'n'.code) to 'ñ'.code,
+        )
+        val dead = HardwareDeadKey { accent, ch -> table[accent to ch] ?: 0 }
+        val circumflex = KeyCharacterMap.COMBINING_ACCENT or 0x02C6
+        val acute = KeyCharacterMap.COMBINING_ACCENT or 0x00B4
+        val tilde = KeyCharacterMap.COMBINING_ACCENT or 0x02DC
+
+        // Shift+6 then a: dead key passes through with COMBINING_ACCENT; next key yields â.
+        assertEquals(circumflex, dead.press(modifier = false, meta = KeyEvent.META_SHIFT_ON, unicode = circumflex))
+        assertEquals(0x02C6, dead.pending)
+        assertEquals('â'.code, dead.press(modifier = false, meta = 0, unicode = 'a'.code))
+        assertEquals(0, dead.pending)
+        // The following key is plain.
+        assertEquals('a'.code, dead.press(modifier = false, meta = 0, unicode = 'a'.code))
+
+        // Shift between dead key and uppercase A leaves the accent waiting.
+        assertEquals(circumflex, dead.press(modifier = false, meta = KeyEvent.META_SHIFT_ON, unicode = circumflex))
+        assertEquals(0, dead.press(modifier = true, meta = KeyEvent.META_SHIFT_ON, unicode = 0))
+        assertEquals(0x02C6, dead.pending)
+        assertEquals('Â'.code, dead.press(modifier = false, meta = KeyEvent.META_SHIFT_ON, unicode = 'A'.code))
+        assertEquals(0, dead.pending)
+
+        // Dead + Space and dead + same dead produce the spacing accent (without COMBINING_ACCENT).
+        assertEquals(circumflex, dead.press(modifier = false, meta = KeyEvent.META_SHIFT_ON, unicode = circumflex))
+        assertEquals(0x02C6, dead.press(modifier = false, meta = 0, unicode = ' '.code))
+        assertEquals(0, dead.pending)
+        assertEquals(circumflex, dead.press(modifier = false, meta = KeyEvent.META_SHIFT_ON, unicode = circumflex))
+        assertEquals(0x02C6, dead.press(modifier = false, meta = KeyEvent.META_SHIFT_ON, unicode = circumflex))
+        assertEquals(0, dead.pending)
+
+        // A second distinct dead key replaces the first.
+        assertEquals(circumflex, dead.press(modifier = false, meta = KeyEvent.META_SHIFT_ON, unicode = circumflex))
+        assertEquals(acute, dead.press(modifier = false, meta = 0, unicode = acute))
+        assertEquals(0x00B4, dead.pending)
+        assertEquals('é'.code, dead.press(modifier = false, meta = 0, unicode = 'e'.code))
+
+        // AltGr (META_ALT_ON | META_ALT_RIGHT_ON) dead key composes cleanly.
+        val altGr = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON
+        assertEquals(tilde, dead.press(modifier = false, meta = altGr, unicode = tilde))
+        assertEquals('ñ'.code, dead.press(modifier = false, meta = 0, unicode = 'n'.code))
+    }
+
+    @Test
+    fun chordsControlKeysAndUncombinableLettersClearAPendingDeadAccent() {
+        val dead = HardwareDeadKey { accent, ch -> if (accent == 0x02C6 && ch == 'a'.code) 'â'.code else 0 }
+        val circumflex = KeyCharacterMap.COMBINING_ACCENT or 0x02C6
+
+        // Ctrl, Meta and left Alt are chords and cancel the accent instead of composing.
+        for (chordMeta in listOf(
+            KeyEvent.META_CTRL_ON,
+            KeyEvent.META_META_ON,
+            KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON,
+            KeyEvent.META_ALT_ON,
+        )) {
+            dead.press(modifier = false, meta = KeyEvent.META_SHIFT_ON, unicode = circumflex)
+            assertEquals('a'.code, dead.press(modifier = false, meta = chordMeta, unicode = 'a'.code))
+            assertEquals(0, dead.pending)
+        }
+
+        // Escape, arrows, Delete (unicode 0) and Return (unicode '\n') clear the accent and pass through.
+        for (unicode in listOf(0, '\n'.code, '\t'.code)) {
+            dead.press(modifier = false, meta = KeyEvent.META_SHIFT_ON, unicode = circumflex)
+            assertEquals(unicode, dead.press(modifier = false, meta = 0, unicode = unicode))
+            assertEquals(0, dead.pending)
+        }
+
+        // An uncombinable letter clears the accent and forwards only the letter.
+        dead.press(modifier = false, meta = KeyEvent.META_SHIFT_ON, unicode = circumflex)
+        assertEquals('x'.code, dead.press(modifier = false, meta = 0, unicode = 'x'.code))
+        assertEquals(0, dead.pending)
+    }
+
+    @Test
+    fun isDeadKeyUnicodeRecognizesFlaggedAccentsAndRawCombiningMarks() {
+        assertTrue(isDeadKeyUnicode(KeyCharacterMap.COMBINING_ACCENT or 0x02C6))
+        assertTrue(isDeadKeyUnicode(0x0300))
+        assertTrue(isDeadKeyUnicode(0x0305))
+        assertTrue(isDeadKeyUnicode(0x036F))
+        assertFalse(isDeadKeyUnicode(0))
+        assertFalse(isDeadKeyUnicode('a'.code))
+        assertFalse(isDeadKeyUnicode('â'.code))
+        assertFalse(isDeadKeyUnicode(0x02C6))
     }
 }
