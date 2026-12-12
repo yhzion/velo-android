@@ -161,7 +161,7 @@ class MenuSpeechTest(private val width: ScanWidth) {
     private val Covered = setOf("settings-add-remote" to "saved-remote-menu-studio-mac", "settings-add-remote" to "saved-remote-menu-build-server")
 
     /** The menus each width must open: the kinds the issue names, by a tag's start or the kind's name. */
-    private val Required = listOf("appearance-minimized-menu", "appearance-rail-switch-action-menu", "alert-needs-response-sound-menu",
+    private val Required = listOf("workspace-minimized-menu", "workspace-rail-switch-action-menu", "alert-needs-response-sound-menu",
         "updates-channel-menu", "tab-row-", "session-menu-", "remote-menu-", "saved-remote-menu-", "imported key row")
 
     /** The scenes that draw the rail: each opens its popover and the pane menu, and the connected ones the paste prompt (#174, #188). */
@@ -175,7 +175,8 @@ class MenuSpeechTest(private val width: ScanWidth) {
      * the attach control; the overview and its grid their session strip's chips; and the zoomed tabs their minimap (#174,
      * #188), whose picker lists the pane under a floating one in a row of its own.
      */
-    private val InScene = listOf("workspace-sidebar" to "remote-menu-", "workspace-docked" to "remote-menu-") +
+    private val InScene = listOf("settings-rail-right" to "workspace-minimized-menu",
+        "workspace-sidebar" to "remote-menu-", "workspace-docked" to "remote-menu-") +
         listOf("keyboard-tap-menus" to "keyboard-double-tap-menu", "keyboard-tap-menus" to "keyboard-triple-tap-menu",
             "keyboard-key-bar" to "keyboard-joystick-delay-menu", "keyboard-key-bar" to "keyboard-joystick-vertical-menu",
             "keyboard-key-bar" to "keyboard-joystick-horizontal-menu") +
@@ -185,11 +186,10 @@ class MenuSpeechTest(private val width: ScanWidth) {
             "workspace-zoom" to "caption-minimap", "workspace-overview-grid" to "strip-chip-", "workspace-zoom-covered" to "caption-minimap")
 
     /**
-     * Openers only the unfolded width draws, by scene and kind: settings' home shows Appearance beside
-     * its list, and the workspace scenes draw the "Open" boards' data, with the dev session's last two
+     * Openers only the unfolded width draws, by scene and kind: the workspace scenes draw the "Open" boards' data, with the dev session's last two
      * tabs (docker-compose, htop) listed.
      */
-    private val OnlyUnfolded = listOf("settings-home" to "appearance-minimized-menu") +
+    private val OnlyUnfolded =
         listOf("workspace-sidebar", "workspace-docked").flatMap { listOf(it to "tab-row-docker-compose", it to "tab-row-htop") }
 
     /** The (scene, kind) menus that [width] must open. */

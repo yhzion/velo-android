@@ -7,6 +7,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Changed
 
 - Keyboard: the key bar, macros, key feel and tap gestures have their own pages. Keys on the bar stay bright. Velo asks before resetting two rows or discarding a macro draft.
+- Settings: Appearance opens separate pages for Highlight color and Cursor. Terminal Font limits new imports to 32 MiB and lets you remove imported fonts after confirmation.
 - Settings: a downloaded update stays ready to install after folding or leaving Updates, with progress and Cancel; Updates says when your build is ahead of its channel; the license list has a search.
 
 ## 2.37.0 - 2026-12-12

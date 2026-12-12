@@ -299,7 +299,7 @@ class RailLayoutTest {
         assertPlace("rail", 8f, 60f)
         settingsShown = true
         settle()
-        compose.onNode(isSelectable() and hasAnyDescendant(hasTestTag("appearance-rail-position-dynamic-option")), useUnmergedTree = true)
+        compose.onNode(isSelectable() and hasAnyDescendant(hasTestTag("workspace-rail-position-dynamic-option")), useUnmergedTree = true)
             .performClick()
         settle()
         settingsShown = false

@@ -46,7 +46,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * Appearance → Interface → Rail position, and the Switch action row it shows in Dynamic (#298). The rules are the
+ * Workspace → Layout → Rail position, and the Switch action row it shows in Dynamic (#298). The rules are the
  * core's; here a [FakeRailRules] gives the answers, and the page must follow them.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -55,11 +55,11 @@ class RailPositionSettingTest {
     private val compose = createComposeRule()
     @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
 
-    private val action = "appearance-rail-switch-action"
+    private val action = "workspace-rail-switch-action"
 
     /** A segment of Rail position: the tag is on a node inside the selectable one, which holds the state. */
     private fun option(position: RailPosition) =
-        compose.onNode(isSelectable() and hasAnyDescendant(hasTestTag("appearance-rail-position-${position.saved}-option")), useUnmergedTree = true)
+        compose.onNode(isSelectable() and hasAnyDescendant(hasTestTag("workspace-rail-position-${position.saved}-option")), useUnmergedTree = true)
     private fun menuButton() = compose.onNodeWithTag("$action-menu")
     private fun menuOption(a: RailSwitchAction) = compose.onNodeWithTag("select-menu-option-${a.saved}")
 
@@ -71,14 +71,14 @@ class RailPositionSettingTest {
         compose.waitForIdle()
     }
 
-    /** The Appearance page of the settings, as the app draws it; the [Settings] it saves to. */
-    private fun showAppearance(): Settings {
+    /** The Workspace page of the settings, as the app draws it; the [Settings] it saves to. */
+    private fun showWorkspace(): Settings {
         lateinit var settings: Settings
         overlaid {
             val context = LocalContext.current
             val host = remember { FakeSettingsHost(context) }
             settings = host.settings
-            SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Appearance))
+            SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Workspace))
         }
         return settings
     }
@@ -110,14 +110,14 @@ class RailPositionSettingTest {
     }
 
     @Test fun theRowSitsBetweenOverviewAndMinimizedWindowsWithRightPickedAndNoSwitchAction() {
-        showAppearance()
-        val rail = compose.onNodeWithTag("appearance-rail-position-row").performScrollTo().getUnclippedBoundsInRoot()
-        val overview = compose.onNodeWithTag("appearance-overview-row").getUnclippedBoundsInRoot()
-        val minimized = compose.onNodeWithTag("appearance-minimized-row").getUnclippedBoundsInRoot()
+        showWorkspace()
+        val rail = compose.onNodeWithTag("workspace-rail-position-row").performScrollTo().getUnclippedBoundsInRoot()
+        val overview = compose.onNodeWithTag("workspace-overview-row").getUnclippedBoundsInRoot()
+        val minimized = compose.onNodeWithTag("workspace-minimized-row").getUnclippedBoundsInRoot()
         assertTrue("Overview above Rail position", overview.bottom <= rail.top)
         assertTrue("Rail position above Minimized windows", rail.bottom <= minimized.top)
-        compose.onNodeWithTag("appearance-rail-position-label").assertExists()
-        compose.onNodeWithTag("appearance-rail-position-options").assertExists()
+        compose.onNodeWithTag("workspace-rail-position-label").assertExists()
+        compose.onNodeWithTag("workspace-rail-position-options").assertExists()
         option(RailPosition.Right).assertIsSelected()
         option(RailPosition.Left).assertIsNotSelected()
         option(RailPosition.Dynamic).assertIsNotSelected()
@@ -125,16 +125,16 @@ class RailPositionSettingTest {
     }
 
     @Test fun pickingDynamicShowsTheSwitchActionAtDoubleTapRail() {
-        val settings = showAppearance()
+        val settings = showWorkspace()
         pick(RailPosition.Dynamic)
         assertEquals(RailPosition.Dynamic, settings.railPosition)
         option(RailPosition.Dynamic).assertIsSelected()
         compose.onNodeWithTag("$action-row").assertExists()
-        menuButton().assertContentDescriptionEquals("Switch action: Double tap rail")
+        menuButton().assertContentDescriptionEquals("Switch action: Double tap rail. Change rail sides.")
     }
 
     @Test fun pickingLeftOrRightHidesTheSwitchActionAndKeepsTheChosenOne() {
-        val settings = showAppearance()
+        val settings = showWorkspace()
         pick(RailPosition.Dynamic)
         menuButton().performScrollTo()
         pickAction(RailSwitchAction.LongPressSidebar)
@@ -145,7 +145,7 @@ class RailPositionSettingTest {
             compose.onNodeWithTag("$action-row").assertDoesNotExist()
             assertEquals(RailSwitchAction.LongPressSidebar, settings.railSwitchAction)
             pick(RailPosition.Dynamic)
-            menuButton().assertContentDescriptionEquals("Switch action: Long press sidebar button")
+            menuButton().assertContentDescriptionEquals("Switch action: Long press sidebar button. Change rail sides.")
         }
     }
 
@@ -171,7 +171,7 @@ class RailPositionSettingTest {
         menuOption(RailSwitchAction.Shake).performClick()
         compose.waitForIdle()
         assertEquals(RailSwitchAction.Shake, settings.railSwitchAction)
-        menuButton().assertContentDescriptionEquals("Switch action: Shake")
+        menuButton().assertContentDescriptionEquals("Switch action: Shake. Change rail sides.")
     }
 
     @Test fun anActionTheRulesCannotPickIsListedButCannotBePickedAndSaysWhy() {
@@ -204,7 +204,7 @@ class RailPositionSettingTest {
             // The core's answer without a sensor: picking the double tap the saved Shake shows as saves nothing.
             unsavedPicks = setOf(RailSwitchAction.Shake to RailSwitchAction.DoubleTapRail))
         showRow(settings, rules, shakeSensor = 0)
-        menuButton().assertContentDescriptionEquals("Switch action: Double tap rail")
+        menuButton().assertContentDescriptionEquals("Switch action: Double tap rail. Change rail sides.")
         // Picking the action already shown changes nothing, so the saved Shake stays.
         pickAction(RailSwitchAction.DoubleTapRail)
         assertEquals(RailSwitchAction.Shake, settings.railSwitchAction)

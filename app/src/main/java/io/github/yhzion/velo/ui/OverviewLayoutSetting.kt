@@ -5,11 +5,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import io.github.yhzion.velo.Settings
 import io.github.yhzion.velo.ui.theme.VeloSegmented
-import io.github.yhzion.velo.ui.theme.SettingRow
 import io.github.yhzion.velo.ui.theme.VeloTheme
-import androidx.compose.ui.unit.dp
 
-/** How the tab overview lays its cards out (Appearance → Interface → Overview). */
+/** How the tab overview lays its cards out (Workspace → Layout → Overview). */
 enum class OverviewLayout(
     /** The value kept in the settings. */
     val saved: String,
@@ -24,11 +22,11 @@ enum class OverviewLayout(
     }
 }
 
-/** The Overview row of the Interface card: the strip of cards (Row) or a vertical grid (Grid). */
+/** The Overview row of the Layout card: the strip of cards (Row) or a vertical grid (Grid). */
 @Composable
 internal fun OverviewLayoutSetting(s: Settings) {
-    SettingRow("Overview", tag = "appearance-overview") {
-        VeloSegmented(OverviewLayout.entries, s.overviewLayout, { it.label }, Modifier.testTag("appearance-overview-options"),
-            optionTag = { "appearance-overview-${it.saved}-option" }, cellPadding = VeloTheme.medium(14.dp), onPick = s::saveOverviewLayout)
+    WorkspaceChoice("Overview", OverviewCaption, tag = "workspace-overview") {
+        VeloSegmented(OverviewLayout.entries, s.overviewLayout, { it.label }, Modifier.testTag("workspace-overview-options"),
+            optionTag = { "workspace-overview-${it.saved}-option" }, cellPadding = VeloTheme.space.s16, onPick = s::saveOverviewLayout)
     }
 }

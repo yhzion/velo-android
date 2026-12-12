@@ -1,5 +1,10 @@
 package io.github.yhzion.velo.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,10 +17,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.yhzion.velo.Settings
 import io.github.yhzion.velo.effectiveLineHeight
@@ -41,32 +52,16 @@ import kotlin.math.roundToInt
 
 private val PaneStyles = listOf("comfortable", "compact")
 
-/**
- * Appearance (canvas SetAppearance block): the interface's size, pane style, overview, where the
- * rail sits, where minimized windows sit, what closing a session's last tab does, balancing splits after this phone's
- * split or close and keeping the screen on;
- * the active pane's highlight; the terminal's font, which opens Terminal Font ([openFont]), its size with a sample, the
- * line height between its lines, improving the contrast of text that is hard to read, and the cursor's shape, thickness,
- * corners and movement with Force style.
- */
+/** Appearance and Workspace share the settings shell's entry point, not their lists of rows. */
 @Composable
 internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
+    val session = checkNotNull(LocalSettingsSession.current)
     val s = host.settings
-    // The system's animations decide whether a cursor glides (#906): Reduce Motion turns Smooth movement off, so
-    // each core hears the setting again when the scale changes.
-    val motion = rememberAnimatorScale()
-    // Opening the page sends nothing: a remote that connects is given the cursor setting with its other settings
-    // (`pushSettings`), and this only says it again when the system's animations change while the page is open.
-    val opened = remember { mutableStateOf(false) }
-    LaunchedEffect(motion) {
-        if (!opened.value) {
-            opened.value = true
-            return@LaunchedEffect
-        }
-        host.pushSetting(CURSOR_SETTING, cursorSetting(s, motion))
-    }
+    if (session.category == SettingsCategory.Workspace) return WorkspaceSettings(host)
+    if (session.level == SettingsLevel.Highlight) return PaneHighlightSettings(s)
+    if (session.level == SettingsLevel.Cursor) return CursorSettings(host)
     Column(Modifier.fillMaxWidth().testTag("appearance-content").padding(bottom = VeloTheme.space.s24)) {
-        GroupHeader("Interface", Modifier.testTag("appearance-interface-header"), first = true)
+        GroupHeader("Display", Modifier.testTag("appearance-interface-header"), first = true)
         GroupCard(Modifier.testTag("appearance-interface-group")) {
             SettingRow("Size", tag = "appearance-size") {
                 VeloSegmented(UiSize.entries, s.uiSize, { it.name }, Modifier.testTag("appearance-size-options"),
@@ -81,38 +76,19 @@ internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
                 }
             }
             GroupDivider()
-            OverviewLayoutSetting(s)
-            GroupDivider()
-            RailPositionSetting(s, host.railRules, host.shakeSensor)
-            GroupDivider()
-            CapsuleCornerRow(shownCorner(s.capsuleCorner), s::saveCapsuleCorner)
-            GroupDivider()
-            SettingRow("Closing last tab", tag = "appearance-last-tab") {
-                VeloSegmented(LastTabClose.entries, s.lastTabClose, { it.label }, Modifier.testTag("appearance-last-tab-options"),
-                    optionTag = { "appearance-last-tab-${it.saved}-option" }, onPick = s::saveLastTabClose)
+            val highlight = s.paneHighlight
+            NavigationRow("Highlight color", { session.openLevel(SettingsLevel.Highlight) },
+                tag = "appearance-highlight") {
+                Summary(highlight.preset?.label ?: "Custom ${hexOf(highlight.rgb)}", "appearance-highlight-value")
+                Box(Modifier.size(VeloTheme.space.s12).background(opaque(highlight.rgb), CircleShape))
             }
-            GroupDivider()
-            SettingRow("Undo Close lasts", tag = "appearance-undo-close") {
-                VeloSegmented(UndoCloseLasts.entries, s.undoCloseLasts, { it.label }, Modifier.testTag("appearance-undo-close-options"),
-                    optionTag = { "appearance-undo-close-${it.saved}-option" }) { lasts ->
-                    s.saveUndoCloseLasts(lasts)
-                    // Every remote's core hears it: the next close anywhere is held for that time.
-                    host.pushSetting(UNDO_CLOSE_SETTING, lasts.secs)
-                }
-            }
-            GroupDivider()
-            SwitchRow("Balance splits after opening or closing", s.autoBalanceSplits, { on ->
-                s.saveAutoBalanceSplits(on)
-                // Every remote's core hears it: the core balances after this phone's own split or close.
-                host.pushSetting("autoBalanceSplits", on)
-            }, tag = "appearance-auto-balance")
-            GroupDivider()
-            SwitchRow("Keep screen on while using Velo", s.keepScreenOn, s::saveKeepScreenOn, tag = "appearance-keep-screen-on")
         }
-        PaneHighlightSettings(s)
         GroupHeader("Terminal", Modifier.testTag("appearance-terminal-header"))
         GroupCard(Modifier.testTag("appearance-terminal-group")) {
-            NavigationRow("Font", openFont, value = s.font.label, tag = "appearance-font")
+            NavigationRow("Font", openFont, tag = "appearance-font") {
+                // A family name comes from a file. Even a long one must leave room for the row's title.
+                Summary(s.font.label, "appearance-font-value")
+            }
             GroupDivider()
             FontSizeSetting(host)
             GroupDivider()
@@ -124,15 +100,54 @@ internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
                 host.pushSetting("textContrast", on)
             }, subtitle = TEXT_CONTRAST_LINE, tag = "appearance-text-contrast")
             GroupDivider()
-            SettingRow(BOLD_BRIGHT, tag = "appearance-bold-bright") {
-                VeloSegmented(BoldBright.entries, s.boldBright, { it.label }, Modifier.testTag("appearance-bold-bright-options"),
-                    optionTag = { "appearance-bold-bright-${it.saved}" }) {
-                    s.saveBoldBright(it)
-                    // Every remote's core draws its bold text by it.
-                    host.pushSetting(BOLD_BRIGHT_SETTING, it.saved)
+            // The four choices need the whole line. Keep the label close without taking room from the cells.
+            Column(Modifier.groupBleed().shownSetting("appearance-bold-bright").testTag("appearance-bold-bright-row")
+                .groupInset().padding(vertical = VeloTheme.space.s4)) {
+                Text(BOLD_BRIGHT, Modifier.testTag("appearance-bold-bright-label"), style = VeloTheme.type.body, color = VeloTheme.surface.text)
+                BoxWithConstraints {
+                    val share = maxWidth >= VeloTheme.medium(280.dp) && LocalDensity.current.fontScale <= 1f
+                    VeloSegmented(BoldBright.entries, s.boldBright, { it.label }, Modifier.testTag("appearance-bold-bright-options"),
+                        cellPadding = if (share) VeloTheme.space.s4 else VeloTheme.space.s16, stretch = share,
+                        optionTag = { "appearance-bold-bright-${it.saved}" }) {
+                        s.saveBoldBright(it)
+                        // Every remote's core draws its bold text by it.
+                        host.pushSetting(BOLD_BRIGHT_SETTING, it.saved)
+                    }
                 }
             }
             GroupDivider()
+            NavigationRow("Cursor", { session.openLevel(SettingsLevel.Cursor) }, tag = "appearance-cursor") {
+                val smooth = if (cursorSmooth(s.cursorSmooth, rememberAnimatorScale())) " · Smooth" else ""
+                Summary("${s.cursorStyle.name} · ${cursorThicknessValue(s.cursorThickness)}$smooth", "appearance-cursor-value")
+            }
+        }
+    }
+}
+
+@Composable
+private fun Summary(value: String, tag: String) {
+    Text(value, Modifier.widthIn(max = 196.dp).testTag(tag), style = VeloTheme.type.value,
+        color = VeloTheme.surface.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun CursorSettings(host: SettingsHost) {
+    val s = host.settings
+    // The system's animations decide whether a cursor glides (#906): Reduce Motion turns Smooth movement off, so
+    // each core hears the setting again when the scale changes.
+    val motion = rememberAnimatorScale()
+    // Opening the page sends nothing: a remote that connects is given the cursor setting with its other settings
+    // (`pushSettings`), and this only says it again when the system's animations change while the page is open.
+    val opened = remember { mutableStateOf(false) }
+    LaunchedEffect(motion) {
+        if (!opened.value) {
+            opened.value = true
+            return@LaunchedEffect
+        }
+        host.pushSetting(CURSOR_SETTING, cursorSetting(s, motion))
+    }
+    Column(Modifier.padding(vertical = VeloTheme.space.s12)) {
+        GroupCard {
             SettingRow("Cursor style", tag = "appearance-cursor-style") {
                 VeloSegmented(CursorStyle.entries, s.cursorStyle, { it.name }, Modifier.testTag("appearance-cursor-style-options"),
                     optionTag = { "appearance-cursor-style-${it.saved}" }) {
@@ -171,7 +186,7 @@ internal const val TEXT_CONTRAST = "Improve text contrast"
 
 /** What the switch does: the core's rule for a cell's text against its background (#653). */
 internal const val TEXT_CONTRAST_LINE =
-    "Text whose color is too close to its background is lightened or darkened until it reads."
+    "Adjust hard-to-read text colors."
 
 /** A cursor shape for a program that asks for none ([Settings.cursorStyle]); [saved] is also its name in the core's `cursor` setting. */
 enum class CursorStyle(val saved: String) {
@@ -225,35 +240,67 @@ internal fun cursorSetting(s: Settings, animatorScale: Float): JsonObject = buil
 internal fun cursorThicknessValue(thickness: Float): String =
     if (thickness > 0f) "${(thickness * 100).roundToInt()}%" else "Default"
 
-/**
- * The terminal's font size: its value beside its name, a slider under them that has the row's width, and the sample.
- * The slider says the name and the value, so a screen reader stops on it alone and hears them once (#200).
+/** Keep the whole track below the words if they would leave less than seven knob widths (#919).
+ * The slider alone says the name and value, even when the words move above it (#200).
  */
+@Composable
+private fun TerminalSlider(tag: String, label: String, value: String, stops: String, slider: @Composable (Modifier) -> Unit) {
+    val space = VeloTheme.space
+    val minimum = VeloTheme.sizes.sliderKnob * 7
+    // Measure the stops as separate lines once per text style and scale. Crossing from 9 to 10 must
+    // neither shorten the track nor move it to the next line under the finger (#919).
+    val valueStyle = VeloTheme.type.value
+    val measurer = rememberTextMeasurer(cacheSize = 0)
+    val valueWidth = remember(measurer, valueStyle, stops) { measurer.measure(stops, valueStyle).size.width }
+    Layout(
+        modifier = Modifier.groupBleed().shownSetting(tag).testTag("$tag-row").fillMaxWidth().groupInset().padding(end = space.s4),
+        content = {
+            Text(label, Modifier.testTag("$tag-label").saidElsewhere(label), style = VeloTheme.type.body, color = VeloTheme.surface.text)
+            Text(value, Modifier.testTag("$tag-value").saidElsewhere(value), style = valueStyle,
+                textAlign = TextAlign.End, color = VeloTheme.surface.secondary)
+            slider(Modifier.testTag("$tag-slider").semantics {
+                contentDescription = label
+                stateDescription = value
+            })
+        },
+    ) { children, constraints ->
+        val width = constraints.maxWidth
+        val gap = space.s12.roundToPx()
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val end = children[1].measure(loose.copy(minWidth = valueWidth.coerceAtMost(width)))
+        val name = children[0].measure(loose.copy(maxWidth = (width - end.width - gap).coerceAtLeast(0)))
+        val remaining = width - name.width - end.width - gap * 2
+        val beside = remaining >= minimum.roundToPx()
+        val trackWidth = if (beside) remaining else width
+        val track = children[2].measure(loose.copy(minWidth = trackWidth, maxWidth = trackWidth))
+        val words = maxOf(name.height, end.height)
+        val height = if (beside) maxOf(words, track.height) else words + track.height
+        layout(width, height) {
+            val line = if (beside) height else words
+            name.placeRelative(0, (line - name.height) / 2)
+            end.placeRelative(width - end.width, (line - end.height) / 2)
+            if (beside) track.placeRelative(name.width + gap, (height - track.height) / 2)
+            else track.placeRelative(0, words)
+        }
+    }
+}
+
+private val FontSizes = 8..24
+private val FontSizeStops = FontSizes.joinToString("\n") { fontSizeValue(it.toFloat()) }
+
 @Composable
 private fun FontSizeSetting(host: SettingsHost) {
     val s = host.settings
     val space = VeloTheme.space
-    val value = fontSizeValue(s.fontSize)
-    Row(
-        Modifier.groupBleed().shownSetting("appearance-font-size").testTag("appearance-font-size-row").fillMaxWidth().groupInset().padding(end = space.s4, top = VeloTheme.medium(14.dp)),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(FontSizeName, Modifier.testTag("appearance-font-size-label").saidElsewhere(FontSizeName), style = VeloTheme.type.body, color = VeloTheme.surface.text)
-        Text(value, Modifier.testTag("appearance-font-size-value").saidElsewhere(value), style = VeloTheme.type.value, color = VeloTheme.surface.secondary)
-    }
-    // The slider and the sample keep 16 from both sides of the group, as the label does.
-    Column(Modifier.fillMaxWidth().padding(end = space.s4, bottom = space.s16)) {
+    TerminalSlider("appearance-font-size", FontSizeName, fontSizeValue(s.fontSize), FontSizeStops) { modifier ->
         VeloSlider(
             s.fontSize, { s.saveFontSize(it.roundToInt().toFloat()) },
-            Modifier.fillMaxWidth().testTag("appearance-font-size-slider").semantics {
-                contentDescription = FontSizeName
-                stateDescription = value
-            },
-            valueRange = 8f..24f, steps = 15,
+            modifier,
+            valueRange = FontSizes.first.toFloat()..FontSizes.last.toFloat(), steps = FontSizes.last - FontSizes.first - 1,
             onValueChangeFinished = { host.pushSetting("fontSize", s.fontSize) },
         )
-        FontSizePreview(host)
     }
+    Box(Modifier.padding(end = space.s4)) { FontSizePreview(host) }
 }
 
 /** What the font size slider is called, by a screen reader as on the row. */
@@ -271,36 +318,23 @@ private const val LineHeightName = "Line height"
  * the range, so the row under it holds still while the slider moves.
  */
 internal val LineHeightScaleRange = 0.9f..1.5f
+private val LineHeightStops = (9..15).joinToString("\n") { lineHeightValue(it / 10f) }
 
 /** The factor as the row and the slider say it: one decimal and a times sign, "1.0×" at the default. */
 internal fun lineHeightValue(scale: Float): String = String.format(Locale.US, "%.1f×", scale)
 
 /**
- * The terminal's line height (Appearance › Terminal, #907): a factor on the font's own line height, its value beside
- * its name and a slider under them. The slider says the name and the value, so a screen reader stops on it alone and
- * hears them once (#200). A change saves the factor and sends the effective height to every core at once, as the font
+ * The terminal's line height (Appearance › Terminal, #907): a factor on the font's own line height.
+ * A change saves the factor and sends the effective height to every core at once, as the font
  * size row sends its size; a very tall font caps the effective value, so the slider's top can look inert there.
  */
 @Composable
 private fun LineHeightSetting(host: SettingsHost) {
     val s = host.settings
-    val space = VeloTheme.space
-    val value = lineHeightValue(s.lineHeightScale)
-    Row(
-        Modifier.groupBleed().shownSetting("appearance-line-height").testTag("appearance-line-height-row")
-            .fillMaxWidth().groupInset().padding(end = space.s4, top = VeloTheme.medium(14.dp)),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(LineHeightName, Modifier.testTag("appearance-line-height-label").saidElsewhere(LineHeightName), style = VeloTheme.type.body, color = VeloTheme.surface.text)
-        Text(value, Modifier.testTag("appearance-line-height-value").saidElsewhere(value), style = VeloTheme.type.value, color = VeloTheme.surface.secondary)
-    }
-    Column(Modifier.fillMaxWidth().padding(end = space.s4, bottom = space.s16)) {
+    TerminalSlider("appearance-line-height", LineHeightName, lineHeightValue(s.lineHeightScale), LineHeightStops) { modifier ->
         VeloSlider(
             s.lineHeightScale, { s.saveLineHeightScale(it) },
-            Modifier.fillMaxWidth().testTag("appearance-line-height-slider").semantics {
-                contentDescription = LineHeightName
-                stateDescription = value
-            },
+            modifier,
             valueRange = LineHeightScaleRange, steps = 5,
             onValueChangeFinished = {
                 // The same value the connect push sends: the font's own line height scaled by the saved factor.

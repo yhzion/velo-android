@@ -2,6 +2,9 @@ package io.github.yhzion.velo.ui
 
 import android.app.Application
 import androidx.compose.foundation.clickable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -89,7 +92,7 @@ class SettingsShellTest {
         }
     }
 
-    private fun show(at: Int, route: SettingsRoute, remotes: List<Remote> = listOf(lab), fontList: List<TerminalFont>? = null) {
+    private fun show(at: Int, route: SettingsRoute, remotes: List<Remote> = listOf(lab), fontList: List<TerminalFont>? = null, scale: Float = 1f) {
         width = at
         start = route
         compose.setContent {
@@ -97,7 +100,9 @@ class SettingsShellTest {
             val fake = remember { FakeSettingsHost(context).apply { saved = remotes; fontList?.let { fonts = it } } }
             val host = remember { probing(fake) }
             session = rememberSettingsSession(start, generation)
-            SettingsShellFrame(host, fake, width, session, start = start, generation = generation)
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
+                SettingsShellFrame(host, fake, width, session, start = start, generation = generation)
+            }
         }
         compose.waitForIdle()
     }
@@ -121,7 +126,7 @@ class SettingsShellTest {
         Rect(it.left.value, it.top.value, it.right.value, it.bottom.value)
     }
     private fun pageScroll() = compose.onNode(
-        SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyDescendant(hasTestTag("appearance-content")),
+        SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyDescendant(hasTestTag(if (session.level == SettingsLevel.Highlight) "appearance-highlight-swatches" else "appearance-content")),
     )
     private fun scrolled() = pageScroll().fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
 
@@ -155,8 +160,9 @@ class SettingsShellTest {
     }
 
     @Test fun foldingKeepsWhereThePageIsScrolledAndThePageItShowed() {
-        show(UnfoldedWidth, SettingsRoute())
-        pageScroll().performScrollToNode(hasTestTag("appearance-cursor-smooth-row"))
+        // At ordinary text size the entire page now fits without scrolling.
+        show(UnfoldedWidth, SettingsRoute(), scale = 2f)
+        pageScroll().performScrollToNode(hasTestTag("appearance-cursor-row"))
         compose.waitForIdle()
         val unfolded = scrolled()
         assertTrue(unfolded > 0f)
@@ -260,7 +266,7 @@ class SettingsShellTest {
 
     @Test fun eachSearchResultGoesToItsPageAndShowsItsRow() {
         show(FoldedWidth, SettingsRoute())
-        jump("undo", "Workspace", "appearance-undo-close-row")
+        jump("undo", "Workspace", "workspace-undo-close-row")
         jump("joystick", "Key bar", "keyboard-joystick-delay-row")
         jump("clipboard", "Remotes", "remotes-program-copy-row")
         jump("cursor", "Cursor", "appearance-cursor-style-row")
@@ -269,7 +275,7 @@ class SettingsShellTest {
         // Before the node logs in, the control server is a field under Advanced: that row stands for it.
         jump("headscale", "Tailscale", "tailscale-advanced-row", setting = CONTROL_SERVER)
         // The same setting found again is shown again.
-        jump("undo", "Workspace", "appearance-undo-close-row")
+        jump("undo", "Workspace", "workspace-undo-close-row")
     }
 
     @Test fun aRemotesSettingWithNoSshRemoteGoesToAddRemoteBelowALongList() {
@@ -327,13 +333,14 @@ class SettingsShellTest {
     }
 
     @Test fun aPageFoundBySearchOpensAtItsTopWhileMovingByHandKeepsWhereItWas() {
-        show(UnfoldedWidth, SettingsRoute())
+        show(UnfoldedWidth, SettingsRoute(), scale = 2f)
         compose.searchInput().performTextInput("highlight")
         compose.waitForIdle()
         val hit = compose.onNodeWithTag("settings-search-hit-highlight-color")
         hit.performClick()
         title().assertTextEquals("Highlight color")
-        pageScroll().performScrollToNode(hasTestTag("appearance-cursor-smooth-row"))
+        compose.onNodeWithTag("appearance-highlight-custom").performClick()
+        pageScroll().performScrollToNode(hasTestTag("highlight-hex-field"))
         compose.waitForIdle()
         val down = scrolled()
         assertTrue(down > 0f)
@@ -346,7 +353,7 @@ class SettingsShellTest {
         compose.waitForIdle()
         assertEquals("found again while open: its top", 0f, scrolled(), 0.5f)
 
-        pageScroll().performScrollToNode(hasTestTag("appearance-cursor-smooth-row"))
+        pageScroll().performScrollToNode(hasTestTag("highlight-hex-field"))
         compose.runOnIdle { session.select(SettingsCategory.Keyboard) }
         hit.performClick()
         compose.waitForIdle()

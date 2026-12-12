@@ -312,7 +312,7 @@ class RailMoveSpeechTest {
         settle()
         val from = mark()
         for (target in listOf(RailPosition.Left, RailPosition.Dynamic, RailPosition.Right)) {
-            compose.onNode(isSelectable() and hasAnyDescendant(hasTestTag("appearance-rail-position-${target.saved}-option")), useUnmergedTree = true)
+            compose.onNode(isSelectable() and hasAnyDescendant(hasTestTag("workspace-rail-position-${target.saved}-option")), useUnmergedTree = true)
                 .performClick()
             settle()
         }
