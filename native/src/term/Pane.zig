@@ -131,6 +131,16 @@ pub const CursorStyle = enum {
     }
 };
 
+/// How the cursor is drawn beyond its shape (Appearance › Cursor, #906): its thickness as a
+/// fraction of the cell, rounded corners, and whether a move glides to the next cell rather than
+/// jumping. The app sends them with the `cursor` setting. A null thickness keeps the thin bar the
+/// cursor had before; the hollow cursor keeps its four square strips.
+pub const CursorLook = struct {
+    thickness: ?f32 = null,
+    rounded: bool = false,
+    smooth: bool = false,
+};
+
 /// pthread mutex/cond (std.Thread.Mutex is gone in Zig 0.17; libc is always linked).
 /// wasm32 has no pthread: the pane is single-threaded there, so every call is a no-op.
 pub const Lock = if (is_wasm) struct {
@@ -696,6 +706,8 @@ pub const Pane = struct {
     /// whether it is kept when a program asks for another (Force style, #652).
     cursor_style: c.GhosttyCursorStyle = c.GHOSTTY_CURSOR_STYLE_BLOCK,
     cursor_force: bool = false,
+    /// The cursor's thickness, corners and gliding besides its shape (Appearance › Cursor, #906).
+    cursor_look: CursorLook = .{},
 
     /// Theme as last set by Core (re-applied after a snapshot restore).
     theme_fg: ?[3]u8 = null,
@@ -942,6 +954,16 @@ pub const Pane = struct {
         self.cursor_style = style.ghostty();
         self.cursor_force = force;
         self.applyCursorStyleLocked();
+        self.wake = true;
+        self.lock.signal();
+    }
+
+    /// How the cursor is drawn beyond its shape (#906): thickness, rounded corners and gliding.
+    /// Takes the lock and wakes the pane, as `setCursorStyle` does, so the next frame draws it.
+    pub fn setCursorLook(self: *Pane, look: CursorLook) void {
+        self.lock.lock();
+        defer self.lock.unlock();
+        self.cursor_look = look;
         self.wake = true;
         self.lock.signal();
     }

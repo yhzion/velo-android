@@ -64,6 +64,11 @@ class SettingsShownSettingTest {
         compose.onNodeWithTag("appearance-cursor-style-row", useUnmergedTree = true).assertIsDisplayed()
     }
 
+    @Test fun aPageOpenedAtTheCursorsThicknessComesUpWithItsRowInView() {
+        show(setting = "appearance-cursor-thickness")
+        compose.onNodeWithTag("appearance-cursor-thickness-row", useUnmergedTree = true).assertIsDisplayed()
+    }
+
     @Test fun aPageOpenedAtItsTopComesUpThere() {
         show(setting = null)
         compose.onNodeWithTag("appearance-size-row", useUnmergedTree = true).assertIsDisplayed()

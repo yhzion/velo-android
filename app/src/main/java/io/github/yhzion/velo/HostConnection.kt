@@ -100,6 +100,11 @@ class CoreEnv(
      * it off the main thread and sets it here before a core connects; a core takes it as it dials, on any thread.
      */
     @Volatile var deviceName: String? = null
+    /**
+     * Android's animator duration scale (#906): 0 when animations are off, which makes the cursor's Smooth movement a
+     * jump. The app reads it and keeps it current; the core knows nothing of Android settings.
+     */
+    @Volatile var animatorScale: Float = 1f
 }
 
 /**
@@ -555,7 +560,7 @@ open class HostConnection(
         setting("fontSize", env.settings.fontSize)
         pushLineHeight()
         setting("textContrast", env.settings.textContrast)
-        setting(CURSOR_SETTING, cursorSetting(env.settings))
+        pushCursorSetting()
         // Off until the person turns it on for this remote: the core answers every `rex open` itself until then (#546, #557).
         setting("remoteControl", openLinks)
         // Off until the person turns it on: no program's copy reaches the phone's clipboard (#650).
@@ -565,6 +570,12 @@ open class HostConnection(
         setting(UNDO_CLOSE_SETTING, env.settings.undoCloseLasts.secs)
         setting("onScreen", env.onScreen)
     }
+
+    /**
+     * The cursor's shape, Force style, thickness, corners and smooth movement (#652, #906). Sent on connect and again
+     * whenever any of them changes, since the glide the core draws is the person's setting and the system's animations.
+     */
+    fun pushCursorSetting() = setting(CURSOR_SETTING, cursorSetting(env.settings, env.animatorScale))
 
     /**
      * The display's scale ([CoreEnv.pxPerSp]) and the margin around each terminal grid in px, so
