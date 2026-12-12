@@ -6,7 +6,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
@@ -38,6 +43,7 @@ class SettingsEscapeTest {
     @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
 
     private lateinit var session: SettingsSession
+    private lateinit var focusManager: FocusManager
     private var closes = 0
 
     private fun show(width: Int, start: SettingsRoute, layered: Boolean = true, inSheet: Boolean = false) {
@@ -45,6 +51,7 @@ class SettingsEscapeTest {
             val context = LocalContext.current
             val fake = remember { FakeSettingsHost(context) }
             session = rememberSettingsSession(start)
+            focusManager = LocalFocusManager.current
             SettingsShellFrame(fake, fake, width, session, layered, onClose = { closes++ }, start = start, inSheet = inSheet)
         }
         compose.waitForIdle()
@@ -113,13 +120,9 @@ class SettingsEscapeTest {
         assertEquals(1, closes)
     }
 
-    @Test fun aHeldEscapeStepsOnceAsItComesUpAndAReleaseWithoutAPressStepsNowhere() {
+    @Test fun aHeldEscapeStepsOnceAsItComesUp() {
         show(FoldedWidth, SettingsRoute(SettingsCategory.About, SettingsLevel.Updates))
         val root = compose.onRoot()
-        root.performKeyPress(hardwareKey(NativeKeyEvent.ACTION_UP))
-        compose.waitForIdle()
-        title().assertTextEquals("Updates")
-
         root.performKeyPress(hardwareKey(NativeKeyEvent.ACTION_DOWN))
         for (repeat in 1..3) root.performKeyPress(hardwareKey(NativeKeyEvent.ACTION_DOWN, repeat = repeat))
         compose.waitForIdle()
@@ -128,6 +131,18 @@ class SettingsEscapeTest {
         root.performKeyPress(hardwareKey(NativeKeyEvent.ACTION_UP))
         compose.waitForIdle()
         title().assertTextEquals("About")
+    }
+
+    @Test fun movingTheFocusBackFromTheFirstRowNeverStopsOnTheSettingsThemselves() {
+        show(FoldedWidth, SettingsRoute(SettingsCategory.About))
+        val focused = SemanticsMatcher.expectValue(SemanticsProperties.Focused, true)
+        fun stops() = compose.onAllNodes(focused, useUnmergedTree = true).fetchSemanticsNodes().size
+        // The settings hold the focus as they open; the first move goes to their first row.
+        compose.runOnIdle { focusManager.moveFocus(FocusDirection.Next) }
+        assertEquals(1, stops())
+        // Back from there the focus stays on a row: the settings' own focus, which has nothing to say, is no stop.
+        compose.runOnIdle { focusManager.moveFocus(FocusDirection.Previous) }
+        assertEquals(1, stops())
     }
 
     @Test fun escapeReachesTheSettingsFromAFocusedRowThatLeavesWithItsPage() {
@@ -177,6 +192,8 @@ class SettingsEscapeTest {
     @Test fun escapeOverADialogDrawnInTheSameWindowIsTheDialogsAndMovesNothing() {
         show(FoldedWidth, SettingsRoute(SettingsCategory.Remotes, open = SettingsOpen(addingRemote = RemoteDraft("Lab", "lab.example"))))
         compose.onNodeWithTag("add-remote-dialog", useUnmergedTree = true).assertExists()
+        // The key reaches the settings, as when the dialog took no focus: they leave it to the dialog.
+        compose.onNodeWithTag("settings-back").requestFocus()
         escape()
         title().assertTextEquals("Remotes")
         compose.onNodeWithTag("add-remote-dialog", useUnmergedTree = true).assertExists()

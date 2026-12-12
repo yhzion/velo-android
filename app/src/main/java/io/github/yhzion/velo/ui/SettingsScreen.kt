@@ -284,12 +284,7 @@ internal fun SettingsPanel(
     val layer = LocalOverlayLayer.current
     val before = remember(layer) { layer?.open?.toList().orEmpty() }
     val escapes = escapeSteps(root, overlaid = { layer != null && layer.open.any { it !in before } }) {
-        if (searching && session.query.isNotEmpty()) session.query = ""
-        else {
-            // The focused row may leave with its page: the settings keep the focus, so the next Escape reaches them.
-            root.take()
-            if (back != null) back() else onClose()
-        }
+        if (searching && session.query.isNotEmpty()) session.query = "" else if (back != null) back() else onClose()
     }
     val open = OpenPage(
         title, above, back, shown, page, licensed, remote.takeIf { page == SettingsLevel.RemoteDetails },
@@ -313,42 +308,30 @@ internal fun SettingsPanel(
 }
 
 /**
- * The focus the settings hold so that hardware keys reach them when nothing inside has it. It is never a stop of its
- * own: once a row has the focus, moving the focus passes it by, and it takes the focus back only when asked ([take]).
+ * The focus the settings hold so that hardware keys reach them when nothing inside has it, as when they open. A row
+ * that has the focus and leaves with its page gives it back here. It is never a stop of its own: once something
+ * inside has the focus, moving the focus passes it by.
  */
 @Stable
 private class RootFocus {
     val requester = FocusRequester()
     /** Whether something inside the settings has the focus, not the settings themselves. */
     var inside = false
-
-    /** Takes the focus from whatever inside has it, which may be about to leave. */
-    fun take() {
-        inside = false
-        requester.requestFocus()
-    }
 }
 
 /**
- * Hardware Escape over the settings ([step]): one step as the key comes up after it went down here, none while it is
- * held, and none for a key whose press went to a dialog that has closed since. The settings hold the key's focus
- * ([root]) when nothing in them has it, so the key reaches them; Escape is theirs alone while nothing is [overlaid],
- * and the window's own handling, which would close the settings at once, never sees it.
+ * Hardware Escape over the settings ([step]): one step as the key comes up, none while it is held (Compose passes on
+ * no release whose press it did not see). The settings hold the key's focus ([root]) when nothing in them has it, so
+ * the key reaches them; Escape is theirs alone while nothing is [overlaid], and the window, which would close the
+ * settings at once on a release whose press it saw, never sees the press.
  */
 @Composable
 private fun escapeSteps(root: RootFocus, overlaid: () -> Boolean, step: () -> Unit): Modifier {
-    val pressed = remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     LaunchedEffect(root) { if (!focused) root.requester.requestFocus() }
     return Modifier.onPreviewKeyEvent { event ->
         if (event.key != Key.Escape || overlaid()) return@onPreviewKeyEvent false
-        when (event.type) {
-            KeyEventType.KeyDown -> if (event.nativeKeyEvent.repeatCount == 0) pressed.value = true
-            KeyEventType.KeyUp -> if (pressed.value) {
-                pressed.value = false
-                step()
-            }
-        }
+        if (event.type == KeyEventType.KeyUp) step()
         true
     }.onFocusChanged {
         focused = it.hasFocus
