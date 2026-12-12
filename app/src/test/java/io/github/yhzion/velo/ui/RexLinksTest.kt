@@ -68,6 +68,7 @@ class RexLinksTest {
         assertEquals(SettingsRoute(SettingsCategory.Notifications), rexSettingsRoute(settings("notifications")))
         assertEquals(SettingsRoute(SettingsCategory.Remotes), rexSettingsRoute(settings("remote-hosts")))
         assertEquals(SettingsRoute(SettingsCategory.Remotes, SettingsLevel.Device), rexSettingsRoute(settings("tailscale")))
+        assertEquals(SettingsRoute(SettingsCategory.Workspace), rexSettingsRoute(settings("workspace")))
     }
 
     @Test fun aSettingsLinkOpensAtThePageVeloHasForTheLinksPage() {
@@ -75,22 +76,42 @@ class RexLinksTest {
         assertEquals(SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Font), rexSettingsRoute(settings("terminal", "terminal-font")))
         assertEquals(SettingsRoute(SettingsCategory.Remotes, SettingsLevel.SshKey), rexSettingsRoute(settings("remote-hosts", "ssh-key")))
         assertEquals(SettingsRoute(SettingsCategory.About, SettingsLevel.Updates), rexSettingsRoute(settings("general", "app-version", "software-update")))
+        assertEquals(SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Highlight), rexSettingsRoute(settings("interface", "highlight-color")))
+        assertEquals(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyBar), rexSettingsRoute(settings("keyboard", "key-bar")))
+        assertEquals(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.Macros), rexSettingsRoute(settings("keyboard", "macros")))
+        assertEquals(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyFeel), rexSettingsRoute(settings("keyboard", "key-feel")))
+        assertEquals(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.TapGestures), rexSettingsRoute(settings("keyboard", "tap-gestures")))
+        assertEquals(SettingsRoute(SettingsCategory.Notifications, SettingsLevel.AlertTypes), rexSettingsRoute(settings("notifications", "alerts")))
     }
 
     @Test fun aSettingsLinkOpensAtTheSettingVeloHasUnderTheSameName() {
-        // The link of Rex's changelog: the Cursor page of its Terminal area, which is Velo's Cursor style.
-        assertEquals(SettingsRoute(SettingsCategory.Appearance, setting = "appearance-cursor-style"), rexSettingsRoute(settings("terminal", "cursor")))
-        assertEquals(SettingsRoute(SettingsCategory.Appearance, setting = "appearance-cursor-style"), rexSettingsRoute(settings("terminal", "cursor", "cursor-style")))
-        assertEquals(SettingsRoute(SettingsCategory.Appearance, setting = "appearance-force-cursor-style"), rexSettingsRoute(settings("terminal", "force-style")))
+        // The link of Rex's changelog: the Cursor page of its Terminal area, which is Velo's Cursor page at Cursor style.
+        val cursor = SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Cursor, setting = "appearance-cursor-style")
+        assertEquals(cursor, rexSettingsRoute(settings("terminal", "cursor")))
+        assertEquals(cursor, rexSettingsRoute(settings("terminal", "cursor", "cursor-style")))
+        assertEquals(SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Cursor, setting = "appearance-force-cursor-style"), rexSettingsRoute(settings("terminal", "force-style")))
         assertEquals(SettingsRoute(SettingsCategory.Appearance, setting = "appearance-font-size"), rexSettingsRoute(settings("terminal", "font-size")))
         assertEquals(SettingsRoute(SettingsCategory.Appearance, setting = "appearance-line-height"), rexSettingsRoute(settings("terminal", "line-height")))
         assertEquals(SettingsRoute(SettingsCategory.Appearance, setting = "appearance-text-contrast"), rexSettingsRoute(settings("terminal", "improve-text-contrast")))
         assertEquals(SettingsRoute(SettingsCategory.Appearance, setting = "appearance-bold-bright"), rexSettingsRoute(settings("terminal", "bold-text-uses-bright-colors")))
-        assertEquals(SettingsRoute(SettingsCategory.Appearance, setting = "appearance-last-tab"), rexSettingsRoute(settings("interface", "closing-last-tab")))
+        // Closing last tab moved to Workspace with the rest of the window's behaviour (#918).
+        assertEquals(SettingsRoute(SettingsCategory.Workspace, setting = "workspace-last-tab"), rexSettingsRoute(settings("interface", "closing-last-tab")))
         assertEquals(SettingsRoute(SettingsCategory.Keyboard, setting = "keyboard-keep-open"), rexSettingsRoute(settings("keyboard", "keep-keyboard-open")))
         assertEquals(SettingsRoute(SettingsCategory.Keyboard, setting = "keyboard-button-only"), rexSettingsRoute(settings("keyboard", "open-keyboard-manually")))
-        assertEquals(SettingsRoute(SettingsCategory.Keyboard, setting = "keyboard-layout"), rexSettingsRoute(settings("keyboard", "key-bar-layout")))
-        assertEquals(SettingsRoute(SettingsCategory.Keyboard, setting = "keyboard-haptics"), rexSettingsRoute(settings("keyboard", "haptic-feedback")))
+        assertEquals(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyBar, setting = "keyboard-layout"), rexSettingsRoute(settings("keyboard", "key-bar-layout")))
+        assertEquals(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyFeel, setting = "keyboard-haptics"), rexSettingsRoute(settings("keyboard", "haptic-feedback")))
+    }
+
+    @Test fun aSettingsLinkThatNamesAPageAndOneOfItsSettingsOpensAtThatSettingsRow() {
+        // The page wins, and a setting of that page named after it keeps its row: Key feel's Haptic feedback, the
+        // key bar's Layout.
+        assertEquals(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyFeel, setting = "keyboard-haptics"),
+            rexSettingsRoute(settings("keyboard", "key-feel", "haptic-feedback")))
+        assertEquals(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyBar, setting = "keyboard-layout"),
+            rexSettingsRoute(settings("keyboard", "key-bar", "key-bar-layout")))
+        // A setting of another page after it is not the page's: the page, from its top.
+        assertEquals(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyFeel), rexSettingsRoute(settings("keyboard", "key-feel", "key-bar-layout")))
+        assertEquals(SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Font), rexSettingsRoute(settings("terminal", "typography", "cursor-style")))
     }
 
     @Test fun aSettingsLinkToWhatVeloHasNotOpensSettingsAtItsStart() {

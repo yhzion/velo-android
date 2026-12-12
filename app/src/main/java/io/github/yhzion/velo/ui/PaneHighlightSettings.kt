@@ -69,6 +69,7 @@ import io.github.yhzion.velo.ui.theme.VeloSlider
 import io.github.yhzion.velo.ui.theme.VeloTextField
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.rounded
+import io.github.yhzion.velo.ui.theme.shownSetting
 
 /** A 0xRRGGBB colour, opaque. */
 fun opaque(rgb: Int): Color = Color(0xFF000000.toInt() or (rgb and 0xFFFFFF))
@@ -81,6 +82,9 @@ private val HsvSaver = listSaver<MutableState<Hsv>, Float>(
     save = { listOf(it.value.h, it.value.s, it.value.v) },
     restore = { mutableStateOf(Hsv(it[0], it[1], it[2])) },
 )
+
+/** What the custom colour's picker says of a colour below 3:1 on black; the search finds the picker by it too. */
+internal const val HighlightLowContrastNote = "Hard to see on dark panes. Choose a lighter or brighter color."
 
 /** The ring of the Custom swatch: the presets' hues around it. */
 private const val HexDigits = "0123456789ABCDEF"
@@ -194,7 +198,8 @@ private fun SwatchCell(choice: SwatchChoice, modifier: Modifier) {
     val c = VeloTheme.surface
     Column(
         // The cell, not only the disc, takes the tap: a quarter of the card wide.
-        modifier.testTag("appearance-highlight-${choice.label.lowercase()}").selectable(choice.selected, role = Role.RadioButton, onClick = choice.pick)
+        modifier.shownSetting("appearance-highlight-${choice.label.lowercase()}").testTag("appearance-highlight-${choice.label.lowercase()}")
+            .selectable(choice.selected, role = Role.RadioButton, onClick = choice.pick)
             .semantics { contentDescription = choice.label }.padding(vertical = VeloTheme.space.s4),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(6.dp)),
@@ -259,7 +264,9 @@ private fun CustomHighlightPicker(rgb: Int, picker: MutableState<Hsv>, onPick: (
         hsv = next
         onPick(next.rgb())
     }
-    Column(Modifier.fillMaxWidth().padding(vertical = sizes.menuPadding), verticalArrangement = Arrangement.spacedBy(sizes.menuPadding)) {
+    // The search's "Custom color" ([SettingsCatalog]) is this picker: a page opened at it marks it.
+    Column(Modifier.shownSetting("appearance-highlight-picker").fillMaxWidth().padding(vertical = sizes.menuPadding),
+        verticalArrangement = Arrangement.spacedBy(sizes.menuPadding)) {
         SaturationBrightness(hsv, ::set)
         Text("Hue", style = VeloTheme.type.caption, color = c.secondary)
         VeloSlider(
@@ -287,7 +294,7 @@ private fun CustomHighlightPicker(rgb: Int, picker: MutableState<Hsv>, onPick: (
         )
         if (isLowContrast(rgb)) Row(horizontalArrangement = Arrangement.spacedBy(sizes.menuPadding), verticalAlignment = Alignment.Top) {
             Icon(Icons.Default.Warning, null, Modifier.size(sizes.iconSmall), tint = c.warning)
-            Text("Hard to see on dark panes. Choose a lighter or brighter color.", style = VeloTheme.type.caption, color = c.warning)
+            Text(HighlightLowContrastNote, style = VeloTheme.type.caption, color = c.warning)
         }
     }
 }

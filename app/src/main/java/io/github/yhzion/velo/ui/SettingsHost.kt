@@ -18,6 +18,7 @@ import io.github.yhzion.velo.Tailnet
 import io.github.yhzion.velo.TailnetConnection
 import io.github.yhzion.velo.TailnetState
 import io.github.yhzion.velo.TerminalFont
+import io.github.yhzion.velo.TerminalFonts
 import io.github.yhzion.velo.core.ForwardInfo
 import io.github.yhzion.velo.core.ConnectionEnds
 import io.github.yhzion.velo.core.ReportRemote
@@ -59,6 +60,11 @@ internal interface SettingsHost {
     fun pushDisplay()
     /** The terminal's font changed: the rasterizer takes it, and every remote redraws with its line height. */
     fun pushFont()
+    /**
+     * The terminal's font store, which keeps the fonts imported on this phone and their files: Terminal Font removes
+     * an imported font through it (H6). Null for a host without one, as a test's fake, which has no imported font.
+     */
+    val fontStore: TerminalFonts? get() = null
     /** A terminal metric changed ([key], [value]): every remote takes it. */
     fun pushSetting(key: String, value: Any)
     /** The focused pane's text, for the font size preview; null without a focused pane. */
@@ -169,6 +175,7 @@ internal class AppSettingsHost(private val app: AppController, context: Context)
     override fun importFont(uri: Uri) = app.fonts.importFile(uri)
     override fun pushDisplay() = app.pushDisplay()
     override fun pushFont() = app.pushFont()
+    override val fontStore get() = app.fonts
     override fun pushSetting(key: String, value: Any) = app.setting(key, value)
     override fun focusedPaneText(): PaneText? {
         val conn = app.active ?: return null

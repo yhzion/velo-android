@@ -47,6 +47,9 @@ import io.github.yhzion.velo.ui.theme.VeloButton
 import io.github.yhzion.velo.ui.theme.VeloDialog
 import io.github.yhzion.velo.ui.theme.VeloTheme
 
+/** What the Macros page says under its group once it holds as many macros as it keeps, Create macro then off. */
+internal val MacrosLimitNote = "You can save up to $MAX_MACROS macros."
+
 @Composable
 internal fun MacroSettings(s: Settings) {
     var creating by rememberSaveable { mutableStateOf(false) }
@@ -65,7 +68,7 @@ internal fun MacroSettings(s: Settings) {
         ActionRow("Create macro", Icons.Default.Add, { creating = true }, enabled = !full, tag = "keyboard-create-macro-row")
     }
     // Under the group, as the Updates page's status line: 4 at the sides, 8 above.
-    if (full) Text("You can save up to $MAX_MACROS macros.",
+    if (full) Text(MacrosLimitNote,
         Modifier.fillMaxWidth().testTag("keyboard-macros-limit").padding(start = VeloTheme.space.s4, end = VeloTheme.space.s4, top = VeloTheme.space.s8),
         style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
     val selected = s.macros.firstOrNull { it.id == editId }

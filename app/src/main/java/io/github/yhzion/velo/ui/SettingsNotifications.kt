@@ -67,6 +67,7 @@ import io.github.yhzion.velo.ui.theme.groupInset
 import io.github.yhzion.velo.ui.theme.saidBy
 import io.github.yhzion.velo.ui.theme.saidElsewhere
 import io.github.yhzion.velo.ui.theme.textAt
+import io.github.yhzion.velo.ui.theme.shownSetting
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -307,7 +308,7 @@ private fun VolumeSetting(volume: Float, onChange: (Float) -> Unit, speech: Modi
     val space = VeloTheme.space
     val value = volumeValue(volume)
     Row(
-        Modifier.groupBleed().testTag("notifications-volume-row").fillMaxWidth().groupInset().padding(end = space.s4, top = VeloTheme.medium(14.dp)),
+        Modifier.groupBleed().shownSetting("notifications-volume").testTag("notifications-volume-row").fillMaxWidth().groupInset().padding(end = space.s4, top = VeloTheme.medium(14.dp)),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         val label = "Sound volume"
@@ -341,7 +342,7 @@ private fun AlertSettings(host: SettingsHost, kind: PaneAlertKind, speech: Scrol
     GroupCard(Modifier.testTag("alert-$id")) {
         Row(
             // The heading's node takes the row's bounds: set before the row's inset.
-            Modifier.groupBleed().testTag("alert-$id-title").fillMaxWidth().heightIn(min = VeloTheme.medium(48.dp))
+            Modifier.groupBleed().shownSetting("alert-$id").testTag("alert-$id-title").fillMaxWidth().heightIn(min = VeloTheme.medium(48.dp))
                 .semantics(mergeDescendants = true) { heading() }.groupInset(),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.medium(10.dp)),
         ) {
@@ -381,14 +382,15 @@ private fun AlertSettings(host: SettingsHost, kind: PaneAlertKind, speech: Scrol
 /**
  * A row of an alert, 56 high, its words and controls 10 apart: a tap anywhere but on a menu in it
  * turns its switch; a screen reader says [description], which names the kind. [content] is given
- * the description, to hide the row's words under it ([saidBy]).
+ * the description, to hide the row's words under it ([saidBy]). A page opened at the row's setting
+ * (`alert-<tag>` without `-row`, [shownSetting]) brings it into view and marks it.
  */
 @Composable
 private fun AlertRow(
     tag: String, checked: Boolean, onChange: (Boolean) -> Unit, description: String, speech: Modifier,
     content: @Composable androidx.compose.foundation.layout.RowScope.(description: String) -> Unit,
 ) = Row(
-    Modifier.groupBleed().then(speech).testTag("alert-$tag").fillMaxWidth().heightIn(min = VeloTheme.medium(56.dp))
+    Modifier.groupBleed().shownSetting("alert-${tag.removeSuffix("-row")}").then(speech).testTag("alert-$tag").fillMaxWidth().heightIn(min = VeloTheme.medium(56.dp))
         .toggleable(checked, role = Role.Switch, onValueChange = onChange).semantics { contentDescription = description }
         .groupInset().padding(vertical = VeloTheme.space.s4).padding(end = VeloTheme.space.s4),
     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.medium(10.dp)),

@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.em
 import io.github.yhzion.velo.R
 import io.github.yhzion.velo.NeedsLogsReason
 import io.github.yhzion.velo.SendLogsExplanation
+import io.github.yhzion.velo.Settings
 import io.github.yhzion.velo.TailnetConnection
 import io.github.yhzion.velo.TailnetRelay
 import io.github.yhzion.velo.TailnetState
@@ -69,6 +70,7 @@ import io.github.yhzion.velo.ControlUrlError
 import io.github.yhzion.velo.controlHost
 import io.github.yhzion.velo.controlOrigin
 import io.github.yhzion.velo.ui.theme.ButtonKind
+import io.github.yhzion.velo.ui.theme.shownSetting
 import io.github.yhzion.velo.ui.theme.GroupCard
 import io.github.yhzion.velo.ui.theme.GroupDivider
 import io.github.yhzion.velo.ui.theme.GroupHeader
@@ -118,6 +120,33 @@ fun nodeCaption(state: TailnetState, paused: Boolean): String = when {
     paused && state != TailnetState.Off -> tailnetStatusLine(state, paused = true)
     else -> NodeOffExplanation
 }
+
+/**
+ * Which row of the Tailscale page stands for the control server (#918), where the search and a link that name it go:
+ * the server's own row while one of the person's is set; Log out once the node has logged in to Tailscale's own
+ * server, as logging out is what lets it change; Advanced while the card offers logging in; else the node's switch,
+ * since Advanced comes under it once the node is off or asks to log in.
+ */
+internal enum class ControlServerRow { Field, LogOut, Advanced, Node }
+
+/** Whether the node's card offers logging in ([ControlLoginAction]) with these [s] while the node is in [state]. */
+internal fun offersLogIn(s: Settings, state: TailnetState): Boolean =
+    state is TailnetState.NeedsLogin || state == TailnetState.LoggedOut ||
+        !s.tailnetControlLocked && (state == TailnetState.Off || state is TailnetState.Error)
+
+/** The row that stands for the control server with these [s] while the node is in [state] ([ControlServerRow]). */
+internal fun controlServerRow(s: Settings, state: TailnetState): ControlServerRow = when {
+    controlHost(s.tailnetControlUrl) != null -> ControlServerRow.Field
+    s.tailnetControlLocked -> ControlServerRow.LogOut
+    offersLogIn(s, state) -> ControlServerRow.Advanced
+    else -> ControlServerRow.Node
+}
+
+/** The tag the search and links give the control server: the row standing for it marks itself by it ([controlServerRow]). */
+internal const val CONTROL_SERVER = "tailscale-control-server"
+
+/** What the control server's field says under itself; the search finds Control server by it too. */
+internal const val ControlServerHelp = "For Headscale or another control server you run. Sign out before you change it."
 
 /** The Connection part's word for the relay in use ([TailnetRelay]): a region's code as the node writes it. */
 internal fun relayText(relay: TailnetRelay): String = when (relay) {
@@ -212,6 +241,9 @@ internal fun DeviceSettings(host: SettingsHost) {
     var choosingIcon by remember { mutableStateOf(false) }
     val name = s.tailnetName.ifEmpty { (state as? TailnetState.Running)?.name.orEmpty() }
     val controlHost = remember(s.tailnetControlUrl) { controlHost(s.tailnetControlUrl) }
+    // The row the control server is found at, as the node's state changes under an ask that is still waiting for it.
+    val controlAt = controlServerRow(s, state)
+    fun standsForControl(row: ControlServerRow) = CONTROL_SERVER.takeIf { controlAt == row }
     Column(Modifier.fillMaxWidth().testTag("tailscale-content").padding(top = space.s8, bottom = space.s24)) {
         RaisedCard(Modifier.testTag("tailscale-status-card"), padding = VeloTheme.medium(18.dp) + VeloTheme.sizes.edge) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(space.s12)) {
@@ -226,13 +258,13 @@ internal fun DeviceSettings(host: SettingsHost) {
                 StateChip(chip.text, chip.status, Modifier.testTag("tailscale-state-chip"))
             }
             Box(Modifier.fillMaxWidth().height(hairline()).background(c.divider))
-            NodeSwitch(s.tailnet, host::setTailnet, nodeCaption(state, host.tailnetPaused))
+            NodeSwitch(s.tailnet, host::setTailnet, nodeCaption(state, host.tailnetPaused), standsForControl(ControlServerRow.Node))
             if (state == TailnetState.NeedsLogs) NeedsLogsRow(host)
             if (state is TailnetState.LockedOut) TailnetLockBlock(state.nodeKey, state.rotationKey)
-            if (state is TailnetState.NeedsLogin || state == TailnetState.LoggedOut ||
-                !s.tailnetControlLocked && (state == TailnetState.Off || state is TailnetState.Error)) {
+            if (offersLogIn(s, state)) {
                 ControlLoginAction(s.tailnetControlUrl, s.tailnetControlLocked,
-                    if (state == TailnetState.LoggedOut) "Log in again" else "Log in", { host.logInToTailnet(uri, it) })
+                    if (state == TailnetState.LoggedOut) "Log in again" else "Log in", { host.logInToTailnet(uri, it) },
+                    marks = standsForControl(ControlServerRow.Advanced))
             }
             // No browser took the login page: its address, to open elsewhere.
             login.unopened?.let {
@@ -246,7 +278,7 @@ internal fun DeviceSettings(host: SettingsHost) {
         GroupHeader("This node", Modifier.testTag("tailscale-this-node-header"))
         GroupCard(Modifier.testTag("tailscale-this-node-group")) {
             Row(
-                Modifier.groupBleed().testTag("tailscale-name-row").fillMaxWidth().heightIn(min = VeloTheme.sizes.row)
+                Modifier.groupBleed().shownSetting("tailscale-name").testTag("tailscale-name-row").fillMaxWidth().heightIn(min = VeloTheme.sizes.row)
                     .padding(start = space.s16, end = space.s8),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(space.s12),
             ) {
@@ -261,7 +293,7 @@ internal fun DeviceSettings(host: SettingsHost) {
             SidebarIconRow(LocalRemoteIconRules.current.parse(s.deviceIcon, forDevice = true)) { choosingIcon = true }
             if (controlHost != null) {
                 GroupDivider()
-                SettingRow("Control server", tag = "tailscale-control-server") {
+                SettingRow("Control server", tag = CONTROL_SERVER) {
                     Text(controlHost, style = VeloTheme.type.value, color = c.secondary)
                 }
             }
@@ -276,7 +308,9 @@ internal fun DeviceSettings(host: SettingsHost) {
             else if (controlHost != null) Text(controlHost, Modifier.padding(vertical = space.s12), style = VeloTheme.type.body, color = c.text)
         }
         if (s.tailnetControlLocked) Column(Modifier.padding(top = space.s24), verticalArrangement = Arrangement.spacedBy(space.s8)) {
-            VeloButton("Log out", { asking = TailnetAction.LogOut to name }, Modifier.fillMaxWidth(), kind = ButtonKind.Destructive, tag = "tailscale-log-out-button")
+            VeloButton("Log out", { asking = TailnetAction.LogOut to name },
+                Modifier.shownSetting("tailscale-log-out").shownSetting(standsForControl(ControlServerRow.LogOut)).fillMaxWidth(),
+                kind = ButtonKind.Destructive, tag = "tailscale-log-out-button")
             Text(tailnetQuestion(TailnetAction.LogOut, name).text, Modifier.fillMaxWidth().testTag("tailscale-log-out-caption").padding(horizontal = space.s8),
                 style = VeloTheme.type.caption.paragraph(1.45.em), color = c.secondary, textAlign = TextAlign.Center)
         }
@@ -300,18 +334,23 @@ internal fun DeviceSettings(host: SettingsHost) {
     }
 }
 
-/** Shared by the sign-in card, Settings and pairing. A draft never changes a running node. */
+/**
+ * Shared by the sign-in card, Settings and pairing. A draft never changes a running node. The Advanced row also marks
+ * itself as the setting [marks] when a page is opened at it ([shownSetting]).
+ */
 @Composable
-internal fun ControlLoginAction(saved: String, locked: Boolean, label: String, submit: (String) -> Unit, externalIcon: Boolean = false) {
+internal fun ControlLoginAction(
+    saved: String, locked: Boolean, label: String, submit: (String) -> Unit, externalIcon: Boolean = false, marks: String? = null,
+) {
     var expanded by remember(saved) { mutableStateOf(false) }
     var draft by remember(saved) { mutableStateOf(saved) }
     val origin = remember(draft) { controlOrigin(draft) }
     if (!locked) {
         NavigationRow("Advanced", { expanded = !expanded }, tag = "tailscale-advanced",
-            modifier = Modifier.semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
+            modifier = Modifier.shownSetting(marks).semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
             icon = if (expanded) Icons.Default.ExpandMore else Icons.AutoMirrored.Filled.KeyboardArrowRight)
         if (expanded) VeloTextField(draft, { draft = it }, Modifier.fillMaxWidth(), label = "Control server", placeholder = "Tailscale",
-            help = "For Headscale or another control server you run. Sign out before you change it.",
+            help = ControlServerHelp,
             error = if (origin == null) ControlUrlError else null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             tagPrefix = "tailscale-control-server")
     }
@@ -330,7 +369,7 @@ private fun SidebarIconRow(icon: RemoteIconChoice, onChange: () -> Unit) {
     val c = VeloTheme.surface
     val space = VeloTheme.space
     Row(
-        Modifier.groupBleed().testTag("tailscale-icon-row").fillMaxWidth().heightIn(min = VeloTheme.sizes.row)
+        Modifier.groupBleed().shownSetting("tailscale-icon").testTag("tailscale-icon-row").fillMaxWidth().heightIn(min = VeloTheme.sizes.row)
             .padding(start = space.s16, end = space.s8),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(space.s12),
     ) {
@@ -346,22 +385,28 @@ private fun SidebarIconRow(icon: RemoteIconChoice, onChange: () -> Unit) {
     }
 }
 
-/** The node's switch in its card: the whole row takes the tap; the line under it says what off does, or what is wrong. */
+/**
+ * The node's switch in its card: the whole row takes the tap; the line under it says what off does, or what is wrong.
+ * It also marks itself as the setting [marks] stands for when a page is opened at it ([controlServerRow]).
+ */
 @Composable
-private fun NodeSwitch(on: Boolean, onChange: (Boolean) -> Unit, caption: String) =
-    CardSwitch(on, onChange, "Connect through Velo's own Tailscale node", caption, "tailscale-node")
+private fun NodeSwitch(on: Boolean, onChange: (Boolean) -> Unit, caption: String, marks: String?) =
+    CardSwitch(on, onChange, "Connect through Velo's own Tailscale node", caption, "tailscale-node", marks)
 
 /** The "Send logs to Tailscale" switch (#787), off until the person turns it on; its line says what on means. */
 @Composable
 private fun LogsSwitch(on: Boolean, onChange: (Boolean) -> Unit) =
     CardSwitch(on, onChange, "Send logs to Tailscale", SendLogsExplanation, "tailscale-send-logs")
 
-/** A switch of the node's card ([tag] names its parts): the whole row takes the tap; the line under its words says what it does. */
+/**
+ * A switch of the node's card ([tag] names its parts): the whole row takes the tap; the line under its words says what
+ * it does. A page opened at it, or at the setting it [marks] for, ([shownSetting]) brings it into view and marks it.
+ */
 @Composable
-private fun CardSwitch(on: Boolean, onChange: (Boolean) -> Unit, label: String, caption: String, tag: String) {
+private fun CardSwitch(on: Boolean, onChange: (Boolean) -> Unit, label: String, caption: String, tag: String, marks: String? = null) {
     val c = VeloTheme.surface
     Row(
-        Modifier.fillMaxWidth().testTag("$tag-row").toggleable(on, role = Role.Switch, onValueChange = onChange),
+        Modifier.shownSetting(tag).shownSetting(marks).fillMaxWidth().testTag("$tag-row").toggleable(on, role = Role.Switch, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.medium(14.dp)),
     ) {
         // The words are as wide as the wider of them, as the board sets them.

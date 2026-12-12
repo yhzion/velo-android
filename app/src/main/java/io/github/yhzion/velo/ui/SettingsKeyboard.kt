@@ -78,6 +78,8 @@ import io.github.yhzion.velo.ui.theme.groupInset
 import io.github.yhzion.velo.ui.theme.hairline
 import io.github.yhzion.velo.ui.theme.lineBox
 import io.github.yhzion.velo.ui.theme.paragraph
+import io.github.yhzion.velo.ui.theme.LocalShownSetting
+import io.github.yhzion.velo.ui.theme.shownSetting
 
 /** A key's name in test tags, as the boards name them: `/` is slash, PgUp page-up, Backspace backspace. */
 fun keyTagId(key: String): String = when (key) {
@@ -95,6 +97,11 @@ fun keyTagId(key: String): String = when (key) {
 
 /** What a tap gesture sending Enter does, said under the tap gestures. */
 internal const val EnterWarning = "Enter sends whatever is typed in the terminal right away."
+
+/** The lines under the Joystick rows, which the settings' search also finds them by (#918). */
+internal const val JoystickDelayCaption = "How long the Arrows key waits before its first arrow."
+internal const val JoystickVerticalCaption = "How far apart its arrows go toward Up and Down."
+internal const val JoystickHorizontalCaption = "How far apart its arrows go toward Left and Right."
 
 /**
  * Keyboard (the key bar canvas's SetKeyboard part, #382): the key bar, which the page edits where it shows it; typing,
@@ -117,17 +124,23 @@ internal fun KeyboardSettings(s: Settings, sounds: TypingSounds) {
 
 private fun Settings.editorName(key: String) = macros.macroLabel(key) ?: spokenKeyName(key)
 
+/** The row of Split one row again: the two rows' editor's button that forgets the saved two rows. */
+internal const val SplitAgainRow = "keyboard-split-again"
+
 /**
  * The key bar's group: the Layout switch, then the layout it chose, to edit. It opens on the layout the bar has in
- * this window ([WithUsedLayout]), which a dot marks in the switch and the line under it says.
+ * this window ([WithUsedLayout]), which a dot marks in the switch and the line under it says; a page opened at Split
+ * one row again ([SplitAgainRow]) shows the two rows, whose editor has that button.
  */
 @Composable
 private fun KeyBarSettings(s: Settings) {
     val opens = LocalSettingsOpen.current.keyBarLayout
+    val shown = LocalShownSetting.current
     WithUsedLayout(s.keyBar, workspaceKeyBarWidthPx(s)) { used ->
         // The page opens on the layout this window uses and stays on the chosen one: an edit that changes which layout
         // the window uses moves the dot, not the editor under the hand.
         var layout by rememberSaveable { mutableStateOf(opens ?: used) }
+        LaunchedEffect(shown) { if (shown?.tag == SplitAgainRow) layout = KeyBarLayout.TwoRows }
         GroupCard(Modifier.testTag("keyboard-key-bar-group")) {
             LayoutRow(layout, used) { layout = it }
             when (layout) {
@@ -320,7 +333,7 @@ private fun GridEditor(s: Settings) {
                 // now, to go on from there, and a screen reader hears what happened.
                 val first = rules.grid(null, keys).cells.firstOrNull { it != null }
                 scope.launch { speech.focusThenSay(SplitAgainNote, first) }
-            }, Modifier.padding(bottom = VeloTheme.space.s12).offset(x = -VeloTheme.space.s12), kind = ButtonKind.Text, row = true, tag = "keyboard-split-again-button")
+            }, Modifier.padding(bottom = VeloTheme.space.s12).offset(x = -VeloTheme.space.s12).shownSetting(SplitAgainRow), kind = ButtonKind.Text, row = true, tag = "keyboard-split-again-button")
         },
         onTap = { key -> rules.gridToggle(saved, keys, key)?.let(s::saveKeyBarGrid) })
 }
@@ -467,13 +480,13 @@ private fun JoystickSettings(s: Settings) {
         // The choice that keeps Android's long-press timeout says the phone's own, which accessibility may lengthen.
         val systemMillis = LocalViewConfiguration.current.longPressTimeoutMillis
         JoystickRow("Repeat delay", "keyboard-joystick-delay", s.joystickDelay, JoystickDelay.entries, { it.label(systemMillis) }, { it.saved },
-            s::saveJoystickDelay, caption = "How long the Arrows key waits before its first arrow.")
+            s::saveJoystickDelay, caption = JoystickDelayCaption)
         GroupDivider()
         JoystickRow("Up and Down", "keyboard-joystick-vertical", s.joystickVerticalInterval, JoystickInterval.entries, { it.label }, { it.saved },
-            s::saveJoystickVerticalInterval, caption = "How far apart its arrows go toward Up and Down.")
+            s::saveJoystickVerticalInterval, caption = JoystickVerticalCaption)
         GroupDivider()
         JoystickRow("Left and Right", "keyboard-joystick-horizontal", s.joystickHorizontalInterval, JoystickInterval.entries, { it.label }, { it.saved },
-            s::saveJoystickHorizontalInterval, caption = "How far apart its arrows go toward Left and Right.")
+            s::saveJoystickHorizontalInterval, caption = JoystickHorizontalCaption)
     }
 }
 

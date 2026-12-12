@@ -79,6 +79,11 @@ internal const val PROXY_PASSWORD_NOTE = "Velo does not use this password and ne
 /** What the proxy's host field says under itself while the proxy's host and port are both blank: why the rows wait, which no error says. */
 internal const val PROXY_MISSING_NOTE = "Enter the proxy's host and port."
 
+/** The proxy's fields, by their labels; the search finds Proxy by them too. */
+internal const val PROXY_HOST = "Proxy host"
+internal const val PROXY_PORT = "Proxy port"
+internal const val PROXY_USERNAME = "Proxy username"
+
 /** What a jump host's row shows: its [name], the [login] under it (a saved remote's), and a [note] when no saved remote has it any more. */
 internal data class JumpRow(val name: String, val login: String? = null, val note: String? = null)
 
@@ -182,12 +187,12 @@ internal fun SshRouteRows(
         VeloSegmented(proxyChoices, draft.scheme, { it?.label ?: "None" }, Modifier.testTag("$tagPrefix-proxy").semantics { contentDescription = "Proxy" },
             optionTag = { "$tagPrefix-proxy-${it?.name?.lowercase() ?: "none"}" }) { onChange(draft.copy(scheme = it)) }
         if (draft.scheme != null) {
-            VeloTextField(draft.host, { onChange(draft.copy(host = it)) }, Modifier.fillMaxWidth(), label = "Proxy host", placeholder = "proxy.example.com",
+            VeloTextField(draft.host, { onChange(draft.copy(host = it)) }, Modifier.fillMaxWidth(), label = PROXY_HOST, placeholder = "proxy.example.com",
                 mono = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), error = problem?.host,
                 help = if (draft.host.isBlank() && draft.port.isBlank()) PROXY_MISSING_NOTE else null, tagPrefix = "$tagPrefix-proxy-host")
-            VeloTextField(draft.port, { onChange(draft.copy(port = it)) }, Modifier.fillMaxWidth(), label = "Proxy port", placeholder = "1080", mono = true,
+            VeloTextField(draft.port, { onChange(draft.copy(port = it)) }, Modifier.fillMaxWidth(), label = PROXY_PORT, placeholder = "1080", mono = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), error = problem?.port, tagPrefix = "$tagPrefix-proxy-port")
-            VeloTextField(draft.username, { onChange(draft.copy(username = it)) }, Modifier.fillMaxWidth(), label = "Proxy username", placeholder = "Optional",
+            VeloTextField(draft.username, { onChange(draft.copy(username = it)) }, Modifier.fillMaxWidth(), label = PROXY_USERNAME, placeholder = "Optional",
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false), error = problem?.username,
                 tagPrefix = "$tagPrefix-proxy-username")
             // Memory only, as an answer to an SSH question is: a password is never saved with the screen's state.

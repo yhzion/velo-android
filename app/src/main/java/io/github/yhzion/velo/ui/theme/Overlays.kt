@@ -20,6 +20,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.Stable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
@@ -121,6 +123,13 @@ internal fun OverlayHost(
     dims: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    // Counted among the overlays open over what provides a count, while it is open: the settings defer a link then (#918).
+    LocalOverlayCount.current?.let { count ->
+        DisposableEffect(count) {
+            count.open++
+            onDispose { count.open-- }
+        }
+    }
     val layer = LocalOverlayLayer.current
     if (layer != null) {
         val body by rememberUpdatedState<@Composable () -> Unit> { OverlayScrim(onDismissRequest, closesOnTapOutside, scrimTag, dims, content) }
@@ -179,6 +188,19 @@ class OverlayLayer {
 
 /** Where an overlay opens: in a window of its own while this is null, as in the app; over [OverlayLayerBox] in a test. */
 val LocalOverlayLayer = staticCompositionLocalOf<OverlayLayer?> { null }
+
+/**
+ * How many overlays are open over what provides it ([LocalOverlayCount]): each [OverlayHost] counts itself while it is
+ * composed, in the window it opens from or in a window of its own, a dialog over a dialog as two.
+ */
+@Stable
+class OverlayCount {
+    var open by mutableIntStateOf(0)
+        internal set
+}
+
+/** The count the overlays opened under it add themselves to ([OverlayCount]); null where nothing counts them. */
+val LocalOverlayCount = staticCompositionLocalOf<OverlayCount?> { null }
 
 /** [content], with every overlay it opens drawn over it ([OverlayLayer]). */
 @Composable
