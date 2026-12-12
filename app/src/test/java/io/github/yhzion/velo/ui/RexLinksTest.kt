@@ -84,6 +84,7 @@ class RexLinksTest {
         assertEquals(SettingsRoute(SettingsCategory.Appearance, setting = "appearance-force-cursor-style"), rexSettingsRoute(settings("terminal", "force-style")))
         assertEquals(SettingsRoute(SettingsCategory.Appearance, setting = "appearance-font-size"), rexSettingsRoute(settings("terminal", "font-size")))
         assertEquals(SettingsRoute(SettingsCategory.Appearance, setting = "appearance-text-contrast"), rexSettingsRoute(settings("terminal", "improve-text-contrast")))
+        assertEquals(SettingsRoute(SettingsCategory.Appearance, setting = "appearance-bold-bright"), rexSettingsRoute(settings("terminal", "bold-text-uses-bright-colors")))
         assertEquals(SettingsRoute(SettingsCategory.Appearance, setting = "appearance-last-tab"), rexSettingsRoute(settings("interface", "closing-last-tab")))
         assertEquals(SettingsRoute(SettingsCategory.Keyboard, setting = "keyboard-keep-open"), rexSettingsRoute(settings("keyboard", "keep-keyboard-open")))
         assertEquals(SettingsRoute(SettingsCategory.Keyboard, setting = "keyboard-button-only"), rexSettingsRoute(settings("keyboard", "open-keyboard-manually")))

@@ -141,6 +141,12 @@ pub const CursorLook = struct {
     smooth: bool = false,
 };
 
+/// Which themes draw bold text in their bright palette (Appearance › Terminal, setting `boldBright`,
+/// #908). The app sends one of the four strings; the renderer remaps a bold cell whose foreground
+/// is one of the theme's eight base colours to its bright entry when this allows it for the
+/// theme's background.
+pub const BoldBright = enum { off, always, light, dark };
+
 /// pthread mutex/cond (std.Thread.Mutex is gone in Zig 0.17; libc is always linked).
 /// wasm32 has no pthread: the pane is single-threaded there, so every call is a no-op.
 pub const Lock = if (is_wasm) struct {
@@ -766,6 +772,9 @@ pub const Pane = struct {
     /// Setting `textContrast`: the render thread draws text too close to its background in
     /// contrast in a colour that reads (`Contrast.text`). On, as the app's switch is by default.
     text_contrast: bool = true,
+    /// Setting `boldBright` (#908): which themes draw bold text in their bright palette. Off, as
+    /// every version before it drew bold, by weight alone.
+    bold_bright: BoldBright = .off,
     /// Render thread must rebuild every row (terminal replaced by a snapshot).
     force_full: bool = true,
     /// Render thread must drop every cached glyph (the glyph source draws another font).
@@ -1262,6 +1271,18 @@ pub const Pane = struct {
         defer self.lock.unlock();
         if (self.text_contrast == on) return;
         self.text_contrast = on;
+        self.force_full = true;
+        self.wake = true;
+        self.lock.signal();
+    }
+
+    /// Setting `boldBright` (#908): whether bold text is drawn in the theme's bright palette. A
+    /// change draws every row again, as a row's colours depend on it.
+    pub fn setBoldBright(self: *Pane, mode: BoldBright) void {
+        self.lock.lock();
+        defer self.lock.unlock();
+        if (self.bold_bright == mode) return;
+        self.bold_bright = mode;
         self.force_full = true;
         self.wake = true;
         self.lock.signal();

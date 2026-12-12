@@ -3521,6 +3521,47 @@ test "Core: the text contrast setting reaches every pane, and a pane made later 
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
 
+test "Core: the bold bright setting reaches every pane, an unknown value keeps the stored one, and a pane made later takes it (#908)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTwoTerminals(&recorder);
+    defer core.destroy();
+
+    // Off until the person chooses: bold draws in the colour the program chose.
+    for ([_][]const u8{ term_block, "block:u" }) |block| try testing.expectEqual(pane.BoldBright.off, core.entries.get(block).?.pane.bold_bright);
+    core.command("{\"op\":\"setting\",\"key\":\"boldBright\",\"value\":\"always\"}");
+    try testing.expectEqual(pane.BoldBright.always, core.bold_bright);
+    for ([_][]const u8{ term_block, "block:u" }) |block| try testing.expectEqual(pane.BoldBright.always, core.entries.get(block).?.pane.bold_bright);
+
+    // Session b is attached and followed (its attach answer started the follow); shown,
+    // each of its blocks is a pane made now, and it takes the setting.
+    try answerAttach(core, try viewOfB(a, 3));
+    core.selectSession("session:b");
+    for ([_][]const u8{ "block:b1", "block:b2", "block:b3", "block:b4" }) |block| {
+        try testing.expect(hasPane(core, block));
+        try testing.expectEqual(pane.BoldBright.always, core.entries.get(block).?.pane.bold_bright);
+    }
+
+    // A string that is none of the four, a value that is no string, and a setting message with no
+    // value at all keep what the panes have.
+    core.command("{\"op\":\"setting\",\"key\":\"boldBright\",\"value\":\"sometimes\"}");
+    try testing.expectEqual(pane.BoldBright.always, core.bold_bright);
+    core.command("{\"op\":\"setting\",\"key\":\"boldBright\",\"value\":true}");
+    try testing.expectEqual(pane.BoldBright.always, core.bold_bright);
+    core.command("{\"op\":\"setting\",\"key\":\"boldBright\"}");
+    try testing.expectEqual(pane.BoldBright.always, core.bold_bright);
+    for ([_][]const u8{ "block:b1", "block:b2", "block:b3", "block:b4" }) |block| try testing.expectEqual(pane.BoldBright.always, core.entries.get(block).?.pane.bold_bright);
+
+    // Dark, and every pane hears it.
+    core.command("{\"op\":\"setting\",\"key\":\"boldBright\",\"value\":\"dark\"}");
+    try testing.expectEqual(pane.BoldBright.dark, core.bold_bright);
+    for ([_][]const u8{ "block:b1", "block:b2", "block:b3", "block:b4" }) |block| try testing.expectEqual(pane.BoldBright.dark, core.entries.get(block).?.pane.bold_bright);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
 test "Core: detach without a connection clears the selection" {
     var recorder: Recorder = .{};
     defer recorder.deinit();

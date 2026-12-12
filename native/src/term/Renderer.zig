@@ -1523,6 +1523,42 @@ fn supportedOperator(text: []const u8) bool {
     return false;
 }
 
+/// Whether the setting lets a bold cell take its bright colour against this theme background
+/// (#908): always in either theme, or only in the one whose background it is. A background is
+/// light when its WCAG relative luminance is 0.5 or more — the halfway point between black (0)
+/// and white (1) — and dark below it.
+fn boldBrightApplies(mode: PaneMod.BoldBright, background: c.GhosttyColorRgb) bool {
+    return switch (mode) {
+        .off => false,
+        .always => true,
+        .light => Contrast.luminance(.{ background.r, background.g, background.b }) >= 0.5,
+        .dark => Contrast.luminance(.{ background.r, background.g, background.b }) < 0.5,
+    };
+}
+
+/// The bright colour a bold cell's foreground takes (#908): the bright entry of the first of the
+/// theme's eight base colours whose resolved RGB equals the foreground's, or the foreground
+/// itself when none does. The comparison is on the resolved colour alone, so a truecolor or a
+/// 256-color foreground that happens to equal a base entry is remapped too, and so is
+/// default-colour text whose theme foreground equals one of the eight. The palette is the one
+/// the pane took from the theme's message; a program's later OSC 4 change is not read here.
+fn brightOf(palette: *const [256]c.GhosttyColorRgb, fg: c.GhosttyColorRgb) c.GhosttyColorRgb {
+    for (0..8) |i| {
+        const base = palette[i];
+        if (base.r == fg.r and base.g == fg.g and base.b == fg.b) return palette[i + 8];
+    }
+    return fg;
+}
+
+/// The background the theme named, or the terminal's own when the theme named none. A theme
+/// reaches a pane only through the stream's `theme` message (`Pane.setTheme`), and what it
+/// carries is what decides whether it is a light or a dark theme; the render state's background
+/// is the terminal's default, which a theme without a background leaves in place.
+fn themeBackground(p: *const Pane, colors: c.GhosttyRenderStateColors) c.GhosttyColorRgb {
+    const bg = p.theme_bg orelse return colors.background;
+    return .{ .r = bg[0], .g = bg[1], .b = bg[2] };
+}
+
 /// One captured row, `y` places under the top of the viewport (a negative place is above
 /// it), which is row `screen_y` of the scrollable area.
 fn buildRow(r: *R, row: *Row, y: i32, screen_y: i64, colors: c.GhosttyRenderStateColors) !void {
@@ -1561,6 +1597,16 @@ fn buildRow(r: *R, row: *Row, y: i32, screen_y: i64, colors: c.GhosttyRenderStat
             bg = .{ .r = 255, .g = 198, .b = 64 };
             fg = .{ .r = 25, .g = 20, .b = 8 };
             draw_bg = true;
+        }
+        // Setting `boldBright` (#908): bold text is drawn in the theme's bright colour behind the
+        // one the program chose — always, or only in a light or a dark theme. Only a cell whose
+        // foreground is one of the theme's eight base colours is remapped; an inverse cell draws
+        // its text in what was its background, and a search hit has colours of its own. The
+        // remapped colour is the one the contrast check below then lightens or darkens.
+        if (!inverse and !found and flags & c.GHOSTTY_STYLE_FLAG_BOLD != 0 and r.pane.palette_set and
+            boldBrightApplies(r.pane.bold_bright, themeBackground(r.pane, colors)))
+        {
+            fg = brightOf(&r.pane.palette, fg);
         }
         // Setting `textContrast`: text too close to its background in contrast is drawn in a
         // colour that reads (#653). The background stays as it is.
@@ -2763,6 +2809,121 @@ test "text contrast: text too close to its background is drawn in a colour that 
     try std.testing.expect(try t.frame(null));
     for (0..3) |x| try std.testing.expectEqual(reads, t.glyph(x).color);
     for (Words.issue(&t)) |g| try std.testing.expectEqual(reads, g.color);
+}
+
+test "bold bright: a bold cell in one of the theme's base colours is drawn in its bright entry, and only when the setting allows it (#908)" {
+    var source: CountingSource = .{};
+    const p = try Pane.create(std.testing.allocator, .{ .ctx = &source, .rasterize = CountingSource.raster });
+    defer p.destroy();
+    p.setFontSizePx(10);
+    p.setTextContrast(false);
+    // A dark theme whose colour 1 has a brighter 9, and whose colour 5 is a search hit's ink:
+    // "bold" in colour 1, "plain" the same without the bold flag, a truecolor word, one in
+    // inverse video and, later, a search hit. The theme names a foreground too, so the render
+    // state takes its background as well: an inverse cell draws its text in that background,
+    // which is colour 3 here, and colour 3's bright entry 11 differs, so a rule that remapped
+    // an inverse cell would show.
+    p.setTheme(.{ .foreground = .{ 200, 200, 200 }, .background = .{ 10, 12, 14 }, .palette = &.{
+        .{ 1, .{ 205, 0, 0 } }, .{ 3, .{ 10, 12, 14 } }, .{ 5, .{ 25, 20, 8 } },
+        .{ 9, .{ 255, 90, 90 } }, .{ 11, .{ 200, 200, 0 } }, .{ 13, .{ 0, 255, 255 } },
+    } });
+    p.write("\x1b[1;31mbold\x1b[0m \x1b[31mplain\x1b[0m \x1b[38;2;1;2;3mtc\x1b[0m \x1b[1;7;31minv\x1b[0m");
+    var t = try TestRenderer.init(p);
+    defer t.deinit();
+    const base = [4]u8{ 205, 0, 0, 255 };
+    const bright = [4]u8{ 255, 90, 90, 255 };
+    const Words = struct {
+        fn bold(that: *const TestRenderer) []const Inst {
+            return rowAt(&that.r, 0).?.fg.items[0..4];
+        }
+        fn plain(that: *const TestRenderer) []const Inst {
+            return rowAt(&that.r, 0).?.fg.items[4..9];
+        }
+        fn truecolor(that: *const TestRenderer) []const Inst {
+            return rowAt(&that.r, 0).?.fg.items[9..11];
+        }
+        fn inverse(that: *const TestRenderer) []const Inst {
+            return rowAt(&that.r, 0).?.fg.items[11..14];
+        }
+    };
+    try std.testing.expect(try t.frame(null));
+
+    // Off, as every version before the setting drew bold: the colour the program chose.
+    for (Words.bold(&t)) |g| try std.testing.expectEqual(base, g.color);
+    for (Words.plain(&t)) |g| try std.testing.expectEqual(base, g.color);
+    for (Words.truecolor(&t)) |g| try std.testing.expectEqual([4]u8{ 1, 2, 3, 255 }, g.color);
+    for (Words.inverse(&t)) |g| try std.testing.expectEqual([4]u8{ 10, 12, 14, 255 }, g.color);
+
+    // Always: the bold word takes colour 1's bright entry. Plain text keeps its colour, a
+    // truecolor word has no base colour to be found by, and an inverse cell draws its text in
+    // the background it swapped, which is not remapped either.
+    p.setBoldBright(.always);
+    try std.testing.expect(try t.frame(null));
+    for (Words.bold(&t)) |g| try std.testing.expectEqual(bright, g.color);
+    for (Words.plain(&t)) |g| try std.testing.expectEqual(base, g.color);
+    for (Words.truecolor(&t)) |g| try std.testing.expectEqual([4]u8{ 1, 2, 3, 255 }, g.color);
+    for (Words.inverse(&t)) |g| try std.testing.expectEqual([4]u8{ 10, 12, 14, 255 }, g.color);
+
+    // A search hit draws its own colours: a bold cell in one is left as the hit draws it.
+    p.search_hit = .{ .start = .{ .x = 0, .y = 0 }, .end = .{ .x = 40, .y = 0 } };
+    p.force_full = true; // as a find does: every row is drawn again with the hit on it
+    try std.testing.expect(try t.frame(null));
+    for (rowAt(&t.r, 0).?.fg.items) |g| try std.testing.expectEqual([4]u8{ 25, 20, 8, 255 }, g.color);
+}
+
+test "bold bright: light and dark apply only in a theme whose background is of that kind (#908)" {
+    var source: CountingSource = .{};
+    const p = try Pane.create(std.testing.allocator, .{ .ctx = &source, .rasterize = CountingSource.raster });
+    defer p.destroy();
+    p.setFontSizePx(10);
+    p.setTextContrast(false);
+    const red = [3]u8{ 205, 0, 0 };
+    const bright_red = [3]u8{ 255, 90, 90 };
+    p.write("\x1b[1;31mbold");
+    var t = try TestRenderer.init(p);
+    defer t.deinit();
+    const base = [4]u8{ 205, 0, 0, 255 };
+    const bright = [4]u8{ 255, 90, 90, 255 };
+
+    // A dark background (a relative luminance far below 0.5): Dark applies, Light does not.
+    p.setTheme(.{ .background = .{ 10, 12, 14 }, .palette = &.{ .{ 1, red }, .{ 9, bright_red } } });
+    p.setBoldBright(.light);
+    try std.testing.expect(try t.frame(null));
+    for (rowAt(&t.r, 0).?.fg.items[0..4]) |g| try std.testing.expectEqual(base, g.color);
+    p.setBoldBright(.dark);
+    try std.testing.expect(try t.frame(null));
+    for (rowAt(&t.r, 0).?.fg.items[0..4]) |g| try std.testing.expectEqual(bright, g.color);
+
+    // A light background: Dark no longer applies and Light does.
+    p.setTheme(.{ .background = .{ 250, 250, 250 }, .palette = &.{ .{ 1, red }, .{ 9, bright_red } } });
+    try std.testing.expect(try t.frame(null));
+    for (rowAt(&t.r, 0).?.fg.items[0..4]) |g| try std.testing.expectEqual(base, g.color);
+    p.setBoldBright(.light);
+    try std.testing.expect(try t.frame(null));
+    for (rowAt(&t.r, 0).?.fg.items[0..4]) |g| try std.testing.expectEqual(bright, g.color);
+}
+
+test "bold bright: the colour a bold cell takes is the one the contrast check then adjusts (#653, #908)" {
+    var source: CountingSource = .{};
+    const p = try Pane.create(std.testing.allocator, .{ .ctx = &source, .rasterize = CountingSource.raster });
+    defer p.destroy();
+    p.setFontSizePx(10);
+    // A bright red darker than its base, both too close to a dark blue background: the way each
+    // is lightened to read differs, so the order of the two rules is visible.
+    p.setTheme(.{ .background = .{ 0, 0, 40 }, .palette = &.{ .{ 1, .{ 60, 0, 0 } }, .{ 9, .{ 40, 0, 0 } } } });
+    p.setBoldBright(.always);
+    // The cell's own background is the theme's too, so the contrast check has the colour the
+    // theme named to work against.
+    p.write("\x1b[48;2;0;0;40m\x1b[1;31mbold");
+    var t = try TestRenderer.init(p);
+    defer t.deinit();
+    const remapped = Contrast.text(.{ 40, 0, 0 }, .{ 0, 0, 40 });
+    const unmapped = Contrast.text(.{ 60, 0, 0 }, .{ 0, 0, 40 });
+    try std.testing.expect(!std.mem.eql(u8, &remapped, &unmapped));
+    try std.testing.expect(try t.frame(null));
+    for (rowAt(&t.r, 0).?.fg.items[0..4]) |g| {
+        try std.testing.expectEqual([4]u8{ remapped[0], remapped[1], remapped[2], 255 }, g.color);
+    }
 }
 
 test "the window gets a frame that draws the same after an attach in place, while it settles and while its buffer lags" {

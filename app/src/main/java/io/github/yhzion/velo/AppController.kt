@@ -27,6 +27,7 @@ import io.github.yhzion.velo.core.isSshLocator
 import io.github.yhzion.velo.core.checkJump
 import io.github.yhzion.velo.core.sshHostPort
 import io.github.yhzion.velo.ui.CapsuleCorner
+import io.github.yhzion.velo.ui.BoldBright
 import io.github.yhzion.velo.ui.FUNCTION_KEY_CODES
 import io.github.yhzion.velo.ui.JoystickDelay
 import io.github.yhzion.velo.ui.JoystickInterval
@@ -100,6 +101,9 @@ class Settings internal constructor(
         private set
     /** Keeps [cursorStyle] when a program asks for another shape (Appearance › Terminal › Force style). */
     var forceCursorStyle by mutableStateOf(prefs.getBoolean("forceCursorStyle", false))
+        private set
+    /** Which themes draw bold text in their bright colors (Appearance › Terminal, #908); off, as every version before it. */
+    var boldBright by mutableStateOf(BoldBright.parse(prefs.getString("boldBright", null)))
         private set
     /**
      * The cursor's thickness as a fraction of its cell (Appearance › Terminal › Thickness, #906): 0 until the person
@@ -339,6 +343,7 @@ class Settings internal constructor(
     }
     fun savePaneStyle(v: String) { paneStyle = v; prefs.edit().putString("paneStyle", v).apply() }
     fun saveCursorStyle(v: CursorStyle) { cursorStyle = v; prefs.edit().putString("cursorStyle", v.saved).apply() }
+    fun saveBoldBright(v: BoldBright) { boldBright = v; prefs.edit().putString("boldBright", v.saved).apply() }
     fun saveForceCursorStyle(v: Boolean) { forceCursorStyle = v; prefs.edit().putBoolean("forceCursorStyle", v).apply() }
     fun saveCursorThickness(v: Float) { cursorThickness = v; prefs.edit().putFloat("cursorThickness", v).apply() }
     fun saveCursorRounded(on: Boolean) { cursorRounded = on; prefs.edit().putBoolean("cursorRounded", on).apply() }
