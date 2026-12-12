@@ -29,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -62,6 +63,8 @@ import io.github.yhzion.velo.noticeSection
 import io.github.yhzion.velo.reflowLicense
 import io.github.yhzion.velo.ui.theme.GroupCard
 import io.github.yhzion.velo.ui.theme.GroupHeader
+import io.github.yhzion.velo.ui.theme.MinTouch
+import io.github.yhzion.velo.ui.theme.SearchField
 import io.github.yhzion.velo.ui.theme.TagBadge
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.groupBleed
@@ -83,22 +86,39 @@ internal fun licenseUsage(c: LicenseComponent): String? = when (c.group) {
 }
 
 /**
+ * Whether the words [query] names find the project [component]: each of them, whatever its case, in
+ * its name, its version or its license. No words find every project (#923).
+ */
+internal fun licenseMatches(query: String, component: LicenseComponent): Boolean =
+    query.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }.all { word ->
+        listOf(component.name, component.version, component.license).any { it.lowercase().contains(word) }
+    }
+
+/**
  * About > Open source licenses (canvas SetLicenses block): what Velo's own license is, then
- * [components] by group, each opening its page ([open] takes its id).
+ * [components] by group, each opening its page ([open] takes its id). The search field over the
+ * list finds a project by its name, its version or its license and leaves out the rest, with a
+ * group that has none left out too (#923).
  */
 @Composable
 internal fun OpenSourceLicenseList(components: List<LicenseComponent>, open: (String) -> Unit) {
     val space = VeloTheme.space
+    // With the page's saved state, so folding the screen or coming back finds the words typed.
+    var query by rememberSaveable { mutableStateOf("") }
+    val words = query.trim()
+    val found = components.filter { licenseMatches(words, it) }
     Column(
         Modifier.fillMaxWidth().testTag("licenses-content").padding(top = space.s8, bottom = space.s24),
         verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(6.dp)),
     ) {
-        Text(
+        SearchField(query, { query = it }, Modifier.fillMaxWidth().padding(bottom = space.s4).testTag("licenses-search"), placeholder = "Search licenses")
+        if (words.isEmpty()) Text(
             "Velo's own code is MIT licensed. It is built on the projects below, each under its own license. Tap one to read it.",
             Modifier.fillMaxWidth().padding(horizontal = space.s4).testTag("licenses-intro").padding(bottom = space.s4),
             style = VeloTheme.type.caption.paragraph(1.5.em), color = VeloTheme.surface.secondary,
-        )
-        for ((group, members) in licenseGroups(components)) {
+        ) else if (found.isEmpty()) Text("No license matches “$words”.", Modifier.fillMaxWidth().padding(horizontal = space.s4).testTag("licenses-none"),
+            style = VeloTheme.type.caption.paragraph(1.5.em), color = VeloTheme.surface.secondary)
+        for ((group, members) in licenseGroups(found)) {
             val id = licenseGroupId(group)
             // A group's heading as a settings group's, closer to its rows (12 above, 4 below).
             Text(group.title, Modifier.fillMaxWidth().testTag("license-group-$id-header").padding(start = space.s4, end = space.s4, top = space.s12, bottom = space.s4)
@@ -108,7 +128,10 @@ internal fun OpenSourceLicenseList(components: List<LicenseComponent>, open: (St
     }
 }
 
-/** A group of license rows: each the name over its version, the license as a badge, and a chevron. */
+/**
+ * A group of license rows: each the name over its version, the license as a badge, and a chevron.
+ * A row keeps a touch target's height, 48 at the least whatever the UI size (#923).
+ */
 @Composable
 private fun LicenseRows(components: List<LicenseComponent>, open: (String) -> Unit, modifier: Modifier = Modifier) {
     val c = VeloTheme.surface
@@ -118,7 +141,7 @@ private fun LicenseRows(components: List<LicenseComponent>, open: (String) -> Un
         components.forEachIndexed { index, component ->
             val id = component.id
             Row(
-                Modifier.groupBleed().testTag("license-row-$id").fillMaxWidth().heightIn(min = VeloTheme.medium(56.dp))
+                Modifier.groupBleed().testTag("license-row-$id").fillMaxWidth().heightIn(min = VeloTheme.medium(56.dp).coerceAtLeast(MinTouch))
                     // The line between two rows is the lower row's top edge, as the board draws it.
                     .then(if (index > 0) Modifier.drawBehind { drawLine(divider, Offset(0f, edge.toPx() / 2), Offset(size.width, edge.toPx() / 2), edge.toPx()) } else Modifier)
                     .clickable(role = Role.Button) { open(id) }
@@ -184,7 +207,8 @@ internal fun LicenseDetail(
     // The inset on whole pixels, rounded up: rounded down, the text would be a fraction wider than
     // the board's and fit a character more on each line.
     val inset = with(density) { ceil((VeloTheme.medium(14.dp) + VeloTheme.sizes.edge).toPx()).toDp() }
-    val frame = Frame(c.divider, VeloTheme.radii.group, VeloTheme.sizes.edge, inset)
+    // The frame is a group's border, as a GroupCard's is: the line stands 3:1 out of the surface (#917).
+    val frame = Frame(c.groupEdge, VeloTheme.radii.group, VeloTheme.sizes.edge, inset)
     @Composable
     fun About() = DisableSelection {
         Column(verticalArrangement = Arrangement.spacedBy(space.s12)) {
@@ -196,8 +220,15 @@ internal fun LicenseDetail(
             }
             component.url?.let { ProjectHome(it) }
             if (component.parts.isNotEmpty()) {
+                // A collection's parts are many to read through (Go modules, the icon sets in OpenMono Nerd): it has its own search (#923).
+                var words by rememberSaveable(component.id) { mutableStateOf("") }
+                val parts = component.parts.filter { licenseMatches(words.trim(), it) }
+                SearchField(words, { words = it }, Modifier.fillMaxWidth().padding(bottom = space.s12).testTag("license-parts-search"),
+                    placeholder = "Search ${component.name}")
                 GroupHeader(component.name, first = true)
-                LicenseRows(component.parts, open)
+                if (parts.isEmpty()) Text("No license matches “${words.trim()}”.", Modifier.fillMaxWidth().padding(horizontal = space.s4).testTag("license-parts-none"),
+                    style = VeloTheme.type.caption.paragraph(1.5.em), color = c.secondary)
+                else LicenseRows(parts, open)
             }
         }
     }
@@ -298,7 +329,7 @@ private fun ProjectHome(url: String) {
     val c = VeloTheme.surface
     var unopened by remember(url) { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().testTag("license-detail-project-link").heightIn(min = VeloTheme.medium(44.dp))
+        Modifier.fillMaxWidth().testTag("license-detail-project-link").heightIn(min = VeloTheme.medium(44.dp).coerceAtLeast(MinTouch))
             .clickable(role = Role.Button) {
                 try { uri.openUri(url) } catch (_: IllegalArgumentException) { unopened = true }
             },

@@ -410,7 +410,7 @@ class ReadOnceTest {
 
     @Test fun aboutsUpdatesRowSaysTheReleaseOnce() {
         scene("settings-about")
-        assertEquals(listOf("Updates", "2.10.1 available", "Not seen yet"), said("about-updates-row"))
+        assertEquals(listOf("Updates", "2.10.1 available", "Update available"), said("about-updates-row"))
         assertEquals(null, stateOf("about-updates-row"))
         assertStillActs("about-updates-row", Role.Button)
         compose.onNodeWithTag("about-updates-row").performClick()

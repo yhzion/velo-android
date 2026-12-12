@@ -72,7 +72,8 @@ internal fun AboutSettings(host: SettingsHost, openUpdates: () -> Unit, openLice
     val clipboard = LocalClipboardManager.current
     fun copy(text: String, confirmation: String) {
         clipboard.setText(AnnotatedString(text))
-        Toast.makeText(context, confirmation, Toast.LENGTH_SHORT).show()
+        // Android 13 and later show what an app copied over the app itself, so a toast would say it a second time (#923).
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Toast.makeText(context, confirmation, Toast.LENGTH_SHORT).show()
     }
     val name = remember(context) { context.applicationInfo.loadLabel(context.packageManager).toString() }
     val status = rememberUpdateStatus()
@@ -107,7 +108,7 @@ internal fun AboutSettings(host: SettingsHost, openUpdates: () -> Unit, openLice
                 if (available != null) Text("$available available", Modifier.testTag("about-updates-available"),
                     style = textAt(14f, FontWeight.SemiBold), color = c.accent, maxLines = 1)
                 if (dot) Box(Modifier.testTag("about-updates-dot").size(VeloTheme.sizes.dot).clip(Capsule).background(c.accent)
-                    .semantics { contentDescription = "Not seen yet" })
+                    .semantics { contentDescription = "Update available" })
             }
             GroupDivider()
             NavigationRow("Open source licenses", openLicenses, tag = "about-licenses", spacing = VeloTheme.medium(10.dp)) {
