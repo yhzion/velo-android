@@ -8,6 +8,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - Terminal: on a Windows Rex server, Shift+Enter, Ctrl+Enter, Ctrl+Tab, Ctrl+Break and Ctrl+Shift+letter now reach console programs such as PowerShell and cmd.
 
+### Changed
+
+- Tailscale: when Tailnet Lock blocks this device, the signing command includes this device's rotation key when known so later key renewals do not lock it out again.
+
 ## 2.35.0 - 2026-12-12
 
 ### Added

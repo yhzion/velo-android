@@ -223,5 +223,7 @@ class ShadowTailnetNative {
         @JvmStatic @Implementation fun start(dir: String, hostname: String, controlUrl: String, logoutOnly: Boolean, sendLogs: Boolean): String? = null
 
         @JvmStatic @Implementation fun statusJson(): String = status
+
+        @JvmStatic @Implementation fun lockStatusJson(): String? = null
     }
 }

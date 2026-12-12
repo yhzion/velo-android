@@ -99,7 +99,7 @@ fun AddRemoteDialog(
         }) {
         if (lockedOut != null) {
             TailnetLockWarningRow(expanded = showLockout, onClick = { showLockout = !showLockout })
-            if (showLockout) TailnetLockBlock(lockedOut.nodeKey, tagPrefix = "add-remote-locked-out")
+            if (showLockout) TailnetLockBlock(lockedOut.nodeKey, lockedOut.rotationKey, tagPrefix = "add-remote-locked-out")
         }
         VeloTextField(name, { name = it; taken = null }, Modifier.fillMaxWidth(), label = "Label",
             placeholder = accepted?.let(::remoteLabel).orEmpty(), tagPrefix = "add-remote-label")

@@ -1107,6 +1107,13 @@ export fn Java_io_github_yhzion_velo_TailnetNative_statusJson(env: Env, _: c.jcl
     return jni.newString(gpa, env, json);
 }
 
+/// lockStatusJson(): String?  (see sys/tailnet.zig `lockStatusJson`; null when stopped or unreadable)
+export fn Java_io_github_yhzion_velo_TailnetNative_lockStatusJson(env: Env, _: c.jclass) callconv(.c) c.jstring {
+    const json = tailnet.lockStatusJson(gpa) orelse return null;
+    defer gpa.free(json);
+    return jni.newString(gpa, env, json);
+}
+
 /// logout(): String?  Null when logged out, else why not.
 export fn Java_io_github_yhzion_velo_TailnetNative_logout(env: Env, _: c.jclass) callconv(.c) c.jstring {
     var buf: [256]u8 = undefined;

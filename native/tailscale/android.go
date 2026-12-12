@@ -12,8 +12,9 @@
 // environment Go took when the library loaded; tailscale_setenv sets one in that copy.
 //
 // Bounded calls: tailscale_dial has no deadline (a node that lost the tailnet blocks the
-// caller), so the app dials with tailscale_dial_timeout. tailscale_logout and
-// tailscale_https_get (the discovery sweep) are not in libtailscale either.
+// caller), so the app dials with tailscale_dial_timeout. tailscale_logout,
+// tailscale_lock_status_json (the node's Tailnet Lock keys) and tailscale_https_get (the
+// discovery sweep) are not in libtailscale either.
 
 package main
 
@@ -23,6 +24,7 @@ import "C"
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -79,6 +81,52 @@ func tailscale_logout(sd C.int) C.int {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return s.recErr(lc.Logout(ctx))
+}
+
+// tailscale_lock_status_json reads the node's Tailnet Lock status from the local API
+// (tka/status) and returns {"node_key":…,"public_key":…} as a malloc'd NUL-terminated JSON
+// string the caller frees (#902). Both keys are empty strings when absent or zero; public_key
+// uses the CLI form (tlpub:…) that `tailscale lock sign` prints.
+//
+//export tailscale_lock_status_json
+func tailscale_lock_status_json(sd C.int, jsonOut **C.char) C.int {
+	if jsonOut == nil {
+		return C.EINVAL
+	}
+	*jsonOut = nil
+	s := getServer(sd)
+	if s == nil {
+		return C.EBADF
+	}
+	lc, err := s.s.LocalClient()
+	if err != nil {
+		return s.recErr(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	st, err := lc.TailnetLockStatus(ctx)
+	if err != nil {
+		return s.recErr(err)
+	}
+	if st == nil {
+		return s.recErr(errors.New("empty tailnet lock status"))
+	}
+	var out struct {
+		NodeKey   string `json:"node_key"`
+		PublicKey string `json:"public_key"`
+	}
+	if st.NodeKey != nil && !st.NodeKey.IsZero() {
+		out.NodeKey = st.NodeKey.String()
+	}
+	if !st.PublicKey.IsZero() {
+		out.PublicKey = st.PublicKey.CLIString()
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return s.recErr(err)
+	}
+	*jsonOut = (*C.char)(C.CBytes(append(raw, 0)))
+	return 0
 }
 
 // tailscale_https_get GETs url over the tailnet within timeoutMs. Discovery only reads a

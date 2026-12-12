@@ -617,6 +617,7 @@ class RecordingNode {
         @Volatile var logoutGate: CountDownLatch? = null
         @Volatile var statusGate: CountDownLatch? = null
         @Volatile var statusOverride: String? = null
+        @Volatile var lockStatusOverride: String? = null
         fun reset() {
             starts.clear()
             gets.clear()
@@ -633,6 +634,7 @@ class RecordingNode {
             logoutGate = null
             statusGate = null
             statusOverride = null
+            lockStatusOverride = null
         }
         @JvmStatic @Implementation fun __staticInitializer__() {}
         @JvmStatic @Implementation fun start(dir: String, hostname: String, controlUrl: String, logoutOnly: Boolean, sendLogs: Boolean): String? {
@@ -677,6 +679,10 @@ class RecordingNode {
             }
             val origin = starts.last().third.ifEmpty { "https://login.tailscale.com" }
             return """{"status":{"BackendState":"NeedsLogin","AuthURL":"$origin/register/sample"}}"""
+        }
+        @JvmStatic @Implementation fun lockStatusJson(): String? {
+            operations += "lockStatus"
+            return if (store == null) null else lockStatusOverride
         }
         /** Nothing serves HTTPS; Rex answers at its tailnet listener, plain HTTP on port 7297. */
         @JvmStatic @Implementation fun get200(url: String, timeoutMs: Int): String? {

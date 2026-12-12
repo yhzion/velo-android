@@ -15,10 +15,11 @@ class TailnetChipTest {
 
     @Test fun tailnetLockLockoutHasItsOwnChipStepAndStatusLine() {
         val key = "nodekey:0123456789abcdef"
-        val locked = TailnetState.LockedOut(key)
+        val rotation = "tlpub:fedcba9876543210"
+        val locked = TailnetState.LockedOut(key, rotation)
         assertEquals(TailnetChip("Locked out", Status.Danger), tailnetChip(locked, paused = false))
         assertEquals(TailnetChip("Paused", Status.Warning), tailnetChip(locked, paused = true))
-        assertEquals(StartStep.LockedOut(key), startStep(locked))
+        assertEquals(StartStep.LockedOut(key, rotation), startStep(locked))
         assertEquals(TailnetLoginStep.Drop, tailnetLoginStep(true, locked))
         assertEquals(io.github.yhzion.velo.TailnetLockedOutSummary, tailnetStatusLine(locked, paused = false))
         assertEquals(NodeOffExplanation, nodeCaption(locked, paused = false))

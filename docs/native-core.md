@@ -3736,7 +3736,7 @@ status at most 5 s old, read again when older), `Conn` dials the locator's host 
 network. The sweep (`Tailnet.rexOn`) asks each online peer for `/llms.txt` on 443 and, when
 that did not answer with Rex's protocol reference, on 7297 (`candidatePorts`), within one
 budget per peer. JNI:
-`Java_io_github_yhzion_velo_TailnetNative_{start,stop,logout,statusJson,get200,candidatePorts}`
+`Java_io_github_yhzion_velo_TailnetNative_{start,stop,logout,statusJson,lockStatusJson,get200,candidatePorts}`
 (`app/…/Tailnet.kt`).
 A confirmed logout uses the enabled node or starts the saved node in logout-only mode. That
 mode permits status and logout, never ordinary dials, SSH or discovery GETs. Both paths wait
