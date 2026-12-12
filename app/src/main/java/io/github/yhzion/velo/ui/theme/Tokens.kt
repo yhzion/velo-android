@@ -53,9 +53,9 @@ class SurfaceColors(
     val onDanger: Color,
     /**
      * The line that says which one is selected where the fill alone is too faint to see: inside a
-     * segmented control's selected cell and round a selected row's pill (#917). On the sheet and
-     * the sidebar it reaches 3:1 against the glass and against the selected fill (WCAG 2.2
-     * SC 1.4.11); on any other surface it is the glass's own edge.
+     * segmented control's selected cell and round a selected row's pill (#917). On the sheet, the
+     * sidebar and the overlay it reaches 3:1 against the glass and against the selected fill
+     * (WCAG 2.2 SC 1.4.11); on any other surface it is the glass's own edge.
      */
     val selectedEdge: Color = glassEdge,
     /**
@@ -218,6 +218,7 @@ object VeloPalettes {
             danger = Color(0xFFFF9994), // derived: the dark red lightened to 4.5 as text over the lightest the material gets (Tokens board "dangerOnOverlay"); #FF453A is 2.98 as a mark over a bright terminal
             dangerText = Color(0xFFFF9994), // Tokens board "dangerOnOverlay": the Overlays board's destructive menu item
             onDanger = Color(0xFF0B0C11), // derived
+            selectedEdge = Color(0xFF9EA2AA), // derived (#917): the sheet's, 4.23 over glass and 3.27 over the selected cell, where the glass's own edge is 2.38 and 1.84 on a segmented control in a popover
         ),
         sheet = SurfaceColors(
             surface = Color(0xFF0F1015), // Tokens board "chrome": the settings' fill, as chrome's

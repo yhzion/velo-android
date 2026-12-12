@@ -298,6 +298,24 @@ class TokensContrastTest {
         assertEquals(3.25, contrast(sheet.groupEdge, sheet.surface), 0.01)
     }
 
+    /**
+     * The same line on an overlay (#917). A segmented control is drawn on a popover too
+     * (`SshRouteEditor`, `TabStarts`, in `RemoteDetailsPanel`), and the overlay's own glass edge is
+     * 2.38 over the track and 1.84 over the selected cell, so the overlay takes the sheet's edge. The
+     * line is read against the control's fills, which are opaque; the overlay's own fill is a blur of
+     * what is behind it. Only the dark appearance is held: the app never loads the light reference.
+     */
+    @Test fun aSelectedCellOnAnOverlayIsMarkedByAnEdgeThatReachesThree() {
+        val c = VeloTheme.colors.overlay
+        for ((on, fill) in listOf("glass" to c.glass, "the selected cell" to c.glassSelected, "the selected row" to c.selected)) {
+            val ratio = contrast(c.selectedEdge, fill)
+            assertTrue("dark overlay: selectedEdge on $on is %.2f".format(ratio), ratio >= 3.0)
+        }
+        assertEquals(Color(0xFF9EA2AA), c.selectedEdge)
+        assertEquals(4.23, contrast(c.selectedEdge, c.glass), 0.01)
+        assertEquals(3.27, contrast(c.selectedEdge, c.glassSelected), 0.01)
+    }
+
     /** A slider's ring for the keyboard's focus is the accent of its surface, on the surface between it and the knob (#917). */
     @Test fun aSlidersFocusRingReachesThreeOnTheSheet() {
         val ratio = contrast(VeloTheme.colors.sheet.accent, VeloTheme.colors.sheet.surface)

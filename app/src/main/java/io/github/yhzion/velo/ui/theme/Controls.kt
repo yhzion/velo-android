@@ -171,9 +171,9 @@ fun GroupHeader(text: String, modifier: Modifier = Modifier, first: Boolean = fa
 
 /**
  * A group of rows on the settings sheet: no fill, a border of the group's edge, the group radius
- * (Controls board). The border is the group's boundary, so it is the one line of the sheet that
- * stands 3:1 out of the surface (#917); the hairlines between the group's rows stay the divider.
- * Put a [GroupDivider] between two rows.
+ * (Controls board). The border is the group's boundary, so it stands 3:1 out of the surface
+ * (#917); the hairlines between the group's rows stay the divider. Put a [GroupDivider] between
+ * two rows.
  */
 @Composable
 fun GroupCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
@@ -585,7 +585,9 @@ fun <T> VeloSegmented(
         .padding(horizontal = VeloTheme.sizes.cellInset)) {
         for (option in options) {
             // A cell whose words wrap to two lines makes its row taller: the cells beside it are as tall, so that the row keeps one height.
-            SegmentCell(label(option), option == selected, Modifier.fillMaxRowHeight().then(if (stretch) Modifier.weight(1f) else Modifier), tag(option), cellPadding, marked(option), enabled) { onPick(option) }
+            // Only where the cells stretch, which share the width by weight anyway. A cell that fills its row is given its
+            // place on a row by its longest word, not by its width: two long names then share a row, and the second is broken inside its words.
+            SegmentCell(label(option), option == selected, if (stretch) Modifier.weight(1f).fillMaxRowHeight() else Modifier, tag(option), cellPadding, marked(option), enabled) { onPick(option) }
         }
     }
 }

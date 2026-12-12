@@ -42,7 +42,8 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * The words of a segmented control's cell (#917): too long for one line, they wrap to a second instead of having their
  * end cut off, where the control is narrow and where Android's text is half again or twice as large; the cell grows to
- * hold them, and the cells beside it grow with it. A third line is cut off with an ellipsis.
+ * hold them, and the cells beside it grow with it. A third line is cut off with an ellipsis. Where
+ * the cells do not stretch, a choice that does not fit on a row goes to the next one whole.
  */
 @RunWith(RobolectricTestRunner::class)
 // Native graphics: the words are measured and laid out as on a phone.
@@ -95,6 +96,26 @@ class SegmentCellTest {
         return results.single()
     }
 
+    /** [words] as they are written, on one line: shown to its last letter, and nowhere broken. */
+    private fun assertOneWholeLine(words: String) {
+        val layout = lines(words)
+        assertEquals("$words: one line", 1, layout.lineCount)
+        assertFalse("$words is cut off with an ellipsis", layout.isLineEllipsized(0))
+        // The paragraph is as wide as the cell and the words are centred in it, so `hasVisualOverflow` is true of any
+        // one-line cell. Where the line ends says that all the words are shown.
+        assertEquals("$words: shown to its last letter", words.length, layout.getLineEnd(0, visibleEnd = true))
+        assertFalse("$words has a line more than the cell shows", layout.multiParagraph.didExceedMaxLines)
+    }
+
+    /** Every line of [words] but the last ends at the end of a word, so the line under it does not begin inside one. */
+    private fun assertBrokenOnlyBetweenWords(words: String) {
+        val layout = lines(words)
+        for (line in 1 until layout.lineCount) {
+            val at = layout.getLineStart(line)
+            assertTrue("$words: line ${line + 1} begins inside a word, at '${words.getOrElse(at) { '?' }}'", at > 0 && words[at - 1] == ' ')
+        }
+    }
+
     @Test fun wordsTooLongForOneLineWrapToASecondWhereTheControlIsNarrow() {
         show("On", "Automatic updates", width = 120.dp)
         val words = lines("Automatic updates")
@@ -104,11 +125,36 @@ class SegmentCellTest {
         assertEquals(cell("Automatic updates").height(), cell("On").height(), 0.01f)
     }
 
+    /**
+     * "Closing last tab" (`LastTabClose`) on a 393 dp phone at Medium with the text twice as large, in a control 331 wide:
+     * too narrow for both names on one line and wide enough for either alone. A cell that does not stretch is placed on a
+     * row by its whole width, so each name takes a row of its own. Given its place by its longest word instead, both would
+     * share the row, and the second would be broken inside its words.
+     */
+    @Test fun whereTheCellsDoNotStretchAChoiceThatDoesNotFitTakesTheNextRowWhole() {
+        show("Keep the session", "Close the session", width = 331.dp, scale = 2f)
+        val keep = cell("Keep the session").getBoundsInRoot()
+        val close = cell("Close the session").getBoundsInRoot()
+        assertTrue("Close stands under Keep, on a row of its own: Keep ${keep.top}..${keep.bottom}, Close ${close.top}..${close.bottom} dp",
+            close.top.value >= keep.bottom.value - 0.01f && close.top.value > keep.top.value)
+        for (name in listOf("Keep the session", "Close the session")) {
+            assertBrokenOnlyBetweenWords(name)
+            assertOneWholeLine(name)
+        }
+    }
+
     @Test fun aThirdLineIsCutOffWithAnEllipsis() {
-        show("On", "One two three four five", width = 120.dp)
-        val words = lines("One two three four five")
-        assertEquals(2, words.lineCount)
-        assertTrue("the second line ends in an ellipsis", words.isLineEllipsized(words.lineCount - 1))
+        // Eight words are longer than the two lines this cell shows, and the cell has the row to itself under "On": a
+        // line is cut because of the label's own length, not because a cell beside it leaves too little room.
+        val words = "One two three four five six seven eight"
+        show("On", words, width = 120.dp)
+        val on = cell("On").getBoundsInRoot()
+        val long = cell(words).getBoundsInRoot()
+        assertTrue("the long label is on the row under the short one: On ${on.top}..${on.bottom}, the other ${long.top}..${long.bottom} dp", long.top.value >= on.bottom.value - 0.01f)
+        val layout = lines(words)
+        assertEquals(2, layout.lineCount)
+        assertBrokenOnlyBetweenWords(words)
+        assertTrue("the second line ends in an ellipsis", layout.isLineEllipsized(layout.lineCount - 1))
     }
 
     @Test fun aCellGrowsToHoldASecondLineOfLargerText() {

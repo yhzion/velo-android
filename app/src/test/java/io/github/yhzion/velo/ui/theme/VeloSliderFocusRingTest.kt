@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -24,6 +25,8 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import io.github.yhzion.velo.fidelity.HostActivityRule
 import org.junit.Assert.assertEquals
@@ -38,8 +41,8 @@ import kotlin.math.roundToInt
 
 /**
  * The keyboard's focus ring on a slider (#917): a line of the accent standing off the knob, on the surface between
- * them. It comes with a focus that is asked for, goes when the focus moves on to another control, and stands round the
- * knob wherever the knob is, at every size.
+ * them. It comes with a focus that is asked for and with the Tab key, goes when the focus moves on
+ * to another control, and stands round the knob wherever the knob is, at every size.
  */
 @RunWith(RobolectricTestRunner::class)
 // Native graphics: the ring is drawn as on a phone, and its pixels are read.
@@ -54,7 +57,7 @@ class VeloSliderFocusRingTest {
     private var shown by mutableStateOf(Shown(0.5f, UiSize.Medium))
     private var composed = false
 
-    /** A slider [value] of the way along its range on the sheet's fill at [size], over a plain node the focus can move to. Draws anew: a test sets its content once, so each call changes what the one content shows. */
+    /** A slider [value] of the way along its range on the sheet's fill at [size], between two plain nodes: one the Tab key brings the focus from, one it goes on to. Draws anew: a test sets its content once, so each call changes what the one content shows. */
     private fun show(value: Float, size: UiSize = UiSize.Medium) {
         shown = Shown(value, size)
         if (!composed) compose.setContent {
@@ -62,6 +65,7 @@ class VeloSliderFocusRingTest {
             VeloTheme(now.size) {
                 VeloSurface(VeloTheme.colors.sheet) {
                     Column(Modifier.fillMaxSize().background(sheet.surface).padding(24.dp)) {
+                        Box(Modifier.size(48.dp).focusable().testTag("above"))
                         VeloSlider(now.value, {}, Modifier.fillMaxWidth().testTag("slider"))
                         Box(Modifier.size(48.dp).focusable().testTag("below"))
                     }
@@ -123,5 +127,19 @@ class VeloSliderFocusRingTest {
             assertEquals("$size at $value: above the knob", sheet.accent, besideKnob(3f))
             assertEquals("$size at $value: under the knob", sheet.accent, besideKnob(3f, under = true))
         }
+    }
+
+    /** The keyboard's own way in: Tab, sent to the control that has the focus, moves the focus to the slider, and the ring follows it. */
+    @Test fun theRingComesWhenTabMovesTheFocusOnFromTheControlBeforeIt() {
+        show(value = 0.5f)
+        val before = compose.onNodeWithTag("above")
+        before.performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.waitForIdle()
+        before.assertIsFocused()
+        assertEquals("the focus is on the control before the slider: no ring", sheet.surface, besideKnob(3f))
+        before.performKeyInput { pressKey(Key.Tab) }
+        compose.waitForIdle()
+        slider.assertIsFocused()
+        assertEquals("focused by Tab: the ring above the knob", sheet.accent, besideKnob(3f))
     }
 }
