@@ -77,6 +77,7 @@ import kotlin.concurrent.thread
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.junit.After
@@ -175,8 +176,11 @@ class UpdatesStateTest {
      */
     private class Github : CoroutineDispatcher() {
         private val left = Semaphore(0)
+        /** Each answer's job, in the order they were asked. */
+        val jobs = CopyOnWriteArrayList<Job>()
         fun back(n: Int) = left.tryAcquire(n, 10, TimeUnit.SECONDS)
         override fun dispatch(context: CoroutineContext, block: Runnable) {
+            context[Job]?.let { jobs += it }
             thread { block.run(); left.release() }
         }
     }
@@ -463,6 +467,31 @@ class UpdatesStateTest {
         assertEquals(listOf(UpdateChannel.Edge to 0L, UpdateChannel.Stable to 0L), asked.toList())
     }
 
+    @Test fun aChannelChangedWhileACheckIsStillReadIsTheOneTheButtonSaysAtOnce() {
+        val begun = CountDownLatch(1)
+        val given = CountDownLatch(1)
+        val github = Github()
+        // Both channels' answers are held: nothing else of a check redraws the page when the channel changes.
+        answer = {
+            begun.countDown()
+            if (!given.await(10, TimeUnit.SECONDS)) throw IOException("the test never let the answers go")
+            listOf(older)
+        }
+        UpdateSettings.select(context, UpdateChannel.Edge)
+        try {
+            show(listOf(older), io = github)
+            assertTrue("Edge was asked", begun.await(10, TimeUnit.SECONDS))
+            compose.waitForIdle()
+            compose.onNodeWithTag("updates-channel-menu").assertContentDescriptionEquals("Channel: Edge")
+
+            compose.runOnIdle { controller.select(UpdateChannel.Stable) }
+            compose.waitForIdle()
+            compose.onNodeWithTag("updates-channel-menu").assertContentDescriptionEquals("Channel: Stable")
+            compose.onNodeWithTag("updates-last-checked").assertTextEquals("Checking GitHub Releases…")
+            assertEquals(2, checks.get())
+        } finally { given.countDown() }
+    }
+
     /** Edge's answer is still being read as Stable is picked and answers; Edge's read then ends with [late]. */
     private fun aLateEndOfTheReadLeftBehindSaysNothing(late: Exception) {
         val github = Github()
@@ -551,6 +580,7 @@ class UpdatesStateTest {
             compose.onNodeWithTag("updates-last-checked").assertTextEquals("Checking GitHub Releases…")
 
             compose.runOnIdle { controller.select(UpdateChannel.Edge) }
+            assertTrue("the check left behind was canceled", github.jobs.first().isCancelled)
             assertTrue("Edge was asked", edgeBegun.await(10, TimeUnit.SECONDS))
             compose.waitForIdle()
             assertEquals(2, checks.get())
