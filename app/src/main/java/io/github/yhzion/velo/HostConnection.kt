@@ -595,8 +595,12 @@ open class HostConnection(
         put("panePaddingPx", panePaddingDp(env.settings.paneStyle) * env.density)
     })
 
-    /** Has the core redraw with the rasterizer's current font. */
-    fun pushLineHeight() = setting("fontLineHeight", env.rasterizer.lineHeight)
+    /**
+     * The terminal's line height, the font's own scaled by the person's Line height factor (Appearance › Terminal,
+     * #907), as the core's `fontLineHeight`. Sent on connect and again whenever the font changes, since the font's
+     * own line height is part of the value.
+     */
+    fun pushLineHeight() = setting("fontLineHeight", effectiveLineHeight(env.rasterizer.lineHeight, env.settings.lineHeightScale))
 
     /** Capture when opening the composer, not when a picker returns. Zero is not a target. */
     fun composerTarget(session: String, block: String, requirePaste: Boolean = false): Long =
