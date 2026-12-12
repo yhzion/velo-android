@@ -3,12 +3,19 @@ package io.github.yhzion.velo.ui
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import android.Manifest
+import android.app.Activity
 import android.app.NotificationManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.media.AudioManager
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -94,15 +101,16 @@ fun volumeValue(volume: Float): String = "${(volume * 100).roundToInt()}%"
 
 /**
  * What keeps an activity sound from being heard, as the page says under Sound volume (#921). [row] is the setting a
- * line is about, so the search finds it there; each line is a reason [PaneNotifications.play] plays nothing for.
+ * line is about, so the search finds it there; each line is a reason [PaneNotifications.play] plays nothing for. Each
+ * is one line at the phone's width, so the page keeps to its 620dp with what Android holds back above it.
  */
 internal enum class ActivitySilence(val row: String, val words: String) {
     /** The volume is at its lowest stop. */
-    Zero("notifications-volume", "Sound volume is 0%, so activity sounds make no sound."),
-    Muted("notifications-sounds", "Your phone is muted, so activity sounds make no sound."),
-    Vibrate("notifications-sounds", "Your phone is on vibrate, so activity sounds make no sound."),
+    Zero("notifications-volume", "At 0%, activity sounds make no sound."),
+    Muted("notifications-sounds", "On silent, activity sounds make no sound."),
+    Vibrate("notifications-sounds", "On vibrate, activity sounds make no sound."),
     /** Do Not Disturb lets no notification sound, however the ringer is set. */
-    Dnd("notifications-sounds", "Do Not Disturb is on, so activity sounds make no sound."),
+    Dnd("notifications-sounds", "Do Not Disturb silences activity sounds."),
 }
 
 /** The lines of [ActivitySilence] about the setting whose row is [row], for the search. */
@@ -120,8 +128,8 @@ internal fun activitySilence(volume: Float, ringerMode: Int, interruptionFilter:
     else -> null
 }
 
-/** The phone's ringer and its Do Not Disturb, as [activitySilence] reads them. */
-internal class PhoneSound(val ringerMode: Int, val interruptionFilter: Int) {
+/** The phone's ringer and its Do Not Disturb, as [activitySilence] reads them; read again with nothing changed, it is the same. */
+internal data class PhoneSound(val ringerMode: Int, val interruptionFilter: Int) {
     companion object {
         /** A phone that rings and lets notifications sound: what the page holds until it has read the phone. */
         val RINGING = PhoneSound(AudioManager.RINGER_MODE_NORMAL, NotificationManager.INTERRUPTION_FILTER_ALL)
@@ -135,57 +143,119 @@ internal class PhoneSound(val ringerMode: Int, val interruptionFilter: Int) {
 }
 
 /**
- * What the page says while Android holds Velo's notifications back (#921): while it has not been asked for, or has
- * not given, the notification permission, and while the app's notifications are turned off in Android's settings.
- * Each is one line at the phone's width, so the Notifications page keeps to its 620dp there with the banner under
- * its first switch.
+ * What the Alert types page says while Android holds Velo's notifications back (#921): the permission, while Android
+ * still asks for it and once it refuses without asking; and the app's notifications turned off in Android's settings.
  */
 internal const val PermissionHeldNote = "Velo's notifications are not allowed yet."
+/** The permission once Android has been refused twice, or told not to ask again: a request is refused at once, and only its settings allow it. */
+internal const val PermissionRefusedNote = "Velo's notifications are not allowed, and Android will not ask again."
 internal const val AppHeldNote = "Notifications are off for Velo in Android."
 
 /**
- * What Android holds back from Velo's alerts (#921), by what allows it again: the notification permission while
- * Android still asks for it, the app's notifications turned off in Android's settings, and each kind whose channel
- * Android turned off by itself. The first two are the whole app's and are read before a kind's own ([notificationAccess]).
+ * What the Notifications page says of the same (#921), each in one line beside the way to allow it, so the page keeps
+ * to its 620dp with the line of a silent phone below it too. The kinds Android turned off are counted here and named
+ * on the Alert types page.
  */
-internal class HeldBackAlerts(val permission: Boolean, val app: Boolean, val channels: List<PaneAlertKind>) {
+internal const val PermissionAskLine = "Notifications not allowed yet."
+internal const val PermissionHeldLine = "Notifications not allowed."
+internal const val AppHeldLine = "Notifications off in Android."
+internal fun channelsHeldLine(count: Int) = "Android turned off $count alert${if (count == 1) "" else "s"}."
+
+/**
+ * What Android holds back from Velo's alerts (#921), by what allows it again: the notification permission while Android
+ * still asks for it ([asks]) and once it does not, the app's notifications turned off in Android's settings, and each
+ * kind whose channel Android turned off by itself. The first two are the whole app's and are read before a kind's own
+ * ([notificationAccess]).
+ */
+internal data class HeldBackAlerts(val permission: Boolean, val asks: Boolean, val app: Boolean, val channels: List<PaneAlertKind>) {
     /** Whether anything is held back. */
     val any: Boolean get() = permission || app || channels.isNotEmpty()
+
+    /** Whether Android's own question is the way to allow it again: the permission's, while Android still asks. */
+    val askNow: Boolean get() = permission && asks
 
     /** Whether no notification of [kind] gets through, as Android stands. */
     fun holds(kind: PaneAlertKind): Boolean = permission || app || kind in channels
 
-    /** What is held back, in words. */
+    /** What is held back, in words, for the Alert types page. */
     val reason: String get() = listOfNotNull(
-        PermissionHeldNote.takeIf { permission },
+        (if (asks) PermissionHeldNote else PermissionRefusedNote).takeIf { permission },
         AppHeldNote.takeIf { app },
         "Android turned off these alerts: ${channels.joinToString { it.label }}.".takeIf { channels.isNotEmpty() },
     ).joinToString(" ")
 
+    /** What the Notifications page says of it, in one line. */
+    val line: String get() = when {
+        permission -> if (asks) PermissionAskLine else PermissionHeldLine
+        app -> AppHeldLine
+        else -> channelsHeldLine(channels.size)
+    }
+
     companion object {
         /** Nothing held back: what the page holds until it has asked Android. */
-        val NONE = HeldBackAlerts(false, false, emptyList())
+        val NONE = HeldBackAlerts(permission = false, asks = true, app = false, channels = emptyList())
     }
 }
 
-/** What is held back, from each kind's [access]. */
-internal fun heldBackAlerts(access: Map<PaneAlertKind, NotificationAccess>): HeldBackAlerts = HeldBackAlerts(
+/** What is held back, from each kind's [access] and whether Android still asks for the permission itself ([asks]). */
+internal fun heldBackAlerts(access: Map<PaneAlertKind, NotificationAccess>, asks: Boolean): HeldBackAlerts = HeldBackAlerts(
     permission = NotificationAccess.RequestPermission in access.values,
+    asks = asks,
     app = NotificationAccess.AppSettings in access.values,
     channels = access.filterValues { it == NotificationAccess.ChannelSettings }.keys.toList(),
 )
 
 /**
- * What the Alert types row says of the kinds (#921): how many of them would post a notification and how many would
- * make a sound, as their switches, the two of the page and Android stand; "Off" where neither would.
+ * Whether Android still asks for the notification permission itself (#921). It asks while Velo never has, and after a
+ * first refusal, which it then explains to an activity ([Activity.shouldShowRequestPermissionRationale]); once it has
+ * been refused twice, or told not to ask again, it refuses a request at once and shows nothing, the same as before it
+ * was ever asked. Only Velo can tell those apart, so it keeps that it asked, from one run of the app to the next.
+ */
+internal class PermissionQuestion(private val prefs: SharedPreferences) {
+    /** Whether Android's question would be shown for a request made now; [rationale] is what the activity says of the permission. */
+    fun asks(rationale: Boolean) = rationale || !prefs.getBoolean(PermissionAskedKey, false)
+
+    /** Velo is asking Android now: a refusal that comes back with no question is then known for a final one. */
+    fun noteAsked() = prefs.edit().putBoolean(PermissionAskedKey, true).apply()
+
+    /** Android has given the permission, so what was refused before is history: the next refusal is read anew. */
+    fun noteGiven() = prefs.edit().remove(PermissionAskedKey).apply()
+}
+
+/** Where Velo keeps that it asked Android for the notification permission, and the key it is kept under. */
+internal const val PermissionAsksPrefs = "notification_permission"
+internal const val PermissionAskedKey = "asked"
+
+/** The preferences [PermissionQuestion] keeps its record in. */
+private fun Context.permissionAsks(): SharedPreferences = getSharedPreferences(PermissionAsksPrefs, Context.MODE_PRIVATE)
+
+/** The activity [this] context is in, if it is in one: only an activity can say whether Android still asks for a permission. */
+private tailrec fun Context.activity(): Activity? = this as? Activity ?: (this as? ContextWrapper)?.baseContext?.activity()
+
+/**
+ * The kinds whose notification Velo posts while it is in the foreground although Show background notifications is off,
+ * as Android lets them through: the Terminal kind's only, whatever the switch above, as
+ * [PaneNotifications.deliverTerminal] posts it.
+ */
+internal fun foregroundAlerts(settings: Settings, held: HeldBackAlerts): List<PaneAlertKind> =
+    if (settings.activityNotices) emptyList()
+    else listOfNotNull(PaneAlertKind.Terminal.takeIf { settings.posts(it) && !held.holds(it) })
+
+/**
+ * What the Alert types row says of the kinds (#921): how many would post a notification while Velo is in the background
+ * and how many would make a sound, as their switches, the two of the page and Android stand; then how many still post
+ * while Velo is in the foreground with Show background notifications off; "Off" where nothing would.
  */
 internal fun alertSummary(settings: Settings, held: HeldBackAlerts): String = listOfNotNull(
     PaneAlertKind.entries.count { settings.posts(it) && settings.activityNotices && !held.holds(it) }.takeIf { it > 0 }?.let { "$it notify" },
     PaneAlertKind.entries.count { settings.plays(it) && settings.activitySounds }.takeIf { it > 0 }?.let { "$it sound" },
+    foregroundAlerts(settings, held).takeIf { it.isNotEmpty() }?.let { "${it.size} in the foreground" },
 ).joinToString(" · ").ifEmpty { "Off" }
 
-/** The line over the alert kinds while Show background notifications is off. */
-internal const val NoticesOffNote = "Show background notifications is off, so no alert is posted."
+/** The line over the alert kinds while Show background notifications is off: nothing is posted while Velo is in the background. */
+internal const val NoticesOffNote = "Show background notifications is off, so no alert is posted while Velo is in the background."
+/** What that line adds while a kind still posts while Velo is in the foreground ([foregroundAlerts]). */
+internal const val ForegroundNote = "Terminal notifications still post while Velo is in the foreground."
 /** The line over the alert kinds while Play activity sounds is off. */
 internal const val SoundsOffNote = "Play activity sounds is off, so no alert makes a sound."
 
@@ -202,10 +272,13 @@ internal class AlertBlock(val reason: String, val tag: String) {
 }
 
 /** The lines over the alert kinds, in the page's order, as the two switches and Android stand. */
-internal fun alertBlocks(notices: Boolean, held: HeldBackAlerts, sounds: Boolean): List<AlertBlock> = listOfNotNull(
-    AlertBlock(NoticesOffNote, "notifications-background").takeIf { !notices },
-    AlertBlock(held.reason, "notifications-background").takeIf { notices && held.any },
-    AlertBlock(SoundsOffNote, "notifications-sounds").takeIf { !sounds },
+internal fun alertBlocks(settings: Settings, held: HeldBackAlerts): List<AlertBlock> = listOfNotNull(
+    AlertBlock(
+        if (foregroundAlerts(settings, held).isEmpty()) NoticesOffNote else "$NoticesOffNote $ForegroundNote",
+        "notifications-background",
+    ).takeIf { !settings.activityNotices },
+    AlertBlock(held.reason, "notifications-background").takeIf { settings.activityNotices && held.any },
+    AlertBlock(SoundsOffNote, "notifications-sounds").takeIf { !settings.activitySounds },
 )
 
 /** What the sound menu of an alert says of why it takes no pick while its kind's sound is off. */
@@ -330,17 +403,18 @@ internal class ScrollFocusSpeech(private val uptimeMillis: () -> Long) {
  * Notifications (canvas SetNotifications block): whether program activity shows notifications and
  * plays sounds, at what volume and whether the phone lets them be heard; the kinds of alert, each
  * with a notification and a sound, on a page of their own ([SettingsLevel.AlertTypes], #921); and
- * staying connected in the background and the battery it needs. Turning notifications on where
- * Android holds them back says what is held back and offers to allow it, or opens Android's
- * settings. A key move the page has to scroll for is said by [ScrollFocusSpeech]'s line
- * ([PageSayingLine]), which SettingsScreen hosts beside the page's scroll (#220). [hear] plays a
- * sound picked to hear it; [stopSound] ends one.
+ * staying connected in the background and the battery it needs. Where Android holds notifications
+ * back, the page says what and offers the way to allow it: Android's own question while it still
+ * asks for the permission, Android's settings once it does not. A key move the page has to scroll
+ * for is said by [ScrollFocusSpeech]'s line ([PageSayingLine]), which SettingsScreen hosts beside
+ * the page's scroll (#220). [hear] plays a sound picked to hear it, on a player of its own, so
+ * that [stopHearing] ends it and never a sound an alert is making.
  */
 @Composable
 internal fun NotificationSettings(
     host: SettingsHost, uptimeMillis: () -> Long = SystemClock::uptimeMillis,
-    hear: (kind: PaneAlertKind, sound: ActivitySound, volume: Float) -> Unit = host.notifications::play,
-    stopSound: () -> Unit = host.notifications::release,
+    hear: (kind: PaneAlertKind, sound: ActivitySound, volume: Float) -> Unit = host.notifications::preview,
+    stopHearing: () -> Unit = host.notifications::stopPreview,
 ) {
     val context = LocalContext.current
     val system = host.notifications
@@ -362,19 +436,38 @@ internal fun NotificationSettings(
     LaunchedEffect(speech) {
         snapshotFlow { speech.move }.collectLatest { speech.sayWhenComposeStaysQuiet() }
     }
-    // What Android holds back, and whether the phone is silent, are read again each time the page resumes: coming
-    // back from Android's settings shows what was allowed there (#921).
+    // What Android holds back, and whether the phone is silent, are read when the page opens and each time it resumes:
+    // coming back from Android's settings shows what was allowed there (#921). While the page is resumed the phone is
+    // listened to as well, as Key sounds' gate hears the ringer: a ringer changed with the volume keys, or Do Not
+    // Disturb turned on in the quick settings, is on the line at once.
     var heldBack by remember { mutableStateOf(HeldBackAlerts.NONE) }
     var phone by remember { mutableStateOf(PhoneSound.RINGING) }
+    val question = remember(context) { PermissionQuestion(context.permissionAsks()) }
+    // Only an activity can say whether Android still asks for the permission; the settings are composed in one.
+    val activity = remember(context) { context.activity() }
     fun refresh() {
         system.createChannels()
-        heldBack = heldBackAlerts(PaneAlertKind.entries.associateWith(system::access))
+        val access = PaneAlertKind.entries.associateWith(system::access)
+        // Given since it was refused for good: a refusal to come is read anew.
+        if (NotificationAccess.RequestPermission !in access.values) question.noteGiven()
+        heldBack = heldBackAlerts(access, question.asks(activity?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true))
         phone = PhoneSound.of(context)
     }
+    // Android's answer, its question or a refusal at once, is read as it comes back.
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
-    LifecycleResumeEffect(Unit) { refresh(); onPauseOrDispose { } }
-    if (LocalSettingsSession.current?.level == SettingsLevel.AlertTypes) AlertTypesPage(host, heldBack, speech, hear, stopSound)
-    else NotificationsPage(host, heldBack, phone, permission::launch, speech)
+    LifecycleResumeEffect(Unit) {
+        val heard = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) = refresh()
+        }
+        // Registered before the phone is read, so that a change coming in between is not missed.
+        ContextCompat.registerReceiver(context, heard, IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION).apply {
+            addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+        }, ContextCompat.RECEIVER_NOT_EXPORTED)
+        refresh()
+        onPauseOrDispose { context.unregisterReceiver(heard) }
+    }
+    if (LocalSettingsSession.current?.level == SettingsLevel.AlertTypes) AlertTypesPage(host, heldBack, speech, hear, stopHearing)
+    else NotificationsPage(host, heldBack, phone, { question.noteAsked(); permission.launch(it) }, speech)
 }
 
 /**
@@ -416,29 +509,25 @@ private fun NotificationsPage(
 }
 
 /**
- * What Android holds back from Velo's alerts, with the way to allow each of it (#921): the
- * permission, while Android still asks for it; the app's notifications, turned off in Android's
- * settings; and each kind whose channel Android turned off, by its own page there.
+ * What Android holds back from Velo's alerts, in one line with the way to allow it (#921): a line beside a link, so
+ * the page keeps to its 620dp with the line of a silent phone below it too. The link is Android's own question while
+ * it still asks for the permission; its settings once it does not, for the app's notifications turned off there, and
+ * for the kinds whose channels it turned off by itself, which are all on the app's page there.
  */
 @Composable
 private fun HeldBackBanner(held: HeldBackAlerts, system: PaneNotifications, askPermission: (String) -> Unit, speech: ScrollFocusSpeech) {
     val context = LocalContext.current
-    Column(Modifier.padding(end = VeloTheme.space.s4, bottom = VeloTheme.space.s8), verticalArrangement = Arrangement.spacedBy(VeloTheme.space.s8)) {
-        WarningNote(held.reason, Modifier.testTag("notifications-permission-note").saidAsItComes())
-        if (held.permission || held.app) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(VeloTheme.space.s8)) {
-            if (held.permission) VeloButton("Allow notifications", { askPermission(Manifest.permission.POST_NOTIFICATIONS) },
-                Modifier.weight(1f).heightIn(min = MinTouch).then(speech.stop("notifications-allow", "Allow notifications")), row = true,
-                tag = "notifications-allow")
-            VeloButton("Open Android settings", { context.startActivity(system.settingsIntent(PaneAlertKind.Blocked)) },
-                Modifier.weight(1f).heightIn(min = MinTouch).then(speech.stop("notifications-android-settings", "Open Android settings")),
-                row = true, tag = "notifications-android-settings")
-        }
-        for (kind in held.channels) {
-            val said = "Open ${kind.label} in Android settings"
-            VeloButton(kind.label, { context.startActivity(system.settingsIntent(kind)) },
-                Modifier.fillMaxWidth().heightIn(min = MinTouch).then(speech.stop("notifications-channel-${alertTagId(kind)}", said)),
-                row = true, iconAtEnd = true, tag = "notifications-channel-${alertTagId(kind)}", contentDescription = said)
-        }
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = VeloTheme.space.s4), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(VeloTheme.space.s12),
+    ) {
+        WarningNote(held.line, Modifier.weight(1f).testTag("notifications-permission-note").saidAsItComes())
+        if (held.askNow) VeloButton("Allow", { askPermission(Manifest.permission.POST_NOTIFICATIONS) },
+            Modifier.heightIn(min = MinTouch).then(speech.stop("notifications-allow", "Allow notifications")),
+            kind = ButtonKind.Text, row = true, tag = "notifications-allow", contentDescription = "Allow notifications")
+        else VeloButton("Settings", { context.startActivity(system.appSettingsIntent()) },
+            Modifier.heightIn(min = MinTouch).then(speech.stop("notifications-android-settings", "Open Android settings")),
+            kind = ButtonKind.Text, row = true, tag = "notifications-android-settings", contentDescription = "Open Android settings")
     }
 }
 
@@ -448,27 +537,27 @@ private fun SettingsSession.backTo(tag: String) = go(SettingsRoute(SettingsCateg
 /**
  * The Alert types page (#921): each kind's notification and sound, and over them a line for each
  * axis that cannot be changed now, with a link back to the switch that changes it (D5). A sound
- * this page played to hear it ends when its kind's sound is turned off or the page is left; a
- * sound an alert is making at the time is not touched.
+ * this page played to hear it ends when its kind's sound is turned off or the page is left, on the
+ * player of its own that played it; a sound an alert is making at the time is not touched.
  */
 @Composable
 private fun AlertTypesPage(
     host: SettingsHost, held: HeldBackAlerts, speech: ScrollFocusSpeech,
-    hear: (kind: PaneAlertKind, sound: ActivitySound, volume: Float) -> Unit, stopSound: () -> Unit,
+    hear: (kind: PaneAlertKind, sound: ActivitySound, volume: Float) -> Unit, stopHearing: () -> Unit,
 ) {
     val settings = host.settings
     val session = LocalSettingsSession.current
-    // Whether this page has played a sound to hear it since it opened: only that one is stopped.
-    var played by remember { mutableStateOf(false) }
-    DisposableEffect(Unit) { onDispose { if (played) stopSound() } }
+    // The kind whose sound this page last asked to hear: only a sound played for it is the page's to stop.
+    var hearing by remember { mutableStateOf<PaneAlertKind?>(null) }
+    DisposableEffect(Unit) { onDispose { if (hearing != null) stopHearing() } }
     Column(Modifier.fillMaxWidth().testTag("alert-types-content").padding(bottom = VeloTheme.space.s24)) {
-        for (block in alertBlocks(settings.activityNotices, held, settings.activitySounds)) {
+        for (block in alertBlocks(settings, held)) {
             AlertBlockNote(block, onChange = if (session == null) null else ({ session.backTo(block.tag) }), speech)
         }
         Column(Modifier.fillMaxWidth().testTag("alert-types"), verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(10.dp))) {
             for (kind in PaneAlertKind.entries) AlertSettings(host, kind, held, speech,
-                hear = { k, sound, volume -> played = true; hear(k, sound, volume) },
-                stopSound = { if (played) { played = false; stopSound() } })
+                hear = { k, sound, volume -> hearing = k; hear(k, sound, volume) },
+                stopHearing = { if (hearing == kind) { hearing = null; stopHearing() } })
         }
     }
 }
@@ -505,7 +594,8 @@ internal fun PageSayingLine() {
  * The activity sounds' volume: its value beside its name, and a slider as wide as the row's words under them.
  * The slider says the name and the value, so a screen reader stops on it alone and hears them once (#200).
  * The value is saved once, when a tap, a drag or a key step is over, not at each move of a finger (#921).
- * [silent], when the phone or the volume itself keeps the sounds from being heard, is said under the slider.
+ * [silent], when the phone or the volume itself keeps the sounds from being heard, is said under the slider, in
+ * one line, and said again as the phone changes while the page is open.
  */
 @Composable
 private fun VolumeSetting(volume: Float, onChange: (Float) -> Unit, speech: Modifier, silent: ActivitySilence?) {
@@ -537,8 +627,9 @@ private fun VolumeSetting(volume: Float, onChange: (Float) -> Unit, speech: Modi
         },
     )
     silent?.let {
-        // Said once as it comes and as it changes: the phone was silenced or let ring while the page is open.
-        WarningNote(it.words, Modifier.groupBleed().padding(start = space.s12, end = space.s12, bottom = space.s12).testTag("${it.row}-note").saidAsItComes())
+        // Said once as it comes and as it changes: the phone was silenced or let ring while the page is open. The 4 under
+        // it are what the line of what Android holds back has too: with both on the page, it keeps to its 620dp.
+        WarningNote(it.words, Modifier.groupBleed().padding(start = space.s12, end = space.s12, bottom = space.s4).testTag("${it.row}-note").saidAsItComes())
     }
 }
 
@@ -551,12 +642,12 @@ private const val VolumeName = "Activity sound volume"
  * is dimmed and takes no tap, and keeps what was saved for it (D5, #921): its notification while
  * Show background notifications is off or Android holds this kind back, its sound while Play
  * activity sounds is off. The sound menu is on only while a pick would be heard, so no pick is
- * swallowed. [stopSound] ends a sound picked to hear it when the kind's sound is turned off.
+ * swallowed. [stopHearing] ends a sound picked to hear it when the kind's sound is turned off.
  */
 @Composable
 private fun AlertSettings(
     host: SettingsHost, kind: PaneAlertKind, held: HeldBackAlerts, speech: ScrollFocusSpeech,
-    hear: (kind: PaneAlertKind, sound: ActivitySound, volume: Float) -> Unit, stopSound: () -> Unit,
+    hear: (kind: PaneAlertKind, sound: ActivitySound, volume: Float) -> Unit, stopHearing: () -> Unit,
 ) {
     val settings = host.settings
     val c = VeloTheme.surface
@@ -596,7 +687,7 @@ private fun AlertSettings(
         AlertRow("$id-sound-row", settings.plays(kind), { on ->
             settings.savePlays(kind, on)
             // A sound picked to hear this kind does not outlive the switch that turned the kind off.
-            if (!on) stopSound()
+            if (!on) stopHearing()
         }, soundDescription, speech.stop("alert-$id-sound", soundDescription), enabled = soundOpen) { description ->
             Text("Activity sound", Modifier.weight(1f).saidBy(description), style = words, color = if (soundOpen) ink else c.disabled)
             var choosing by remember { mutableStateOf(false) }

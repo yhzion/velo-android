@@ -7,7 +7,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Changed
 
 - Keyboard: the key bar, macros, key feel and tap gestures have their own pages. Keys on the bar stay bright. Velo asks before resetting two rows or discarding a macro draft.
-- Settings: Notifications fits one screen and opens an Alert types page, where a kind's switches dim while their switch is off or Android holds them back; Sound volume is saved when a move ends.
+- Settings: Notifications says what Android holds back, with the way to allow it, and why the phone is silent; Alert types has its own page, where a kind's switches dim under the switches above.
+- Settings: Sound volume of the activity sounds moves in steps of 10 %, from 0 % to 200 %.
 
 ## 2.37.0 - 2026-12-12
 

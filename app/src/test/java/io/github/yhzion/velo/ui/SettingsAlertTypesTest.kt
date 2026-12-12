@@ -1,10 +1,13 @@
 package io.github.yhzion.velo.ui
 
 import android.Manifest
+import android.app.Activity
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.content.res.Configuration
 import android.content.SharedPreferences
 import android.media.AudioManager
@@ -31,6 +34,7 @@ import androidx.compose.ui.input.key.KeyEvent
 import android.view.KeyEvent as NativeKeyEvent
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -65,6 +69,7 @@ import androidx.compose.ui.test.performKeyPress
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -101,9 +106,11 @@ import org.robolectric.annotation.GraphicsMode
  * Alert types, the page of the alert kinds under the two switches of the Notifications page (#921). A kind's
  * notification and its sound are each dimmed, and take no tap, while the switch above them is off or Android holds
  * that kind back, and what each kind saved stays saved (D5); the page says why over the kinds, with a Change link
- * back to the switch; a sound menu is on only while its pick would be heard. The Notifications page itself is short
- * enough for one screen, says what Android holds back with the way to allow each of it, and saves the volume once a
- * move of the slider is over, saying when the phone or the volume keeps the sounds silent.
+ * back to the switch; a sound menu is on only while its pick would be heard, and a sound the page played to hear it
+ * is the page's own to stop, by its kind. The Notifications page keeps to 620dp at the phone's width whatever Android
+ * holds back, the phone and the volume: it says what is held back in one line beside the way to allow it (Android's
+ * own question while it still asks for the permission, its settings once it does not), and why the sounds are silent
+ * in one line that follows the ringer and Do Not Disturb as they change while the page is open.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -118,6 +125,10 @@ class SettingsAlertTypesTest {
     private lateinit var fake: FakeSettingsHost
     private lateinit var session: SettingsSession
     private lateinit var view: View
+    /** The activity the page is composed in: where Android is asked for the permission, and where its answer comes back. */
+    private lateinit var activity: Activity
+    /** The settings' own lifecycle in the shell: the test moves it as leaving for Android's settings and coming back does. */
+    private lateinit var shellLife: LifecycleRegistry
     private var width by mutableIntStateOf(FoldedWidth)
     private var size by mutableStateOf(UiSize.Medium)
     private var pageShown by mutableStateOf(true)
@@ -143,6 +154,7 @@ class SettingsAlertTypesTest {
             fake = remember { FakeSettingsHost(app).apply(prepare) }
             session = rememberSettingsSession(start)
             view = LocalView.current
+            shellLife = LocalLifecycleOwner.current.lifecycle as LifecycleRegistry
             CompositionLocalProvider(
                 LocalConfiguration provides config, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
                 LocalTypingFeelRules provides FakeTypingFeelRules(), LocalKeyLayoutRules provides fake.keyLayoutRules,
@@ -155,24 +167,34 @@ class SettingsAlertTypesTest {
         compose.waitForIdle()
     }
 
+    /** The settings' own lifecycle moves as leaving for Android's settings and coming back does: what was allowed or held back there is read again. */
+    private fun shellResumes() {
+        compose.runOnIdle { shellLife.currentState = Lifecycle.State.STARTED }
+        compose.runOnIdle { shellLife.currentState = Lifecycle.State.RESUMED }
+        compose.waitForIdle()
+    }
+
     /** The page [at] alone in a scroll, as the product gives it its place, with the sounds it picks and the stops it asks told to the test. */
     private fun page(at: SettingsLevel? = SettingsLevel.AlertTypes, prepare: FakeSettingsHost.() -> Unit = {}) {
         compose.setContent {
             fake = remember { FakeSettingsHost(app).apply(prepare) }
             session = remember { SettingsSession(SettingsRoute(SettingsCategory.Notifications, at), 0) }
             view = LocalView.current
+            activity = LocalContext.current.activity()
             VeloTheme(size) {
                 knob = VeloTheme.sizes.sliderKnob
                 CompositionLocalProvider(LocalSettingsSession provides session, LocalLifecycleOwner provides life) {
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                         if (pageShown) NotificationSettings(fake,
-                            hear = { kind, sound, volume -> heard += Triple(kind, sound, volume) }, stopSound = { stops++ })
+                            hear = { kind, sound, volume -> heard += Triple(kind, sound, volume) }, stopHearing = { stops++ })
                     }
                 }
             }
         }
         compose.waitForIdle()
     }
+
+    private tailrec fun Context.activity(): Activity = this as? Activity ?: (this as ContextWrapper).baseContext.activity()
 
     private fun allow() = shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
     private fun hold(kind: PaneAlertKind) =
@@ -181,6 +203,32 @@ class SettingsAlertTypesTest {
     private fun id(kind: PaneAlertKind) = alertTagId(kind)
     private fun openAlertTypes() { compose.onNodeWithTag("notifications-alert-types-nav-row").performScrollTo().performClick(); compose.waitForIdle() }
 
+    /** What the page keeps of having asked Android for the permission: recorded, or forgotten as if never asked ([null]). */
+    private fun askedRecord(answer: Boolean?) = app.getSharedPreferences(PermissionAsksPrefs, Context.MODE_PRIVATE).edit()
+        .apply { if (answer == null) remove(PermissionAskedKey) else putBoolean(PermissionAskedKey, answer) }.apply()
+
+    /** Android's answer to a request for the permission, as the page asked it in [activity]: [denied] with no dialog shown. */
+    private fun androidAnswers(denied: Boolean) {
+        val question = shadowOf(activity).nextStartedActivityForResult
+        assertEquals("android.content.pm.action.REQUEST_PERMISSIONS", question.intent.action)
+        shadowOf(activity).receiveResult(question.intent, if (denied) Activity.RESULT_CANCELED else Activity.RESULT_OK, null)
+        compose.waitForIdle()
+    }
+
+    /** The phone's ringer changed while the page is open, as the volume keys change it: Android sets it and says so to whoever listens. */
+    private fun ringerChangesTo(mode: Int) {
+        audio.ringerMode = mode
+        app.sendBroadcast(Intent(AudioManager.RINGER_MODE_CHANGED_ACTION).putExtra(AudioManager.EXTRA_RINGER_MODE, mode))
+        compose.waitForIdle()
+    }
+
+    /** Do Not Disturb changed while the page is open, as the quick settings change it. */
+    private fun doNotDisturbChangesTo(filter: Int) {
+        manager.setInterruptionFilter(filter)
+        app.sendBroadcast(Intent(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED))
+        compose.waitForIdle()
+    }
+
     /** The keys of the saved settings whose value is not what it was in [before]. */
     private fun changed(before: Map<String, Any?>): Set<String> =
         prefs().all.let { now -> (before.keys + now.keys).filter { before[it] != now[it] }.toSet() }
@@ -188,6 +236,13 @@ class SettingsAlertTypesTest {
     /** Each kind with its own words: Blocked, Error and Terminal post a notification, Done and Working do not; Error and Working make a sound. */
     private fun Settings.eachKindItsOwn() {
         for (kind in PaneAlertKind.entries) { savePosts(kind, kind == PaneAlertKind.Blocked || kind == PaneAlertKind.Error || kind == PaneAlertKind.Terminal); savePlays(kind, kind == PaneAlertKind.Error || kind == PaneAlertKind.Working) }
+    }
+
+    /** A sound picked for [kind] in its menu: the page asks to hear it. */
+    private fun pick(kind: PaneAlertKind, sound: ActivitySound) {
+        row("alert-${id(kind)}-sound-menu").performClick()
+        compose.onNode(isSelectable() and hasText(sound.name)).performClick()
+        compose.waitForIdle()
     }
 
     /** Asserts on the row [part] of every kind in turn, each scrolled into view first. */
@@ -203,6 +258,10 @@ class SettingsAlertTypesTest {
 
     /** What the value of the row [tag] says, as "3 notify · 3 sound". */
     private fun value(tag: String) = compose.onNodeWithTag("$tag-value", useUnmergedTree = true).fetchSemanticsNode()
+        .config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
+
+    /** What the line [tag] says, in the words it is written in: read directly, so that the test does not compare a wording with itself. */
+    private fun line(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode()
         .config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
 
     // The pages (#921).
@@ -246,7 +305,8 @@ class SettingsAlertTypesTest {
             switch.performTouchInput { click() }
         }
         assertEquals("nothing was written for a kind", setOf("activityNotices"), changed(before))
-        row("alert-types-notices-note").assertTextEquals(NoticesOffNote)
+        // The Terminal kind's notification is on here: it still posts while Velo is in the foreground, and the line says so.
+        row("alert-types-notices-note").assertTextEquals("$NoticesOffNote $ForegroundNote")
         compose.onNodeWithTag("alert-types-sounds-note").assertDoesNotExist()
         // The other axis is as it was: a kind's sound can still be switched.
         row("alert-work-completed-sound-row").performClick()
@@ -275,7 +335,6 @@ class SettingsAlertTypesTest {
         openAlertTypes()
         eachRow("sound-row") { assertIsNotEnabled() }
         eachRow("notification-row") { assertIsEnabled() }
-        // Each sound menu is off, says why, and still shows the sound its kind saved; a tap on one is no pick.
         for (kind in PaneAlertKind.entries) {
             val menu = row("alert-${id(kind)}-sound-menu")
             menu.assertIsNotEnabled()
@@ -305,16 +364,55 @@ class SettingsAlertTypesTest {
         val before = prefs().all
         row("notifications-background-row").performClick()
         row("notifications-sounds-row").performClick()
-        assertEquals("Off", value("notifications-alert-types-nav"))
+        // Not Off: the Terminal kind's notification is on, and still posts while Velo is in the foreground.
+        assertEquals("1 in the foreground", value("notifications-alert-types-nav"))
         openAlertTypes()
         eachRow("notification-row") { assertIsNotEnabled() }
         eachRow("sound-row") { assertIsNotEnabled() }
         eachRow("sound-menu") { assertIsNotEnabled() }
-        row("alert-types-notices-note").assertTextEquals(NoticesOffNote)
+        row("alert-types-notices-note").assertTextEquals("$NoticesOffNote $ForegroundNote")
         row("alert-types-sounds-note").assertTextEquals(SoundsOffNote)
         eachRow("notification-row") { performTouchInput { click() } }
         eachRow("sound-row") { performTouchInput { click() } }
         assertEquals("nothing was written for a kind", setOf("activityNotices", "activitySounds"), changed(before))
+    }
+
+    @Test fun `with background notifications off and terminal notifications on, the row and the page say that it still notifies in the foreground`() {
+        allow()
+        shell { settings.savePosts(PaneAlertKind.Terminal, true) }
+        val nav = "notifications-alert-types-nav"
+        // With the switch on, the Terminal kind's notification is counted with the others', and nothing is said of the foreground.
+        assertEquals("4 notify · 3 sound", value(nav))
+        row("notifications-background-row").performClick()
+        // No kind is posted in the background, but the Terminal kind's notification is posted while Velo is in the foreground, whatever the
+        // switch above (AppController's gate): the row does not say Off, and says what still notifies and where.
+        assertEquals("3 sound · 1 in the foreground", value(nav))
+        // The sounds off too: the Terminal kind alone is left of the summary, and the row still does not say Off.
+        row("notifications-sounds-row").performClick()
+        assertEquals("1 in the foreground", value(nav))
+        openAlertTypes()
+        // D5 still dims all five switches, with what each saved shown.
+        eachRow("notification-row") { assertIsNotEnabled() }
+        row("alert-terminal-notification-row").assertIsOn()
+        row("alert-types-notices-note").assertTextEquals("$NoticesOffNote $ForegroundNote")
+        // The kind switched off: then nothing would notify, the page's line is the switch's alone, and the row says Off.
+        fake.settings.savePosts(PaneAlertKind.Terminal, false)
+        compose.waitForIdle()
+        row("alert-terminal-notification-row").assertIsOff()
+        row("alert-types-notices-note").assertTextEquals(NoticesOffNote)
+        assertTrue("nothing would notify in the foreground", foregroundAlerts(fake.settings, HeldBackAlerts.NONE).isEmpty())
+        // Switched on again, and held back in Android: nothing notifies anywhere, and neither the page nor the row speaks of the foreground.
+        fake.settings.savePosts(PaneAlertKind.Terminal, true)
+        hold(PaneAlertKind.Terminal)
+        shellResumes()
+        row("alert-terminal-notification-row").assertIsNotEnabled().assertIsOn()
+        row("alert-types-notices-note").assertTextEquals(NoticesOffNote)
+        compose.onNodeWithTag("settings-back").performClick()
+        compose.waitForIdle()
+        assertNull(session.level)
+        assertEquals("Off", value(nav))
+        row("notifications-sounds-row").performClick()
+        assertEquals("3 sound", value(nav))
     }
 
     // What Android holds back (#921).
@@ -322,11 +420,9 @@ class SettingsAlertTypesTest {
     @Test fun `android not yet allowed to show the notifications dims only the notification switches, and each page says how to change it`() {
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         shell { settings.eachKindItsOwn() }
-        row("notifications-permission-note").assertTextEquals(PermissionHeldNote)
-        row("notifications-allow").performClick()
-        assertEquals("android.content.pm.action.REQUEST_PERMISSIONS", shadowOf(app).nextStartedActivity.action)
-        row("notifications-android-settings").performClick()
-        assertEquals(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+        // Never asked: Android's own question is the way, and the page offers it in a line beside the link.
+        row("notifications-permission-note").assertTextEquals(PermissionAskLine)
+        compose.onNodeWithTag("notifications-android-settings").assertDoesNotExist()
         assertEquals("2 sound", value("notifications-alert-types-nav"))
         openAlertTypes()
         eachRow("notification-row") { assertIsNotEnabled() }
@@ -336,15 +432,16 @@ class SettingsAlertTypesTest {
         compose.waitForIdle()
         assertNull(session.level)
         assertEquals("notifications-background", session.shown.tag)
-        // The banner is under that switch, with the way to allow it.
-        row("notifications-allow").assertIsDisplayed()
+        // The link is under that switch, and asks Android.
+        row("notifications-allow").assertIsDisplayed().performClick()
+        assertEquals("android.content.pm.action.REQUEST_PERMISSIONS", shadowOf(app).nextStartedActivity.action)
     }
 
     @Test fun `notifications turned off for the app in android are said with the page that turns them on`() {
         allow()
         shadowOf(manager).setNotificationsEnabled(false)
         shell()
-        row("notifications-permission-note").assertTextEquals(AppHeldNote)
+        row("notifications-permission-note").assertTextEquals(AppHeldLine)
         compose.onNodeWithTag("notifications-allow").assertDoesNotExist()
         row("notifications-android-settings").performClick()
         assertEquals(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS, shadowOf(app).nextStartedActivity.action)
@@ -355,25 +452,23 @@ class SettingsAlertTypesTest {
         row("alert-types-notices-note").assertTextEquals(AppHeldNote)
     }
 
-    @Test fun `a kind android turned off by itself is the only one held back, with a button of its own`() {
+    @Test fun `kinds android turned off by itself are counted on the notifications page and named on the alert types page`() {
         allow()
         hold(PaneAlertKind.Done)
-        hold(PaneAlertKind.Error)
         shell()
-        // Both kinds are named, and each has its own way to its page in Android's settings.
-        val said = "Android turned off these alerts: Work completed, Work failed."
-        row("notifications-permission-note").assertTextEquals(said)
+        // Counted in one line, with Android's page for the app, where every kind's channel is.
+        assertEquals("Android turned off 1 alert.", line("notifications-permission-note"))
         compose.onNodeWithTag("notifications-allow").assertDoesNotExist()
-        compose.onNodeWithTag("notifications-android-settings").assertDoesNotExist()
-        for ((tag, channel) in listOf("notifications-channel-work-completed" to PaneAlertKind.Done, "notifications-channel-work-failed" to PaneAlertKind.Error)) {
-            row(tag).assertHeightIsAtLeast(MinTouch).performClick()
-            shadowOf(app).nextStartedActivity.let {
-                assertEquals(AndroidSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, it.action)
-                assertEquals(channel.channel, it.getStringExtra(AndroidSettings.EXTRA_CHANNEL_ID))
-            }
-        }
+        hold(PaneAlertKind.Error)
+        shellResumes()
+        assertEquals("Android turned off 2 alerts.", line("notifications-permission-note"))
+        row("notifications-android-settings").performClick()
+        assertEquals(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+        assertTrue("the page is ${contentHeight()} high with two kinds held", contentHeight() <= 620.dp)
         assertEquals("1 notify · 3 sound", value("notifications-alert-types-nav"))
         openAlertTypes()
+        // Both kinds are named on the page of the kinds, and only their switches are dimmed.
+        val said = "Android turned off these alerts: Work completed, Work failed."
         row("alert-work-completed-notification-row").assertIsNotEnabled()
         row("alert-work-failed-notification-row").assertIsNotEnabled()
         row("alert-needs-response-notification-row").assertIsEnabled()
@@ -387,6 +482,78 @@ class SettingsAlertTypesTest {
         val held = fake.settings.posts(PaneAlertKind.Done)
         row("alert-work-completed-notification-row").performTouchInput { click() }
         assertEquals(held, fake.settings.posts(PaneAlertKind.Done))
+        // Needs your response turned off too: with every kind held, the link is still the app's page, where each of them is.
+        hold(PaneAlertKind.Blocked)
+        shellResumes()
+        compose.onNodeWithTag("settings-back").performClick()
+        compose.waitForIdle()
+        assertEquals("Android turned off 3 alerts.", line("notifications-permission-note"))
+        row("notifications-android-settings").performClick()
+        assertEquals(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+    }
+
+    @Test fun `once android refuses the permission without asking, the way to allow it is android's settings`() {
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        askedRecord(true)
+        shell()
+        row("notifications-permission-note").assertTextEquals(PermissionHeldLine)
+        compose.onNodeWithTag("notifications-allow").assertDoesNotExist()
+        row("notifications-android-settings").performClick()
+        assertEquals(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+        assertTrue("the page is ${contentHeight()} high with its line", contentHeight() <= 620.dp)
+        openAlertTypes()
+        eachRow("notification-row") { assertIsNotEnabled() }
+        eachRow("sound-row") { assertIsEnabled() }
+        row("alert-types-notices-note").assertTextEquals(PermissionRefusedNote)
+    }
+
+    @Test fun `a refusal that comes back with no question turns the allow link to android's settings, from then on`() {
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        page(at = null)
+        row("notifications-permission-note").assertTextEquals(PermissionAskLine)
+        row("notifications-allow").performClick()
+        // Android refuses at once, with no dialog: the answer is a denial, and nothing explains it.
+        androidAnswers(denied = true)
+        row("notifications-permission-note").assertTextEquals(PermissionHeldLine)
+        compose.onNodeWithTag("notifications-allow").assertDoesNotExist()
+        row("notifications-android-settings").assertIsDisplayed()
+        // The record outlives the page: opened again, the way is Android's settings from the start.
+        compose.runOnIdle { pageShown = false }
+        compose.waitForIdle()
+        compose.runOnIdle { pageShown = true }
+        compose.waitForIdle()
+        row("notifications-permission-note").assertTextEquals(PermissionHeldLine)
+        compose.onNodeWithTag("notifications-allow").assertDoesNotExist()
+        // Given in Android's settings meanwhile: it is not held back any more, and the record is gone with it.
+        allow()
+        resume()
+        compose.onNodeWithTag("notifications-permission-note").assertDoesNotExist()
+        assertFalse("the record is gone with what it was kept for", app.getSharedPreferences(PermissionAsksPrefs, Context.MODE_PRIVATE).contains(PermissionAskedKey))
+    }
+
+    @Test fun `android that explains an earlier refusal still gets the allow link`() {
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        askedRecord(true)
+        shadowOf(app.packageManager).setShouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS, true)
+        shell()
+        row("notifications-permission-note").assertTextEquals(PermissionAskLine)
+        row("notifications-allow").assertIsDisplayed()
+        row("notifications-allow").performClick()
+        assertEquals("android.content.pm.action.REQUEST_PERMISSIONS", shadowOf(app).nextStartedActivity.action)
+        openAlertTypes()
+        row("alert-types-notices-note").assertTextEquals(PermissionHeldNote)
+    }
+
+    @Test fun `the record of having asked is kept while the app is away, and cleared once android gives the permission`() {
+        val prefs = app.getSharedPreferences(PermissionAsksPrefs, Context.MODE_PRIVATE)
+        val question = PermissionQuestion(prefs)
+        assertTrue("never asked: Android asks", question.asks(rationale = false))
+        question.noteAsked()
+        // Read by the page the next time the app runs, from where it was kept.
+        assertFalse("asked, then refused with no explanation: Android will not ask again", PermissionQuestion(prefs).asks(rationale = false))
+        assertTrue("a refusal Android explains is followed by its question again", PermissionQuestion(prefs).asks(rationale = true))
+        PermissionQuestion(prefs).noteGiven()
+        assertTrue("given since: a refusal to come is read anew", PermissionQuestion(prefs).asks(rationale = false))
     }
 
     // Coming back from Android's settings (#921): what it allowed or silenced is read again as the page resumes.
@@ -419,7 +586,7 @@ class SettingsAlertTypesTest {
     @Test fun `the banner of the notifications page leaves as the permission is allowed in android's settings`() {
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         page(at = null)
-        row("notifications-permission-note").assertTextEquals(PermissionHeldNote)
+        row("notifications-permission-note").assertTextEquals(PermissionAskLine)
         allow()
         resume()
         compose.onNodeWithTag("notifications-permission-note").assertDoesNotExist()
@@ -437,9 +604,7 @@ class SettingsAlertTypesTest {
         // Nothing of the page's is playing: a kind's sound turned off then stops no sound (one an alert is making is left to finish).
         compose.onNodeWithTag("alert-work-failed-sound-row").performClick()
         assertEquals("no sound is stopped that the page did not play", 0, stops)
-        row("alert-work-completed-sound-menu").performClick()
-        compose.onNode(isSelectable() and hasText(ActivitySound.Ready.name)).performClick()
-        compose.waitForIdle()
+        pick(PaneAlertKind.Done, ActivitySound.Ready)
         assertEquals(listOf(Triple(PaneAlertKind.Done, ActivitySound.Ready, 0.5f)), heard)
         assertEquals(ActivitySound.Ready, fake.settings.soundFor(PaneAlertKind.Done))
         // The kind's sound switched off: its menu is off and says so, a tap on it is no pick, and the sound picked is stopped.
@@ -467,12 +632,29 @@ class SettingsAlertTypesTest {
         assertEquals("stopped once, not again as the page is left", 1, stops)
     }
 
+    @Test fun `turning off another kind's sound stops no sound, and a later pick moves what is the page's to stop`() {
+        allow()
+        page { settings.saveSound(PaneAlertKind.Done, ActivitySound.Success); settings.savePlays(PaneAlertKind.Working, true) }
+        pick(PaneAlertKind.Done, ActivitySound.Ready)
+        // Another kind's sound is turned off: the sound played for Done keeps sounding.
+        compose.onNodeWithTag("alert-work-failed-sound-row").performClick()
+        assertEquals("no sound is stopped for another kind", 0, stops)
+        // A later pick for Working replaces it: from then on that one is the page's to stop, and Done's is not any more.
+        pick(PaneAlertKind.Working, ActivitySound.Warning)
+        row("alert-work-completed-sound-row").performClick()
+        assertEquals("the kind whose pick was replaced stops nothing", 0, stops)
+        row("alert-work-started-sound-row").performClick()
+        assertEquals("the kind whose pick is sounding is stopped", 1, stops)
+        // Leaving the page then stops nothing more.
+        compose.runOnIdle { pageShown = false }
+        compose.waitForIdle()
+        assertEquals(1, stops)
+    }
+
     @Test fun `leaving the page stops the sound it played to hear`() {
         allow()
         page { settings.saveSound(PaneAlertKind.Done, ActivitySound.Success) }
-        row("alert-work-completed-sound-menu").performClick()
-        compose.onNode(isSelectable() and hasText(ActivitySound.Ready.name)).performClick()
-        compose.waitForIdle()
+        pick(PaneAlertKind.Done, ActivitySound.Ready)
         assertEquals(1, heard.size)
         // Whatever is still playing of it does not outlive the page.
         compose.runOnIdle { pageShown = false }
@@ -580,7 +762,7 @@ class SettingsAlertTypesTest {
         page(at = null)
         compose.onNodeWithTag("notifications-sounds-note").assertDoesNotExist()
         compose.onNodeWithTag("notifications-volume-note").assertDoesNotExist()
-        // The phone was silenced in Android's quick settings: Do Not Disturb, then the ringer.
+        // The phone was silenced in Android's quick settings while the page was away: Do Not Disturb, then the ringer.
         manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
         resume()
         row("notifications-sounds-note").assertTextEquals(ActivitySilence.Dnd.words)
@@ -605,6 +787,44 @@ class SettingsAlertTypesTest {
         compose.waitForIdle()
         compose.onNodeWithTag("notifications-volume-slider").assertDoesNotExist()
         compose.onNodeWithTag("notifications-volume-note").assertDoesNotExist()
+    }
+
+    @Test fun `what keeps the sounds silent follows the ringer and do not disturb as they change while the page is open`() {
+        allow()
+        page(at = null)
+        compose.onNodeWithTag("notifications-sounds-note").assertDoesNotExist()
+        // The ringer changes with the volume keys, and Do Not Disturb in the quick settings, while the page is shown: it is neither
+        // left nor resumed, and the line is the phone's at once.
+        ringerChangesTo(AudioManager.RINGER_MODE_VIBRATE)
+        row("notifications-sounds-note").assertTextEquals(ActivitySilence.Vibrate.words)
+        ringerChangesTo(AudioManager.RINGER_MODE_SILENT)
+        row("notifications-sounds-note").assertTextEquals(ActivitySilence.Muted.words)
+        doNotDisturbChangesTo(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+        // The ringer is read before Do Not Disturb, as the app's gate gives up.
+        row("notifications-sounds-note").assertTextEquals(ActivitySilence.Muted.words)
+        ringerChangesTo(AudioManager.RINGER_MODE_NORMAL)
+        row("notifications-sounds-note").assertTextEquals(ActivitySilence.Dnd.words)
+        // And let ring again: the warning that was true a moment ago leaves.
+        doNotDisturbChangesTo(NotificationManager.INTERRUPTION_FILTER_ALL)
+        compose.onNodeWithTag("notifications-sounds-note").assertDoesNotExist()
+    }
+
+    @Test fun `the phone is listened to only while the page is resumed`() {
+        allow()
+        page(at = null)
+        // The page is away, as in Android's settings, and the phone is silenced meanwhile: nothing listens until it is back, and the
+        // phone is read then.
+        compose.runOnIdle { life.registry.currentState = Lifecycle.State.STARTED }
+        ringerChangesTo(AudioManager.RINGER_MODE_VIBRATE)
+        compose.onNodeWithTag("notifications-sounds-note").assertDoesNotExist()
+        compose.runOnIdle { life.registry.currentState = Lifecycle.State.RESUMED }
+        compose.waitForIdle()
+        row("notifications-sounds-note").assertTextEquals(ActivitySilence.Vibrate.words)
+        // Gone for good: the page is not composed any more, and what the phone does reaches none of it.
+        compose.runOnIdle { pageShown = false }
+        compose.waitForIdle()
+        ringerChangesTo(AudioManager.RINGER_MODE_SILENT)
+        compose.onNodeWithTag("notifications-content").assertDoesNotExist()
     }
 
     // The row's summary (#921).
@@ -670,11 +890,17 @@ class SettingsAlertTypesTest {
         row("alert-types-sounds-change").keepsItsTarget()
     }
 
-    @Test fun `at the small text size the buttons of the notifications page's banner keep a 48dp target`() {
+    @Test fun `at the small text size the links of the notifications page's banner keep a 48dp target`() {
         size = UiSize.Small
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         shell()
         row("notifications-allow").keepsItsTarget()
+        // Once Android does not ask any more, and for the app's notifications turned off in it: the other link.
+        askedRecord(true)
+        allow()
+        shadowOf(manager).setNotificationsEnabled(false)
+        shellResumes()
+        compose.onNodeWithTag("notifications-allow").assertDoesNotExist()
         row("notifications-android-settings").keepsItsTarget()
     }
 
@@ -694,6 +920,17 @@ class SettingsAlertTypesTest {
         // Each Change link is called by the switch it goes to.
         assertEquals(listOf("Change Show background notifications"), Speech.saidAt(view, compose.onNodeWithTag("alert-types-notices-change").fetchSemanticsNode().id))
         assertEquals(listOf("Change Play activity sounds"), Speech.saidAt(view, compose.onNodeWithTag("alert-types-sounds-change").fetchSemanticsNode().id))
+    }
+
+    @Test fun `a screen reader hears each link of the banner by what it does`() {
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        shell()
+        assertEquals(listOf("Allow notifications"), Speech.saidAt(view, compose.onNodeWithTag("notifications-allow").fetchSemanticsNode().id))
+        askedRecord(true)
+        allow()
+        shadowOf(manager).setNotificationsEnabled(false)
+        shellResumes()
+        assertEquals(listOf("Open Android settings"), Speech.saidAt(view, compose.onNodeWithTag("notifications-android-settings").fetchSemanticsNode().id))
     }
 
     /**
@@ -763,7 +1000,7 @@ class SettingsAlertTypesTest {
     private fun contentHeight() = compose.onNodeWithTag("notifications-content", useUnmergedTree = true).getUnclippedBoundsInRoot().height
 
     @Test fun `the notifications page is at most 620dp high at the phone width, with android asking for the permission`() {
-        // The banner with its two buttons is under the first switch, the volume is shown, and the battery is asked for.
+        // The line with its link is under the first switch, the volume is shown, and the battery is asked for.
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         shell()
         assertTrue("the page is ${contentHeight()} high with the banner", contentHeight() <= 620.dp)
@@ -776,4 +1013,64 @@ class SettingsAlertTypesTest {
         assertTrue("the page is ${contentHeight()} high with the silence line", contentHeight() <= 620.dp)
         row("notifications-sounds-note").assertTextEquals(ActivitySilence.Vibrate.words)
     }
+
+    /**
+     * What Android holds back, read by the page as it resumes: the permission not given (and, [refused], not asked for any
+     * more), the app's notifications off, or these [channels] turned off. A channel once turned off stays so: Android's
+     * shadow in a test never raises an importance again.
+     */
+    private fun androidHolds(permissionGone: Boolean = false, refused: Boolean = false, appOff: Boolean = false, channels: List<PaneAlertKind> = emptyList()) {
+        if (permissionGone) shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS) else allow()
+        askedRecord(if (refused) true else null)
+        shadowOf(app.packageManager).setShouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS, false)
+        shadowOf(manager).setNotificationsEnabled(!appOff)
+        for (kind in channels) hold(kind)
+        shellResumes()
+    }
+
+    /** The height of the Notifications page in every state of Android, the phone and the volume, each with what names it. */
+    private fun heightOfEveryState(): List<Pair<String, Dp>> {
+        shell()
+        val held = listOf<Pair<String, () -> Unit>>(
+            "nothing held back" to { androidHolds() },
+            "the permission not given" to { androidHolds(permissionGone = true) },
+            "the permission refused for good" to { androidHolds(permissionGone = true, refused = true) },
+            "the app's notifications off" to { androidHolds(appOff = true) },
+            "one kind turned off" to { androidHolds(channels = listOf(PaneAlertKind.Done)) },
+            "two kinds turned off" to { androidHolds(channels = listOf(PaneAlertKind.Done, PaneAlertKind.Error)) },
+            "every kind turned off" to { androidHolds(channels = PaneAlertKind.entries) },
+        )
+        val phones = listOf(
+            "ringing" to (AudioManager.RINGER_MODE_NORMAL to NotificationManager.INTERRUPTION_FILTER_ALL),
+            "on vibrate" to (AudioManager.RINGER_MODE_VIBRATE to NotificationManager.INTERRUPTION_FILTER_ALL),
+            "silent" to (AudioManager.RINGER_MODE_SILENT to NotificationManager.INTERRUPTION_FILTER_ALL),
+            "in Do Not Disturb" to (AudioManager.RINGER_MODE_NORMAL to NotificationManager.INTERRUPTION_FILTER_PRIORITY),
+        )
+        val heights = mutableListOf<Pair<String, Dp>>()
+        for ((heldBy, hold) in held) {
+            hold()
+            for ((phone, state) in phones) {
+                ringerChangesTo(state.first)
+                doNotDisturbChangesTo(state.second)
+                for (volume in listOf(1f, 0f)) {
+                    compose.runOnIdle { fake.settings.saveActivityVolume(volume) }
+                    compose.waitForIdle()
+                    heights += "$heldBy, the phone $phone, the volume at ${volumeValue(volume)}" to contentHeight()
+                }
+            }
+        }
+        return heights
+    }
+
+    private fun keepsTo620(at: UiSize) {
+        size = at
+        val heights = heightOfEveryState()
+        println("HEIGHT $size at ${width}dp\n" + heights.joinToString("\n") { "${it.first}: ${it.second}" })
+        val over = heights.filter { it.second > 620.dp }
+        assertTrue("the page is over 620dp with: $over", over.isEmpty())
+    }
+
+    @Test fun `the notifications page keeps to 620dp at the phone width, whatever android holds back, the phone and the volume`() = keepsTo620(UiSize.Medium)
+
+    @Test fun `the notifications page keeps to 620dp at the phone width and the small text size, whatever android holds back, the phone and the volume`() = keepsTo620(UiSize.Small)
 }

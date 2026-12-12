@@ -140,8 +140,11 @@ internal class PaneNotifications(private val context: Context, store: HostStore,
         Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
             .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, kind.channel)
     } else {
-        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        appSettingsIntent()
     }
+
+    /** Android's page of the app's own notifications, where every kind's channel is. */
+    fun appSettingsIntent() = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
 
     /**
      * Post [alert]'s notification, and run [posted] when it is up. One that can be answered
@@ -294,52 +297,97 @@ internal class PaneNotifications(private val context: Context, store: HostStore,
             }.build()
     }
 
-    private var player: MediaPlayer? = null
-    private var boost: LoudnessEnhancer? = null
+    /**
+     * The sounds an alert makes ([play]) and the sounds played to hear one ([preview]) each have a player of their own,
+     * so ending a sound played to hear it ([stopPreview]) never ends a sound an alert is making (#921).
+     */
+    private val alerts = SoundVoice()
+    private val hearing = SoundVoice()
     private var lastSound = -1000L
     private val audio = requireNotNull(context.getSystemService(AudioManager::class.java))
 
     fun play(kind: PaneAlertKind, sound: ActivitySound, volume: Float) {
-        if (volume <= 0 || audio.ringerMode != AudioManager.RINGER_MODE_NORMAL ||
-            manager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) return
-        val channel = manager.getNotificationChannel(kind.channel)
-        if (channel != null && (channel.importance < NotificationManager.IMPORTANCE_DEFAULT || channel.sound == null)) return
+        val uri = soundOf(kind, sound, volume) ?: return
         val now = SystemClock.elapsedRealtime()
         if (now - lastSound < 300) return
-        val uri = if (channel?.hasUserSetSound() == true) channel.sound
-            else Uri.parse("android.resource://${context.packageName}/${sound.resource}")
-        val next = MediaPlayer()
-        try {
-            next.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-            next.setDataSource(context, uri)
-            val gain = volume.coerceIn(0f, 1f)
-            next.setVolume(gain, gain)
-            next.setOnPreparedListener { if (player === it) it.start() }
-            next.setOnCompletionListener { if (player === it) release() }
-            next.setOnErrorListener { failed, _, _ -> if (player === failed) release(); true }
-            release()
-            player = next
-            if (volume > 1f) {
-                // Volume above the captured Mac default is optional on Android audio devices.
-                boost = runCatching { LoudnessEnhancer(next.audioSessionId) }.getOrNull()
-                boost?.let { effect -> runCatching {
-                    effect.setTargetGain((2000f * log10(volume)).roundToInt())
-                    effect.enabled = true
-                } }
-            }
-            next.prepareAsync()
-            lastSound = now
-        } catch (_: Exception) {
-            if (player === next) release() else next.release()
-        }
+        // An alert's sound ends a sound played to hear it, as it ends the sound of the alert before it.
+        hearing.release()
+        if (alerts.start(uri, volume)) lastSound = now
     }
 
+    /**
+     * Plays [sound] to hear it: the sound an alert of [kind] makes at [volume] — the sound its channel has in Android's
+     * settings where the user set one there, else [sound] — and nothing where the phone, Android or the volume keeps an
+     * alert of that kind silent. Each pick is a tap of its own, so it does not wait for the pause [play] keeps between
+     * alerts' sounds, and it ends the sound played to hear before it.
+     */
+    fun preview(kind: PaneAlertKind, sound: ActivitySound, volume: Float) {
+        soundOf(kind, sound, volume)?.let { hearing.start(it, volume) }
+    }
+
+    /** Ends a sound played to hear it ([preview]); a sound an alert is making is left to finish. */
+    fun stopPreview() = hearing.release()
+
+    /** Ends every sound: an alert's, and one played to hear it. */
     fun release() {
-        boost?.release()
-        boost = null
-        player?.release()
-        player = null
+        alerts.release()
+        hearing.release()
+    }
+
+    /**
+     * The sound an alert of [kind] makes at [volume] with [sound], or null where nothing would be heard: the volume,
+     * the phone's ringer, Do Not Disturb, then the kind's channel, in the order [play] gives up in.
+     */
+    private fun soundOf(kind: PaneAlertKind, sound: ActivitySound, volume: Float): Uri? {
+        if (volume <= 0 || audio.ringerMode != AudioManager.RINGER_MODE_NORMAL ||
+            manager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) return null
+        val channel = manager.getNotificationChannel(kind.channel)
+        if (channel != null && (channel.importance < NotificationManager.IMPORTANCE_DEFAULT || channel.sound == null)) return null
+        return if (channel?.hasUserSetSound() == true) channel.sound
+            else Uri.parse("android.resource://${context.packageName}/${sound.resource}")
+    }
+
+    /** One sound at a time on a player of its own: a sound started ends the one the voice was making. */
+    private inner class SoundVoice {
+        private var player: MediaPlayer? = null
+        private var boost: LoudnessEnhancer? = null
+
+        /** Starts [uri] at [volume]; false where setting the player up threw, as then no sound was started. */
+        fun start(uri: Uri, volume: Float): Boolean {
+            val next = MediaPlayer()
+            try {
+                next.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                next.setDataSource(context, uri)
+                val gain = volume.coerceIn(0f, 1f)
+                next.setVolume(gain, gain)
+                next.setOnPreparedListener { if (player === it) it.start() }
+                next.setOnCompletionListener { if (player === it) release() }
+                next.setOnErrorListener { failed, _, _ -> if (player === failed) release(); true }
+                release()
+                player = next
+                if (volume > 1f) {
+                    // Volume above the captured Mac default is optional on Android audio devices.
+                    boost = runCatching { LoudnessEnhancer(next.audioSessionId) }.getOrNull()
+                    boost?.let { effect -> runCatching {
+                        effect.setTargetGain((2000f * log10(volume)).roundToInt())
+                        effect.enabled = true
+                    } }
+                }
+                next.prepareAsync()
+                return true
+            } catch (_: Exception) {
+                if (player === next) release() else next.release()
+                return false
+            }
+        }
+
+        fun release() {
+            boost?.release()
+            boost = null
+            player?.release()
+            player = null
+        }
     }
 
     fun cancel(token: String, kind: PaneAlertKind) {
