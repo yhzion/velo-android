@@ -13,6 +13,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Changed
 
+- Settings: a group's border and the selected option in a row of choices (in popovers too) now stand out clearly; a keyboard-focused slider shows a blue ring; long options wrap at a large text size.
 - Terminal: pane search now highlights every match in theme colors, floats its bar over the pane without shrinking it, updates counts without flicker, and keeps your query across panes.
 
 ### Fixed
