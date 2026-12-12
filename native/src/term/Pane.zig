@@ -2322,7 +2322,8 @@ pub const Pane = struct {
     fn syncOptSearchOnWriteLocked(self: *Pane, screen_changed: bool) void {
         if (screen_changed) {
             const restored = self.opt_search.onScreenSwitch(self.gpa, self.activeScreenLocked());
-            self.setSearchHitLocked(restored);
+            // A refused scan restores no primary segments into a highlight (#928).
+            self.setSearchHitLocked(if (self.opt_search.limit_failed) null else restored);
             self.refreshOptViewportHitsLocked() catch {};
             return;
         }
@@ -2339,7 +2340,7 @@ pub const Pane = struct {
     }
 
     fn refreshOptViewportHitsLocked(self: *Pane) !void {
-        if (!self.opt_search.active or self.opt_search.invalid_pattern) {
+        if (!self.opt_search.active or self.opt_search.invalid_pattern or self.opt_search.limit_failed) {
             self.clearSearchHitsLocked();
             return;
         }

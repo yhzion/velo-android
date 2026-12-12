@@ -3925,6 +3925,9 @@ test "find options: a resource limit makes the search unavailable, clears hits, 
     defer pane.destroy();
     pane.resize(80, 6, 6, 12);
     pane.write("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!\r\n");
+    // A matching line below the failing one gives the scan a real segment to clear, so
+    // `totalMatches() == 0` after the refusal is not vacuous.
+    pane.write("aaaa");
 
     // Lower match limit through the deterministic test seam for fast proof, then also verify the
     // production limit. A limit must not be reported as "No matches": it is unavailable.
@@ -3967,6 +3970,33 @@ test "find options: a resource limit makes the search unavailable, clears hits, 
     var overlong: [5000]u8 = undefined;
     @memset(&overlong, 'a');
     try std.testing.expectError(error.InvalidPattern, pane.find(&overlong, 0, 0, P.search_opt_regex));
+}
+
+test "find options: a refusal on the alternate screen does not restore the primary highlight (#928)" {
+    const pane = try newPane();
+    defer pane.destroy();
+    pane.resize(80, 6, 6, 12);
+    pane.write("aaaa");
+    // The same query matches the short primary line and blows up on the long alternate line, so the
+    // saved primary segments survive until the refusal (a new needle would clear them in configure).
+    const primary = try findCompleteOpts(pane, "(a+)+$", 0, 0, P.search_opt_regex);
+    try std.testing.expectEqual(@as(u32, 1), primary.count);
+    try std.testing.expect(pane.search_hit != null and pane.search_hits.items.len == 1);
+
+    // A refusal on the alternate screen must not bring the saved primary segments back as a hit.
+    pane.write("\x1b[?1049h");
+    pane.write("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!\r\n");
+    pane.write("x");
+    try std.testing.expectError(error.SearchUnavailable, pane.find("(a+)+$", 0, 0, P.search_opt_regex));
+    try std.testing.expect(pane.search_hit == null);
+    pane.write("\x1b[?1049l");
+    try std.testing.expect(pane.search_hit == null and pane.search_hits.items.len == 0);
+    try std.testing.expectEqual(@as(usize, 0), pane.opt_search.totalMatches());
+
+    // The refusal stands until the query changes, then a real search recovers.
+    try std.testing.expectError(error.SearchUnavailable, pane.find("(a+)+$", 0, 0, P.search_opt_regex));
+    const recovered = try findCompleteOpts(pane, "aaaa", 0, 0, P.search_opt_regex);
+    try std.testing.expectEqual(@as(u32, 1), recovered.count);
 }
 
 test {

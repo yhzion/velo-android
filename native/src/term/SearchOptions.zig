@@ -466,6 +466,22 @@ pub const OptionsSearch = struct {
             self.clearTrackedSelection();
             self.scan_screen = new_screen;
             if (self.saved_primary) |saved| {
+                if (self.limit_failed) {
+                    // The refused scan must not come back as a painted highlight when the primary
+                    // screen returns; drop the saved primary segments with it (#928).
+                    var drop = saved;
+                    drop.active_matches.deinit(gpa);
+                    drop.hist_streamed.deinit(gpa);
+                    drop.hist_backfill.deinit(gpa);
+                    self.saved_primary = null;
+                    self.clearMatchSegments();
+                    self.clearHistoryAnchors();
+                    self.clearTrackedSelection();
+                    self.has_scan = false;
+                    self.dirty = true;
+                    self.complete = false;
+                    return null;
+                }
                 self.active_matches.deinit(gpa);
                 self.hist_streamed.deinit(gpa);
                 self.hist_backfill.deinit(gpa);
@@ -514,7 +530,7 @@ pub const OptionsSearch = struct {
     /// into `out` in newest-to-oldest order. Performs zero terminal scanning.
     pub fn collectViewportHits(self: *const OptionsSearch, gpa: std.mem.Allocator, term: c.GhosttyTerminal, out: *std.ArrayList(SearchHit)) !void {
         out.clearRetainingCapacity();
-        if (!self.active or self.invalid_pattern or self.totalMatches() == 0) return;
+        if (!self.active or self.invalid_pattern or self.limit_failed or self.totalMatches() == 0) return;
         var bar: c.GhosttyTerminalScrollbar = .{};
         if (c.ghostty_terminal_get(term, c.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar) != c.GHOSTTY_SUCCESS) return;
         var rows: u16 = 0;
