@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Ports: the command palette lists the running port forwards of every connected remote, from any session, and closes one, some, or all of them.
+
 ### Fixed
 
 - Hardware keyboard: dead accent keys now reach Kitty-protocol programs as combining key events and compose the accented letter on the next key.
