@@ -789,12 +789,12 @@ open class HostConnection(
     fun selectAll(block: String): Boolean = copyModeKey(block, android.view.KeyEvent.KEYCODE_A, false)
     /** A palette jump of the pane's viewport; true when it moved. Local: nothing is sent to the program. */
     fun jump(block: String, to: PaneJump): Boolean = !destroyed && VeloCore.paneJump(core, block, to.ordinal)
-    fun find(block: String, needle: String, direction: Int = 0, topInsetPx: Int = 0): Long {
+    fun find(block: String, needle: String, direction: Int = 0, topInsetPx: Int = 0, options: Int = 0): Long {
         // Early volatile check keeps main-thread cleanups from blocking on `coreLock` while
         // `destroyCore` joins a slow dial thread; the in-lock re-check guards against UAF (#911).
         if (destroyed) return -1L
         return synchronized(coreLock) {
-            if (destroyed) -1L else VeloCore.paneFind(core, block, needle, direction, topInsetPx)
+            if (destroyed) -1L else VeloCore.paneFind(core, block, needle, direction, topInsetPx, options)
         }
     }
     fun viewportText(block: String): String = if (destroyed) "" else VeloCore.paneCopy(core, block, true)

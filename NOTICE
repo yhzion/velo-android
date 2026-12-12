@@ -10,6 +10,12 @@ Velo links libghostty-vt 1.1.0 statically into libvelocore.so. The pinned
 source archive is identified by native/build.zig.zon. Ghostty is MIT;
 Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors.
 
+Velo links a PCRE2 10.50.0-DEV snapshot (upstream main at commit 9ad4a2e956,
+after the 10.49 release) statically into libvelocore.so for bounded regular-expression pane
+search, built without its optional JIT. PCRE2 is BSD-3-Clause with the PCRE2
+exception; Copyright (c) 1997-2007 University of Cambridge and (c) 2007-2024
+Philip Hazel. See licenses/native/pcre2-BSD-3-Clause.txt.
+
 The Android VT build uses simdutf 9.0.0 (Apache-2.0 OR MIT), Google Highway
 1.2.0 (Apache-2.0 OR BSD-3-Clause), Wuffs 0.4.0-alpha.10 (Apache-2.0 OR MIT),
 and uucode 0.2.0 (MIT) with Unicode data (Unicode License V3). Both upstream

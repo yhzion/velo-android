@@ -12,6 +12,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Terminal: a Line height setting in Appearance adds or removes space between the terminal's lines, as a factor of the font's own height.
 - Settings: search finds settings by English or Korean name, common words, or the text under them, and opens their page at the setting's row where it has one, or at the setting it waits for.
 - Settings: Escape on a hardware keyboard steps back one level at a time.
+- Terminal: pane search has Case, Regex and Word options that work together; an invalid pattern is refused in place, and toggling them keeps your query and focus.
 
 ### Changed
 

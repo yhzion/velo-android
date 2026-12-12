@@ -57,7 +57,7 @@ class OpenSourceLicensesTest {
     @Test fun theRequiredComponentsAreListed() {
         val ids = everyComponent().map { it.id }.toSet()
         val required = listOf(
-            "velo", "notice", "ghostty", "simdutf", "highway", "wuffs", "uucode", "zig",
+            "velo", "notice", "ghostty", "pcre2", "simdutf", "highway", "wuffs", "uucode", "zig",
             "tailscale", "libtailscale", "go", "go-modules", "androidx", "kotlin-stdlib", "kotlinx-coroutines",
             "kotlinx-serialization", "camerax", "zxing", "dagger", "jakarta-inject", "checker-qual",
             "jetbrains-mono", "fira-code", "cascadia-code", "d2coding", "noto-emoji", "powerline",
