@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHeightIsEqualTo
@@ -91,6 +92,7 @@ import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -109,8 +111,8 @@ import org.robolectric.annotation.GraphicsMode
  * back to the switch; a sound menu is on only while its pick would be heard, and a sound the page played to hear it
  * is the page's own to stop, by its kind. The Notifications page keeps to 620dp at the phone's width whatever Android
  * holds back, the phone and the volume: it says what is held back in one line beside the way to allow it (Android's
- * own question while it still asks for the permission, its settings once it does not), and why the sounds are silent
- * in one line that follows the ringer and Do Not Disturb as they change while the page is open.
+ * own question, and, where Velo cannot say whether Android asks again, Android's settings too), and why the sounds are
+ * silent in one line that follows the ringer and Do Not Disturb as they change while the page is open.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -203,22 +205,24 @@ class SettingsAlertTypesTest {
     private fun id(kind: PaneAlertKind) = alertTagId(kind)
     private fun openAlertTypes() { compose.onNodeWithTag("notifications-alert-types-nav-row").performScrollTo().performClick(); compose.waitForIdle() }
 
-    /**
-     * What the page keeps of having asked Android for the permission, as a request left it: that Velo asked, and whether
-     * Android then explained an earlier refusal ([explained]); or nothing, as if Velo never asked.
-     */
-    private fun askedRecord(asked: Boolean, explained: Boolean = false) = app.getSharedPreferences(PermissionAsksPrefs, Context.MODE_PRIVATE).edit().apply {
-        if (asked) { putBoolean(PermissionAskedKey, true); putBoolean(PermissionExplainedKey, explained) } else { remove(PermissionAskedKey); remove(PermissionExplainedKey) }
+    /** The page's record of having asked Android for the permission, as a request leaves it; or none, as if Velo never asked. */
+    private fun askedRecord(asked: Boolean) = app.getSharedPreferences(PermissionAsksPrefs, Context.MODE_PRIVATE).edit().apply {
+        if (asked) putBoolean(PermissionAskedKey, true) else remove(PermissionAskedKey)
     }.apply()
 
     /**
-     * Android's answer to a request for the permission, as the page asked it in [activity]: refused ([denied]) or given. A
-     * refused answer is what a question dismissed, with neither button pressed, and a refusal with no question both come
-     * back as; which one it was, a test says with what the activity explains of the permission before and after.
+     * Android's answer to the request for the permission the page made last in [activity]: refused ([denied]) or given. It
+     * is taken from where the activity keeps the requests it awaits results of, so a request made again after one was
+     * answered is found here as its own: a tap that was to ask Android again and asked nothing fails here. A refused
+     * answer is what a question dismissed, with neither button pressed, and a refusal with no question both come back as;
+     * which one it was, a test says with what the activity explains of the permission before and after.
      */
     private fun androidAnswers(denied: Boolean) {
         val question = shadowOf(activity).nextStartedActivityForResult
+        assertNotNull("the page did not ask Android again", question)
         assertEquals("android.content.pm.action.REQUEST_PERMISSIONS", question.intent.action)
+        // Android keeps each request on two lists; the one every started activity is on is read here as well, so that it holds none answered.
+        assertEquals("android.content.pm.action.REQUEST_PERMISSIONS", shadowOf(app).nextStartedActivity.action)
         shadowOf(activity).receiveResult(question.intent, if (denied) Activity.RESULT_CANCELED else Activity.RESULT_OK, null)
         compose.waitForIdle()
     }
@@ -433,13 +437,13 @@ class SettingsAlertTypesTest {
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         shell { settings.eachKindItsOwn() }
         // Never asked: Android's own question is the way, and the page offers it in a line beside the link.
-        row("notifications-permission-note").assertTextEquals(PermissionAskLine)
+        row("notifications-permission-note").assertTextEquals("Alerts not allowed yet.")
         compose.onNodeWithTag("notifications-android-settings").assertDoesNotExist()
         assertEquals("2 sound", value("notifications-alert-types-nav"))
         openAlertTypes()
         eachRow("notification-row") { assertIsNotEnabled() }
         eachRow("sound-row") { assertIsEnabled() }
-        row("alert-types-notices-note").assertTextEquals(PermissionHeldNote)
+        row("alert-types-notices-note").assertTextEquals("Velo's notifications are not allowed yet.")
         row("alert-types-notices-change").performClick()
         compose.waitForIdle()
         assertNull(session.level)
@@ -504,44 +508,31 @@ class SettingsAlertTypesTest {
         assertEquals(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS, shadowOf(app).nextStartedActivity.action)
     }
 
-    @Test fun `once android has been refused for good, the way to allow it is android's settings`() {
-        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        // Velo asked while Android explained an earlier refusal, and that request came back refused with nothing explained any more.
-        askedRecord(asked = true, explained = true)
-        shell()
-        row("notifications-permission-note").assertTextEquals(PermissionHeldLine)
-        compose.onNodeWithTag("notifications-allow").assertDoesNotExist()
-        row("notifications-android-settings").performClick()
-        assertEquals(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS, shadowOf(app).nextStartedActivity.action)
-        assertTrue("the page is ${contentHeight()} high with its line", contentHeight() <= 620.dp)
-        openAlertTypes()
-        eachRow("notification-row") { assertIsNotEnabled() }
-        eachRow("sound-row") { assertIsEnabled() }
-        row("alert-types-notices-note").assertTextEquals(PermissionRefusedNote)
-    }
-
-    @Test fun `a request that comes back with no explanation is not read as android asking no more, both ways are offered, and nothing is said of asking`() {
+    @Test fun `where android explains nothing after a request, both ways are offered, allow asks android again, and nothing is said of asking`() {
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         page(at = null)
-        row("notifications-permission-note").assertTextEquals(PermissionAskLine)
+        row("notifications-permission-note").assertTextEquals("Alerts not allowed yet.")
         compose.onNodeWithTag("notifications-android-settings").assertDoesNotExist()
         row("notifications-allow").performClick()
         // Refused, with nothing explained before it or since: the answer of a question dismissed with neither button pressed, and
-        // of a refusal with no question. Android asks again after the first and asks no more after the second, and Velo cannot tell
-        // them apart, so it says neither and offers both ways.
+        // of a refusal with no question. Whether Android asks again is not for Velo to say, so it says neither and offers both ways.
         androidAnswers(denied = true)
-        row("notifications-permission-note").assertTextEquals(PermissionHeldLine)
+        row("notifications-permission-note").assertTextEquals("Alerts not allowed.")
         row("notifications-allow").assertIsDisplayed()
         row("notifications-android-settings").assertIsDisplayed()
         assertTrue("the page is ${contentHeight()} high with both links", contentHeight() <= 620.dp)
         compose.runOnIdle { session.go(SettingsRoute(SettingsCategory.Notifications, SettingsLevel.AlertTypes)) }
         compose.waitForIdle()
-        row("alert-types-notices-note").assertTextEquals(PermissionUnknownNote)
+        row("alert-types-notices-note").assertTextEquals("Velo's notifications are not allowed.")
         compose.runOnIdle { session.go(SettingsRoute(SettingsCategory.Notifications)) }
         compose.waitForIdle()
-        // Allow asks Android again, which shows a dismissed question again; Android's settings allow it either way.
+        // Allow asks Android again: the request is found where the first was answered and answered as before, and the page is as it was.
         row("notifications-allow").performClick()
-        assertEquals("android.content.pm.action.REQUEST_PERMISSIONS", shadowOf(app).nextStartedActivity.action)
+        androidAnswers(denied = true)
+        row("notifications-permission-note").assertTextEquals("Alerts not allowed.")
+        row("notifications-allow").assertIsDisplayed()
+        row("notifications-android-settings").assertIsDisplayed()
+        // Android's settings, which allow it however Android answers.
         row("notifications-android-settings").performClick()
         assertEquals(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS, shadowOf(app).nextStartedActivity.action)
         // The record outlives the page: opened again, nothing more is said, and both ways are still offered.
@@ -549,83 +540,84 @@ class SettingsAlertTypesTest {
         compose.waitForIdle()
         compose.runOnIdle { pageShown = true }
         compose.waitForIdle()
-        row("notifications-permission-note").assertTextEquals(PermissionHeldLine)
+        row("notifications-permission-note").assertTextEquals("Alerts not allowed.")
         row("notifications-allow").assertIsDisplayed()
         row("notifications-android-settings").assertIsDisplayed()
         // Given in Android's settings meanwhile: it is not held back any more, and the record is gone with it.
         allow()
         resume()
         compose.onNodeWithTag("notifications-permission-note").assertDoesNotExist()
-        val kept = app.getSharedPreferences(PermissionAsksPrefs, Context.MODE_PRIVATE)
-        assertFalse("the record is gone with what it was kept for", kept.contains(PermissionAskedKey) || kept.contains(PermissionExplainedKey))
+        assertTrue("the record is gone with what it was kept for", app.getSharedPreferences(PermissionAsksPrefs, Context.MODE_PRIVATE).all.isEmpty())
     }
 
-    @Test fun `a request whose question was dismissed while android explains an earlier refusal leaves android asking`() {
+    @Test fun `a request while android explains an earlier refusal, whose question is dismissed, leaves the page as it was`() {
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         androidExplains(true)
         page(at = null)
+        row("notifications-permission-note").assertTextEquals("Alerts not allowed yet.")
         row("notifications-allow").performClick()
         // Dismissed with neither button pressed: the permission is as it was, and Android still explains the refusal before.
         androidAnswers(denied = true)
-        row("notifications-permission-note").assertTextEquals(PermissionAskLine)
+        row("notifications-permission-note").assertTextEquals("Alerts not allowed yet.")
         row("notifications-allow").assertIsDisplayed()
         compose.onNodeWithTag("notifications-android-settings").assertDoesNotExist()
     }
 
-    @Test fun `a request refused while android explained an earlier refusal before it is the last, so from then on the way is android's settings`() {
+    @Test fun `android that stops explaining an earlier refusal, with no request made since, leaves both ways and says nothing of asking`() {
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        // A first refusal: Android explains it, so its question is shown again.
+        // A first refusal, which Android explains.
         androidExplains(true)
         page(at = null)
+        // Its question asked again and dismissed: the permission and Android's explanation are as they were.
         row("notifications-allow").performClick()
-        // Denied a second time: Android explains nothing from then on, and refuses a request at once.
-        androidExplains(false)
         androidAnswers(denied = true)
-        row("notifications-permission-note").assertTextEquals(PermissionHeldLine)
-        compose.onNodeWithTag("notifications-allow").assertDoesNotExist()
+        row("notifications-permission-note").assertTextEquals("Alerts not allowed yet.")
+        compose.onNodeWithTag("notifications-android-settings").assertDoesNotExist()
+        // Away from the app, Android's answers to the question are cleared, as resetting the app in its settings does, while the
+        // app's own record stays. A second denial reads the same, and Velo does not choose: both ways, nothing said of asking again.
+        androidExplains(false)
+        resume()
+        row("notifications-permission-note").assertTextEquals("Alerts not allowed.")
+        row("notifications-allow").assertIsDisplayed()
         row("notifications-android-settings").assertIsDisplayed()
-        assertTrue("the page is ${contentHeight()} high with its line", contentHeight() <= 620.dp)
-        // Kept from one opening of the page to the next, in the record.
-        compose.runOnIdle { pageShown = false }
-        compose.waitForIdle()
-        compose.runOnIdle { pageShown = true }
-        compose.waitForIdle()
-        compose.onNodeWithTag("notifications-allow").assertDoesNotExist()
-        row("notifications-android-settings").performClick()
-        assertEquals(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS, shadowOf(app).nextStartedActivity.action)
         compose.runOnIdle { session.go(SettingsRoute(SettingsCategory.Notifications, SettingsLevel.AlertTypes)) }
         compose.waitForIdle()
-        row("alert-types-notices-note").assertTextEquals(PermissionRefusedNote)
+        row("alert-types-notices-note").assertTextEquals("Velo's notifications are not allowed.")
+        compose.runOnIdle { session.go(SettingsRoute(SettingsCategory.Notifications)) }
+        compose.waitForIdle()
+        // Allow asks Android, which answers as it stands.
+        row("notifications-allow").performClick()
+        androidAnswers(denied = true)
+        row("notifications-permission-note").assertTextEquals("Alerts not allowed.")
+        row("notifications-android-settings").assertIsDisplayed()
     }
 
     @Test fun `android that explains an earlier refusal still gets the allow link`() {
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        askedRecord(true)
+        askedRecord(asked = true)
         shadowOf(app.packageManager).setShouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS, true)
         shell()
-        row("notifications-permission-note").assertTextEquals(PermissionAskLine)
+        row("notifications-permission-note").assertTextEquals("Alerts not allowed yet.")
         row("notifications-allow").assertIsDisplayed()
         row("notifications-allow").performClick()
         assertEquals("android.content.pm.action.REQUEST_PERMISSIONS", shadowOf(app).nextStartedActivity.action)
         openAlertTypes()
-        row("alert-types-notices-note").assertTextEquals(PermissionHeldNote)
+        row("alert-types-notices-note").assertTextEquals("Velo's notifications are not allowed yet.")
     }
 
     @Test fun `the record of having asked is kept while the app is away, and cleared once android gives the permission`() {
         val prefs = app.getSharedPreferences(PermissionAsksPrefs, Context.MODE_PRIVATE)
         val question = PermissionQuestion(prefs)
-        assertEquals("never asked: Android asks", PermissionAsk.Asks, PermissionQuestion(prefs).ask(rationale = false))
-        // Asked while Android explained nothing, and the request came back with no explanation: a question dismissed or a
-        // refusal for good. Read by the page the next time the app runs, from where it was kept, it says neither.
-        question.noteAsked(rationale = false)
-        assertEquals(PermissionAsk.Unknown, PermissionQuestion(prefs).ask(rationale = false))
-        assertEquals("Android explains a refusal: its question is shown again", PermissionAsk.Asks, PermissionQuestion(prefs).ask(rationale = true))
-        // Asked while Android explained an earlier refusal: a refusal that comes back with nothing explained any more is Android's last.
-        question.noteAsked(rationale = true)
-        assertEquals("a question dismissed leaves Android explaining, and asking", PermissionAsk.Asks, PermissionQuestion(prefs).ask(rationale = true))
-        assertEquals("denied a second time: Android asks no more", PermissionAsk.Refused, PermissionQuestion(prefs).ask(rationale = false))
+        assertEquals("never asked: Velo has nothing to say of Android's question", PermissionAsk.Open, question.ask(rationale = false))
+        // Asked: only that is kept. Android's explaining is Android's own to say, read each time, and nothing of what came
+        // of the request is kept, as Android may clear its answers without the record going with them.
+        question.noteAsked()
+        assertEquals("only that Velo asked is kept", setOf(PermissionAskedKey), prefs.all.keys)
+        assertEquals(PermissionAsk.Unclear, PermissionQuestion(prefs).ask(rationale = false))
+        assertEquals("asked, and Android explains an earlier refusal", PermissionAsk.Open, PermissionQuestion(prefs).ask(rationale = true))
         PermissionQuestion(prefs).noteGiven()
-        assertEquals("given since: a refusal to come is read anew", PermissionAsk.Asks, PermissionQuestion(prefs).ask(rationale = false))
+        assertTrue("the record is gone with the permission", prefs.all.isEmpty())
+        assertEquals("given since: a refusal to come is read as a first", PermissionAsk.Open, question.ask(rationale = false))
     }
 
     // Coming back from Android's settings (#921): what it allowed or silenced is read again as the page resumes.
@@ -641,7 +633,7 @@ class SettingsAlertTypesTest {
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         page()
         eachRow("notification-row") { assertIsNotEnabled() }
-        row("alert-types-notices-note").assertTextEquals(PermissionHeldNote)
+        row("alert-types-notices-note").assertTextEquals("Velo's notifications are not allowed yet.")
         // The permission is allowed there meanwhile: the page reads Android again as it resumes.
         allow()
         compose.waitForIdle()
@@ -658,7 +650,7 @@ class SettingsAlertTypesTest {
     @Test fun `the banner of the notifications page leaves as the permission is allowed in android's settings`() {
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         page(at = null)
-        row("notifications-permission-note").assertTextEquals(PermissionAskLine)
+        row("notifications-permission-note").assertTextEquals("Alerts not allowed yet.")
         allow()
         resume()
         compose.onNodeWithTag("notifications-permission-note").assertDoesNotExist()
@@ -967,7 +959,7 @@ class SettingsAlertTypesTest {
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         shell()
         row("notifications-allow").keepsItsTarget()
-        // After a request that came back with no explanation: both links, each on one line with it.
+        // After a request that Android did not explain: both links, each on one line with it.
         askedRecord(asked = true)
         shellResumes()
         row("notifications-allow").keepsItsTarget()
@@ -1075,7 +1067,7 @@ class SettingsAlertTypesTest {
     /** The height of the Notifications page as drawn, the whole of it, scrolled or not. */
     private fun contentHeight() = compose.onNodeWithTag("notifications-content", useUnmergedTree = true).getUnclippedBoundsInRoot().height
 
-    @Test fun `the notifications page is at most 620dp high at the phone width, with android asking for the permission`() {
+    @Test fun `the notifications page is at most 620dp high at the phone width, with the permission not given`() {
         // The line with its link is under the first switch, the volume is shown, and the battery is asked for.
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         shell()
@@ -1091,21 +1083,29 @@ class SettingsAlertTypesTest {
     }
 
     /**
-     * What Android holds back, read by the page as it resumes: the permission not given, which Velo's record says Android
-     * was refused for good ([refused]) or which a request of Velo's left unanswered ([unanswered]); the app's notifications
-     * off; or these [channels] turned off. A channel once turned off stays so: Android's shadow in a test never raises an
-     * importance again.
+     * What Android holds back, read by the page as it resumes: the permission not given, never asked for ([permissionGone])
+     * or asked for with nothing explained since ([asked]); the app's notifications off; or these [channels] turned off.
+     * A channel once turned off stays so: Android's shadow in a test never raises an importance again.
      */
     private fun androidHolds(
-        permissionGone: Boolean = false, refused: Boolean = false, unanswered: Boolean = false, appOff: Boolean = false,
-        channels: List<PaneAlertKind> = emptyList(),
+        permissionGone: Boolean = false, asked: Boolean = false, appOff: Boolean = false, channels: List<PaneAlertKind> = emptyList(),
     ) {
         if (permissionGone) shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS) else allow()
-        askedRecord(asked = refused || unanswered, explained = refused)
+        askedRecord(asked)
         shadowOf(app.packageManager).setShouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS, false)
         shadowOf(manager).setNotificationsEnabled(!appOff)
         for (kind in channels) hold(kind)
         shellResumes()
+    }
+
+    /** How many lines the Notifications page's line of what is held back is drawn on. */
+    private fun linesOfTheBanner(): Int {
+        val tagged = hasTestTag("notifications-permission-note")
+        val text = SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult)
+        val results = mutableListOf<TextLayoutResult>()
+        compose.onNode(text and (tagged or hasAnyAncestor(tagged)), useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        return results.single().lineCount
     }
 
     /** The height of the Notifications page in every state of Android, the phone and the volume, each with what names it. */
@@ -1114,8 +1114,7 @@ class SettingsAlertTypesTest {
         val held = listOf<Pair<String, () -> Unit>>(
             "nothing held back" to { androidHolds() },
             "the permission not given" to { androidHolds(permissionGone = true) },
-            "the permission refused for good" to { androidHolds(permissionGone = true, refused = true) },
-            "a request of velo's left unanswered" to { androidHolds(permissionGone = true, unanswered = true) },
+            "the permission asked for and not explained since" to { androidHolds(permissionGone = true, asked = true) },
             "the app's notifications off" to { androidHolds(appOff = true) },
             "one kind turned off" to { androidHolds(channels = listOf(PaneAlertKind.Done)) },
             "two kinds turned off" to { androidHolds(channels = listOf(PaneAlertKind.Done, PaneAlertKind.Error)) },
@@ -1130,6 +1129,12 @@ class SettingsAlertTypesTest {
         val heights = mutableListOf<Pair<String, Dp>>()
         for ((heldBy, hold) in held) {
             hold()
+            // The line beside its link or links stays on one line, whatever is held back.
+            if (heldBy != "nothing held back") {
+                val lines = linesOfTheBanner()
+                println("LINE $size, $heldBy: $lines")
+                assertEquals("the line is drawn on more than one line with $heldBy", 1, lines)
+            }
             for ((phone, state) in phones) {
                 ringerChangesTo(state.first)
                 doNotDisturbChangesTo(state.second)
