@@ -58,7 +58,23 @@ internal class AddRemoteDraft(label: String = "", address: String = "") {
     // What the dialog opened with (a link or a test may fill it): leaving it so loses nothing the person typed.
     private var startName = label
     private var startAddress = address
-    var open by mutableStateOf(false)
+    private var openState by mutableStateOf(false)
+
+    /** Opening or closing it ends the scans started before: what they read is of a dialog that is gone (see [scanToken]). */
+    var open: Boolean
+        get() = openState
+        set(value) {
+            if (value != openState) scanToken = Any()
+            openState = value
+        }
+
+    /**
+     * What a scan holds that it started under: the scan's result is put in the draft only while this is still the same object
+     * ([acceptsScan]). A close, a clear and an opening replace it, so a result that arrives after any of them, even before the
+     * dialog that asked for it has left the composition, is not shown in the next opening.
+     */
+    var scanToken = Any()
+        private set
     var name by mutableStateOf(label)
     var typed by mutableStateOf(RemoteAddressInput(address))
 
@@ -67,11 +83,16 @@ internal class AddRemoteDraft(label: String = "", address: String = "") {
 
     /** The dialog was closed with nothing typed beyond what it opened with: only a scan's refusal, which it left, is forgotten. */
     fun closed() {
+        scanToken = Any()
         typed = typed.withoutRefusal()
     }
 
+    /** A scan that started under [token] may still tell what it read. */
+    fun acceptsScan(token: Any?): Boolean = token != null && token === scanToken
+
     /** Forgets what was typed: the dialog was left on purpose, or its remote was added. */
     fun clear() {
+        scanToken = Any()
         startName = ""
         startAddress = ""
         name = ""
@@ -94,15 +115,22 @@ internal fun AddRemoteDialog(
     saved: List<Remote>,
     tailnetState: TailnetState = Tailnet.state,
     draft: AddRemoteDraft = remember { AddRemoteDraft(label, address) },
+    scanner: @Composable (onUnavailable: () -> Unit, onCodes: (List<String>) -> Unit) -> Unit = { onUnavailable, onCodes -> QrScanner(onUnavailable, onCodes) },
 ) {
     val context = LocalContext.current
     var taken by remember { mutableStateOf<String?>(null) }
     var discarding by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
+    // What the running scan started under ([AddRemoteDraft.scanToken]): another draft, or a close, clear or opening since, ends its say.
+    var scanStartedUnder by remember { mutableStateOf<Any?>(null) }
+    fun startScan() {
+        scanStartedUnder = draft.scanToken
+        scanning = true
+    }
     var cameraUnavailable by remember { mutableStateOf(false) }
     var cameraDenied by remember { mutableStateOf(false) }
     val fieldFocus = remember { FocusRequester() }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { scanning = it; cameraDenied = !it }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) startScan() else scanning = false; cameraDenied = !it }
     val typed = draft.typed
     val accepted = typed.acceptedUrl
     // A saved remote has the address: said at once, as Add's answer would say it.
@@ -144,7 +172,7 @@ internal fun AddRemoteDialog(
                             cameraUnavailable = !context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
                             if (cameraUnavailable) cameraDenied = false
                             else if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                                scanning = true
+                                startScan()
                                 cameraDenied = false
                             } else permission.launch(Manifest.permission.CAMERA)
                         },
@@ -155,10 +183,12 @@ internal fun AddRemoteDialog(
         if (cameraDenied) CameraDeniedNotice { cameraDenied = false }
         if (scanning) {
             Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(rounded(VeloTheme.radii.card))) {
-                QrScanner(onUnavailable = { scanning = false; cameraUnavailable = true }) { payloads ->
+                scanner({ scanning = false; cameraUnavailable = true }) { payloads ->
                     scanning = false
-                    draft.typed = draft.typed.scan(payloads)
-                    taken = null
+                    if (draft.acceptsScan(scanStartedUnder)) {
+                        draft.typed = draft.typed.scan(payloads)
+                        taken = null
+                    }
                 }
             }
         }

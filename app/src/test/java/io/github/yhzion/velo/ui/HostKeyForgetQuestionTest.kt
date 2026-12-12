@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -51,6 +52,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 private const val STUDIO = "ssh://alice@studio.example:2222"
 private const val OTHER = "ssh://bob@other.example"
@@ -109,10 +111,12 @@ class HostKeyForgetQuestionTest {
         } }
     }
 
-    private fun settle(until: () -> Boolean) {
+    /** Waits until [until]; [advance]: the steps the panel waits between its moves ([delay]) are let pass on the test clock. */
+    private fun settle(advance: Boolean = false, until: () -> Boolean) {
         val limit = System.currentTimeMillis() + 5_000
         while (!until()) {
             shadowOf(Looper.getMainLooper()).idle()
+            if (advance) compose.mainClock.advanceTimeBy(50)
             compose.waitForIdle()
             if (System.currentTimeMillis() > limit) fail("the details did not settle in 5 s")
             Thread.sleep(10)
@@ -120,6 +124,9 @@ class HostKeyForgetQuestionTest {
     }
 
     private fun shows(text: String) = compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+
+    /** The notice under the rows is a live region that speaks through its content description. */
+    private fun noticeShown(words: String) = compose.onAllNodesWithContentDescription(words).fetchSemanticsNodes().isNotEmpty()
 
     private fun forgetHostKey() {
         compose.onNodeWithContentDescription(SshDetail.HostKey.forgetDescription).performScrollTo().performClick()
@@ -196,21 +203,26 @@ class HostKeyForgetQuestionTest {
         start()
         val hop = "ssh://$JUMP"
         ConnectionEnds.recordError(STUDIO, FailureReason.KeyChanged, hop)
-        // The reads that start once the jump host's key is being forgotten wait for the test: they are the Forget's own re-read.
+        // The reads of the jump host that start once its key is being forgotten wait for the test: they are the Forget's own
+        // re-read. [started] and [ended] count them, so the test knows when every one of them has returned.
         val holding = AtomicBoolean(false)
+        val started = AtomicInteger()
+        val ended = AtomicInteger()
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         reader = { url ->
             if (url == hop && holding.get()) {
+                started.incrementAndGet()
                 entered.countDown()
                 release.await(10, TimeUnit.SECONDS)
             }
-            app.sshKept(url)
+            app.sshKept(url).also { if (url == hop && holding.get()) ended.incrementAndGet() }
         }
         show(inSettings)
         settle { shows("bastion.example:22 · ED25519") }
         forgetHostKey()
         compose.onNodeWithText(hostKeyForgetQuestion("bastion.example:22")).assertExists()
+        // Held from here on: nothing started before this answer is the Forget's, and the pool's setup has not changed the row's key.
         holding.set(true)
         compose.onNodeWithTag("forget-host-key-confirm").performClick()
         settle { app.sshSecrets.hostKey(sshHostPort(hop)!!) == null }
@@ -220,14 +232,11 @@ class HostKeyForgetQuestionTest {
         compose.runOnUiThread { ConnectionEnds.recordError(STUDIO, FailureReason.Unreachable, hop) }
         settle { shows("studio.example:2222 · ED25519") }
 
-        // The Forget's re-read of the jump host ends now, late: the row stays the remote's own.
+        // The Forget's re-read of the jump host ends now, late. Its notice comes after the rows were set from it, or refused, so
+        // once the notice is shown the late read has been applied or dropped; no time is waited, and the row is then still the remote's own.
         release.countDown()
-        val until = System.currentTimeMillis() + 1_000
-        while (System.currentTimeMillis() < until) {
-            shadowOf(Looper.getMainLooper()).idle()
-            compose.waitForIdle()
-            Thread.sleep(20)
-        }
+        settle(advance = true) { noticeShown(SshDetail.HostKey.notice) }
+        settle { ended.get() == started.get() }
         assertTrue(shows("studio.example:2222 · ED25519"))
         assertTrue(!shows("bastion.example"))
         assertEquals(TRUSTED, app.sshSecrets.hostKey(sshHostPort(STUDIO)!!))
