@@ -1754,7 +1754,6 @@ test "encodeKey: dead keys report combining code points under Kitty and emit not
     try std.testing.expectEqualStrings("", p.encodeKey(&out, Keys.KEYCODE_GRAVE, 0, dead_grave, 0));
     try std.testing.expectEqualStrings("", p.encodeKey(&out, Keys.KEYCODE_0 + 6, Keys.META_SHIFT_ON, dead_circumflex, 0));
     try std.testing.expectEqualStrings("", p.encodeKey(&out, Keys.KEYCODE_RIGHT_BRACKET, Keys.META_ALT_ON, dead_tilde, 0));
-    try std.testing.expectEqualStrings("", p.encodeKey(&out, 0, 0, 0x0305, 0));
     try std.testing.expectEqualStrings("â", p.encodeKey(&out, Keys.KEYCODE_A, 0, 0x00E2, 0));
 
     // Mode 9001 without Kitty: dead keys emit nothing, and the composed letter emits one record.
@@ -1772,7 +1771,7 @@ test "encodeKey: dead keys report combining code points under Kitty and emit not
     try std.testing.expectEqualStrings("\x1b[771;2u", p.encodeKey(&out, Keys.KEYCODE_GRAVE, Keys.META_SHIFT_ON, dead_tilde, 0));
     try std.testing.expectEqualStrings("\x1b[776;2u", p.encodeKey(&out, Keys.KEYCODE_APOSTROPHE, Keys.META_SHIFT_ON, dead_diaeresis, 0));
     try std.testing.expectEqualStrings("\x1b[807u", p.encodeKey(&out, 0, 0, dead_cedilla, 0));
-    // Additional AOSP accents and a bare combining diacritic outside AOSP's remap table.
+    // Additional AOSP accents.
     try std.testing.expectEqualStrings("\x1b[772u", p.encodeKey(&out, 0, 0, Keys.COMBINING_ACCENT | 0x00AF, 0));
     try std.testing.expectEqualStrings("\x1b[778u", p.encodeKey(&out, 0, 0, Keys.COMBINING_ACCENT | 0x02DA, 0));
     try std.testing.expectEqualStrings("\x1b[780u", p.encodeKey(&out, 0, 0, Keys.COMBINING_ACCENT | 0x02C7, 0));
@@ -1780,7 +1779,6 @@ test "encodeKey: dead keys report combining code points under Kitty and emit not
     try std.testing.expectEqualStrings("\x1b[803u", p.encodeKey(&out, 0, 0, Keys.COMBINING_ACCENT | '.', 0));
     try std.testing.expectEqualStrings("\x1b[821u", p.encodeKey(&out, 0, 0, Keys.COMBINING_ACCENT | '-', 0));
     try std.testing.expectEqualStrings("\x1b[770u", p.encodeKey(&out, 0, 0, Keys.COMBINING_ACCENT | '^', 0));
-    try std.testing.expectEqualStrings("\x1b[773u", p.encodeKey(&out, 0, 0, 0x0305, 0));
     // Release is suppressed without report_events, and the composed letter still arrives as UTF-8.
     try std.testing.expectEqualStrings("", p.encodeKey(&out, Keys.KEYCODE_0 + 6, Keys.META_SHIFT_ON, dead_circumflex, 1));
     try std.testing.expectEqualStrings("â", p.encodeKey(&out, Keys.KEYCODE_A, 0, 0x00E2, 0));
@@ -1809,6 +1807,35 @@ test "encodeKey: dead keys report combining code points under Kitty and emit not
     // Invalid COMBINING_ACCENT values (empty or surrogate) are ignored.
     try std.testing.expectEqual(@as(?u21, null), Keys.deadCombining(Keys.COMBINING_ACCENT));
     try std.testing.expectEqual(@as(?u21, null), Keys.deadCombining(Keys.COMBINING_ACCENT | 0xD800));
+}
+
+test "encodeKey: unflagged combining marks stay ordinary text in legacy and Kitty" {
+    const p = try newPane();
+    defer p.destroy();
+    var out: [64]u8 = undefined;
+
+    // Only COMBINING_ACCENT marks a dead key (#910); raw U+0300–U+036F without
+    // the flag keeps the pre-change text path.
+    try std.testing.expectEqual(@as(?u21, null), Keys.deadCombining(0x0300));
+    try std.testing.expectEqual(@as(?u21, null), Keys.deadCombining(0x0305));
+    try std.testing.expectEqual(@as(?u21, null), Keys.deadCombining(0x036F));
+
+    // Legacy mode: raw U+0305 reaches the program as its own UTF-8 bytes (\xcc\x85),
+    // and the next 'a' stays 'a'.
+    try std.testing.expectEqualStrings("\xcc\x85", p.encodeKey(&out, 0, 0, 0x0305, 0));
+    try std.testing.expectEqualStrings("a", p.encodeKey(&out, Keys.KEYCODE_A, 0, 'a', 0));
+
+    // Kitty disambiguate mode: raw U+0305 keeps its plain-text UTF-8 path (not CSI 773 u).
+    p.write("\x1b[>1u");
+    try std.testing.expectEqualStrings("\xcc\x85", p.encodeKey(&out, 0, 0, 0x0305, 0));
+    try std.testing.expectEqualStrings("a", p.encodeKey(&out, Keys.KEYCODE_A, 0, 'a', 0));
+    p.write("\x1b[<u");
+
+    // Kitty report_all + report_associated: raw U+0305 on a physical key reports that key
+    // with U+0305 (773) as associated text rather than an unidentified dead-key CSI 773 u.
+    p.write("\x1b[>25u");
+    try std.testing.expectEqualStrings("\x1b[96;;773u", p.encodeKey(&out, Keys.KEYCODE_GRAVE, 0, 0x0305, 0));
+    p.write("\x1b[<u");
 }
 
 test "encodeKey: Kitty mode with mode 9001 off encodes Ctrl+Break as 57362;5u" {

@@ -122,14 +122,13 @@ pub fn mapAction(action: u8) c.GhosttyKeyAction {
     });
 }
 
-/// The Unicode combining diacritical mark (U+0300–U+036F) for an Android dead
-/// key's `unicode` value, or null when `unicode` is not a dead accent (#910).
+/// The Unicode combining diacritical mark for an Android dead key's `unicode`
+/// value, or null when `unicode` is not flagged with COMBINING_ACCENT (#910).
 ///
 /// AOSP KeyCharacterMap.get() remaps 28 combining marks through
 /// sCombiningToAccent and ORs COMBINING_ACCENT (0x80000000); this reverses
-/// that table (matching KeyCharacterMap.sAccentToCombining) and also accepts
-/// a raw combining diacritic in U+0300–U+036F from a layout outside AOSP's
-/// remap table.
+/// that table (matching KeyCharacterMap.sAccentToCombining). An unflagged
+/// combining mark in U+0300–U+036F is ordinary layout text, not a dead key.
 pub fn deadCombining(unicode: u32) ?u21 {
     if (unicode & COMBINING_ACCENT != 0) {
         const accent = unicode & COMBINING_ACCENT_MASK;
@@ -162,6 +161,5 @@ pub fn deadCombining(unicode: u32) ?u21 {
                 null,
         };
     }
-    if (unicode >= 0x0300 and unicode <= 0x036F) return @intCast(unicode);
     return null;
 }

@@ -149,12 +149,12 @@ fun holdsTerminalComposition(preedit: CharSequence, deferredWrites: Int): Boolea
     preedit.isNotEmpty() || deferredWrites > 0
 
 /**
- * Whether [unicode] from `KeyEvent.getUnicodeChar(meta)` is a hardware dead accent: either flagged
- * with [KeyCharacterMap.COMBINING_ACCENT] (AOSP's remapped combining marks) or a raw Unicode
- * combining diacritical mark in U+0300–U+036F outside AOSP's remap table (#910).
+ * Whether [unicode] from `KeyEvent.getUnicodeChar(meta)` is a hardware dead accent: only Android's
+ * [KeyCharacterMap.COMBINING_ACCENT] flag marks a dead key (#910). Unflagged combining diacritics
+ * in U+0300–U+036F are ordinary layout text, not dead keys.
  */
 internal fun isDeadKeyUnicode(unicode: Int): Boolean =
-    (unicode and KeyCharacterMap.COMBINING_ACCENT) != 0 || unicode in 0x0300..0x036F
+    (unicode and KeyCharacterMap.COMBINING_ACCENT) != 0
 
 /**
  * Tracks a pending hardware dead accent between two presses of [TerminalInputView] (#910).
@@ -189,7 +189,7 @@ internal class HardwareDeadKey(
         // letter (for example Shift+6 then Shift+A for Â); never clear the pending accent on them.
         if (modifier) return unicode
 
-        val dead = (unicode and KeyCharacterMap.COMBINING_ACCENT) != 0
+        val dead = isDeadKeyUnicode(unicode)
         val value = if (dead) unicode and KeyCharacterMap.COMBINING_ACCENT_MASK else unicode
         val accent = pending
 

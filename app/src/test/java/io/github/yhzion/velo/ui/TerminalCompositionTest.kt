@@ -318,14 +318,31 @@ class TerminalCompositionTest {
     }
 
     @Test
-    fun isDeadKeyUnicodeRecognizesFlaggedAccentsAndRawCombiningMarks() {
+    fun onlyCombiningAccentFlagMarksADeadKey() {
         assertTrue(isDeadKeyUnicode(KeyCharacterMap.COMBINING_ACCENT or 0x02C6))
-        assertTrue(isDeadKeyUnicode(0x0300))
-        assertTrue(isDeadKeyUnicode(0x0305))
-        assertTrue(isDeadKeyUnicode(0x036F))
+        assertTrue(isDeadKeyUnicode(KeyCharacterMap.COMBINING_ACCENT or 0x02CB))
+        assertFalse(isDeadKeyUnicode(0x0300))
+        assertFalse(isDeadKeyUnicode(0x0305))
+        assertFalse(isDeadKeyUnicode(0x036F))
         assertFalse(isDeadKeyUnicode(0))
         assertFalse(isDeadKeyUnicode('a'.code))
         assertFalse(isDeadKeyUnicode('â'.code))
         assertFalse(isDeadKeyUnicode(0x02C6))
+    }
+
+    @Test
+    fun rawCombiningMarkWithoutFlagIsNotPendingAndLeavesNextKeyUncomposed() {
+        var combineCalls = 0
+        val dead = HardwareDeadKey { accent, ch ->
+            combineCalls++
+            if (accent == 0x0305 && ch == 'a'.code) 0x0101 else 0
+        }
+
+        // U+0305 without COMBINING_ACCENT is ordinary layout text, not a dead accent (#910).
+        assertEquals(0x0305, dead.press(modifier = false, meta = 0, unicode = 0x0305))
+        assertEquals(0, dead.pending)
+        assertEquals('a'.code, dead.press(modifier = false, meta = 0, unicode = 'a'.code))
+        assertEquals(0, dead.pending)
+        assertEquals(0, combineCalls)
     }
 }
