@@ -10,6 +10,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Terminal: Appearance has the cursor's thickness, rounded corners and smooth movement.
 - Terminal: bold text can use the theme's bright colors — always, or only in light or dark themes — chosen in Appearance.
 
+### Fixed
+
+- Hardware keyboard: dead accent keys now reach Kitty-protocol programs as combining key events and compose the accented letter on the next key.
+
 ## 2.36.0 - 2026-12-12
 
 ### Added
