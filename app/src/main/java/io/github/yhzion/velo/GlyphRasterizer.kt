@@ -451,6 +451,14 @@ internal fun cellLineHeight(face: Typeface): Float {
     return (fm.descent - fm.ascent + fm.leading) / paint.measureText("M") * CELL_ADVANCE
 }
 
+/**
+ * The cell height the core is sent as `fontLineHeight` (#907): the font's own line height scaled by the person's
+ * Line height factor, clamped to [1, 2] as the core's `Pane.setFont` clamps it. A factor that would push a very
+ * tall font past 2 is capped, which is why the slider's top can look inert on such a font.
+ */
+internal fun effectiveLineHeight(fontLineHeight: Float, scale: Float): Float =
+    (fontLineHeight * scale).coerceIn(1f, 2f)
+
 /** Starts [GlyphRasterizer.prefetch] on a thread of its own, for the files [fontAssets] gives there (#336). */
 internal fun prefetchFonts(rasterizer: GlyphRasterizer, fontAssets: () -> List<String>) {
     thread(name = "velo-fonts", isDaemon = true) { rasterizer.prefetch(fontAssets()) }

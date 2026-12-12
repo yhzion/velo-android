@@ -82,6 +82,12 @@ class Settings internal constructor(
         private set
     var fontSize by mutableStateOf(prefs.getFloat("fontSize", 13f))
         private set
+    /**
+     * The Line height factor (Appearance › Terminal, #907): the person's multiplier on the font's own line height,
+     * one device-wide value like [fontSize]. 1 until they move the slider.
+     */
+    var lineHeightScale by mutableStateOf(prefs.getFloat("lineHeightScale", 1f))
+        private set
     var font by mutableStateOf(findFont(prefs.getString("font", null)) ?: TerminalFont.JETBRAINS)
         private set
     /** Improve text contrast (Appearance → Terminal): text too close to its background in contrast is drawn in a color that reads. On, as in Rex (#653). */
@@ -335,6 +341,7 @@ class Settings internal constructor(
     }
 
     fun saveFontSize(v: Float) { fontSize = v; prefs.edit().putFloat("fontSize", v).apply() }
+    fun saveLineHeightScale(v: Float) { lineHeightScale = v; prefs.edit().putFloat("lineHeightScale", v).apply() }
     fun saveFont(v: TerminalFont) { font = v; prefs.edit().putString("font", v.id).apply() }
     fun saveTextContrast(on: Boolean) { textContrast = on; prefs.edit().putBoolean("textContrast", on).apply() }
     fun saveFace(slot: FontSlot, face: TerminalFace?) {
