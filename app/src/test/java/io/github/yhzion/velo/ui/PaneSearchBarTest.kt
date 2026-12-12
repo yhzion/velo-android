@@ -71,6 +71,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlin.math.roundToInt
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -1213,12 +1214,97 @@ class PaneSearchBarTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText("3 of 120").assertIsDisplayed()
-        compose.onNodeWithText("3/120").assertDoesNotExist()
         val field = compose.onNode(hasSetTextAction()).getUnclippedBoundsInRoot()
         val query = compose.onNodeWithTag("pane-search-query", useUnmergedTree = true).getUnclippedBoundsInRoot()
         val count = compose.onNodeWithText("3 of 120", useUnmergedTree = true).getUnclippedBoundsInRoot()
         println("320 dp full status: field ${field.width}, query ${query.width}, count ${count.width}")
         assertTrue("320 dp query viewport ${query.width} must stay wide", query.width.value >= 80f)
         assertTrue("count left ${count.left} outside the field", count.left >= field.left && count.right <= field.right)
+    }
+
+    @Test fun aNarrowBarReservesTheStatusRowBeforeTheFirstResult() {
+        var expanded by mutableStateOf(false)
+        var state by mutableStateOf(PaneSearchState(query = "err(or|no)", options = SEARCH_OPT_ALL))
+        var reportedInset by mutableStateOf(0)
+        compose.setContent {
+            VeloTheme {
+                Box(Modifier.width(240.dp)) {
+                    PaneSearchBarContent(
+                        query = state.query,
+                        state = state,
+                        label = "zsh",
+                        onQueryChange = {},
+                        onPrev = {},
+                        onNext = {},
+                        onClose = {},
+                        options = SEARCH_OPT_ALL,
+                        onOptionsExpandedChange = {},
+                        optionsExpanded = expanded,
+                        onBarBottomPx = { reportedInset = it },
+                    )
+                }
+            }
+        }
+        fun height(): Float = compose.onNodeWithTag("pane-search-bar").getUnclippedBoundsInRoot().height.value
+        fun assertHeightHolds() {
+            val blankHeight = height()
+            val blankInset = reportedInset
+            state = state.copy(lastTerminal = SearchTerminalState.Matches(3, 120))
+            compose.waitForIdle()
+            assertEquals("the reserved status row must not change the bar height", blankHeight, height(), 0.5f)
+            assertEquals("the reported top inset must not change with the first result", blankInset, reportedInset)
+        }
+        compose.waitForIdle()
+        val collapsedHeight = height()
+        assertHeightHolds()
+        expanded = true
+        state = PaneSearchState(query = "err(or|no)", options = SEARCH_OPT_ALL)
+        compose.waitForIdle()
+        assertTrue("opening row 2 must make the bar taller", height() > collapsedHeight)
+        assertHeightHolds()
+    }
+
+    @Test fun aRetainedNarrowQueryReportsTheMeasuredInsetBeforeItsFirstFind() {
+        val conn = fakeConnection(ApplicationProvider.getApplicationContext(), UiState(status = "connected"))
+        try {
+            ShadowVeloCore.finds.clear()
+            compose.setContent {
+                VeloTheme {
+                    Box(Modifier.width(240.dp)) {
+                        PaneSearchBar(
+                            conn = conn,
+                            block = "block:narrow",
+                            label = "zsh",
+                            query = "err",
+                            onQueryChange = {},
+                            onClose = {},
+                            options = SEARCH_OPT_ALL,
+                            optionsExpanded = true,
+                        )
+                    }
+                }
+            }
+            compose.waitForIdle()
+            repeat(4) {
+                compose.mainClock.advanceTimeBy(50)
+                compose.waitForIdle()
+            }
+            val bar = compose.onNodeWithTag("pane-search-bar").getUnclippedBoundsInRoot()
+            val entry = ShadowVeloCore.finds.firstOrNull { it.startsWith("block:narrow:err:") }
+            assertTrue("the retained query must run a first find; finds=${ShadowVeloCore.finds}", entry != null)
+            // The recorded shape is block:needle:direction:topInsetPx:options, and this block id
+            // itself contains a colon, so the inset is the fifth field.
+            val inset = entry!!.split(":")[4].toInt()
+            val density = ApplicationProvider.getApplicationContext<Application>().resources.displayMetrics.density
+            // The bar reports the outer box: the surface plus the 8 dp top inset.
+            val expected = ((bar.height.value + 8f) * density).roundToInt()
+            println("240 retained query: bar ${bar.height}, inset $inset px, measured $expected px (density $density)")
+            assertTrue(
+                "the first find inset $inset px must be the measured bar bottom $expected px",
+                kotlin.math.abs(inset - expected) <= 2,
+            )
+        } finally {
+            conn.destroy()
+        }
     }
 }

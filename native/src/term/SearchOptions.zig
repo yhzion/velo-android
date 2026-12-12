@@ -197,6 +197,9 @@ pub const OptionsSearch = struct {
     needle: std.ArrayList(u8) = .empty,
     options: u32 = 0,
     invalid_pattern: bool = false,
+    /// Set when a PCRE2 resource limit stopped a scan. Cleared only by a new needle or mask, so a
+    /// refused search returns Unavailable without rescanning or painting partial matches (#928).
+    limit_failed: bool = false,
     matches_empty: bool = false,
 
     compiled: ?*pcre2.pcre2_code_8 = null,
@@ -623,6 +626,7 @@ pub const OptionsSearch = struct {
 
         try self.configure(gpa, needle, opts);
         if (self.invalid_pattern) return error.InvalidPattern;
+        if (self.limit_failed) return error.SearchUnavailable;
 
         const gen_changed = !self.has_scan or self.dirty or self.scan_gen != pane_gen or self.scan_screen != active_screen;
 
@@ -708,6 +712,7 @@ pub const OptionsSearch = struct {
         self.scan_cursor_row = 0;
         self.seen_non_blank = false;
         self.invalid_pattern = false;
+        self.limit_failed = false;
         self.matches_empty = false;
 
         self.needle.clearRetainingCapacity();
@@ -1698,9 +1703,14 @@ pub const OptionsSearch = struct {
                     rc == pcre2.PCRE2_ERROR_HEAPLIMIT)
                 {
                     // A resource limit stopped the scan, so the count is incomplete. Reporting the
-                    // hits found so far (often none) would read as "No matches"; make the search
-                    // unavailable until the query changes (#928).
+                    // hits found so far (often none) would read as "No matches", and keeping the
+                    // segments would repaint them when the viewport scrolls. Clear every segment and
+                    // cache the refusal until the needle or mask changes (#928).
                     self.stats.limit_hits += 1;
+                    self.clearMatchSegments();
+                    self.clearHistoryAnchors();
+                    self.clearTrackedSelection();
+                    self.limit_failed = true;
                     return error.SearchUnavailable;
                 }
                 break;

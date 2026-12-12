@@ -3933,8 +3933,16 @@ test "find options: a resource limit makes the search unavailable, clears hits, 
     try std.testing.expectError(error.SearchUnavailable, pane.find("(a+)+$", 0, 0, P.search_opt_regex));
     try std.testing.expect(pane.opt_search.stats.limit_hits > hits_before);
     try std.testing.expect(pane.search_hit == null and pane.search_hits.items.len == 0);
-    // Repeating the refused pattern is stable, bounded and still unavailable.
+    // Repeating the refused pattern is stable, does not rescan (no retry spin), and leaves no
+    // partial segments for a scroll to paint.
+    const scans_after_refusal = pane.opt_search.stats.scan_calls;
     try std.testing.expectError(error.SearchUnavailable, pane.find("(a+)+$", 0, 0, P.search_opt_regex));
+    try std.testing.expectEqual(scans_after_refusal, pane.opt_search.stats.scan_calls);
+    try std.testing.expectEqual(@as(usize, 0), pane.opt_search.totalMatches());
+    _ = pane.pan(0, 24, 0, 0);
+    try std.testing.expectError(error.SearchUnavailable, pane.find("(a+)+$", 0, 0, P.search_opt_regex));
+    try std.testing.expect(pane.search_hit == null and pane.search_hits.items.len == 0);
+    try std.testing.expectEqual(@as(usize, 0), pane.opt_search.totalMatches());
 
     const hits_before2 = pane.opt_search.stats.limit_hits;
     pane.opt_search.limits.match_limit = 50_000; // production default

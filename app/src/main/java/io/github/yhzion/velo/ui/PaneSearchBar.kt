@@ -51,6 +51,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -537,6 +538,10 @@ internal fun PaneSearchBar(
         state = state.onQueryChanged(query).copy(options = options)
         val shouldDebounce = debounceNext && !optionsChanged
         debounceNext = true
+        // A retained query (or a chip change) starts without a debounce. Wait one frame so the bar's
+        // measured bottom, including the reserved narrow status row or a just-opened chip row, is
+        // the inset this first find scrolls to — the hit must never be revealed under the bar (#928).
+        if (!shouldDebounce) withFrameNanos { }
         runPaneSearchLoop(
             block = block,
             query = query,
@@ -729,7 +734,7 @@ internal fun PaneSearchBarContent(
                     // A narrow pane moves the count below the row instead of letting it squeeze the
                     // query and caret: the field keeps its full width and the sheet's full wording
                     // still fits the bar (#928).
-                    if (narrow && state.countSlot != SearchCountSlot.Blank) {
+                    if (narrow && query.isNotEmpty()) {
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -847,16 +852,25 @@ private fun SearchTuneButton(
             }
         }
         if (!expanded && optionCount > 0) {
+            // 7 dp accent inside the sheet's 1.5 dp surface ring: the ring is drawn as a 10 dp
+            // circle so the accent keeps its full size and the dot sits 5 dp from the button edges.
             Box(
                 Modifier
                     .align(Alignment.TopEnd)
-                    .offset(x = (-5).dp, y = 5.dp)
-                    .size(7.dp)
+                    .offset(x = (-3.5).dp, y = 3.5.dp)
+                    .size(10.dp)
                     .clip(CircleShape)
-                    .background(overlay.accent)
-                    .border(1.5.dp, overlay.surface, CircleShape)
+                    .background(overlay.surface)
                     .testTag("pane-search-options-dot"),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(overlay.accent),
+                )
+            }
         }
     }
 }
