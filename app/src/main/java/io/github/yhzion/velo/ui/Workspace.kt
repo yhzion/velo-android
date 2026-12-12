@@ -1685,13 +1685,14 @@ internal fun Workspace(
             val c = app.ownConnection(remote)?.takeIf { it.connected } ?: return@mapNotNull null
             PaletteRemote(remote, UiState(status = "connected"), active = c === conn, connected = true)
         }
-        val acrossRemotes = if (paletteQuery.isNotBlank()) {
-            val snapshot = app.saved.mapNotNull { remote ->
-                val c = app.ownConnection(remote)?.takeIf { it.connected } ?: return@mapNotNull null
-                PaletteRemote(remote, c.state, active = c === conn, connected = c.connected)
-            }
-            acrossRemoteCommands(snapshot, paletteQuery)
-        } else emptyList()
+        val paletteSnapshot = app.saved.mapNotNull { remote ->
+            val c = app.ownConnection(remote)?.takeIf { it.connected } ?: return@mapNotNull null
+            PaletteRemote(remote, c.state, active = c === conn, connected = c.connected)
+        }
+        val acrossRemotes = if (paletteQuery.isNotBlank()) acrossRemoteCommands(paletteSnapshot, paletteQuery) else emptyList()
+        // Close Port Forward (#909): one row per running forward of every connected remote, with an all
+        // row, listed with a blank query too so a forward of an unfocused remote can be closed from here.
+        val closeForwardRows = closeForwardCommands(paletteSnapshot, paletteQuery)
         // The commands name panes and tabs by their titles. The workspace reads them while the palette is open.
         val live = conn.state
         val pane = focused
@@ -1816,6 +1817,8 @@ internal fun Workspace(
                 is PaletteAction.GoToSession -> runAcrossRemote(action)
                 is PaletteAction.GoToTab -> runAcrossRemote(action)
                 is PaletteAction.NewSessionOn -> runAcrossRemote(action)
+                is PaletteAction.CloseForward, is PaletteAction.CloseAllForwards ->
+                    runCloseForwardAction(action) { remote, block -> app.connectionOf(remote)?.closeForward(block) }
             }
         }
         val (unitItems, acrossItems) = paletteItems(units).partition { !it.action.isAcrossRemotes() }
@@ -1846,7 +1849,8 @@ internal fun Workspace(
             PaletteCommand("Switch to Session: ${s.label.ifEmpty { "Session" }}") { notification?.leave?.invoke(); conn.selectSession(s.id) }
         } + state.windows.filter { it.id != state.window }.map { w ->
             PaletteCommand("Go to Tab: ${tabTitle(live, w)}", connected) { notification?.leave?.invoke(); conn.op("selectWindow", "window" to w.id) }
-        } + acrossItems.map { item -> PaletteCommand(item.label, item.enabled, item.note) { run(item.action) } }
+        } + acrossItems.map { item -> PaletteCommand(item.label, item.enabled, item.note) { run(item.action) } } +
+            closeForwardRows.map { item -> PaletteCommand(item.label, item.enabled, item.note) { run(item.action) } }
         CommandPalette(
             query = paletteQuery,
             onQueryChange = { paletteQuery = it },
