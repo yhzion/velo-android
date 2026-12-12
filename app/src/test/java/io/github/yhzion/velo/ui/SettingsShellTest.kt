@@ -37,6 +37,8 @@ import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import io.github.yhzion.velo.core.Remote
 import androidx.compose.ui.test.onChildAt
 import io.github.yhzion.velo.fidelity.FakeSettingsHost
@@ -348,6 +350,20 @@ class SettingsShellTest {
         hit.performClick()
         compose.waitForIdle()
         assertEquals("found from another page: its top", 0f, scrolled(), 0.5f)
+    }
+
+    @Test fun theFontPageFoundBySearchOpensAtTheTopOfItsList() {
+        show(UnfoldedWidth, SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Font))
+        val list = compose.onNodeWithTag("font-picker-content")
+        fun scrolledList() = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+        repeat(3) { list.performTouchInput { swipeUp() } }
+        compose.waitForIdle()
+        assertTrue("the list scrolls", scrolledList() > 0f)
+        compose.searchInput().performTextInput("font")
+        compose.waitForIdle()
+        compose.onNodeWithTag("settings-search-hit-font").performClick()
+        compose.waitForIdle()
+        assertEquals(0f, scrolledList(), 0.5f)
     }
 
     @Test fun aSavedRemoteFoundAgainWhileItIsOpenKeepsWhatItsPageHolds() {
