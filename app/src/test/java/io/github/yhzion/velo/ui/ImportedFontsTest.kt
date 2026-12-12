@@ -40,6 +40,10 @@ import io.github.yhzion.velo.ui.theme.OverlayLayerBox
 import org.robolectric.Shadows.shadowOf
 import java.io.File
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.util.concurrent.Executor
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.runBlocking
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -60,13 +64,15 @@ class ImportedFontsTest {
         override fun pushFont() { pushes++ }
     }
 
-    private fun show(size: UiSize = UiSize.Small, scale: Float = 1f) {
+    private var open by mutableStateOf(true)
+
+    private fun show(size: UiSize = UiSize.Small, scale: Float = 1f, picker: SettingsHost = host) {
         fake.fonts = listOf(imported, other, TerminalFont.JETBRAINS)
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
                 VeloTheme(size) {
                     OverlayLayerBox(remember { OverlayLayer() }, Modifier.fillMaxSize()) {
-                        TerminalFontSettings(host, Modifier.width(361.dp))
+                        if (open) TerminalFontSettings(picker, Modifier.width(361.dp))
                     }
                 }
             }
@@ -96,6 +102,42 @@ class ImportedFontsTest {
         assertEquals(TerminalFont.JETBRAINS, fake.settings.font)
         assertEquals(mapOf(FontSlot.BoldItalic to keep), fake.settings.styleFaces)
         assertEquals(1, pushes)
+    }
+
+    @Test fun leavingDuringDeletionStillRepairsTheSelectionAfterFileWorkFinishes() {
+        directory.mkdirs()
+        stored.writeText("collection")
+        fake.settings.saveFont(imported)
+        val pending = ArrayDeque<Runnable>()
+        var pause = false
+        show(picker = object : SettingsHost by host {
+            override val io = Executor { if (pause) pending.addLast(it) else it.run() }.asCoroutineDispatcher()
+        })
+        compose.onNodeWithContentDescription("Delete Book").performClick()
+        pause = true
+        compose.onNodeWithText("Delete").performClick()
+        compose.onNodeWithTag("font-import-button").assertIsNotEnabled()
+        assertTrue(stored.exists())
+        compose.runOnIdle { open = false }
+        compose.onNodeWithTag("font-picker-content").assertDoesNotExist()
+        compose.runOnIdle {
+            pause = false
+            while (pending.isNotEmpty()) pending.removeFirst().run()
+        }
+        compose.waitForIdle()
+        assertFalse(stored.exists())
+        assertEquals(TerminalFont.JETBRAINS, fake.settings.font)
+        assertEquals(1, pushes)
+    }
+
+    @Test fun anUnreadableFamilyReplacesTheSampleAndItsCaptionWithAPoliteError() {
+        show()
+        compose.onNodeWithTag("font-sample-text").assertIsDisplayed()
+        compose.runOnIdle { fake.settings.saveFont(TerminalFont("missing", "Lost", true, assets = listOf("missing.ttf"))) }
+        val error = compose.onNodeWithText("Could not load the preview of Lost.").assertIsDisplayed()
+        assertEquals(LiveRegionMode.Polite, error.fetchSemanticsNode().config[SemanticsProperties.LiveRegion])
+        compose.onNodeWithTag("font-sample-caption").assertDoesNotExist()
+        compose.onNodeWithTag("font-sample-text").assertDoesNotExist()
     }
 
     @Test fun missingFilesReportFailureWithoutChangingTheSelection() {
@@ -145,9 +187,30 @@ class ImportedFontsTest {
             assertFalse(store.deleteImported(id))
         }
         assertEquals("untouched", outside.readText())
-        assertTrue(host.deleteImportedFont(font))
+        assertTrue(runBlocking { host.deleteImportedFont(font) })
         assertFalse(file.exists())
         assertEquals(0, pushes)
+    }
+
+    @Test fun theNewFaceLimitDoesNotHideACollectionAlreadyInTheStore() {
+        // A collection with 257 indices sharing one face. Its table offsets are relative to the file.
+        val ttf = fake.context.assets.open(TerminalFont.JETBRAINS.assets.first()).use { it.readBytes() }
+        val count = 257
+        val start = 12 + 4 * count
+        val data = ByteBuffer.allocate(start + ttf.size).putInt(0x74746366).putInt(0x00010000).putInt(count)
+        repeat(count) { data.putInt(start) }
+        data.put(ttf)
+        repeat(data.getShort(start + 4).toInt()) {
+            val offset = start + 12 + 16 * it + 8
+            data.putInt(offset, data.getInt(offset) + start)
+        }
+        val input = File(fake.context.cacheDir, "many.ttc").apply { writeBytes(data.array()) }
+        assertThrows(IllegalArgumentException::class.java) { store.importFile(Uri.fromFile(input)) }
+        assertTrue(directory.listFiles()!!.isEmpty())
+        stored.writeBytes(data.array())
+        val id = "import:$digest:JetBrains Mono"
+        assertEquals(count, store.find(id)?.faces?.size)
+        assertTrue(store.available().any { it.id == id })
     }
 
     @Test fun oversizedDocumentsStopBeforeCopyOrAtTheFirstExcessByteWhenSizeIsUnknown() {

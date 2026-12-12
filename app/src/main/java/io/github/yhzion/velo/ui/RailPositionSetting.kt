@@ -7,7 +7,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.testTag
 import io.github.yhzion.velo.RailNative
 import io.github.yhzion.velo.Settings
@@ -15,6 +14,7 @@ import io.github.yhzion.velo.ui.theme.GroupDivider
 import io.github.yhzion.velo.ui.theme.MenuButton
 import io.github.yhzion.velo.ui.theme.SelectMenu
 import io.github.yhzion.velo.ui.theme.VeloSegmented
+import io.github.yhzion.velo.ui.theme.VeloTheme
 
 /**
  * Where the workspace rail sits (Workspace → Layout → Rail position); phone only, not sent with `app.setting`.
@@ -146,7 +146,7 @@ const val NoMotionSensorNote = "No motion sensor on this device"
 internal fun RailPositionSetting(s: Settings, rules: RailRules, shakeSensor: Int) {
     WorkspaceChoice("Rail position", RailCaption, tag = "workspace-rail-position") {
         VeloSegmented(RailPosition.entries, s.railPosition, { it.label }, Modifier.testTag("workspace-rail-position-options"),
-            cellPadding = 8.dp, optionTag = { "workspace-rail-position-${it.saved}-option" }, onPick = { to ->
+            cellPadding = VeloTheme.space.s16, optionTag = { "workspace-rail-position-${it.saved}-option" }, onPick = { to ->
                 s.saveRailOnLeft(rules.enter(s.railPosition, to, s.railOnLeft))
                 s.saveRailPosition(to)
             })
@@ -171,7 +171,7 @@ private fun RailSwitchActionRow(shown: RailSwitchAction, unselectable: (RailSwit
     var choosing by remember { mutableStateOf(opensMenu) }
     WorkspaceChoice("Switch action", SwitchCaption, tag = "workspace-rail-switch-action", saidByControl = true) {
         Box {
-            MenuButton(shown.label, { choosing = true }, contentDescription = "Switch action: ${shown.label}", tag = "workspace-rail-switch-action-menu")
+            MenuButton(shown.label, { choosing = true }, contentDescription = "Switch action: ${shown.label}. $SwitchCaption", tag = "workspace-rail-switch-action-menu")
             SelectMenu(choosing, { choosing = false }, RailSwitchAction.entries, shown, { it.label },
                 modifier = Modifier.testTag("select-menu"),
                 onPick = onPick,

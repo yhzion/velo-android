@@ -88,16 +88,16 @@ internal fun FontSizePreview(host: SettingsHost) {
     val lineHeight = effectiveLineHeight(fontLineHeight, settings.lineHeightScale)
     val cellW = ceil(fontPx * 0.6f)
     val cellH = ceil(fontPx * lineHeight)
-    val space = VeloTheme.space
+    val inset = VeloTheme.medium(2.dp)
     val shape = rounded(VeloTheme.medium(10.dp))
     // As tall as two sample lines at the top of the Line height slider's range (#907), so that the box keeps
     // its height and the rows under it hold still while the slider moves; the lines in it keep the terminal's own height.
     val tallest = ceil(fontPx * effectiveLineHeight(fontLineHeight, LineHeightScaleRange.endInclusive))
-    val least = with(density) { (tallest * 2).toDp() } + space.s4 * 2
+    val least = with(density) { (tallest * 2).toDp() } + inset * 2
     Column(Modifier.fillMaxWidth()) {
         Box(
             Modifier.fillMaxWidth().testTag("appearance-font-sample").heightIn(min = least).clip(shape).background(backdrop.surface)
-                .border(sizes.edge, VeloTheme.surface.divider, shape).padding(horizontal = VeloTheme.medium(14.dp), vertical = space.s4)
+                .border(sizes.edge, VeloTheme.surface.divider, shape).padding(horizontal = VeloTheme.medium(14.dp), vertical = inset)
                 .clearAndSetSemantics {
                     if (failure != null) liveRegion = LiveRegionMode.Polite
                     contentDescription = failure ?: if (face == null) "Loading preview" else "Preview of ${font.label} at $shown"
@@ -132,7 +132,7 @@ internal fun FontSizePreview(host: SettingsHost) {
             val grid = gridFit(paneSize.width, paneSize.height, fontPx, lineHeight, pad * density.density)
             Text(
                 "About ${grid.cols} columns × ${grid.rows} rows in the current pane",
-                Modifier.padding(top = space.s4).testTag("appearance-font-grid"), style = VeloTheme.type.caption, color = VeloTheme.surface.secondary,
+                Modifier.padding(top = inset).testTag("appearance-font-grid"), style = VeloTheme.type.caption, color = VeloTheme.surface.secondary,
             )
         }
     }

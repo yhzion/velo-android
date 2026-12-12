@@ -173,12 +173,13 @@ class TerminalFonts(private val context: Context) {
         }.sortedBy { it.label.lowercase() }
     }
 
-    private fun imported(file: File, digest: String): List<TerminalFont> {
+    private fun imported(file: File, digest: String, newImport: Boolean = false): List<TerminalFont> {
         val first = Font.Builder(file).build()
         val data = first.buffer.duplicate().order(ByteOrder.BIG_ENDIAN)
         val count = if (data.getInt(0) == 0x74746366) data.getInt(8) else 1
-        // A bogus count must not turn a small file into millions of mapped faces.
-        require(count in 1..minOf(256, (data.limit() - 12) / 4))
+        require(count in 1..(data.limit() - 12) / 4)
+        // Bound the work a new document can request without dropping a previously accepted collection.
+        if (newImport) require(count <= 256)
         val faces = (0 until count).map { index ->
             val font = if (index == 0) first else Font.Builder(file).setTtcIndex(index).build()
             describe(font) to font
@@ -248,7 +249,7 @@ class TerminalFonts(private val context: Context) {
             val digest = sha.digest().joinToString("") { "%02x".format(it) }
             val dest = File(directory, "$digest.font")
             if (!dest.exists()) {
-                imported(temp, digest) // Validate every face before publishing it.
+                imported(temp, digest, newImport = true) // Validate every face before publishing it.
                 check(temp.renameTo(dest))
             }
             check(stored(dest))

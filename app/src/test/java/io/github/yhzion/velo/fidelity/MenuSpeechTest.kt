@@ -169,7 +169,8 @@ class MenuSpeechTest(private val width: ScanWidth) {
      * the attach control; the overview and its grid their session strip's chips; and the zoomed tabs their minimap (#174,
      * #188), whose picker lists the pane under a floating one in a row of its own.
      */
-    private val InScene = listOf("workspace-sidebar" to "remote-menu-", "workspace-docked" to "remote-menu-") +
+    private val InScene = listOf("settings-rail-right" to "workspace-minimized-menu",
+        "workspace-sidebar" to "remote-menu-", "workspace-docked" to "remote-menu-") +
         RailScenes.flatMap { listOf(it to "rail-connection", it to "rail-pane-menu") } +
         RailScenes.filter { it != "workspace-offline" }.map { it to "paste prompt of rail-pane-menu" } +
         listOf("workspace-compose" to "attach control", "compose-attachment" to "attach control", "workspace-overview" to "strip-chip-",
@@ -179,7 +180,7 @@ class MenuSpeechTest(private val width: ScanWidth) {
      * Openers only the unfolded width draws, by scene and kind: the workspace scenes draw the "Open" boards' data, with the dev session's last two
      * tabs (docker-compose, htop) listed.
      */
-    private val OnlyUnfolded = listOf("settings-rail-right" to "workspace-minimized-menu") +
+    private val OnlyUnfolded =
         listOf("workspace-sidebar", "workspace-docked").flatMap { listOf(it to "tab-row-docker-compose", it to "tab-row-htop") }
 
     /** The (scene, kind) menus that [width] must open. */

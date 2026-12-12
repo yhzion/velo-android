@@ -52,6 +52,7 @@ import io.github.yhzion.velo.TerminalFont
 import io.github.yhzion.velo.faceChoices
 import io.github.yhzion.velo.ui.theme.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -95,15 +96,16 @@ internal fun importedFace(fonts: List<TerminalFont>, slot: FontSlot): TerminalFa
 }
 
 /** A collection is one file. Clear every override that points into it before sending the new faces. */
-internal fun SettingsHost.deleteImportedFont(font: TerminalFont): Boolean {
-    val digest = importDigest(font.id) ?: return false
-    if (fontStore?.deleteImported(font.id) != true) return false
+internal suspend fun SettingsHost.deleteImportedFont(font: TerminalFont): Boolean = withContext(NonCancellable) {
+    val digest = importDigest(font.id) ?: return@withContext false
+    // Only the file work leaves the UI thread. Leaving the page cannot cancel repair after unlink.
+    if (!withContext(io) { fontStore?.deleteImported(font.id) == true }) return@withContext false
     val normal = importDigest(settings.font.id) == digest
     if (normal) settings.saveFont(TerminalFont.JETBRAINS)
     val slots = settings.styleFaces.filterValues { importDigest(it.family.id) == digest }.keys
     for (slot in slots) settings.saveFace(slot, null)
     if (normal || slots.isNotEmpty()) pushFont()
-    return true
+    true
 }
 
 @Composable
@@ -144,15 +146,18 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
         val digest = importDigest(font.id)
         val families = choices.filter { importDigest(it.id) == digest }
         VeloDialog("Remove imported font?", { removing = null }, "Delete", {
-            // Unlink and repair together, without a suspension where leaving the page could cancel the repair.
-            if (host.deleteImportedFont(font)) {
-                choices = choices - families.toSet()
-                error = null
-                removing = null
-            } else {
-                error = "Could not remove ${font.label}."
-                scope.launch { list.scrollToItem(0) }
-                removing = null
+            removing = null
+            loading = true
+            scope.launch {
+                val deleted = host.deleteImportedFont(font)
+                loading = false
+                if (deleted) {
+                    choices = choices.filterNot { importDigest(it.id) == digest }
+                    error = null
+                } else {
+                    error = "Could not remove ${font.label}."
+                    list.scrollToItem(0)
+                }
             }
         }, text = "Delete ${families.joinToString { it.label }} and all styles in this file from Velo? " +
             "An active font returns to JetBrains Mono and affected styles to Automatic.", destructive = true, focusCancel = true)
@@ -179,7 +184,9 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
         val rasterizer = renderer.value
         FontFamily(synchronized(rasterizer) { rasterizer.regularFaceOf(font) })
     }.also { faces[font.id] = it }
-    val preview by produceState<FontFamily?>(null, selected.id) { value = runCatching { faceOf(selected) }.getOrNull() }
+    val preview by key(selected.id) {
+        produceState<Result<FontFamily>?>(null) { value = runCatching { faceOf(selected) } }
+    }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             loading = true
@@ -309,7 +316,7 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
 
 /** The chosen font's sample, on the terminal's black: a line in the font, and what it is at which size. */
 @Composable
-private fun FontSample(font: TerminalFont, face: FontFamily?, size: String) {
+private fun FontSample(font: TerminalFont, preview: Result<FontFamily>?, size: String) {
     val c = VeloTheme.surface
     val shape = rounded(VeloTheme.radii.group)
     Column(
@@ -317,9 +324,17 @@ private fun FontSample(font: TerminalFont, face: FontFamily?, size: String) {
             .border(VeloTheme.sizes.edge, c.divider, shape).padding(VeloTheme.space.s16),
         verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(6.dp)),
     ) {
-        Text("Aa 0O 1Il  ->  {code}", Modifier.fillMaxWidth().testTag("font-sample-text"), style = textAt(17f).copy(fontFamily = face),
-            color = c.text, maxLines = 1, overflow = TextOverflow.Clip, softWrap = false)
-        Text("${font.label} · $size px in the terminal", Modifier.fillMaxWidth().testTag("font-sample-caption"), style = VeloTheme.type.caption, color = c.secondary)
+        val face = preview?.getOrNull()
+        if (preview == null) {
+            Text("Loading preview", style = VeloTheme.type.caption, color = c.secondary)
+        } else if (face == null) {
+            Text("Could not load the preview of ${font.label}.", Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = VeloTheme.type.caption, color = c.dangerText)
+        } else {
+            Text("Aa 0O 1Il  ->  {code}", Modifier.fillMaxWidth().testTag("font-sample-text"), style = textAt(17f).copy(fontFamily = face),
+                color = c.text, maxLines = 1, overflow = TextOverflow.Clip, softWrap = false)
+            Text("${font.label} · terminal size $size", Modifier.fillMaxWidth().testTag("font-sample-caption"), style = VeloTheme.type.caption, color = c.secondary)
+        }
     }
 }
 

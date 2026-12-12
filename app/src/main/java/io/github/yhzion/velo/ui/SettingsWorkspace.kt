@@ -2,9 +2,11 @@ package io.github.yhzion.velo.ui
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
@@ -28,8 +30,8 @@ import io.github.yhzion.velo.ui.theme.VeloTheme
 
 internal const val OverviewCaption = "Arrange tab previews."
 internal const val RailCaption = "Dynamic can switch sides."
-internal const val SwitchCaption = "Move the rail to the other side."
-internal const val LastTabCaption = "Close asks before ending the session."
+internal const val SwitchCaption = "Change rail sides."
+internal const val LastTabCaption = "Keep leaves it open. Close asks first."
 internal const val BalanceCaption = "Only for changes on this device."
 
 /** SettingRow has no subtitle slot. Keep both lines together beside the control at ordinary widths. */
@@ -40,10 +42,11 @@ internal fun WorkspaceChoice(label: String, caption: String, tag: String, saidBy
         modifier = Modifier.groupBleed().shownSetting(tag).testTag("$tag-row").fillMaxWidth().groupInset()
             .heightIn(min = VeloTheme.sizes.row).padding(vertical = VeloTheme.space.s4),
         content = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(2.dp))) {
                 Text(label, Modifier.testTag("$tag-label").saidElsewhere(label, saidByControl),
                     style = VeloTheme.type.body, color = VeloTheme.surface.text)
-                Text(caption, Modifier.testTag("$tag-caption"), style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
+                Text(caption, Modifier.testTag("$tag-caption").saidElsewhere(caption, saidByControl),
+                    style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
             }
             Box { control() }
         },
@@ -67,8 +70,8 @@ internal fun WorkspaceChoice(label: String, caption: String, tag: String, saidBy
 @Composable
 internal fun WorkspaceSettings(host: SettingsHost) {
     val s = host.settings
-    Column(Modifier.fillMaxWidth().testTag("workspace-content")) {
-        GroupHeader("Layout", first = true)
+    Column(Modifier.fillMaxWidth().testTag("workspace-content").padding(bottom = VeloTheme.space.s24)) {
+        GroupHeader("Layout", Modifier.testTag("workspace-layout-header"), first = true)
         GroupCard {
             OverviewLayoutSetting(s)
             GroupDivider()
@@ -76,19 +79,29 @@ internal fun WorkspaceSettings(host: SettingsHost) {
             GroupDivider()
             CapsuleCornerRow(shownCorner(s.capsuleCorner), s::saveCapsuleCorner)
         }
-        GroupHeader("Tabs & splits", first = true)
+        GroupHeader("Tabs & splits", Modifier.testTag("workspace-tabs-header"))
         GroupCard {
             WorkspaceChoice("Closing last tab", LastTabCaption, tag = "workspace-last-tab") {
-                VeloSegmented(LastTabClose.entries, s.lastTabClose, { if (it == LastTabClose.KeepSession) "Keep" else "Close" }, Modifier.testTag("workspace-last-tab-options"),
+                // At large text let whole choices wrap below the label instead of squeezing two cells beside it.
+                val compact = LocalDensity.current.fontScale <= 1f
+                VeloSegmented(LastTabClose.entries, s.lastTabClose, { it.label },
+                    Modifier.then(if (compact) Modifier.widthIn(max = VeloTheme.medium(208.dp)) else Modifier)
+                        .testTag("workspace-last-tab-options"),
+                    cellPadding = VeloTheme.space.s4, stretch = compact,
                     optionTag = { "workspace-last-tab-${it.saved}-option" }, onPick = s::saveLastTabClose)
             }
             GroupDivider()
             SettingRow("Undo Close lasts", tag = "workspace-undo-close") {
-                VeloSegmented(UndoCloseLasts.entries, s.undoCloseLasts, { it.label }, Modifier.testTag("workspace-undo-close-options"),
-                    cellPadding = 4.dp, optionTag = { "workspace-undo-close-${it.saved}-option" }) { lasts ->
-                    s.saveUndoCloseLasts(lasts)
-                    // Every remote's core hears it: the next close anywhere is held for that time.
-                    host.pushSetting(UNDO_CLOSE_SETTING, lasts.secs)
+                BoxWithConstraints {
+                    // Five equal cells keep Off easy to tap. Leave room for the longest word on two-line labels.
+                    val share = maxWidth >= VeloTheme.medium(320.dp) && LocalDensity.current.fontScale <= 1f
+                    VeloSegmented(UndoCloseLasts.entries, s.undoCloseLasts, { it.label }, Modifier.testTag("workspace-undo-close-options"),
+                        cellPadding = if (share) VeloTheme.space.s4 else VeloTheme.space.s16, stretch = share,
+                        optionTag = { "workspace-undo-close-${it.saved}-option" }) { lasts ->
+                        s.saveUndoCloseLasts(lasts)
+                        // Every remote's core hears it: the next close anywhere is held for that time.
+                        host.pushSetting(UNDO_CLOSE_SETTING, lasts.secs)
+                    }
                 }
             }
             GroupDivider()
@@ -98,8 +111,8 @@ internal fun WorkspaceSettings(host: SettingsHost) {
                 host.pushSetting("autoBalanceSplits", on)
             }, subtitle = BalanceCaption, tag = "workspace-auto-balance")
         }
-        GroupHeader("Device", first = true)
-        GroupCard {
+        GroupHeader("Device", Modifier.testTag("workspace-device-header"))
+        GroupCard(Modifier.testTag("workspace-device-group")) {
             SwitchRow("Keep screen on while using Velo", s.keepScreenOn, s::saveKeepScreenOn, tag = "workspace-keep-screen-on")
         }
     }

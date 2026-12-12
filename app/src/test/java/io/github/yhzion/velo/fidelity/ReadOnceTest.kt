@@ -218,13 +218,13 @@ class ReadOnceTest {
 
     @Test fun theSwitchActionMenuSaysItsDescriptionOnce() {
         scene("settings-rail-dynamic")
-        assertEquals(listOf("Switch action: Double tap rail"), said("workspace-rail-switch-action-menu"))
+        assertEquals(listOf("Switch action: Double tap rail. Change rail sides."), said("workspace-rail-switch-action-menu"))
         assertStillActs("workspace-rail-switch-action-menu", Role.DropdownList)
     }
 
     @Test fun theSwitchActionRowSaysItsLabelOnce() {
         scene("settings-rail-dynamic")
-        assertMenuRowSaysItsLabelOnce("workspace-rail-switch-action", "Switch action: Double tap rail", "Double tap rail", "Move the rail to the other side.")
+        assertMenuRowSaysItsLabelOnce("workspace-rail-switch-action", "Switch action: Double tap rail. Change rail sides.", "Double tap rail")
     }
 
     @Test fun aDimmedShakeSaysItsNameAndItsNoteOnce() {
@@ -281,11 +281,11 @@ class ReadOnceTest {
     }
 
     /**
-     * The row tagged `<tag>-row` has its optional caption then its menu button, which says [said] ("<label>: <value>"): the label is
+     * The row tagged `<tag>-row` has one stop: its menu button says [said], with any caption after the value. The label is
      * heard once. The button is still a dropdown that a tap opens, on a menu where [value] is the selected choice.
      */
-    private fun assertMenuRowSaysItsLabelOnce(tag: String, said: String, value: String, caption: String? = null) {
-        assertEquals(listOfNotNull(caption, said).map { listOf(it) }, rowStops(tag))
+    private fun assertMenuRowSaysItsLabelOnce(tag: String, said: String, value: String) {
+        assertEquals(listOf(listOf(said)), rowStops(tag))
         assertStillActs("$tag-menu", Role.DropdownList)
         compose.onNodeWithTag("$tag-menu").performClick()
         compose.waitForIdle()

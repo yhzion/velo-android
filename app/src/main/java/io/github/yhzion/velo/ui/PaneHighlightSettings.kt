@@ -272,7 +272,8 @@ private fun CustomHighlightPicker(rgb: Int, picker: MutableState<Hsv>, onPick: (
         onPick(next.rgb())
     }
     // The search's "Custom color" ([SettingsCatalog]) is this picker: a page opened at it marks it.
-    Column(Modifier.shownSetting("appearance-highlight-picker").fillMaxWidth().padding(vertical = sizes.menuPadding),
+    Column(Modifier.shownSetting("appearance-highlight-picker").fillMaxWidth()
+        .padding(horizontal = VeloTheme.space.s16, vertical = sizes.menuPadding),
         verticalArrangement = Arrangement.spacedBy(sizes.menuPadding)) {
         SaturationBrightness(hsv, ::set)
         Text("Hue", style = VeloTheme.type.caption, color = c.secondary)
@@ -318,7 +319,7 @@ private fun SaturationBrightness(hsv: Hsv, onChange: (Hsv) -> Unit) {
     val change by rememberUpdatedState(onChange)
     val hue = opaque(Hsv(hsv.h, 1f, 1f).rgb())
     Box(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("highlight-sv").height(148.dp).clip(rounded(VeloTheme.radii.paneCompact))
+        Modifier.fillMaxWidth().testTag("highlight-sv").height(VeloTheme.medium(148.dp)).clip(rounded(VeloTheme.radii.paneCompact))
             .clearAndSetSemantics {}
             // Only drags starting on the square belong to it. Leave a gutter on either side for scrolling.
             .pointerInput(Unit) {
