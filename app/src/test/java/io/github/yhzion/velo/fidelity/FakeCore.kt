@@ -287,6 +287,26 @@ class ShadowVeloCore {
         @JvmStatic @Implementation fun panePointerScroll(core: Long, block: String, dxPx: Float, dyPx: Float, xPx: Float, yPx: Float) {
             pointerScrolls += "$block $dxPx $dyPx $xPx $yPx"
         }
+
+        /** Cores passed to `destroy`, in order, since a test last cleared it (#911). */
+        val destroyedCores = CopyOnWriteArrayList<Long>()
+        @JvmStatic @Implementation fun destroy(core: Long) {
+            destroyedCores += core
+        }
+
+        /**
+         * Each `paneFind` call recorded as `block:needle:direction:topInsetPx`, plus an optional
+         * hook [onPaneFind] for concurrency tests (#911). Never fakes native search answers for UI
+         * tests: returns 0L (Robolectric's default for unshadowed Long methods). A test that sets
+         * [onPaneFind] clears it in `finally`.
+         */
+        val finds = CopyOnWriteArrayList<String>()
+        @Volatile var onPaneFind: (() -> Unit)? = null
+        @JvmStatic @Implementation fun paneFind(core: Long, block: String, needle: String, direction: Int, topInsetPx: Int): Long {
+            finds += "$block:$needle:$direction:$topInsetPx"
+            onPaneFind?.invoke()
+            return 0L
+        }
     }
 }
 

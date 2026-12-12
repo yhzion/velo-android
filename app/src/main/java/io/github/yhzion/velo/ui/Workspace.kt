@@ -864,7 +864,7 @@ internal fun Workspace(
         } else LaunchedEffect(block) { copyModeFor = null }
     }
     val copySearchBlock = copyModeFor?.takeIf { copyModeSearching && it in keyboardPanes && !settingsOpen }
-    paneSearch.targetBlock = activeSearch ?: copySearchBlock
+    val searchedBlock = activeSearch ?: copySearchBlock
     val requestedMenu = menuFor
     val openPaneMenu = requestedMenu?.takeIf { it in keyboardPanes }
     val railTarget = railMenuFor?.takeIf { it in visiblePanes }
@@ -998,8 +998,11 @@ internal fun Workspace(
     // just like Close, and the newly shown terminal needs its own input connection.
     var searchHadFocus by remember { mutableStateOf(false) }
     fun closeSearch() { searchFor = null }
-    paneSearch.onClose = {
-        if (copyModeSearching) copyModeSearching = false else closeSearch()
+    SideEffect {
+        paneSearch.targetBlock = searchedBlock
+        paneSearch.onClose = {
+            if (copyModeSearching) copyModeSearching = false else closeSearch()
+        }
     }
     LaunchedEffect(activeSearch, canAcceptInput) {
         if (activeSearch != null) searchHadFocus = true

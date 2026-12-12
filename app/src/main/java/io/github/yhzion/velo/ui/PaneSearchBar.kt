@@ -78,20 +78,28 @@ import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.ui.theme.OverlaySurface
 import io.github.yhzion.velo.ui.theme.SearchColors
 import io.github.yhzion.velo.ui.theme.VeloTheme
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 internal const val SEARCH_COLORS_SETTING = "searchColors"
 internal const val SEARCH_DEBOUNCE_MS = 150L
 internal const val SEARCH_SPINNER_DELAY_MS = 150L
 internal const val SEARCH_TICK_DELAY_MS = 120L
+internal const val SEARCH_IDLE_REFRESH_MS = 500L
 internal const val SEARCH_ANIM_MS = 150
 internal val SEARCH_NARROW_PANE_WIDTH = 264.dp
 
@@ -118,6 +126,52 @@ internal class PaneSearchHost {
 }
 
 internal val LocalPaneSearch = staticCompositionLocalOf<PaneSearchHost?> { null }
+
+/**
+ * Serializes off-UI-thread `find` calls for one connection and drops stale work (#911).
+ * Every query change, clear or close advances [block]'s epoch on the UI thread before launching
+ * its call; each serialized call re-checks the epoch inside [orderLock] after acquiring [mutex]
+ * so a cancelled coroutine's late query find can never land after a clear.
+ */
+internal class SearchFindGate(
+    private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
+) {
+    private val mutex = Mutex()
+    private val orderLock = Any()
+    private val epochs = ConcurrentHashMap<String, AtomicLong>()
+
+    private fun counter(block: String): AtomicLong = epochs.computeIfAbsent(block) { AtomicLong(0L) }
+
+    fun advance(block: String): Long = counter(block).incrementAndGet()
+
+    suspend fun runIfCurrent(block: String, expectedEpoch: Long, call: () -> Long): Long? =
+        withContext(dispatcher) {
+            mutex.withLock {
+                synchronized(orderLock) {
+                    if (counter(block).get() != expectedEpoch) return@withLock null
+                    call()
+                }
+            }
+        }
+
+    suspend fun runClear(block: String, expectedEpoch: Long, call: () -> Long): Long? =
+        withContext(NonCancellable + dispatcher) {
+            mutex.withLock {
+                synchronized(orderLock) {
+                    if (counter(block).get() != expectedEpoch) return@withLock null
+                    call()
+                }
+            }
+        }
+
+    /** Synchronous clear for `onDispose`: advances [block]'s epoch and clears under [orderLock]. */
+    fun clearSync(block: String, call: () -> Long) {
+        val clearEpoch = advance(block)
+        synchronized(orderLock) {
+            if (counter(block).get() == clearEpoch) call()
+        }
+    }
+}
 
 /** Decoded result of `VeloCore.paneFind` / `HostConnection.find`. */
 internal sealed interface NativeFindResult {
@@ -229,12 +283,16 @@ internal fun PaneSearchOverlay(
             wasActive = true
         } else if (wasActive) {
             wasActive = false
-            withContext(Dispatchers.Default) { conn.find(block, "", 0, 0) }
+            val clearEpoch = conn.searchGate.advance(block)
+            conn.searchGate.runClear(block, clearEpoch) { conn.find(block, "", 0, 0) }
         }
     }
     DisposableEffect(conn, block) {
         onDispose {
-            if (wasActive) conn.find(block, "", 0, 0)
+            if (wasActive) {
+                wasActive = false
+                conn.searchGate.clearSync(block) { conn.find(block, "", 0, 0) }
+            }
         }
     }
     AnimatedVisibility(
@@ -251,14 +309,76 @@ internal fun PaneSearchOverlay(
             onQueryChange = { host.query = it },
             onClose = host.onClose,
             active = active,
+            clearOnDispose = false,
         )
     }
 }
 
 /**
+ * Runs one open non-empty search query until cancelled or superseded (#911).
+ *
+ * Debounces user edits ([debounce]), serializes every call through [gate], ticks at
+ * [SEARCH_TICK_DELAY_MS] while the core reports `pending`, and after each terminal answer waits
+ * [SEARCH_IDLE_REFRESH_MS] before re-running `find(query, 0, insetPx)`. That idle re-feed is
+ * Ghostty's own contract (`search.h`: "keep feeding periodically while the search is in use, even
+ * after it reports complete") so new terminal output updates counts and highlights without the
+ * removed per-keystroke 16 ms / 200 ms UI-thread loop. Across a refresh, the previous terminal
+ * text stays in the count slot until a refreshed terminal answer replaces it, and the spinner
+ * appears only if a scan stays pending past [SEARCH_SPINNER_DELAY_MS].
+ */
+internal suspend fun runPaneSearchLoop(
+    block: String,
+    query: String,
+    debounce: Boolean,
+    gate: SearchFindGate,
+    epoch: Long,
+    currentInsetPx: () -> Int,
+    onState: ((PaneSearchState) -> PaneSearchState) -> Unit,
+    invokeFind: (needle: String, direction: Int, topInsetPx: Int) -> Long,
+) = coroutineScope {
+    if (debounce) delay(SEARCH_DEBOUNCE_MS)
+    var firstRun = true
+    while (true) {
+        if (firstRun) onState { it.onSearchStarted() }
+        var spinner: Job? = if (firstRun) {
+            launch {
+                delay(SEARCH_SPINNER_DELAY_MS)
+                onState { it.onSpinnerDue() }
+            }
+        } else null
+        try {
+            while (true) {
+                val raw = gate.runIfCurrent(block, epoch) { invokeFind(query, 0, currentInsetPx()) } ?: return@coroutineScope
+                val decoded = decodeFindResult(raw)
+                if (decoded is NativeFindResult.Found && decoded.pending) {
+                    if (spinner == null) {
+                        onState { it.onSearchStarted() }
+                        spinner = launch {
+                            delay(SEARCH_SPINNER_DELAY_MS)
+                            onState { it.onSpinnerDue() }
+                        }
+                    }
+                    delay(SEARCH_TICK_DELAY_MS)
+                    continue
+                }
+                spinner?.cancel()
+                spinner = null
+                onState { it.onNativeResult(decoded) }
+                break
+            }
+        } finally {
+            spinner?.cancel()
+        }
+        firstRun = false
+        delay(SEARCH_IDLE_REFRESH_MS)
+    }
+}
+
+/**
  * Event-driven pane search bar shared by Workspace search and copy-mode search (#911).
- * Debounces typed queries, executes native `find` off the UI thread, ticks only while the core
- * reports `pending`, and reports its measured bottom offset as a top inset for scroll-to-hit.
+ * Debounces typed queries, executes native `find` off the UI thread through `conn.searchGate`,
+ * ticks at 120 ms while pending, refreshes at 500 ms idle so terminal output updates hits and
+ * counts, and reports its measured bottom offset as a top inset for scroll-to-hit.
  */
 @Composable
 internal fun PaneSearchBar(
@@ -270,12 +390,14 @@ internal fun PaneSearchBar(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     active: Boolean = true,
+    clearOnDispose: Boolean = true,
 ) {
     var state by remember(conn, block) { mutableStateOf(PaneSearchState(query = query)) }
     // A retained non-empty query when opening runs right away; user edits debounce by 150 ms.
     var debounceNext by remember(conn, block) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var navJob by remember(conn, block) { mutableStateOf<Job?>(null) }
+    var activeEpoch by remember(conn, block) { mutableStateOf(0L) }
     val defaultInsetPx = with(LocalDensity.current) { (8.dp + 48.dp).roundToPx() }
     var barBottomPx by remember { mutableIntStateOf(0) }
     val currentInsetPx by rememberUpdatedState(if (barBottomPx > 0) barBottomPx else defaultInsetPx)
@@ -285,22 +407,22 @@ internal fun PaneSearchBar(
     fun move(step: Int) {
         if (!currentActive || !state.canNavigate) return
         val targetQuery = currentQuery
+        val targetEpoch = activeEpoch
         if (targetQuery.isEmpty()) return
         navJob?.cancel()
         navJob = scope.launch {
-            val raw = withContext(Dispatchers.Default) {
+            val raw = conn.searchGate.runIfCurrent(block, targetEpoch) {
                 conn.find(block, targetQuery, step, currentInsetPx)
-            }
+            } ?: return@launch
             if (currentQuery != targetQuery || !currentActive) return@launch
             var decoded = decodeFindResult(raw)
             while (decoded is NativeFindResult.Found && decoded.pending) {
                 delay(SEARCH_TICK_DELAY_MS)
                 if (currentQuery != targetQuery || !currentActive) return@launch
-                decoded = decodeFindResult(
-                    withContext(Dispatchers.Default) {
-                        conn.find(block, targetQuery, 0, currentInsetPx)
-                    },
-                )
+                val nextRaw = conn.searchGate.runIfCurrent(block, targetEpoch) {
+                    conn.find(block, targetQuery, 0, currentInsetPx)
+                } ?: return@launch
+                decoded = decodeFindResult(nextRaw)
             }
             if (currentQuery == targetQuery && currentActive) {
                 state = state.onNativeResult(decoded)
@@ -311,38 +433,32 @@ internal fun PaneSearchBar(
     LaunchedEffect(conn, block, query, active) {
         navJob?.cancel()
         if (!active) return@LaunchedEffect
+        val epoch = conn.searchGate.advance(block)
+        activeEpoch = epoch
         if (query.isEmpty()) {
             state = state.onEmpty()
-            withContext(Dispatchers.Default) { conn.find(block, "", 0, 0) }
+            conn.searchGate.runClear(block, epoch) { conn.find(block, "", 0, 0) }
             return@LaunchedEffect
         }
         state = state.onQueryChanged(query)
-        if (debounceNext) delay(SEARCH_DEBOUNCE_MS)
+        val shouldDebounce = debounceNext
         debounceNext = true
-        state = state.onSearchStarted()
-        val spinner = launch {
-            delay(SEARCH_SPINNER_DELAY_MS)
-            state = state.onSpinnerDue()
-        }
-        try {
-            while (true) {
-                val raw = withContext(Dispatchers.Default) { conn.find(block, query, 0, currentInsetPx) }
-                val decoded = decodeFindResult(raw)
-                if (decoded is NativeFindResult.Found && decoded.pending) {
-                    delay(SEARCH_TICK_DELAY_MS)
-                    continue
-                }
-                spinner.cancel()
-                state = state.onNativeResult(decoded)
-                break
-            }
-        } finally {
-            spinner.cancel()
-        }
+        runPaneSearchLoop(
+            block = block,
+            query = query,
+            debounce = shouldDebounce,
+            gate = conn.searchGate,
+            epoch = epoch,
+            currentInsetPx = { currentInsetPx },
+            onState = { transform -> state = transform(state) },
+            invokeFind = { needle, dir, inset -> conn.find(block, needle, dir, inset) },
+        )
     }
 
-    DisposableEffect(conn, block) {
-        onDispose { conn.find(block, "", 0, 0) }
+    if (clearOnDispose) {
+        DisposableEffect(conn, block) {
+            onDispose { conn.searchGate.clearSync(block) { conn.find(block, "", 0, 0) } }
+        }
     }
 
     val focus = remember { FocusRequester() }

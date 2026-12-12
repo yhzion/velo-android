@@ -3327,6 +3327,38 @@ test "find keeps the selected match below the search bar's top inset (#911)" {
     try std.testing.expectEqual(@as(f32, 48), zoomed.pan_y);
 }
 
+test "find survives terminal writes and re-feeds to count and highlight new matches (#911)" {
+    const pane = try newPane();
+    defer pane.destroy();
+    pane.setFontSizePx(10); // 6x12 cells
+    pane.resize(20, 6, 6, 12);
+    pane.surface_w = 120;
+    pane.surface_h = 72;
+    pane.write("first err\r\n");
+
+    const initial = try findComplete(pane, "err", 0);
+    try std.testing.expectEqual(@as(u32, 1), initial.count);
+    try std.testing.expectEqual(@as(u32, 1), initial.position);
+    const first_hit = pane.search_hit.?;
+    try std.testing.expectEqual(@as(usize, 1), pane.search_hits.items.len);
+
+    // New output arrives while search is open: search state and existing highlights stay intact
+    // instead of vanishing on `bump()`.
+    pane.write("second err\r\n");
+    try std.testing.expect(pane.search != null);
+    try std.testing.expect(pane.search_hit != null);
+    try std.testing.expectEqual(first_hit, pane.search_hit.?);
+    try std.testing.expectEqual(@as(usize, 1), pane.search_hits.items.len);
+
+    // The next find re-feeds (`search_gen != generation()`), picks up the new match, and keeps
+    // the previously selected hit active (now index 2 of 2, newest first).
+    const refreshed = try findComplete(pane, "err", 0);
+    try std.testing.expectEqual(@as(u32, 2), refreshed.count);
+    try std.testing.expectEqual(@as(u32, 2), refreshed.position);
+    try std.testing.expectEqual(first_hit, pane.search_hit.?);
+    try std.testing.expectEqual(@as(usize, 2), pane.search_hits.items.len);
+}
+
 test {
     _ = @import("test_links.zig");
     // The renderer's own tests (its GL-free part).

@@ -846,8 +846,9 @@ pub const Pane = struct {
     }
 
     fn bump(self: *Pane) void {
-        self.setSearchHitLocked(null);
-        self.clearSearchHitsLocked();
+        // Keep any active search and its viewport hits across terminal writes, resizes and theme
+        // changes (#911); `find` re-feeds when `search_gen != generation()`, while snapshot
+        // restore explicitly tears down the old terminal's search in `decodeSnapshot`.
         _ = self.gen.fetchAdd(1, .release);
         self.wake = true;
         self.lock.signal();
@@ -2342,6 +2343,11 @@ pub const Pane = struct {
             const need_rows_f = @ceil((inset - self.pad) / cell_h);
             const min_vp_row: u32 = @min(@as(u32, @intFromFloat(need_rows_f)), rows -| 1);
             if (start.y < min_vp_row) {
+                // Known tradeoff against the design sheet's "Keep clear" clause (#911): when
+                // scrollback is empty (alternate-screen programs such as vim/less/htop, or a
+                // fresh session) and the grid fits the surface, `bar.offset == 0` and
+                // `clampPanBoundsLocked` clamps `pan_y` to `[0, max_y]`, so a match in the
+                // bar's top rows cannot be pushed below the bar without resizing the PTY.
                 var bar: c.GhosttyTerminalScrollbar = .{};
                 if (c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar) == c.GHOSTTY_SUCCESS and bar.offset > 0) {
                     const shift: u64 = @min(bar.offset, @as(u64, min_vp_row - start.y));

@@ -33,6 +33,7 @@ import io.github.yhzion.velo.ui.UNDO_CLOSE_SETTING
 import io.github.yhzion.velo.ui.cursorSetting
 import io.github.yhzion.velo.ui.SEARCH_COLORS_SETTING
 import io.github.yhzion.velo.ui.searchColorsSetting
+import io.github.yhzion.velo.ui.SearchFindGate
 import io.github.yhzion.velo.ui.theme.VeloPalettes
 import io.github.yhzion.velo.ui.ComposerAttachment
 import io.github.yhzion.velo.ui.ForwardAnswer
@@ -154,11 +155,12 @@ open class HostConnection(
     /**
      * The calls into the core off the main thread: a dial that waited for [CoreEnv.cas] connects on the thread
      * that opened it, so it need not wait for the main thread, which is busy drawing the first frame then. And
-     * [refreshClientLabel] is told from that thread and from the main thread both, each under this lock, so that
-     * the two never tell over each other. The lock keeps all of them apart from [destroyCore].
+     * [refreshClientLabel] is told from that thread and from the main thread both, and [find] runs off the
+     * main thread, each under this lock, so that none tells over another and all stay apart from [destroyCore].
      */
     private val coreLock = Any()
-    /** True while the first dial waits (for the node, or the SSH pool, to start): nothing dials yet. */
+    /** Serializes off-UI-thread search finds and drops cancelled/stale queries before they reach [find] (#911). */
+    internal val searchGate = SearchFindGate()
     val waitingToDial: Boolean get() = waiting
     /** The app's store of saved remotes ([CoreEnv.store]): the tabs muted on this remote are kept in it (#644). */
     val store: HostStore get() = env.store
@@ -787,7 +789,9 @@ open class HostConnection(
     /** A palette jump of the pane's viewport; true when it moved. Local: nothing is sent to the program. */
     fun jump(block: String, to: PaneJump): Boolean = !destroyed && VeloCore.paneJump(core, block, to.ordinal)
     fun find(block: String, needle: String, direction: Int = 0, topInsetPx: Int = 0): Long =
-        if (destroyed) -1 else VeloCore.paneFind(core, block, needle, direction, topInsetPx)
+        synchronized(coreLock) {
+            if (destroyed) -1 else VeloCore.paneFind(core, block, needle, direction, topInsetPx)
+        }
     fun viewportText(block: String): String = if (destroyed) "" else VeloCore.paneCopy(core, block, true)
     /** Select the word at pane-local pixel (x, y), or clear on a blank cell. */
     fun selectWord(block: String, x: Float, y: Float) {

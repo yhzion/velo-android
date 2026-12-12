@@ -54,6 +54,17 @@ import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloPalettes
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -279,14 +290,205 @@ class PaneSearchBarTest {
         assertEquals(240f, narrowWidth.value, 1f)
     }
 
-    @Test fun paneSearchHostRetainsQueryAcrossCloseAndPaneSwitch() {
+    @Test fun paneSearchOverlayRetainsQueryAcrossPaneSwitchAndCloseReopen() {
         val host = PaneSearchHost()
-        host.targetBlock = "block:one"
-        host.query = "needle"
-        host.targetBlock = null
-        assertEquals("needle", host.query)
-        host.targetBlock = "block:two"
-        assertEquals("needle", host.query)
+        val state = UiState(
+            status = "connected",
+            server = "velo",
+            session = "s",
+            window = "w1",
+            focused = "a",
+            windows = listOf(
+                WindowInfo(
+                    "w1",
+                    layout = LayoutNode(
+                        dir = "row",
+                        ratio = 0.5f,
+                        first = LayoutNode(block = "a"),
+                        second = LayoutNode(block = "b"),
+                    ),
+                ),
+            ),
+        )
+        val conn = fakeConnection(ApplicationProvider.getApplicationContext(), state)
+        try {
+            compose.setContent {
+                VeloTheme {
+                    Box {
+                        PaneSearchOverlay(host, conn, "a", "Pane A")
+                        PaneSearchOverlay(host, conn, "b", "Pane B")
+                    }
+                }
+            }
+            fun settle() {
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(300)
+                compose.waitForIdle()
+            }
+            // Open on Pane A and type a query.
+            host.targetBlock = "a"
+            settle()
+            compose.onNode(hasSetTextAction() and hasContentDescription("Find in Pane A")).performTextInput("retained")
+            settle()
+
+            // Close search, then open on Pane B: the composed field carries the retained query.
+            host.targetBlock = null
+            settle()
+            compose.onNodeWithTag("pane-search-bar").assertDoesNotExist()
+
+            host.targetBlock = "b"
+            settle()
+            compose.onNode(hasSetTextAction() and hasContentDescription("Find in Pane B")).assertIsDisplayed()
+            compose.onNodeWithText("retained").assertIsDisplayed()
+        } finally {
+            conn.destroy()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun searchLoopRefreshesAfterIdleIntervalWhileKeepingTerminalTextStable() = runTest {
+        val gate = SearchFindGate(StandardTestDispatcher(testScheduler))
+        val epoch = gate.advance("b1")
+        var state = PaneSearchState(query = "err")
+        val calls = mutableListOf<String>()
+        // 1st call: 1 of 1 (terminal); 2nd call (idle refresh): pending; 3rd call: 2 of 2 (terminal).
+        val answers = ArrayDeque(
+            listOf(
+                (1L shl 32) or 1L,
+                (1L shl 62) or (1L shl 32) or 1L,
+                (2L shl 32) or 2L,
+            ),
+        )
+        val job = launch {
+            runPaneSearchLoop(
+                block = "b1",
+                query = "err",
+                debounce = false,
+                gate = gate,
+                epoch = epoch,
+                currentInsetPx = { 48 },
+                onState = { transform -> state = transform(state) },
+                invokeFind = { needle, dir, inset ->
+                    calls += "$needle:$dir:$inset"
+                    if (answers.isNotEmpty()) answers.removeFirst() else (2L shl 32) or 2L
+                },
+            )
+        }
+        try {
+            runCurrent()
+            assertEquals(1, calls.size)
+            assertEquals(SearchCountSlot.Text("1 of 1", "1 of 1", CountTone.Primary), state.countSlot)
+
+            // Before 500 ms idle passes, no extra call fires and "1 of 1" stays shown.
+            advanceTimeBy(SEARCH_IDLE_REFRESH_MS - 1)
+            runCurrent()
+            assertEquals(1, calls.size)
+            assertEquals(SearchCountSlot.Text("1 of 1", "1 of 1", CountTone.Primary), state.countSlot)
+
+            // At 500 ms idle, refresh fires with direction=0; pending result keeps "1 of 1" stable
+            // (no flicker while < 150 ms spinner delay).
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(2, calls.size)
+            assertEquals("err:0:48", calls[1])
+            assertEquals(SearchCountSlot.Text("1 of 1", "1 of 1", CountTone.Primary), state.countSlot)
+
+            // Next 120 ms pending tick lands with terminal "2 of 2" before the 150 ms spinner delay.
+            advanceTimeBy(SEARCH_TICK_DELAY_MS)
+            runCurrent()
+            assertEquals(3, calls.size)
+            assertEquals(SearchCountSlot.Text("2 of 2", "2 of 2", CountTone.Primary), state.countSlot)
+        } finally {
+            job.cancel()
+        }
+    }
+
+    @Test fun findAfterDestroyReturnsUnavailableAndInFlightFindBlocksCoreDestroy() {
+        ShadowVeloCore.finds.clear()
+        ShadowVeloCore.destroyedCores.clear()
+        val window = WindowInfo("tab", layout = LayoutNode(block = "b1"))
+        val conn = fakeConnection(ApplicationProvider.getApplicationContext(), UiState(status = "connected", window = window.id, windows = listOf(window)))
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        ShadowVeloCore.onPaneFind = {
+            entered.countDown()
+            release.await(5, TimeUnit.SECONDS)
+        }
+        try {
+            var inFlightResult = -99L
+            val worker = Thread { inFlightResult = conn.find("b1", "inflight", 0, 0) }
+            worker.start()
+            assertTrue("paneFind did not start", entered.await(2, TimeUnit.SECONDS))
+
+            // Destroying while paneFind holds coreLock must NOT reach VeloCore.destroy yet.
+            conn.destroy()
+            Thread.sleep(50)
+            assertTrue("VeloCore.destroy ran while paneFind was still in flight", ShadowVeloCore.destroyedCores.isEmpty())
+
+            release.countDown()
+            worker.join(2000)
+            assertEquals(0L, inFlightResult)
+
+            // Once paneFind returned, destroyCore finishes.
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (ShadowVeloCore.destroyedCores.isEmpty() && System.nanoTime() < deadline) Thread.sleep(10)
+            assertFalse("VeloCore.destroy never ran after paneFind finished", ShadowVeloCore.destroyedCores.isEmpty())
+
+            // A find called after destroy returns -1 without touching VeloCore.paneFind.
+            val countBefore = ShadowVeloCore.finds.size
+            assertEquals(-1L, conn.find("b1", "after-destroy", 0, 0))
+            assertEquals(countBefore, ShadowVeloCore.finds.size)
+        } finally {
+            ShadowVeloCore.onPaneFind = null
+            release.countDown()
+            conn.destroy()
+        }
+    }
+
+    @Test fun cancelledQueryFindNeverLandsAfterClear() = runBlocking {
+        // Case 1: query find already in flight when clear arrives — clear waits on mutex and lands last.
+        val gate = SearchFindGate(Dispatchers.Default)
+        val calls = CopyOnWriteArrayList<String>()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val queryEpoch = gate.advance("b1")
+        val queryJob = launch(Dispatchers.Default) {
+            gate.runIfCurrent("b1", queryEpoch) {
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS)
+                calls += "find:err"
+                (1L shl 32) or 1L
+            }
+        }
+        assertTrue("query find did not enter gate", entered.await(2, TimeUnit.SECONDS))
+        queryJob.cancel()
+        val clearEpoch = gate.advance("b1")
+        val clearJob = launch(Dispatchers.Default) {
+            gate.runClear("b1", clearEpoch) {
+                calls += "clear:"
+                0L
+            }
+        }
+        Thread.sleep(30)
+        release.countDown()
+        queryJob.join()
+        clearJob.join()
+        assertEquals(listOf("find:err", "clear:"), calls.toList())
+
+        // Case 2: clear runs first and a late query coroutine arrives with an old epoch — skipped completely.
+        calls.clear()
+        val staleEpoch = gate.advance("b1")
+        val clearEpoch2 = gate.advance("b1")
+        gate.runClear("b1", clearEpoch2) {
+            calls += "clear:"
+            0L
+        }
+        val lateResult = gate.runIfCurrent("b1", staleEpoch) {
+            calls += "find:late"
+            (1L shl 32) or 1L
+        }
+        assertEquals(null, lateResult)
+        assertEquals(listOf("clear:"), calls.toList())
     }
 
     @OptIn(ExperimentalComposeUiApi::class)

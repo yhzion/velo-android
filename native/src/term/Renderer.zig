@@ -1562,6 +1562,7 @@ fn themeBackground(p: *const Pane, colors: c.GhosttyRenderStateColors) c.Ghostty
 const SearchMatch = enum { none, match, active };
 
 /// Whether cell `(x, area_y)` lies in the active search hit, any other viewport hit, or neither.
+/// Scans `hits` linearly per cell (known cost when many viewport matches are visible, #911).
 fn searchMatchAt(active_hit: ?PaneMod.SearchHit, hits: []const PaneMod.SearchHit, x: u16, area_y: u64) SearchMatch {
     if (active_hit) |hit| {
         if (hit.contains(x, area_y)) return .active;
