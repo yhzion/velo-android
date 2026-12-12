@@ -1967,6 +1967,8 @@ pub const Core = struct {
     /// Whether bold text is drawn in the theme's bright palette (setting `boldBright`, #908):
     /// off, always, or only in a light or a dark theme.
     bold_bright: pane.BoldBright = .off,
+    /// Colours for search match highlights and the active match (setting `searchColors`, #911).
+    search_colors: pane.SearchColors = .{},
 
     pane_watches: ?pane_events.Watches = null,
     terminal_alerts: pane_events.TerminalAlerts = .{},
@@ -3835,11 +3837,11 @@ pub const Core = struct {
         return true;
     }
 
-    pub fn paneFind(self: *Core, block: []const u8, needle: []const u8, direction: i32) !@import("pane").SearchResult {
+    pub fn paneFind(self: *Core, block: []const u8, needle: []const u8, direction: i32, top_inset_px: f32) !@import("pane").SearchResult {
         self.lock.lock();
         defer self.lock.unlock();
         const entry = self.entries.get(block) orelse return error.UnknownBlock;
-        return entry.pane.find(needle, direction);
+        return entry.pane.find(needle, direction, top_inset_px);
     }
 
     /// Selected text of the pane, or its visible screen text. Caller frees.
@@ -5143,6 +5145,23 @@ pub const Core = struct {
             self.bold_bright = mode;
             var it = self.entries.valueIterator();
             while (it.next()) |entry| entry.*.pane.setBoldBright(mode);
+        } else if (std.mem.eql(u8, name, "searchColors")) {
+            // Colours for search match highlights and the active match (#911). Every pane draws
+            // its rows again when they change; an absent object or any malformed colour keeps
+            // what the panes were given last.
+            if (value != .object) return;
+            const highlight = parseHexColor(model.str(model.get(value, "highlight")) orelse return) orelse return;
+            const on_highlight = parseHexColor(model.str(model.get(value, "onHighlight")) orelse return) orelse return;
+            const active = parseHexColor(model.str(model.get(value, "active")) orelse return) orelse return;
+            const on_active = parseHexColor(model.str(model.get(value, "onActive")) orelse return) orelse return;
+            self.search_colors = .{
+                .highlight = highlight,
+                .on_highlight = on_highlight,
+                .active = active,
+                .on_active = on_active,
+            };
+            var it = self.entries.valueIterator();
+            while (it.next()) |entry| entry.*.pane.setSearchColors(self.search_colors);
         } else if (std.mem.eql(u8, name, "cursor")) {
             // Appearance › Cursor shape, Force style and the cursor's thickness, corners and
             // gliding (#652, #906): every pane draws it from its next frame. The three look
@@ -5200,6 +5219,18 @@ pub const Core = struct {
             if (secs < 0 or secs > 600) return;
             self.undo_close_secs = @intCast(secs);
         }
+    }
+
+    /// `#rrggbb` to RGB bytes; null for anything else.
+    fn parseHexColor(text: []const u8) ?[3]u8 {
+        if (text.len != 7 or text[0] != '#') return null;
+        var rgb: [3]u8 = undefined;
+        for (&rgb, 0..) |*channel, i| {
+            const hi = std.fmt.charToDigit(text[1 + i * 2], 16) catch return null;
+            const lo = std.fmt.charToDigit(text[2 + i * 2], 16) catch return null;
+            channel.* = hi << 4 | lo;
+        }
+        return rgb;
     }
 
     // ------------------------------------------------------------- connection
@@ -9607,6 +9638,7 @@ pub const Core = struct {
         p.setPaddingPx(self.pad_px);
         p.setTextContrast(self.text_contrast);
         p.setBoldBright(self.bold_bright);
+        p.setSearchColors(self.search_colors);
         p.setCursorStyle(self.cursor_style, self.cursor_force);
         p.setCursorLook(self.cursor_look);
         const entry = gpa.create(Entry) catch return p.destroy();

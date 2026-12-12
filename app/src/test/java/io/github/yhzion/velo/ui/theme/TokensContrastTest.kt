@@ -329,4 +329,30 @@ class TokensContrastTest {
         assertTrue("white on the Workspace tint is %.2f".format(ratio), ratio >= 4.5)
         assertEquals(6.90, ratio, 0.01)
     }
+
+    @Test fun searchHighlightAndActiveTokensMeetContrastOverTerminalCellBackgrounds() {
+        // Sheet's tested cell backgrounds per theme (#911): default pane bg, pure black/white, and a tinted cell.
+        val cellBgs = mapOf(
+            "dark" to listOf("default" to Color(0xFF0F1015), "black" to Color(0xFF000000), "tinted" to Color(0xFF1E2028)),
+            "reference light" to listOf("default" to Color(0xFFFFFFFF), "chrome" to Color(0xFFF9F9F9), "tinted" to Color(0xFFECEDF1)),
+        )
+        val failures = buildList {
+            for ((appearance, colors) in appearances) {
+                val s = colors.search
+                for ((bgName, bg) in checkNotNull(cellBgs[appearance])) {
+                    val hl = contrast(s.highlight, bg)
+                    if (hl < 3.0) add("$appearance search.highlight on $bgName is %.2f".format(hl))
+                    val act = contrast(s.active, bg)
+                    if (act < 3.0) add("$appearance search.active on $bgName is %.2f".format(act))
+                }
+                val sep = contrast(s.active, s.highlight)
+                if (sep < 3.0) add("$appearance search.active vs search.highlight is %.2f".format(sep))
+                val onHl = contrast(s.onHighlight, s.highlight)
+                if (onHl < 4.5) add("$appearance search.onHighlight on highlight is %.2f".format(onHl))
+                val onAct = contrast(s.onActive, s.active)
+                if (onAct < 4.5) add("$appearance search.onActive on active is %.2f".format(onAct))
+            }
+        }
+        assertEquals(emptyList<String>(), failures)
+    }
 }

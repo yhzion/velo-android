@@ -67,6 +67,20 @@ class SurfaceColors(
     val groupEdge: Color = divider,
 )
 
+/**
+ * Colours for terminal search matches (#911): every visible match draws with [highlight] and
+ * [onHighlight], and the active match draws with [active] and [onActive]. Both fills meet 3:1
+ * against the theme's terminal backgrounds, [active] meets 3:1 against [highlight], and the
+ * glyph on-colours meet 4.5:1 on their fills so matched cells bypass `textContrast`.
+ */
+@Immutable
+class SearchColors(
+    val highlight: Color,
+    val onHighlight: Color,
+    val active: Color,
+    val onActive: Color,
+)
+
 /** The colours of one appearance. */
 @Immutable
 class VeloColors(
@@ -98,6 +112,8 @@ class VeloColors(
     val scrim: Color,
     /** The edge of the pane that takes the keys. Appearance → Active pane can replace its colour, not its strength ([VeloTheme.paneFocus]). */
     val paneFocus: Color,
+    /** Terminal search match highlights and active match (#911). */
+    val search: SearchColors,
 ) {
     /**
      * The material of an overlay as a colour matrix: twelve numbers, for red, green and blue each
@@ -248,6 +264,12 @@ object VeloPalettes {
         overlayTint = 0.45f, // derived: as overlayLight
         scrim = Color.Black.copy(alpha = 0.45f), // Tokens and Overlays boards: black at 45 % (AK against PK read 40 %)
         paneFocus = Color(0xB37FA6F5), // derived: chrome's accent at 70 %, the strength the app uses today
+        search = SearchColors(
+            highlight = Color(0xFF8A6D1F), // #911 design sheet: dark search.highlight
+            onHighlight = Color(0xFFF5F8FE), // #911 design sheet: dark search.onHighlight
+            active = Color(0xFFFFC24B), // #911 design sheet: dark search.active
+            onActive = Color(0xFF0F1015), // #911 design sheet: dark search.onActive
+        ),
     )
 }
 
@@ -332,6 +354,12 @@ internal object ReferencePalettes {
         overlayTint = 0.45f, // derived: as overlayLight
         scrim = Color(0x3B000000), // M03 against M01: the pane behind the menu is dimmed by black at 23 %
         paneFocus = Color(0xB363A2F6), // derived: the backdrop's accent at 70 %, as Dark's strength; chrome's #336FB1 reads 2.46 on black
+        search = SearchColors(
+            highlight = Color(0xFFA87A12), // #911 design sheet: daylight search.highlight
+            onHighlight = Color(0xFF151616), // #911 design sheet: daylight search.onHighlight
+            active = Color(0xFF5C1F06), // #911 design sheet: daylight search.active
+            onActive = Color(0xFFFFFFFF), // #911 design sheet: daylight search.onActive
+        ),
     )
 }
 

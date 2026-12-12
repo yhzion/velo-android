@@ -129,7 +129,7 @@ internal fun SettingsPanelSurface(modifier: Modifier = Modifier, fullScreen: Boo
  * surface group.
  */
 @Composable
-fun OverlaySurface(modifier: Modifier = Modifier, shape: Shape = rounded(VeloTheme.radii.overlay), content: @Composable BoxScope.() -> Unit) {
+fun OverlaySurface(modifier: Modifier = Modifier, shape: Shape = rounded(VeloTheme.radii.overlay), borderColor: Color = VeloTheme.colors.overlay.divider, content: @Composable BoxScope.() -> Unit) {
     val colors = VeloTheme.colors
     val overlay = colors.overlay
     val sizes = VeloTheme.sizes
@@ -149,7 +149,7 @@ fun OverlaySurface(modifier: Modifier = Modifier, shape: Shape = rounded(VeloThe
                 .clip(shape)
                 .background(overlay.surface)
                 // One even line of the overlay's divider (Overlays board).
-                .border(sizes.edge, overlay.divider, shape)
+                .border(sizes.edge, borderColor, shape)
                 // A tap on the surface itself is not a tap on what is behind it.
                 .pointerInput(Unit) { detectTapGestures { } },
         ) {

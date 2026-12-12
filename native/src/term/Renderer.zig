@@ -1084,7 +1084,7 @@ fn buildRows(r: *R) !c.GhosttyRenderStateColors {
     // their row of it, and the glide by the cell's row, which a row scroll moves under the pane
     // without moving the cursor off its cell (#906).
     var scroll: c.GhosttyTerminalScrollbar = .{};
-    if (p.search_hit != null or p.link_mark != null or p.cursor_look.smooth) _ = c.ghostty_terminal_get(p.term, c.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &scroll);
+    if (p.search_hit != null or p.search_hits.items.len > 0 or p.link_mark != null or p.cursor_look.smooth) _ = c.ghostty_terminal_get(p.term, c.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &scroll);
     r.top = @intCast(scroll.offset);
     while (c.ghostty_render_state_row_iterator_next(r.rows_it)) {
         var y: i32 = 0;
@@ -1559,6 +1559,31 @@ fn themeBackground(p: *const Pane, colors: c.GhosttyRenderStateColors) c.Ghostty
     return .{ .r = bg[0], .g = bg[1], .b = bg[2] };
 }
 
+const SearchMatch = enum { none, match, active };
+
+/// Whether cell `(x, area_y)` lies in the active search hit, any other viewport hit, or neither.
+/// Scans `hits` linearly per cell (known cost when many viewport matches are visible, #911).
+fn searchMatchAt(active_hit: ?PaneMod.SearchHit, hits: []const PaneMod.SearchHit, x: u16, area_y: u64) SearchMatch {
+    if (active_hit) |hit| {
+        if (hit.contains(x, area_y)) return .active;
+    }
+    for (hits) |hit| {
+        if (hit.contains(x, area_y)) return .match;
+    }
+    return .none;
+}
+
+/// Foreground and background RGB for a search-hit cell (#911): active takes `active`/`on_active`,
+/// every other hit takes `highlight`/`on_highlight`.
+fn searchCellColors(active: bool, sc: PaneMod.SearchColors) struct { fg: c.GhosttyColorRgb, bg: c.GhosttyColorRgb } {
+    const fg_rgb = if (active) sc.on_active else sc.on_highlight;
+    const bg_rgb = if (active) sc.active else sc.highlight;
+    return .{
+        .fg = .{ .r = fg_rgb[0], .g = fg_rgb[1], .b = fg_rgb[2] },
+        .bg = .{ .r = bg_rgb[0], .g = bg_rgb[1], .b = bg_rgb[2] },
+    };
+}
+
 /// One captured row, `y` places under the top of the viewport (a negative place is above
 /// it), which is row `screen_y` of the scrollable area.
 fn buildRow(r: *R, row: *Row, y: i32, screen_y: i64, colors: c.GhosttyRenderStateColors) !void {
@@ -1592,10 +1617,12 @@ fn buildRow(r: *R, row: *Row, y: i32, screen_y: i64, colors: c.GhosttyRenderStat
             std.mem.swap(c.GhosttyColorRgb, &fg, &bg);
             draw_bg = true;
         }
-        const found = if (r.pane.search_hit) |hit| hit.contains(x, area_y) else false;
+        const match = searchMatchAt(r.pane.search_hit, r.pane.search_hits.items, x, area_y);
+        const found = match != .none;
         if (found) {
-            bg = .{ .r = 255, .g = 198, .b = 64 };
-            fg = .{ .r = 25, .g = 20, .b = 8 };
+            const pair = searchCellColors(match == .active, r.pane.search_colors);
+            bg = pair.bg;
+            fg = pair.fg;
             draw_bg = true;
         }
         // Setting `boldBright` (#908): bold text is drawn in the theme's bright colour behind the
@@ -1609,8 +1636,9 @@ fn buildRow(r: *R, row: *Row, y: i32, screen_y: i64, colors: c.GhosttyRenderStat
             fg = brightOf(&r.pane.palette, fg);
         }
         // Setting `textContrast`: text too close to its background in contrast is drawn in a
-        // colour that reads (#653). The background stays as it is.
-        if (r.pane.text_contrast) {
+        // colour that reads (#653). Matched cells bypass this pass (#911) because `onHighlight`
+        // and `onActive` already guarantee contrast against their fills.
+        if (!found and r.pane.text_contrast) {
             const reads = Contrast.text(.{ fg.r, fg.g, fg.b }, .{ bg.r, bg.g, bg.b });
             fg = .{ .r = reads[0], .g = reads[1], .b = reads[2] };
         }
@@ -2868,7 +2896,65 @@ test "bold bright: a bold cell in one of the theme's base colours is drawn in it
     p.search_hit = .{ .start = .{ .x = 0, .y = 0 }, .end = .{ .x = 40, .y = 0 } };
     p.force_full = true; // as a find does: every row is drawn again with the hit on it
     try std.testing.expect(try t.frame(null));
-    for (rowAt(&t.r, 0).?.fg.items) |g| try std.testing.expectEqual([4]u8{ 25, 20, 8, 255 }, g.color);
+    for (rowAt(&t.r, 0).?.fg.items) |g| try std.testing.expectEqual([4]u8{ 0x0F, 0x10, 0x15, 255 }, g.color);
+}
+
+test "search cell colours: all hits take highlight, the active hit takes active, and hits bypass textContrast (#911)" {
+    const defaults: PaneMod.SearchColors = .{};
+    const inactive_pair = searchCellColors(false, defaults);
+    const active_pair = searchCellColors(true, defaults);
+    try std.testing.expectEqual(c.GhosttyColorRgb{ .r = 0x8A, .g = 0x6D, .b = 0x1F }, inactive_pair.bg);
+    try std.testing.expectEqual(c.GhosttyColorRgb{ .r = 0xF5, .g = 0xF8, .b = 0xFE }, inactive_pair.fg);
+    try std.testing.expectEqual(c.GhosttyColorRgb{ .r = 0xFF, .g = 0xC2, .b = 0x4B }, active_pair.bg);
+    try std.testing.expectEqual(c.GhosttyColorRgb{ .r = 0x0F, .g = 0x10, .b = 0x15 }, active_pair.fg);
+
+    var source: CountingSource = .{};
+    const p = try Pane.create(std.testing.allocator, .{ .ctx = &source, .rasterize = CountingSource.raster });
+    defer p.destroy();
+    p.setFontSizePx(10);
+    p.setTextContrast(true);
+    // Low-contrast non-hit cell (grey 60 on dark blue 0,0,40) proves textContrast still runs on
+    // non-hits, while a custom low-contrast search pair proves hits bypass textContrast.
+    p.write("\x1b[48;2;0;0;40m\x1b[38;2;60;60;60mhit mid hit");
+    var t = try TestRenderer.init(p);
+    defer t.deinit();
+
+    // First run with default dark tokens: cols 0..2 inactive hit, cols 4..6 non-hit, cols 8..10 active hit.
+    try p.search_hits.appendSlice(p.gpa, &.{
+        .{ .start = .{ .x = 0, .y = 0 }, .end = .{ .x = 2, .y = 0 } },
+        .{ .start = .{ .x = 8, .y = 0 }, .end = .{ .x = 10, .y = 0 } },
+    });
+    p.search_hit = .{ .start = .{ .x = 8, .y = 0 }, .end = .{ .x = 10, .y = 0 } };
+    p.force_full = true;
+    try std.testing.expect(try t.frame(null));
+
+    const row = rowAt(&t.r, 0).?;
+    const adjusted_non_hit = Contrast.text(.{ 60, 60, 60 }, .{ 0, 0, 40 });
+    try std.testing.expect(!std.mem.eql(u8, &adjusted_non_hit, &.{ 60, 60, 60 }));
+    // bg quads cover all 11 cells (every cell has explicit bg 0,0,40 or hit fill).
+    for (0..3) |i| try std.testing.expectEqual([4]u8{ 0x8A, 0x6D, 0x1F, 255 }, row.bg.items[i].color);
+    for (8..11) |i| try std.testing.expectEqual([4]u8{ 0xFF, 0xC2, 0x4B, 255 }, row.bg.items[i].color);
+    // fg quads skip spaces: "hit"(0..2), "mid"(3..5), "hit"(6..8).
+    for (0..3) |i| try std.testing.expectEqual([4]u8{ 0xF5, 0xF8, 0xFE, 255 }, row.fg.items[i].color);
+    for (3..6) |i| try std.testing.expectEqual([4]u8{ adjusted_non_hit[0], adjusted_non_hit[1], adjusted_non_hit[2], 255 }, row.fg.items[i].color);
+    for (6..9) |i| try std.testing.expectEqual([4]u8{ 0x0F, 0x10, 0x15, 255 }, row.fg.items[i].color);
+
+    // Custom low-contrast search colours: Contrast.text would move them, so keeping them proves
+    // matched cells bypass textContrast while non-hits still get adjusted.
+    const custom: PaneMod.SearchColors = .{
+        .highlight = .{ 100, 100, 100 },
+        .on_highlight = .{ 120, 120, 120 },
+        .active = .{ 100, 100, 100 },
+        .on_active = .{ 130, 130, 130 },
+    };
+    try std.testing.expect(!std.mem.eql(u8, &Contrast.text(custom.on_highlight, custom.highlight), &custom.on_highlight));
+    try std.testing.expect(!std.mem.eql(u8, &Contrast.text(custom.on_active, custom.active), &custom.on_active));
+    p.setSearchColors(custom);
+    try std.testing.expect(try t.frame(null));
+    const row2 = rowAt(&t.r, 0).?;
+    for (0..3) |i| try std.testing.expectEqual([4]u8{ 120, 120, 120, 255 }, row2.fg.items[i].color);
+    for (3..6) |i| try std.testing.expectEqual([4]u8{ adjusted_non_hit[0], adjusted_non_hit[1], adjusted_non_hit[2], 255 }, row2.fg.items[i].color);
+    for (6..9) |i| try std.testing.expectEqual([4]u8{ 130, 130, 130, 255 }, row2.fg.items[i].color);
 }
 
 test "bold bright: light and dark apply only in a theme whose background is of that kind (#908)" {
