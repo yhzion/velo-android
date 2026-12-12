@@ -144,87 +144,126 @@ internal data class PhoneSound(val ringerMode: Int, val interruptionFilter: Int)
 
 /**
  * What the Alert types page says while Android holds Velo's notifications back (#921): the permission, while Android
- * still asks for it and once it refuses without asking; and the app's notifications turned off in Android's settings.
+ * still asks for it, once Velo knows it asks no more, and where Velo cannot tell ([PermissionAsk]); and the app's
+ * notifications turned off in Android's settings.
  */
 internal const val PermissionHeldNote = "Velo's notifications are not allowed yet."
-/** The permission once Android has been refused twice, or told not to ask again: a request is refused at once, and only its settings allow it. */
+/** The permission once Android explains an earlier refusal no more, the user having denied a second time or told Android not to ask: only its settings allow it. */
 internal const val PermissionRefusedNote = "Velo's notifications are not allowed, and Android will not ask again."
+/** The permission after a request that came back with no grant and no explanation: whether Android asks again is not for Velo to say. */
+internal const val PermissionUnknownNote = "Velo's notifications are not allowed."
 internal const val AppHeldNote = "Notifications are off for Velo in Android."
 
 /**
  * What the Notifications page says of the same (#921), each in one line beside the way to allow it, so the page keeps
  * to its 620dp with the line of a silent phone below it too. The kinds Android turned off are counted here and named
- * on the Alert types page.
+ * on the Alert types page. The permission's lines are short enough to keep their one line beside both of its links.
  */
-internal const val PermissionAskLine = "Notifications not allowed yet."
-internal const val PermissionHeldLine = "Notifications not allowed."
+internal const val PermissionAskLine = "Alerts not allowed yet."
+/** The permission once Android asks no more, and where Velo cannot tell whether it asks: the same to the user, with one link or two. */
+internal const val PermissionHeldLine = "Alerts not allowed."
 internal const val AppHeldLine = "Notifications off in Android."
 internal fun channelsHeldLine(count: Int) = "Android turned off $count alert${if (count == 1) "" else "s"}."
 
 /**
- * What Android holds back from Velo's alerts (#921), by what allows it again: the notification permission while Android
- * still asks for it ([asks]) and once it does not, the app's notifications turned off in Android's settings, and each
- * kind whose channel Android turned off by itself. The first two are the whole app's and are read before a kind's own
- * ([notificationAccess]).
+ * What Velo can say of whether Android would show its own question for the notification permission again (#921).
+ * Android asks while the permission was never refused, and after a first refusal, which it then explains to an activity
+ * ([Activity.shouldShowRequestPermissionRationale]). Once the user has denied a second time, or told Android not to ask
+ * again, it refuses a request at once and explains nothing. A question dismissed, with neither button pressed, changes
+ * nothing: Android asks again, and explains nothing there either. So a request that comes back with no grant and no
+ * explanation, none having been explained before it, is one of those two, and Velo cannot tell which.
  */
-internal data class HeldBackAlerts(val permission: Boolean, val asks: Boolean, val app: Boolean, val channels: List<PaneAlertKind>) {
+internal enum class PermissionAsk { Asks, Refused, Unknown }
+
+/**
+ * What Android holds back from Velo's alerts (#921), by what allows it again: the notification permission, with what
+ * Velo can say of whether Android asks for it itself ([ask]), the app's notifications turned off in Android's settings,
+ * and each kind whose channel Android turned off by itself. The first two are the whole app's and are read before a
+ * kind's own ([notificationAccess]).
+ */
+internal data class HeldBackAlerts(val permission: Boolean, val ask: PermissionAsk, val app: Boolean, val channels: List<PaneAlertKind>) {
     /** Whether anything is held back. */
     val any: Boolean get() = permission || app || channels.isNotEmpty()
 
-    /** Whether Android's own question is the way to allow it again: the permission's, while Android still asks. */
-    val askNow: Boolean get() = permission && asks
+    /** Whether Android's own question is offered: while Android may still ask, which is also where Velo cannot tell that it asks no more. */
+    val offersAsk: Boolean get() = permission && ask != PermissionAsk.Refused
+
+    /** Whether Android's settings are offered: once it asks no more, where Velo cannot tell whether it asks, and for what only its settings allow. */
+    val offersSettings: Boolean get() = !permission || ask != PermissionAsk.Asks
 
     /** Whether no notification of [kind] gets through, as Android stands. */
     fun holds(kind: PaneAlertKind): Boolean = permission || app || kind in channels
 
     /** What is held back, in words, for the Alert types page. */
     val reason: String get() = listOfNotNull(
-        (if (asks) PermissionHeldNote else PermissionRefusedNote).takeIf { permission },
+        when (ask) {
+            PermissionAsk.Asks -> PermissionHeldNote
+            PermissionAsk.Refused -> PermissionRefusedNote
+            PermissionAsk.Unknown -> PermissionUnknownNote
+        }.takeIf { permission },
         AppHeldNote.takeIf { app },
         "Android turned off these alerts: ${channels.joinToString { it.label }}.".takeIf { channels.isNotEmpty() },
     ).joinToString(" ")
 
     /** What the Notifications page says of it, in one line. */
     val line: String get() = when {
-        permission -> if (asks) PermissionAskLine else PermissionHeldLine
+        permission -> if (ask == PermissionAsk.Asks) PermissionAskLine else PermissionHeldLine
         app -> AppHeldLine
         else -> channelsHeldLine(channels.size)
     }
 
     companion object {
         /** Nothing held back: what the page holds until it has asked Android. */
-        val NONE = HeldBackAlerts(permission = false, asks = true, app = false, channels = emptyList())
+        val NONE = HeldBackAlerts(permission = false, ask = PermissionAsk.Asks, app = false, channels = emptyList())
     }
 }
 
-/** What is held back, from each kind's [access] and whether Android still asks for the permission itself ([asks]). */
-internal fun heldBackAlerts(access: Map<PaneAlertKind, NotificationAccess>, asks: Boolean): HeldBackAlerts = HeldBackAlerts(
-    permission = NotificationAccess.RequestPermission in access.values,
-    asks = asks,
-    app = NotificationAccess.AppSettings in access.values,
-    channels = access.filterValues { it == NotificationAccess.ChannelSettings }.keys.toList(),
-)
-
-/**
- * Whether Android still asks for the notification permission itself (#921). It asks while Velo never has, and after a
- * first refusal, which it then explains to an activity ([Activity.shouldShowRequestPermissionRationale]); once it has
- * been refused twice, or told not to ask again, it refuses a request at once and shows nothing, the same as before it
- * was ever asked. Only Velo can tell those apart, so it keeps that it asked, from one run of the app to the next.
- */
-internal class PermissionQuestion(private val prefs: SharedPreferences) {
-    /** Whether Android's question would be shown for a request made now; [rationale] is what the activity says of the permission. */
-    fun asks(rationale: Boolean) = rationale || !prefs.getBoolean(PermissionAskedKey, false)
-
-    /** Velo is asking Android now: a refusal that comes back with no question is then known for a final one. */
-    fun noteAsked() = prefs.edit().putBoolean(PermissionAskedKey, true).apply()
-
-    /** Android has given the permission, so what was refused before is history: the next refusal is read anew. */
-    fun noteGiven() = prefs.edit().remove(PermissionAskedKey).apply()
+/** What is held back, from each kind's [access] and what Velo can say of whether Android asks for the permission itself ([ask]). */
+internal fun heldBackAlerts(access: Map<PaneAlertKind, NotificationAccess>, ask: PermissionAsk): HeldBackAlerts {
+    val permission = NotificationAccess.RequestPermission in access.values
+    // Whether Android asks is a question of the permission alone: the app's notifications off or a kind's channel turned off is no question.
+    return HeldBackAlerts(
+        permission = permission,
+        ask = if (permission) ask else PermissionAsk.Asks,
+        app = NotificationAccess.AppSettings in access.values,
+        channels = access.filterValues { it == NotificationAccess.ChannelSettings }.keys.toList(),
+    )
 }
 
-/** Where Velo keeps that it asked Android for the notification permission, and the key it is kept under. */
+/**
+ * What Velo keeps of its requests for the notification permission, from one run of the app to the next (#921): that it
+ * asked, and whether Android explained an earlier refusal as it last did. Android's own saying of the permission is
+ * read with the record each time ([ask]), so what the page says follows Android, not the record alone.
+ */
+internal class PermissionQuestion(private val prefs: SharedPreferences) {
+    /** Whether Android's question is known to be shown for a request made now; [rationale] is what the activity says of the permission. */
+    fun asks(rationale: Boolean) = rationale || !prefs.getBoolean(PermissionAskedKey, false)
+
+    /** What Velo can say of whether Android asks again ([PermissionAsk]). */
+    fun ask(rationale: Boolean): PermissionAsk = when {
+        asks(rationale) -> PermissionAsk.Asks
+        refused(rationale) -> PermissionAsk.Refused
+        else -> PermissionAsk.Unknown
+    }
+
+    /** Velo is asking Android now, while the activity says [rationale] of the permission: whether Android then explains an earlier refusal. */
+    fun noteAsked(rationale: Boolean) = prefs.edit().putBoolean(PermissionAskedKey, true).putBoolean(PermissionExplainedKey, rationale).apply()
+
+    /**
+     * Whether Android asks no more, as its own saying shows: it explained an earlier refusal the last time Velo asked,
+     * and explains none now that the permission is still not given. Only the user's second denial, or telling Android not
+     * to ask again, takes its explanation away; a question dismissed leaves it on.
+     */
+    fun refused(rationale: Boolean) = prefs.getBoolean(PermissionExplainedKey, false) && !rationale
+
+    /** Android has given the permission, so what was refused before is history: the next refusal is read anew. */
+    fun noteGiven() = prefs.edit().remove(PermissionAskedKey).remove(PermissionExplainedKey).apply()
+}
+
+/** Where Velo keeps what it keeps of its requests for the notification permission, and the keys: that it asked, and whether Android then explained an earlier refusal. */
 internal const val PermissionAsksPrefs = "notification_permission"
 internal const val PermissionAskedKey = "asked"
+internal const val PermissionExplainedKey = "explained"
 
 /** The preferences [PermissionQuestion] keeps its record in. */
 private fun Context.permissionAsks(): SharedPreferences = getSharedPreferences(PermissionAsksPrefs, Context.MODE_PRIVATE)
@@ -404,11 +443,12 @@ internal class ScrollFocusSpeech(private val uptimeMillis: () -> Long) {
  * plays sounds, at what volume and whether the phone lets them be heard; the kinds of alert, each
  * with a notification and a sound, on a page of their own ([SettingsLevel.AlertTypes], #921); and
  * staying connected in the background and the battery it needs. Where Android holds notifications
- * back, the page says what and offers the way to allow it: Android's own question while it still
- * asks for the permission, Android's settings once it does not. A key move the page has to scroll
- * for is said by [ScrollFocusSpeech]'s line ([PageSayingLine]), which SettingsScreen hosts beside
- * the page's scroll (#220). [hear] plays a sound picked to hear it, on a player of its own, so
- * that [stopHearing] ends it and never a sound an alert is making.
+ * back, the page says what and offers the way to allow it: Android's own question while Android
+ * asks for the permission, its settings once it asks no more, and both where Velo cannot tell
+ * ([PermissionAsk]). A key move the page has to scroll for is said by [ScrollFocusSpeech]'s
+ * line ([PageSayingLine]), which SettingsScreen hosts beside the page's scroll (#220). [hear]
+ * plays a sound picked to hear it, on a player of its own, so that [stopHearing] ends it and
+ * never a sound an alert is making.
  */
 @Composable
 internal fun NotificationSettings(
@@ -443,14 +483,15 @@ internal fun NotificationSettings(
     var heldBack by remember { mutableStateOf(HeldBackAlerts.NONE) }
     var phone by remember { mutableStateOf(PhoneSound.RINGING) }
     val question = remember(context) { PermissionQuestion(context.permissionAsks()) }
-    // Only an activity can say whether Android still asks for the permission; the settings are composed in one.
+    // Only an activity can say whether Android explains an earlier refusal of the permission; the settings are composed in one.
     val activity = remember(context) { context.activity() }
+    fun explained() = activity?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true
     fun refresh() {
         system.createChannels()
         val access = PaneAlertKind.entries.associateWith(system::access)
         // Given since it was refused for good: a refusal to come is read anew.
         if (NotificationAccess.RequestPermission !in access.values) question.noteGiven()
-        heldBack = heldBackAlerts(access, question.asks(activity?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true))
+        heldBack = heldBackAlerts(access, question.ask(explained()))
         phone = PhoneSound.of(context)
     }
     // Android's answer, its question or a refusal at once, is read as it comes back.
@@ -467,7 +508,7 @@ internal fun NotificationSettings(
         onPauseOrDispose { context.unregisterReceiver(heard) }
     }
     if (LocalSettingsSession.current?.level == SettingsLevel.AlertTypes) AlertTypesPage(host, heldBack, speech, hear, stopHearing)
-    else NotificationsPage(host, heldBack, phone, { question.noteAsked(); permission.launch(it) }, speech)
+    else NotificationsPage(host, heldBack, phone, { question.noteAsked(explained()); permission.launch(it) }, speech)
 }
 
 /**
@@ -510,9 +551,11 @@ private fun NotificationsPage(
 
 /**
  * What Android holds back from Velo's alerts, in one line with the way to allow it (#921): a line beside a link, so
- * the page keeps to its 620dp with the line of a silent phone below it too. The link is Android's own question while
- * it still asks for the permission; its settings once it does not, for the app's notifications turned off there, and
- * for the kinds whose channels it turned off by itself, which are all on the app's page there.
+ * the page keeps to its 620dp with the line of a silent phone below it too. The way is Android's own question while
+ * Android may still ask; both that and Android's settings where Velo cannot tell whether it asks, as the question may
+ * have been dismissed, which Allow shows again, or refused for good, which only the settings allow; and Android's
+ * settings once it asks no more, for the app's notifications turned off there, and for the kinds whose channels it
+ * turned off by itself, which are all on the app's page there.
  */
 @Composable
 private fun HeldBackBanner(held: HeldBackAlerts, system: PaneNotifications, askPermission: (String) -> Unit, speech: ScrollFocusSpeech) {
@@ -522,12 +565,15 @@ private fun HeldBackBanner(held: HeldBackAlerts, system: PaneNotifications, askP
         horizontalArrangement = Arrangement.spacedBy(VeloTheme.space.s12),
     ) {
         WarningNote(held.line, Modifier.weight(1f).testTag("notifications-permission-note").saidAsItComes())
-        if (held.askNow) VeloButton("Allow", { askPermission(Manifest.permission.POST_NOTIFICATIONS) },
-            Modifier.heightIn(min = MinTouch).then(speech.stop("notifications-allow", "Allow notifications")),
-            kind = ButtonKind.Text, row = true, tag = "notifications-allow", contentDescription = "Allow notifications")
-        else VeloButton("Settings", { context.startActivity(system.appSettingsIntent()) },
-            Modifier.heightIn(min = MinTouch).then(speech.stop("notifications-android-settings", "Open Android settings")),
-            kind = ButtonKind.Text, row = true, tag = "notifications-android-settings", contentDescription = "Open Android settings")
+        // The links take one place of the row's spacing between them: where there are two, the line keeps its one line beside them.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (held.offersAsk) VeloButton("Allow", { askPermission(Manifest.permission.POST_NOTIFICATIONS) },
+                Modifier.heightIn(min = MinTouch).then(speech.stop("notifications-allow", "Allow notifications")),
+                kind = ButtonKind.Text, row = true, tag = "notifications-allow", contentDescription = "Allow notifications")
+            if (held.offersSettings) VeloButton("Settings", { context.startActivity(system.appSettingsIntent()) },
+                Modifier.heightIn(min = MinTouch).then(speech.stop("notifications-android-settings", "Open Android settings")),
+                kind = ButtonKind.Text, row = true, tag = "notifications-android-settings", contentDescription = "Open Android settings")
+        }
     }
 }
 
