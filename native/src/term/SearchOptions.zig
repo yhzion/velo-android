@@ -470,9 +470,7 @@ pub const OptionsSearch = struct {
                     // The refused scan must not come back as a painted highlight when the primary
                     // screen returns; drop the saved primary segments with it (#928).
                     var drop = saved;
-                    drop.active_matches.deinit(gpa);
-                    drop.hist_streamed.deinit(gpa);
-                    drop.hist_backfill.deinit(gpa);
+                    drop.deinit(gpa);
                     self.saved_primary = null;
                     self.clearMatchSegments();
                     self.clearHistoryAnchors();
