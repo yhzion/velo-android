@@ -29,6 +29,7 @@ import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -36,6 +37,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * A settings page opened at one of its settings ([SettingsRoute.setting], as a `rex://settings/…` link asks, #860) on
@@ -91,6 +94,61 @@ class SettingsShownSettingTest {
 
     @Test @Config(qualifiers = "w900dp-h760dp-420dpi", shadows = [ShadowVeloCore::class], instrumentedPackages = [CorePackage])
     fun everyFindShowsItsSettingBesideTheSearch() = followFinds()
+
+    @Test @Config(qualifiers = "w393dp-h852dp-420dpi", shadows = [ShadowVeloCore::class], instrumentedPackages = [CorePackage])
+    fun delayedSecurityRowsDoNotDisplaceAutomationOnTheCover() = delayedSecurity()
+
+    @Test @Config(qualifiers = "w900dp-h760dp-420dpi", shadows = [ShadowVeloCore::class], instrumentedPackages = [CorePackage])
+    fun delayedSecurityRowsDoNotDisplaceAutomationInTheSheet() = delayedSecurity()
+
+    private fun delayedSecurity() {
+        val lab = Remote("lab", "Lab", "ssh://me@lab.example")
+        lateinit var session: SettingsSession
+        lateinit var host: FakeSettingsHost
+        compose.setContent {
+            val context = LocalContext.current
+            host = remember { FakeSettingsHost(context).apply { saved = listOf(lab) } }
+            session = rememberSettingsSession()
+            VeloTheme(UiSize.Medium) {
+                OverlayLayerBox(remember { OverlayLayer() }, Modifier.fillMaxSize()) {
+                    SettingsPanel(host, onClose = {}, session = session)
+                }
+            }
+        }
+        compose.waitForIdle()
+        val read = host.readSsh
+        for (tag in listOf("remote-details-tab-starts", "remote-details-open-links")) {
+            for (failed in listOf(false, true)) {
+                val started = CountDownLatch(1)
+                val release = CountDownLatch(1)
+                compose.runOnIdle {
+                    host.readSsh = { url ->
+                        started.countDown()
+                        assertTrue(release.await(10, TimeUnit.SECONDS))
+                        if (failed) error("unavailable") else read(url)
+                    }
+                    session.go(SettingsRoute(SettingsCategory.Remotes, SettingsLevel.RemoteDetails, remoteId = lab.id, setting = tag))
+                }
+                try {
+                    compose.waitForIdle()
+                    assertTrue(started.await(5, TimeUnit.SECONDS))
+                    compose.mainClock.advanceTimeBy(4_000)
+                    compose.onNodeWithTag("remote-details-automation-group", true).assertExists()
+                    assertEquals("consumed before the SSH read", tag, session.shown.tag)
+                } finally {
+                    release.countDown()
+                }
+                val loaded = hasText(if (failed) SSH_DETAILS_UNREAD else "Host key")
+                compose.waitUntil(5_000) { compose.onAllNodes(loaded, true).fetchSemanticsNodes().isNotEmpty() }
+                compose.mainClock.advanceTimeBy(4_000)
+                compose.waitForIdle()
+                assertNull(session.shown.tag)
+                assertVisible(tag)
+                compose.runOnIdle { session.toCategories() }
+                compose.waitForIdle()
+            }
+        }
+    }
 
     // SettingsSearchReachTest checks the catalog against an independent route list. Here pick the actual result
     // button, then require both a visible destination (without scrolling it ourselves) and a consumed request.

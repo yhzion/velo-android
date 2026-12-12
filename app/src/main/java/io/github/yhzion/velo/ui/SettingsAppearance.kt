@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -60,7 +61,10 @@ internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
     if (session.category == SettingsCategory.Workspace) return WorkspaceSettings(host)
     if (session.level == SettingsLevel.Highlight) return PaneHighlightSettings(s)
     if (session.level == SettingsLevel.Cursor) return CursorSettings(host)
-    Column(Modifier.fillMaxWidth().testTag("appearance-content").padding(bottom = VeloTheme.space.s24)) {
+    // In the sheet the title scrolls with the rows, unlike the fixed phone header.
+    val compact = with(LocalConfiguration.current) { isCompact(screenWidthDp.toFloat(), screenHeightDp.toFloat()) }
+    val bottom = if (compact) VeloTheme.space.s24 else VeloTheme.space.s16
+    Column(Modifier.fillMaxWidth().testTag("appearance-content").padding(bottom = bottom)) {
         GroupHeader("Display", Modifier.testTag("appearance-interface-header"), first = true)
         GroupCard(Modifier.testTag("appearance-interface-group")) {
             SettingRow("Size", tag = "appearance-size") {

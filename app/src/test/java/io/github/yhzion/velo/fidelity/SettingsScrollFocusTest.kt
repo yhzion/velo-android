@@ -249,6 +249,25 @@ class SettingsScrollFocusTest(private val width: ScanWidth) {
         if (width == ScanWidth.Phone) "w393dp-h852dp-420dpi" else "w900dp-h760dp-420dpi",
     )
 
+    @Test fun theLongestRailChoiceAndTheScrollingAppearanceTitleFitTheirPages() {
+        foldSize()
+        val cover = width == ScanWidth.Phone
+        val name = if (cover) "settings-rail-no-sensor" else "settings-appearance"
+        compose.setContent { SettingsScenes.getValue(name)() }
+        fun bounds(tag: String) = compose.onNodeWithTag(tag, true).getUnclippedBoundsInRoot()
+        if (cover) {
+            val height = bounds("workspace-content").height.value
+            assertTrue("Workspace: $height dp", height <= 700f)
+            val label = bounds("workspace-rail-switch-action-label")
+            val menu = bounds("workspace-rail-switch-action-menu")
+            assertTrue("$label beside $menu", label.right <= menu.left && label.bottom > menu.top && menu.bottom > label.top)
+        } else {
+            val viewport = bounds("settings-detail").height
+            val content = bounds("appearance-content").bottom - bounds("settings-page-title").top
+            assertTrue("Appearance: $content in $viewport", content <= viewport * 1.1f)
+        }
+    }
+
     @Test fun smallNavigationRowsOpenTheirPageAndBackReturnsToTheParent() {
         foldSize()
         compose.setContent {

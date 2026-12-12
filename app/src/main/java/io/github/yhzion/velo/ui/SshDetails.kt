@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -49,6 +50,7 @@ import io.github.yhzion.velo.core.usableUrl
 import io.github.yhzion.velo.ui.theme.GroupCard
 import io.github.yhzion.velo.ui.theme.GroupDivider
 import io.github.yhzion.velo.ui.theme.GroupHeader
+import io.github.yhzion.velo.ui.theme.LocalShownSetting
 import io.github.yhzion.velo.ui.theme.OverlayHost
 import io.github.yhzion.velo.ui.theme.PopoverSurface
 import io.github.yhzion.velo.ui.theme.SwitchRow
@@ -465,6 +467,7 @@ internal fun RemoteDetailsPanel(app: AppController, remote: Remote, onDismiss: (
 private fun RemoteDetailsPage(app: AppController, remote: Remote) {
     val c = VeloTheme.surface
     val ssh = isSshLocator(remote.url)
+    var securityReady by remember(remote.id, remote.url) { mutableStateOf(!ssh) }
     val state = app.connectionOf(remote)?.steady
     val (ended, node) = lastEnded(app, remote, state, LocalContext.current)
     Column(Modifier.fillMaxWidth().testTag("remote-details-content").padding(bottom = VeloTheme.space.s24)) {
@@ -480,13 +483,18 @@ private fun RemoteDetailsPage(app: AppController, remote: Remote) {
             GroupHeader(SECURITY_ROUTE, Modifier.testTag("remote-details-security-header"))
             GroupCard(Modifier.testTag("remote-details-security-group")) {
                 SshRouteSetting(app, remote)
-                SshDetails(app, remote)
+                SshDetails(app, remote) { securityReady = true }
             }
         }
         GroupHeader(AUTOMATION, Modifier.testTag("remote-details-automation-header"))
         GroupCard(Modifier.testTag("remote-details-automation-group")) {
-            OpenLinksRow(app, remote, divided = false)
-            TabStartsEditor(app.store, remote)
+            // The first SSH read inserts rows above Automation. Keep the editor usable, but let only the
+            // final layout consume a pending jump, including when the read ends with an error message.
+            val jump = if (securityReady) LocalShownSetting.current else null
+            CompositionLocalProvider(LocalShownSetting provides jump) {
+                OpenLinksRow(app, remote, divided = false)
+                TabStartsEditor(app.store, remote)
+            }
         }
     }
 }
@@ -631,7 +639,7 @@ private fun ServerDetail(label: String, value: List<String>, said: String? = nul
  * focus never reached it ([focusRowAfterMove]).
  */
 @Composable
-private fun SshDetails(app: AppController, remote: Remote) {
+private fun SshDetails(app: AppController, remote: Remote, onLoaded: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val c = VeloTheme.surface
@@ -670,6 +678,7 @@ private fun SshDetails(app: AppController, remote: Remote) {
     LaunchedEffect(remote.id, remote.url, poolReady, keyHost) {
         show(readKept(keyHost))
         loaded = true
+        onLoaded()
     }
     var forgetting by remember(remote.id, remote.url) { mutableStateOf(false) }
     // The host key's Forget, waiting for its question's answer ([hostKeyForgetQuestion]): of the remote and the host it was asked about.

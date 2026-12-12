@@ -136,14 +136,15 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
     override fun moveRemote(id: String, before: String?) {}
     override val reorderRules: ReorderRules = FakeReorderRules()
     // The page needs the controller's stores, not a live connection. Only reading the SSH record is staged.
+    var readSsh: (String) -> SshKept? = { url ->
+        SshKept("${Uri.parse(url).host}:22", "ssh-ed25519 SHA256:example", null, password = false)
+    }
     @Composable override fun RemoteDetails(remote: Remote, onDismiss: () -> Unit) {
         val app = remember {
             AppController(context.applicationContext, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore())
         }
         DisposableEffect(app) { onDispose { app.destroy() } }
-        CompositionLocalProvider(LocalSshKeptReader provides { url ->
-            SshKept("${Uri.parse(url).host}:22", "ssh-ed25519 SHA256:example", null, password = false)
-        }) {
+        CompositionLocalProvider(LocalSshKeptReader provides readSsh) {
             RemoteDetailsPanel(app, remote, onDismiss)
         }
     }

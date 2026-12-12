@@ -13,6 +13,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Settings: Notifications says what Android holds back, with the way to allow it, and why the phone is silent; Alert types has its own page, where a kind's switches dim under the switches above.
 - Settings: Sound volume of the activity sounds moves in steps of 10 %, from 0 % to 200 %.
 
+### Fixed
+
+- Settings: search keeps the selected automation setting in view as SSH details load. Screen readers no longer repeat page names in search results or the New Tab with heading.
+
 ## 2.37.0 - 2026-12-12
 
 ### Added
