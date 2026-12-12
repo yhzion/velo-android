@@ -87,9 +87,17 @@ class BoldBrightSettingTest {
         assertEquals("boldBright" to "dark", pushed.last())
         assertEquals(3, pushed.size)
 
+        // Off again from the UI, not only as a remote's first value: the choice is handed to the core like the
+        // other three, so a person who turns the setting back off moves a connected core's panes too.
+        option(BoldBright.Off).performScrollTo().performClick()
+        compose.waitForIdle()
+        option(BoldBright.Off).assertIsSelected()
+        assertEquals("boldBright" to "off", pushed.last())
+        assertEquals(4, pushed.size)
+
         // Kept: the settings read again from the same preferences have the choice.
         val again = Settings(fake.context.getSharedPreferences("fidelity-settings", android.content.Context.MODE_PRIVATE))
-        assertEquals(BoldBright.Dark, again.boldBright)
+        assertEquals(BoldBright.Off, again.boldBright)
     }
 
     @Test fun anUnknownSavedChoiceReadsAsOff() {

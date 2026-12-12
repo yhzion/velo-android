@@ -86,6 +86,7 @@ private val settings: Map<String, SettingsRoute> = mapOf(
     "roundedcorners" to shown(SettingsCategory.Appearance, "appearance-cursor-rounded"),
     "smoothmovement" to shown(SettingsCategory.Appearance, "appearance-cursor-smooth"),
     "improvetextcontrast" to shown(SettingsCategory.Appearance, "appearance-text-contrast"),
+    "boldtextusesbrightcolors" to shown(SettingsCategory.Appearance, "appearance-bold-bright"),
     "fontsize" to shown(SettingsCategory.Appearance, "appearance-font-size"),
     "closinglasttab" to shown(SettingsCategory.Appearance, "appearance-last-tab"),
     "keepkeyboardopen" to shown(SettingsCategory.Keyboard, "keyboard-keep-open"),

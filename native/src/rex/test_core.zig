@@ -3545,10 +3545,13 @@ test "Core: the bold bright setting reaches every pane, an unknown value keeps t
         try testing.expectEqual(pane.BoldBright.always, core.entries.get(block).?.pane.bold_bright);
     }
 
-    // A string that is none of the four, and a value that is no string, keep what the panes have.
+    // A string that is none of the four, a value that is no string, and a setting message with no
+    // value at all keep what the panes have.
     core.command("{\"op\":\"setting\",\"key\":\"boldBright\",\"value\":\"sometimes\"}");
     try testing.expectEqual(pane.BoldBright.always, core.bold_bright);
     core.command("{\"op\":\"setting\",\"key\":\"boldBright\",\"value\":true}");
+    try testing.expectEqual(pane.BoldBright.always, core.bold_bright);
+    core.command("{\"op\":\"setting\",\"key\":\"boldBright\"}");
     try testing.expectEqual(pane.BoldBright.always, core.bold_bright);
     for ([_][]const u8{ "block:b1", "block:b2", "block:b3", "block:b4" }) |block| try testing.expectEqual(pane.BoldBright.always, core.entries.get(block).?.pane.bold_bright);
 

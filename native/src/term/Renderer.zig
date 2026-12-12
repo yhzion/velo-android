@@ -1537,8 +1537,11 @@ fn boldBrightApplies(mode: PaneMod.BoldBright, background: c.GhosttyColorRgb) bo
 }
 
 /// The bright colour a bold cell's foreground takes (#908): the bright entry of the first of the
-/// theme's eight base colours it is, or the foreground itself when it is none of them — a
-/// truecolor or a 256-color foreground has no bright counterpart.
+/// theme's eight base colours whose resolved RGB equals the foreground's, or the foreground
+/// itself when none does. The comparison is on the resolved colour alone, so a truecolor or a
+/// 256-color foreground that happens to equal a base entry is remapped too, and so is
+/// default-colour text whose theme foreground equals one of the eight. The palette is the one
+/// the pane took from the theme's message; a program's later OSC 4 change is not read here.
 fn brightOf(palette: *const [256]c.GhosttyColorRgb, fg: c.GhosttyColorRgb) c.GhosttyColorRgb {
     for (0..8) |i| {
         const base = palette[i];
@@ -2816,9 +2819,11 @@ test "bold bright: a bold cell in one of the theme's base colours is drawn in it
     p.setTextContrast(false);
     // A dark theme whose colour 1 has a brighter 9, and whose colour 5 is a search hit's ink:
     // "bold" in colour 1, "plain" the same without the bold flag, a truecolor word, one in
-    // inverse video and, later, a search hit. The inverse cell draws its text in the terminal's
-    // background, which is the theme's colour 0, so a rule that remapped it would show.
-    p.setTheme(.{ .background = .{ 10, 12, 14 }, .palette = &.{
+    // inverse video and, later, a search hit. The theme names a foreground too, so the render
+    // state takes its background as well: an inverse cell draws its text in that background,
+    // which is colour 3 here, and colour 3's bright entry 11 differs, so a rule that remapped
+    // an inverse cell would show.
+    p.setTheme(.{ .foreground = .{ 200, 200, 200 }, .background = .{ 10, 12, 14 }, .palette = &.{
         .{ 1, .{ 205, 0, 0 } }, .{ 3, .{ 10, 12, 14 } }, .{ 5, .{ 25, 20, 8 } },
         .{ 9, .{ 255, 90, 90 } }, .{ 11, .{ 200, 200, 0 } }, .{ 13, .{ 0, 255, 255 } },
     } });
@@ -2847,7 +2852,7 @@ test "bold bright: a bold cell in one of the theme's base colours is drawn in it
     for (Words.bold(&t)) |g| try std.testing.expectEqual(base, g.color);
     for (Words.plain(&t)) |g| try std.testing.expectEqual(base, g.color);
     for (Words.truecolor(&t)) |g| try std.testing.expectEqual([4]u8{ 1, 2, 3, 255 }, g.color);
-    for (Words.inverse(&t)) |g| try std.testing.expectEqual([4]u8{ 0, 0, 0, 255 }, g.color);
+    for (Words.inverse(&t)) |g| try std.testing.expectEqual([4]u8{ 10, 12, 14, 255 }, g.color);
 
     // Always: the bold word takes colour 1's bright entry. Plain text keeps its colour, a
     // truecolor word has no base colour to be found by, and an inverse cell draws its text in
@@ -2857,7 +2862,7 @@ test "bold bright: a bold cell in one of the theme's base colours is drawn in it
     for (Words.bold(&t)) |g| try std.testing.expectEqual(bright, g.color);
     for (Words.plain(&t)) |g| try std.testing.expectEqual(base, g.color);
     for (Words.truecolor(&t)) |g| try std.testing.expectEqual([4]u8{ 1, 2, 3, 255 }, g.color);
-    for (Words.inverse(&t)) |g| try std.testing.expectEqual([4]u8{ 0, 0, 0, 255 }, g.color);
+    for (Words.inverse(&t)) |g| try std.testing.expectEqual([4]u8{ 10, 12, 14, 255 }, g.color);
 
     // A search hit draws its own colours: a bold cell in one is left as the hit draws it.
     p.search_hit = .{ .start = .{ .x = 0, .y = 0 }, .end = .{ .x = 40, .y = 0 } };
@@ -2903,8 +2908,8 @@ test "bold bright: the colour a bold cell takes is the one the contrast check th
     const p = try Pane.create(std.testing.allocator, .{ .ctx = &source, .rasterize = CountingSource.raster });
     defer p.destroy();
     p.setFontSizePx(10);
-    // A bright red that is too close to a dark blue background, and a base red darker still:
-    // the way each is lightened to read differs, so the order of the two rules is visible.
+    // A bright red darker than its base, both too close to a dark blue background: the way each
+    // is lightened to read differs, so the order of the two rules is visible.
     p.setTheme(.{ .background = .{ 0, 0, 40 }, .palette = &.{ .{ 1, .{ 60, 0, 0 } }, .{ 9, .{ 40, 0, 0 } } } });
     p.setBoldBright(.always);
     // The cell's own background is the theme's too, so the contrast check has the colour the
