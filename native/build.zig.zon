@@ -8,6 +8,13 @@
             // 1.1.0 fixed resizes with many graphemes or hyperlinks, held Kitty image chunks to the
             // storage limit, and added win32-input-mode encoding (#891; enabled in Pane.encodeKey, #901).
         },
+        .pcre2 = .{
+            .url = "git+https://github.com/PCRE2Project/pcre2.git#9ad4a2e956876747a5022bf04614c7e39e71d4ec",
+            .hash = "pcre2-10.50.0-DEV-IZ6r6yDTrgCmI3jcBntPIdZLWLhNORGZZSi8hxQkc11x",
+            // PCRE2 main at 9ad4a2e956 (10.50.0-DEV, after the 10.49 release; 10.49's own
+            // build.zig does not run on Zig 0.17.1): bounded 8-bit Unicode regex engine without
+            // JIT for pane search options (#928).
+        },
     },
     .minimum_zig_version = "0.17.1",
     .paths = .{""},

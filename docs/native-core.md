@@ -14,7 +14,9 @@ file-disjoint. Every file imports only what its row lists.
 | Audio | `native/src/audio/*.zig`: the key sounds (`audio/KeySynth.zig`, `audio/KeyMixer.zig`, `audio/KeyQueue.zig`, `audio/KeyPlayer.zig`, `audio/KeyGate.zig`) and their AAudio output (`audio/KeyStream.zig`) | each other (relative), std; `audio/KeyStream.zig` also `input/KeyFeel.zig` and `input/KeyStroke.zig` (relative), `sys/jni.zig` (logcat) and `pane` (its thread's name) |
 
 Named modules (set up in build.zig): `c` (host translate-c of `src/c.h`, ghostty only),
-`pane` (root `src/term/Pane.zig`, import `c`), `jni_c` (host translate-c of NDK `jni.h`).
+`pcre2` (host translate-c of the 8-bit `pcre2.h` from PCRE2 main at `9ad4a2e956`
+(10.50.0-DEV, after 10.49), built without JIT; import `pcre2`),
+`pane` (root `src/term/Pane.zig`, imports `c` and `pcre2`), `jni_c` (host translate-c of NDK `jni.h`).
 There is no `core` module: Zig 0.17 rejects imports outside a module's root directory, so
 every root that needs Core sits in `src/` and imports `rex/Core.zig` relatively:
 `src/jni.zig` (the library), `src/probe.zig` (host executable), `src/tests.zig` (host test
@@ -36,7 +38,7 @@ functions, the parameter types in order, the return types and the parameter name
 camelCase read as snake_case, which the exports spell). The check catches none of what only linking
 shows (a missing or doubled symbol, the version script), nor code generation and the LLVM backend
 behind it, nor the `ReleaseFast` mode (the check runs in `Debug`), nor the x86_64 library, nor the
-Android build of libghostty-vt.
+Android builds of libghostty-vt and PCRE2.
 
 ## Zig 0.17.1 implementation notes
 
