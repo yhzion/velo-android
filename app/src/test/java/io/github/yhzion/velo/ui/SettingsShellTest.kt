@@ -265,8 +265,8 @@ class SettingsShellTest {
         jump("cursor", "Cursor", "appearance-cursor-style-row")
         jump("proxy", "Lab", "remote-details-advanced-row")
         jump("send logs", "Tailscale", "tailscale-send-logs-row")
-        // Before the node logs in, the control server is a field under Advanced.
-        jump("headscale", "Tailscale", "tailscale-advanced-row")
+        // Before the node logs in, the control server is a field under Advanced: that row stands for it.
+        jump("headscale", "Tailscale", "tailscale-advanced-row", setting = CONTROL_SERVER)
         // The same setting found again is shown again.
         jump("undo", "Workspace", "appearance-undo-close-row")
     }

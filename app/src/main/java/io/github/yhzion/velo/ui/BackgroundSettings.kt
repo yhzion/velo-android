@@ -7,6 +7,7 @@ import io.github.yhzion.velo.ui.theme.groupBleed
 import io.github.yhzion.velo.ui.theme.SwitchRow
 import io.github.yhzion.velo.ui.theme.GroupDivider
 import io.github.yhzion.velo.ui.theme.ActionRow
+import io.github.yhzion.velo.ui.theme.shownSetting
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Modifier
@@ -73,7 +74,7 @@ internal fun BackgroundSettings(host: SettingsHost, staySpeech: Modifier = Modif
     if (settings.stayConnected) {
         GroupDivider()
         if (unrestricted) Row(
-            Modifier.groupBleed().testTag("notifications-battery-row").fillMaxWidth().heightIn(min = VeloTheme.sizes.row).groupInset().padding(end = space.s4),
+            Modifier.groupBleed().shownSetting("notifications-battery-row").testTag("notifications-battery-row").fillMaxWidth().heightIn(min = VeloTheme.sizes.row).groupInset().padding(end = space.s4),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(space.s12),
         ) {
             Text("Battery", Modifier.weight(1f).testTag("notifications-battery-label"), style = VeloTheme.type.body, color = VeloTheme.surface.text)

@@ -2,6 +2,7 @@ package io.github.yhzion.velo.ui
 
 import io.github.yhzion.velo.FakePrefs
 import io.github.yhzion.velo.Settings
+import io.github.yhzion.velo.TailnetState
 import io.github.yhzion.velo.core.Remote
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -15,7 +16,9 @@ class SettingsSearchTest {
     private val ssh2 = Remote("r2", "", "ssh://me@build.example")
     private val web = Remote("r3", "Home", "https://home.example")
 
-    private fun first(query: String, saved: List<Remote> = emptyList()) = searchSettings(query, settings, saved).first()
+    private fun first(query: String, saved: List<Remote> = emptyList(), tailnet: TailnetState = TailnetState.Off) =
+        searchSettings(query, settings, saved, tailnet).first()
+    private fun find(query: String, saved: List<Remote>) = searchSettings(query, settings, saved, TailnetState.Off)
 
     @Test fun eachOfTheWordsPeopleLookForFindsItsSettingFirstAndItsPage() {
         assertEquals(SettingsRoute(SettingsCategory.Workspace, setting = "workspace-undo-close"), first("undo").route)
@@ -53,28 +56,28 @@ class SettingsSearchTest {
     }
 
     @Test fun aRemotesOwnSettingIsListedForEachRemoteThatHasItAndForNoneWithoutOne() {
-        val proxies = searchSettings("proxy", settings, listOf(ssh, web, ssh2)).filter { it.title == "Proxy" }
+        val proxies = find("proxy", listOf(ssh, web, ssh2)).filter { it.title == "Proxy" }
         assertEquals(listOf("r1", "r2"), proxies.map { it.route.remoteId })
         assertEquals(listOf("Remotes › Lab", "Remotes › ssh://me@build.example"), proxies.map { it.place })
 
-        val none = searchSettings("proxy", settings, listOf(web)).single { it.title == "Proxy" }
+        val none = find("proxy", listOf(web)).single { it.title == "Proxy" }
         assertEquals("In an SSH remote's details", none.hint)
         assertEquals(SettingsRoute(SettingsCategory.Remotes, setting = "remotes-add-remote-row"), none.route)
 
-        val links = searchSettings("open links", settings, listOf(web)).single()
+        val links = find("open links", listOf(web)).single()
         assertEquals("r3", links.route.remoteId)
     }
 
     @Test fun aSavedRemoteIsFoundByItsNameAndAddressAndOpensItsDetails() {
-        val hit = searchSettings("lab", settings, listOf(ssh, web)).single { it.key.startsWith("remote@") }
+        val hit = find("lab", listOf(ssh, web)).single { it.key.startsWith("remote@") }
         assertEquals(SettingsRoute(SettingsCategory.Remotes, SettingsLevel.RemoteDetails, remoteId = "r1"), hit.route)
-        assertEquals("Home", searchSettings("home.example", settings, listOf(ssh, web)).single().title)
+        assertEquals("Home", find("home.example", listOf(ssh, web)).single().title)
     }
 
     @Test fun wordsThatNameNothingFindNothingAndEveryWordMustBeFound() {
-        assertTrue(searchSettings("zebra", settings, emptyList()).isEmpty())
-        assertTrue(searchSettings("cursor zebra", settings, emptyList()).isEmpty())
-        assertTrue(searchSettings("   ", settings, emptyList()).isEmpty())
+        assertTrue(find("zebra", emptyList()).isEmpty())
+        assertTrue(find("cursor zebra", emptyList()).isEmpty())
+        assertTrue(find("   ", emptyList()).isEmpty())
     }
 
     @Test fun everySettingIsUnderItsPagesCategoryAndHasAKoreanName() {
@@ -84,17 +87,21 @@ class SettingsSearchTest {
         }
     }
 
-    @Test fun theControlServerGoesWhereItCanBeSeenOrChanged() {
-        val device = SettingsLevel.Device
-        val unset = first("headscale")
-        assertEquals("Control server", unset.title)
-        assertEquals("Under Advanced, before you log in", unset.hint)
-        assertEquals(SettingsRoute(SettingsCategory.Remotes, device, setting = "tailscale-advanced"), unset.route)
+    @Test fun theControlServerGoesToTheRowThatStandsForItInTheNodesState() {
+        val there = SettingsRoute(SettingsCategory.Remotes, SettingsLevel.Device, setting = CONTROL_SERVER)
+        fun hint(state: TailnetState) = first("headscale", tailnet = state).also {
+            assertEquals("Control server", it.title)
+            assertEquals(there, it.route)
+        }.hint
+        assertEquals("Under Advanced, before you log in", hint(TailnetState.Off))
+        assertEquals("Under Advanced, before you log in", hint(TailnetState.NeedsLogin("https://login.example")))
+        // Logging in for the first time: the card offers no Advanced until the node asks or is turned off.
+        assertEquals("Under Advanced, while the node is off or asks you to log in", hint(TailnetState.Starting))
+        assertEquals("Under Advanced, while the node is off or asks you to log in", hint(TailnetState.NeedsLogs))
 
         settings.tailnetControl.signedIn()
-        val ownServer = first("headscale")
-        assertEquals("Tailscale's own server: log out to change it", ownServer.hint)
-        assertEquals(SettingsRoute(SettingsCategory.Remotes, device, setting = "tailscale-log-out"), ownServer.route)
+        assertEquals("Tailscale's own server: log out to change it", hint(TailnetState.Running("phone", emptyList())))
+        assertEquals("Tailscale's own server: log out to change it", hint(TailnetState.Starting))
     }
 
     @Test fun aControlServerOfYourOwnIsItsRow() {
@@ -105,11 +112,18 @@ class SettingsSearchTest {
         assertEquals(SettingsRoute(SettingsCategory.Remotes, SettingsLevel.Device, setting = "tailscale-control-server"), hit.route)
     }
 
-    @Test fun aSwitchIsFoundByTheLineUnderItsName() {
+    @Test fun aSettingIsFoundByTheLinesItsPageWritesAboutIt() {
         assertEquals("tailscale-send-logs", first("send logs").route.setting)
         assertEquals("tailscale-send-logs", first("network flow logs").route.setting)
         assertEquals("updates-auto-check", first("12 hours").route.setting)
         assertEquals("remotes-program-copy", first("tmux").route.setting)
+        assertEquals("tailscale-node", first("phone's network").route.setting)
+        assertEquals("keyboard-joystick-delay", first("first arrow").route.setting)
+        assertEquals("remote-details-open-links", first("mute its tabs", listOf(ssh)).route.setting)
+        assertEquals("tailscale-name", first("node name").route.setting)
+        assertEquals("tailscale-icon", first("sidebar icon").route.setting)
+        assertEquals(SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Font, setting = "font-slot"), first("text style").route)
+        assertEquals(SettingsLevel.SshKey, first("authorized_keys").route.level)
     }
 
     @Test fun eachCopyCommandGoesToItsOwnRow() {

@@ -164,7 +164,8 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
     LazyColumn(Modifier.weight(1f, fill = false).testTag("font-picker-content"), state = list, contentPadding = PaddingValues(bottom = space.s24)) {
         item {
             Column(Modifier.fillMaxWidth().padding(top = space.s8), verticalArrangement = Arrangement.spacedBy(space.s12)) {
-                Box {
+                // The search's "Text style" ([SettingsCatalog]) is this menu: a page opened at it marks it.
+                Box(Modifier.shownSetting("font-slot")) {
                     val label = slot?.label ?: "Normal"
                     MenuButton("Text style: $label", { choosingSlot = true }, enabled = !loading, tag = "font-slot-menu")
                     SelectMenu(choosingSlot, { choosingSlot = false }, listOf(null) + FontSlot.entries, slot, { it?.label ?: "Normal" }, onPick = {

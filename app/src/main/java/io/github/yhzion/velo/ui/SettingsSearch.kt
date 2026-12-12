@@ -18,8 +18,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import io.github.yhzion.velo.PaneAlertKind
 import io.github.yhzion.velo.Settings
+import io.github.yhzion.velo.TailnetState
 import io.github.yhzion.velo.SendLogsExplanation
-import io.github.yhzion.velo.controlHost
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.isSshLocator
 import io.github.yhzion.velo.ui.SettingsCategory.About
@@ -34,8 +34,9 @@ import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.rounded
 
 // Settings search (#918): the settings of the six categories and of the pages under them, found by their name, by
-// their Korean name, by the words people look for them with and by the line under them, as the settings' search field
-// lists them. Every switch the pages draw is found (SettingsSearchReachTest).
+// their Korean name, by the words people look for them with, by the line under them and by the fixed lines their page
+// writes about them, as the settings' search field lists them. Every switch the pages draw, and each of their fixed
+// lines, is found and each find reaches its row (SettingsSearchReachTest).
 
 /**
  * What a setting's row waits for while it is not on its page: the [hint] said in the row's place, and the row that
@@ -50,19 +51,22 @@ internal enum class PerRemote { Any, Ssh }
 
 /**
  * A setting as the search finds it: its [title] and [ko] name, the words it is looked for with ([words], English and
- * Korean), its [subtitle], and where it is: a [category], the page under it ([level]) and its row ([tag]; null for a
- * page itself, opened at its top). [needs] says what the row waits for with these settings, null while it is on its
- * page; the search then names that and goes there. A setting [perRemote] is each saved remote's own: the search lists
- * it once per remote, in that remote's details.
+ * Korean), its [subtitle], the other fixed lines its page writes about it ([notes]: a caption, a hint, a warning), and
+ * where it is: a [category], the page under it ([level]) and its row ([tag]; null for a page itself, opened at its
+ * top). [needs] says what the row waits for with these settings while the node is in its state, null while it is on
+ * its page; the search then names that and goes there. A setting [perRemote] is each saved remote's own: the search
+ * lists it once per remote, in that remote's details.
  */
 internal class SettingEntry(
     val title: String, val ko: String, val category: SettingsCategory, val level: SettingsLevel? = null,
     val tag: String? = null, val words: String = "", val subtitle: String? = null,
-    val needs: (Settings) -> Prerequisite? = { null }, val perRemote: PerRemote? = null,
+    val needs: (Settings, TailnetState) -> Prerequisite? = { _, _ -> null }, val perRemote: PerRemote? = null,
+    val notes: List<String> = emptyList(),
 )
 
 /** [prerequisite], while [on] is false with the settings: the row waits for it. */
-private fun until(prerequisite: Prerequisite, on: (Settings) -> Boolean): (Settings) -> Prerequisite? = { prerequisite.takeUnless { _ -> on(it) } }
+private fun until(prerequisite: Prerequisite, on: (Settings) -> Boolean): (Settings, TailnetState) -> Prerequisite? =
+    { s, _ -> prerequisite.takeUnless { on(s) } }
 
 /**
  * The tag each Workspace row has until Workspace has a page of its own (#919): the rows still sit on the Appearance
@@ -86,15 +90,42 @@ private val railDynamic = Prerequisite("Shown when Rail position is Dynamic", "w
 private val tapsOn = Prerequisite("Shown when Use tap gestures is on", "keyboard-tap-gestures", Keyboard, SettingsLevel.TapGestures)
 private val soundsOn = Prerequisite("Shown when Play activity sounds is on", "notifications-sounds", Notifications)
 private val stayOn = Prerequisite("Shown when Stay connected in the background is on", "notifications-stay-connected", Notifications)
-// The control server is a field under Advanced before the node logs in; once it has, Tailscale's own server is
-// written nowhere, and logging out is what lets it change (DeviceSettings).
-private val controlUnderAdvanced = Prerequisite("Under Advanced, before you log in", "tailscale-advanced", Remotes, SettingsLevel.Device)
-private val controlAfterLogOut = Prerequisite("Tailscale's own server: log out to change it", "tailscale-log-out", Remotes, SettingsLevel.Device)
 
-// A kind's two switches are found under it: what a screen reader says of them names the kind ("Activity sound, Work completed").
-private fun alertKind(kind: PaneAlertKind, ko: String) =
-    SettingEntry(kind.label, ko, Notifications, SettingsLevel.AlertTypes,
-        words = "alert type, background notification, notification, activity sound, sound, 알림 종류, 백그라운드 알림, 활동 소리")
+/**
+ * What the control server waits for: nothing while a server of the person's own is its row; else the row that stands
+ * for it on the Tailscale page ([controlServerRow]), which the same tag marks, and what that row means for it.
+ */
+private fun controlServerNeeds(s: Settings, state: TailnetState): Prerequisite? {
+    val hint = when (controlServerRow(s, state)) {
+        ControlServerRow.Field -> return null
+        ControlServerRow.LogOut -> "Tailscale's own server: log out to change it"
+        ControlServerRow.Advanced -> "Under Advanced, before you log in"
+        ControlServerRow.Node -> "Under Advanced, while the node is off or asks you to log in"
+    }
+    return Prerequisite(hint, CONTROL_SERVER, Remotes, SettingsLevel.Device)
+}
+
+private const val AlertWords = "alert type, background notification, notification, activity sound, sound, 알림 종류, 백그라운드 알림, 활동 소리"
+
+/**
+ * A kind of alert and its two switches, each found by what a screen reader says of it ("Activity sound, Work
+ * completed") and going to its own row. Terminal notifications' notification switch is said by the kind's own name, so
+ * the kind's entry goes to that switch rather than to the kind's heading.
+ */
+private fun alertKind(kind: PaneAlertKind, ko: String): List<SettingEntry> {
+    val id = alertTagId(kind)
+    val sound = SettingEntry("Activity sound, ${kind.label}", "$ko 활동 소리", Notifications, SettingsLevel.AlertTypes, "alert-$id-sound",
+        words = AlertWords)
+    if (kind == PaneAlertKind.Terminal) {
+        return listOf(SettingEntry(kind.label, ko, Notifications, SettingsLevel.AlertTypes, "alert-$id-notification", words = AlertWords), sound)
+    }
+    return listOf(
+        SettingEntry(kind.label, ko, Notifications, SettingsLevel.AlertTypes, "alert-$id", words = AlertWords),
+        SettingEntry("Background notification, ${kind.label}", "$ko 백그라운드 알림", Notifications, SettingsLevel.AlertTypes,
+            "alert-$id-notification", words = AlertWords),
+        sound,
+    )
+}
 
 /** Every setting the search finds, in the order of the pages. */
 internal val SettingsCatalog: List<SettingEntry> = listOf(
@@ -102,6 +133,8 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
     SettingEntry("Pane style", "창 스타일", Appearance, tag = "appearance-pane-style", words = "padding, compact, comfortable, 여백"),
     SettingEntry("Highlight color", "강조 색", Appearance, SettingsLevel.Highlight, words = "accent, active pane, colour, 활성 창, 색상, 하이라이트"),
     SettingEntry("Font", "글꼴", Appearance, SettingsLevel.Font, words = "terminal font, typeface, import font, 폰트, 서체"),
+    SettingEntry("Text style", "글꼴 스타일", Appearance, SettingsLevel.Font, "font-slot",
+        words = "bold, italic, bold italic, font style, face, 굵게, 기울임, 스타일"),
     SettingEntry("Font size", "글꼴 크기", Appearance, tag = "appearance-font-size", words = "text size, zoom, 글자 크기"),
     SettingEntry("Line height", "줄 간격", Appearance, tag = "appearance-line-height", words = "line spacing, leading, 행간"),
     SettingEntry(TEXT_CONTRAST, "텍스트 대비 개선", Appearance, tag = "appearance-text-contrast", subtitle = TEXT_CONTRAST_LINE,
@@ -132,12 +165,17 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
     SettingEntry("Keep screen on while using Velo", "화면 켜짐 유지", Workspace, tag = "workspace-keep-screen-on",
         words = "screen on, sleep, timeout, display, 화면, 절전"),
 
-    SettingEntry("Key bar", "키 바", Keyboard, SettingsLevel.KeyBar, "keyboard-layout", words = "keys, extra keys, toolbar, 키바, 단축키"),
-    SettingEntry("Layout", "키 배열", Keyboard, SettingsLevel.KeyBar, "keyboard-layout", words = "key bar layout, one row, two rows, 한 줄, 두 줄"),
+    SettingEntry("Key bar", "키 바", Keyboard, SettingsLevel.KeyBar, "keyboard-layout", words = "keys, extra keys, toolbar, 키바, 단축키",
+        notes = listOf(OneRowHint, TwoRowsStartHint, TwoRowsHint)),
+    SettingEntry("Layout", "키 배열", Keyboard, SettingsLevel.KeyBar, "keyboard-layout", words = "key bar layout, one row, two rows, 한 줄, 두 줄",
+        notes = KeyBarLayout.entries.map(::usedLayoutNote)),
     SettingEntry("Joystick", "조이스틱", Keyboard, SettingsLevel.KeyBar, "keyboard-joystick-delay", words = "arrows, arrow keys, 화살표, 방향키"),
-    SettingEntry("Repeat delay", "반복 지연", Keyboard, SettingsLevel.KeyBar, "keyboard-joystick-delay", words = "joystick, arrows, 조이스틱"),
-    SettingEntry("Up and Down", "위아래 간격", Keyboard, SettingsLevel.KeyBar, "keyboard-joystick-vertical", words = "joystick, 조이스틱"),
-    SettingEntry("Left and Right", "좌우 간격", Keyboard, SettingsLevel.KeyBar, "keyboard-joystick-horizontal", words = "joystick, 조이스틱"),
+    SettingEntry("Repeat delay", "반복 지연", Keyboard, SettingsLevel.KeyBar, "keyboard-joystick-delay", words = "joystick, arrows, 조이스틱",
+        subtitle = JoystickDelayCaption),
+    SettingEntry("Up and Down", "위아래 간격", Keyboard, SettingsLevel.KeyBar, "keyboard-joystick-vertical", words = "joystick, 조이스틱",
+        subtitle = JoystickVerticalCaption),
+    SettingEntry("Left and Right", "좌우 간격", Keyboard, SettingsLevel.KeyBar, "keyboard-joystick-horizontal", words = "joystick, 조이스틱",
+        subtitle = JoystickHorizontalCaption),
     SettingEntry("Draw keys on their own surface", "키를 별도 표면에 그리기", Keyboard, SettingsLevel.KeyBar, "keyboard-bar-surface",
         subtitle = KeyBarSurfaceCaption, words = "advanced, surface, latency, 고급, 지연"),
     SettingEntry("Macros", "매크로", Keyboard, SettingsLevel.Macros, words = "macro, shortcut, sequence, 단축 동작"),
@@ -154,7 +192,7 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
         words = "click, typing sound, 타자 소리"),
     SettingEntry("Volume", "키 소리 음량", Keyboard, SettingsLevel.KeyFeel, "keyboard-volume", words = "soft, medium, loud, 볼륨"),
     SettingEntry("Tap gestures", "탭 제스처", Keyboard, SettingsLevel.TapGestures, "keyboard-tap-gestures",
-        words = "gesture, use tap gestures, double tap, triple tap, 제스처"),
+        words = "gesture, use tap gestures, double tap, triple tap, 제스처", notes = listOf(EnterWarning)),
     SettingEntry("Double tap", "두 번 탭", Keyboard, SettingsLevel.TapGestures, "keyboard-double-tap", words = "tap gesture, 더블 탭",
         needs = until(tapsOn) { it.tapGestures }),
     SettingEntry("Triple tap", "세 번 탭", Keyboard, SettingsLevel.TapGestures, "keyboard-triple-tap", words = "tap gesture, 트리플 탭",
@@ -166,11 +204,11 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
     SettingEntry("Sound volume", "알림 소리 음량", Notifications, tag = "notifications-volume", words = "activity volume, 볼륨",
         needs = until(soundsOn) { it.activitySounds }),
     SettingEntry("Alert types", "알림 종류", Notifications, SettingsLevel.AlertTypes, words = "alerts, kinds, 알림"),
-    alertKind(PaneAlertKind.Blocked, "응답 필요"),
-    alertKind(PaneAlertKind.Done, "작업 완료"),
-    alertKind(PaneAlertKind.Error, "작업 실패"),
-    alertKind(PaneAlertKind.Working, "작업 시작"),
-    alertKind(PaneAlertKind.Terminal, "터미널 알림"),
+    *alertKind(PaneAlertKind.Blocked, "응답 필요").toTypedArray(),
+    *alertKind(PaneAlertKind.Done, "작업 완료").toTypedArray(),
+    *alertKind(PaneAlertKind.Error, "작업 실패").toTypedArray(),
+    *alertKind(PaneAlertKind.Working, "작업 시작").toTypedArray(),
+    *alertKind(PaneAlertKind.Terminal, "터미널 알림").toTypedArray(),
     SettingEntry("Stay connected in the background", "백그라운드에서 연결 유지", Notifications, tag = "notifications-stay-connected",
         subtitle = "Android shows a quiet notification while Velo stays connected.", words = "background, keep alive, 백그라운드, 연결 유지"),
     SettingEntry("Battery", "배터리", Notifications, tag = "notifications-battery-row",
@@ -178,30 +216,29 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
 
     SettingEntry("Tailscale", "테일스케일", Remotes, SettingsLevel.Device, words = "vpn, tailnet, this device, node, 이 기기, 노드"),
     SettingEntry("Connect through Velo's own Tailscale node", "Velo 자체 Tailscale 노드로 연결", Remotes, SettingsLevel.Device, "tailscale-node",
-        words = "tailscale, tailnet, vpn, node, on, off, 테일스케일, 노드, 켜기"),
-    SettingEntry("Control server", "제어 서버", Remotes, SettingsLevel.Device, "tailscale-control-server",
-        words = "tailscale, headscale, login server, 로그인 서버", needs = { s ->
-            when {
-                controlHost(s.tailnetControlUrl) != null -> null
-                s.tailnetControlLocked -> controlAfterLogOut
-                else -> controlUnderAdvanced
-            }
-        }),
+        subtitle = NodeOffExplanation, words = "tailscale, tailnet, vpn, node, on, off, 테일스케일, 노드, 켜기"),
+    SettingEntry("Control server", "제어 서버", Remotes, SettingsLevel.Device, CONTROL_SERVER,
+        words = "tailscale, headscale, login server, 로그인 서버", needs = ::controlServerNeeds),
     SettingEntry("Send logs to Tailscale", "Tailscale에 로그 보내기", Remotes, SettingsLevel.Device, "tailscale-send-logs",
         subtitle = SendLogsExplanation, words = "tailscale, logs, flow logs, telemetry, 로그, 테일스케일"),
-    SettingEntry(SSH_KEY_ROW, "SSH 키", Remotes, SettingsLevel.SshKey, words = "ssh, key, fingerprint, public key, 공개 키, 지문"),
+    SettingEntry("Node name", "노드 이름", Remotes, SettingsLevel.Device, "tailscale-name",
+        words = "rename, this node, device name, machine name, magicdns, 이름 바꾸기, 기기 이름"),
+    SettingEntry("Sidebar icon", "사이드바 아이콘", Remotes, SettingsLevel.Device, "tailscale-icon",
+        words = "this device, icon, change icon, 아이콘, 이 기기"),
+    SettingEntry(SSH_KEY_ROW, "SSH 키", Remotes, SettingsLevel.SshKey, words = "ssh, key, fingerprint, public key, 공개 키, 지문",
+        notes = listOf(AUTHORIZED_KEYS_TEXT)),
     SettingEntry("Add Remote", "원격 추가", Remotes, tag = "remotes-add-remote-row",
         words = "add host, server, pair, qr code, new remote, 서버 추가, 페어링"),
     SettingEntry(REMOTE_PROGRAM_COPY, "프로그램이 이 폰에 복사", Remotes, tag = "remotes-program-copy", subtitle = REMOTE_PROGRAM_COPY_LINE,
         words = "clipboard, copy, osc 52, remote control, 클립보드, 복사"),
     SettingEntry(REMOTE_OPEN_LINKS, "Rex의 링크와 질문", Remotes, SettingsLevel.RemoteDetails, "remote-details-open-links",
-        words = "open links, rex open, remote control, 링크", perRemote = PerRemote.Any),
-    SettingEntry("New Tab with", "새 탭 시작 명령", Remotes, SettingsLevel.RemoteDetails, words = "tab starts, startup command, 새 탭",
-        perRemote = PerRemote.Any),
+        subtitle = REMOTE_OPEN_LINKS_LINE, words = "open links, rex open, remote control, 링크", perRemote = PerRemote.Any),
+    SettingEntry(TAB_STARTS_TITLE, "새 탭 시작 명령", Remotes, SettingsLevel.RemoteDetails, words = "tab starts, startup command, 새 탭",
+        perRemote = PerRemote.Any, notes = listOf(TAB_STARTS_NOTE)),
     SettingEntry("Proxy", "프록시", Remotes, SettingsLevel.RemoteDetails, "remote-details-advanced", words = "socks, socks5, http proxy",
-        perRemote = PerRemote.Ssh),
+        perRemote = PerRemote.Ssh, notes = listOf(ROUTE_NOTE)),
     SettingEntry("Jump hosts", "점프 호스트", Remotes, SettingsLevel.RemoteDetails, "remote-details-advanced",
-        words = "jump, bastion, proxyjump, 경유 호스트", perRemote = PerRemote.Ssh),
+        words = "jump, bastion, proxyjump, 경유 호스트", perRemote = PerRemote.Ssh, notes = listOf(ROUTE_NOTE)),
     SettingEntry("Host key", "호스트 키", Remotes, SettingsLevel.RemoteDetails, words = "fingerprint, known hosts, forget, 지문",
         perRemote = PerRemote.Ssh),
 
@@ -231,11 +268,12 @@ internal data class SettingsHit(val key: String, val title: String, val place: S
 
 /**
  * The settings [query] finds, the best first: a name that is the words, then one that starts with them, then a name
- * holding them, then the Korean name, the other words and the place. Every word of the query must be found. A row
- * hidden behind another setting ([SettingEntry.needs]) is found with that setting's hint, and goes to it. A saved
- * remote's own settings are listed for each remote in [saved], and none is chosen for the person when there is none.
+ * holding them, then the Korean name, the other words, the lines written about it and the place. Every word of the
+ * query must be found. A row hidden behind another setting, with these [settings] and the node in [tailnet]
+ * ([SettingEntry.needs]), is found with that setting's hint, and goes to it. A saved remote's own settings are listed
+ * for each remote in [saved], and none is chosen for the person when there is none.
  */
-internal fun searchSettings(query: String, settings: Settings, saved: List<Remote>): List<SettingsHit> {
+internal fun searchSettings(query: String, settings: Settings, saved: List<Remote>, tailnet: TailnetState): List<SettingsHit> {
     val words = query.trim().lowercase()
     if (words.isEmpty()) return emptyList()
     val found = mutableListOf<Pair<Int, SettingsHit>>()
@@ -244,7 +282,7 @@ internal fun searchSettings(query: String, settings: Settings, saved: List<Remot
     }
     for (entry in SettingsCatalog) {
         val place = placeOf(entry.category, entry.level)
-        val others = listOf(entry.ko, entry.words, entry.subtitle, place)
+        val others = listOf(entry.ko, entry.words, entry.subtitle, place) + entry.notes
         val remotes = when (entry.perRemote) {
             null -> null
             PerRemote.Any -> saved
@@ -252,7 +290,7 @@ internal fun searchSettings(query: String, settings: Settings, saved: List<Remot
         }
         when {
             remotes == null -> offer(entry.title, others) {
-                val waits = entry.needs(settings)
+                val waits = entry.needs(settings, tailnet)
                 SettingsHit(keyOf(entry.title), entry.title, place, waits?.hint,
                     waits?.route ?: SettingsRoute(entry.category, entry.level, setting = entry.tag))
             }

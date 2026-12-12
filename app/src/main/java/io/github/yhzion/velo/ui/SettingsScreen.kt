@@ -286,7 +286,7 @@ internal fun SettingsPanel(
         dot = status.unseen(installed), onSelect = session::select,
     )
     val searching = expanded || home
-    val hits = if (searching && session.query.isNotBlank()) searchSettings(session.query, host.settings, host.saved) else null
+    val hits = if (searching && session.query.isNotBlank()) searchSettings(session.query, host.settings, host.saved, host.tailnetState) else null
     val root = remember { RootFocus() }
     // A dialog the tests draw over the same window ([LocalOverlayLayer]) keeps Escape for itself, as its own window does.
     val layered = LocalOverlayLayer.current != null

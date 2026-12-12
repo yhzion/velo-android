@@ -96,6 +96,11 @@ fun keyTagId(key: String): String = when (key) {
 /** What a tap gesture sending Enter does, said under the tap gestures. */
 internal const val EnterWarning = "Enter sends whatever is typed in the terminal right away."
 
+/** The lines under the Joystick rows, which the settings' search also finds them by (#918). */
+internal const val JoystickDelayCaption = "How long the Arrows key waits before its first arrow."
+internal const val JoystickVerticalCaption = "How far apart its arrows go toward Up and Down."
+internal const val JoystickHorizontalCaption = "How far apart its arrows go toward Left and Right."
+
 /**
  * Keyboard (the key bar canvas's SetKeyboard part, #382): the key bar, which the page edits where it shows it; typing,
  * with the key feel to choose and to try ([TypingSettings], #402), whose sounds are [sounds]; the tap gestures.
@@ -467,13 +472,13 @@ private fun JoystickSettings(s: Settings) {
         // The choice that keeps Android's long-press timeout says the phone's own, which accessibility may lengthen.
         val systemMillis = LocalViewConfiguration.current.longPressTimeoutMillis
         JoystickRow("Repeat delay", "keyboard-joystick-delay", s.joystickDelay, JoystickDelay.entries, { it.label(systemMillis) }, { it.saved },
-            s::saveJoystickDelay, caption = "How long the Arrows key waits before its first arrow.")
+            s::saveJoystickDelay, caption = JoystickDelayCaption)
         GroupDivider()
         JoystickRow("Up and Down", "keyboard-joystick-vertical", s.joystickVerticalInterval, JoystickInterval.entries, { it.label }, { it.saved },
-            s::saveJoystickVerticalInterval, caption = "How far apart its arrows go toward Up and Down.")
+            s::saveJoystickVerticalInterval, caption = JoystickVerticalCaption)
         GroupDivider()
         JoystickRow("Left and Right", "keyboard-joystick-horizontal", s.joystickHorizontalInterval, JoystickInterval.entries, { it.label }, { it.saved },
-            s::saveJoystickHorizontalInterval, caption = "How far apart its arrows go toward Left and Right.")
+            s::saveJoystickHorizontalInterval, caption = JoystickHorizontalCaption)
     }
 }
 

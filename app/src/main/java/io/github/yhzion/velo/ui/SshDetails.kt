@@ -350,12 +350,17 @@ private fun dateAndTime(context: Context, seconds: Long): String =
 private fun OpenLinksRow(app: AppController, remote: Remote) {
     var on by remember(remote.id) { mutableStateOf(app.store.openLinks(remote.id)) }
     GroupDivider()
-    SwitchRow(REMOTE_OPEN_LINKS, on, { value ->
+    OpenLinksSwitch(on) { value ->
         on = value
         app.store.saveOpenLinks(remote.id, value)
         app.connectionOf(remote)?.setting("remoteControl", value)
-    }, subtitle = REMOTE_OPEN_LINKS_LINE, tag = "remote-details-open-links", paragraph = true)
+    }
 }
+
+/** The "Links and questions from Rex" switch as the details draw it, with its line; the search finds it by both (#918). */
+@Composable
+internal fun OpenLinksSwitch(on: Boolean, onChange: (Boolean) -> Unit) =
+    SwitchRow(REMOTE_OPEN_LINKS, on, onChange, subtitle = REMOTE_OPEN_LINKS_LINE, tag = "remote-details-open-links", paragraph = true)
 
 /**
  * How long each step after a Forget waits before the next one ([RemoteDetailsPanel]). Compose
