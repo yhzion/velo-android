@@ -434,6 +434,9 @@ class SettingsAlertTypesTest {
     @Test fun `a pick is heard only while its sound would be, and a sound picked is stopped when its kind or its page lets it go`() {
         allow()
         page { settings.saveSound(PaneAlertKind.Done, ActivitySound.Success); settings.saveActivityVolume(0.5f) }
+        // Nothing of the page's is playing: a kind's sound turned off then stops no sound (one an alert is making is left to finish).
+        compose.onNodeWithTag("alert-work-failed-sound-row").performClick()
+        assertEquals("no sound is stopped that the page did not play", 0, stops)
         row("alert-work-completed-sound-menu").performClick()
         compose.onNode(isSelectable() and hasText(ActivitySound.Ready.name)).performClick()
         compose.waitForIdle()
@@ -449,6 +452,7 @@ class SettingsAlertTypesTest {
         menu.performTouchInput { click() }
         assertTrue("a tap on the off menu is no pick", heard.isEmpty())
         assertEquals(ActivitySound.Ready, fake.settings.soundFor(PaneAlertKind.Done))
+        assertFalse("and turns no switch: the kind's sound stays off", fake.settings.plays(PaneAlertKind.Done))
         // All activity sounds off: every menu is off, and says that instead.
         fake.settings.saveActivitySounds(false)
         compose.waitForIdle()
@@ -457,10 +461,31 @@ class SettingsAlertTypesTest {
         }
         compose.onNodeWithTag("alert-needs-response-sound-menu").performScrollTo().performTouchInput { click() }
         assertTrue(heard.isEmpty())
-        // Leaving the page stops whatever was picked to hear, rather than leaving it to play on.
+        // Leaving after that sound was stopped stops nothing more.
         compose.runOnIdle { pageShown = false }
         compose.waitForIdle()
-        assertEquals("the page's sound is stopped as the page is left", 2, stops)
+        assertEquals("stopped once, not again as the page is left", 1, stops)
+    }
+
+    @Test fun `leaving the page stops the sound it played to hear`() {
+        allow()
+        page { settings.saveSound(PaneAlertKind.Done, ActivitySound.Success) }
+        row("alert-work-completed-sound-menu").performClick()
+        compose.onNode(isSelectable() and hasText(ActivitySound.Ready.name)).performClick()
+        compose.waitForIdle()
+        assertEquals(1, heard.size)
+        // Whatever is still playing of it does not outlive the page.
+        compose.runOnIdle { pageShown = false }
+        compose.waitForIdle()
+        assertEquals("the page's sound is stopped as the page is left", 1, stops)
+    }
+
+    @Test fun `leaving the page stops no sound that the page did not play`() {
+        allow()
+        page()
+        compose.runOnIdle { pageShown = false }
+        compose.waitForIdle()
+        assertEquals(0, stops)
     }
 
     private var writes = 0

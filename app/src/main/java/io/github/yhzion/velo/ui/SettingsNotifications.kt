@@ -448,7 +448,8 @@ private fun SettingsSession.backTo(tag: String) = go(SettingsRoute(SettingsCateg
 /**
  * The Alert types page (#921): each kind's notification and sound, and over them a line for each
  * axis that cannot be changed now, with a link back to the switch that changes it (D5). A sound
- * picked to hear it ends when the page is left, whatever is still playing.
+ * this page played to hear it ends when its kind's sound is turned off or the page is left; a
+ * sound an alert is making at the time is not touched.
  */
 @Composable
 private fun AlertTypesPage(
@@ -457,13 +458,17 @@ private fun AlertTypesPage(
 ) {
     val settings = host.settings
     val session = LocalSettingsSession.current
-    DisposableEffect(Unit) { onDispose { stopSound() } }
+    // Whether this page has played a sound to hear it since it opened: only that one is stopped.
+    var played by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) { onDispose { if (played) stopSound() } }
     Column(Modifier.fillMaxWidth().testTag("alert-types-content").padding(bottom = VeloTheme.space.s24)) {
         for (block in alertBlocks(settings.activityNotices, held, settings.activitySounds)) {
             AlertBlockNote(block, onChange = if (session == null) null else ({ session.backTo(block.tag) }), speech)
         }
         Column(Modifier.fillMaxWidth().testTag("alert-types"), verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(10.dp))) {
-            for (kind in PaneAlertKind.entries) AlertSettings(host, kind, held, speech, hear, stopSound)
+            for (kind in PaneAlertKind.entries) AlertSettings(host, kind, held, speech,
+                hear = { k, sound, volume -> played = true; hear(k, sound, volume) },
+                stopSound = { if (played) { played = false; stopSound() } })
         }
     }
 }
