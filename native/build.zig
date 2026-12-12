@@ -39,7 +39,8 @@ pub fn build(b: *std.Build) !void {
     c_translate.defineCMacro("GHOSTTY_STATIC", null);
     const c_source = c_translate.getOutput();
 
-    // PCRE2 8-bit headers and sources from the pinned 10.49 release (#928). Built without JIT
+    // PCRE2 8-bit headers and sources from the pinned main snapshot (10.50.0-DEV at
+    // 9ad4a2e956, after 10.49) (#928). Built without JIT
     // so sljit is never compiled or linked. One host translation of pcre2.h serves every target
     // because PCRE2's 8-bit API uses only uint8_t, uint32_t, int, size_t and opaque pointers.
     const pcre2_pkg = b.dependency("pcre2", .{});

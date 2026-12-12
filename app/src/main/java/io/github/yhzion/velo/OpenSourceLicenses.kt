@@ -124,7 +124,7 @@ object OpenSourceLicenses {
 
         LicenseComponent("ghostty", "Ghostty (libghostty-vt)", "1.1.0", "MIT", LicenseGroup.TerminalCore, "https://github.com/ghostty-org/ghostty",
             listOf(third("native/ghostty-MIT.txt"))),
-        LicenseComponent("pcre2", "PCRE2 (8-bit)", "10.49+9ad4a2e", "BSD-3-Clause WITH PCRE2-exception", LicenseGroup.TerminalCore, "https://github.com/PCRE2Project/pcre2",
+        LicenseComponent("pcre2", "PCRE2 (8-bit)", "10.50.0-DEV+9ad4a2e", "BSD-3-Clause WITH PCRE2-exception", LicenseGroup.TerminalCore, "https://github.com/PCRE2Project/pcre2",
             listOf(third("native/pcre2-BSD-3-Clause.txt"))),
         LicenseComponent("simdutf", "simdutf", "9.0.0", "Apache-2.0 OR MIT", LicenseGroup.TerminalCore, "https://github.com/simdutf/simdutf",
             listOf(third("native/simdutf-Apache-2.0.txt"), third("native/simdutf-MIT.txt"))),

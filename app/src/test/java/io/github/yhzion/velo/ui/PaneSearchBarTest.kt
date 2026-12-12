@@ -118,19 +118,19 @@ class PaneSearchBarTest {
         // Terminal result with hits: swaps to "n of m" and enables prev/next.
         val foundMany = decodeFindResult((17L shl 32) or 3L)
         s = s.onNativeResult(foundMany)
-        assertEquals(SearchCountSlot.Text("3 of 17", "3 of 17", CountTone.Primary, compact = "3/17"), s.countSlot)
+        assertEquals(SearchCountSlot.Text("3 of 17", "3 of 17", CountTone.Primary), s.countSlot)
         assertTrue(s.canNavigate)
 
         // A single hit still enables prev/next ("at least one hit").
         s = s.onNativeResult(decodeFindResult((1L shl 32) or 1L))
-        assertEquals(SearchCountSlot.Text("1 of 1", "1 of 1", CountTone.Primary, compact = "1/1"), s.countSlot)
+        assertEquals(SearchCountSlot.Text("1 of 1", "1 of 1", CountTone.Primary), s.countSlot)
         assertTrue(s.canNavigate)
 
         // Refining the query and receiving pending ticks keeps the last terminal text (no flicker).
         s = s.onQueryChanged("erro").onSearchStarted()
-        assertEquals(SearchCountSlot.Text("1 of 1", "1 of 1", CountTone.Primary, compact = "1/1"), s.countSlot)
+        assertEquals(SearchCountSlot.Text("1 of 1", "1 of 1", CountTone.Primary), s.countSlot)
         s = s.onNativeResult(decodeFindResult((1L shl 62) or (2L shl 32) or 1L))
-        assertEquals(SearchCountSlot.Text("1 of 1", "1 of 1", CountTone.Primary, compact = "1/1"), s.countSlot)
+        assertEquals(SearchCountSlot.Text("1 of 1", "1 of 1", CountTone.Primary), s.countSlot)
 
         // Once 150 ms elapses while still running, spinner replaces the old terminal text.
         s = s.onSpinnerDue()
@@ -138,16 +138,16 @@ class PaneSearchBarTest {
 
         // Terminal zero matches: "No matches" and prev/next disabled.
         s = s.onNativeResult(decodeFindResult(0L))
-        assertEquals(SearchCountSlot.Text("No matches", "No matches", CountTone.Secondary, compact = "0/0"), s.countSlot)
+        assertEquals(SearchCountSlot.Text("No matches", "No matches", CountTone.Secondary), s.countSlot)
         assertFalse(s.canNavigate)
 
         // Spinner due after completion does nothing.
         s = s.onSpinnerDue()
-        assertEquals(SearchCountSlot.Text("No matches", "No matches", CountTone.Secondary, compact = "0/0"), s.countSlot)
+        assertEquals(SearchCountSlot.Text("No matches", "No matches", CountTone.Secondary), s.countSlot)
 
         // Failure (-1): "Unavailable" with spoken "Search unavailable" and prev/next disabled.
         s = s.onNativeResult(decodeFindResult(-1L))
-        assertEquals(SearchCountSlot.Text("Unavailable", "Search unavailable", CountTone.Danger, compact = "N/A"), s.countSlot)
+        assertEquals(SearchCountSlot.Text("Unavailable", "Search unavailable", CountTone.Danger), s.countSlot)
         assertFalse(s.canNavigate)
 
         // Clearing the query resets to blank and disables navigation.
@@ -388,13 +388,13 @@ class PaneSearchBarTest {
         try {
             runCurrent()
             assertEquals(1, calls.size)
-            assertEquals(SearchCountSlot.Text("1 of 1", "1 of 1", CountTone.Primary, compact = "1/1"), state.countSlot)
+            assertEquals(SearchCountSlot.Text("1 of 1", "1 of 1", CountTone.Primary), state.countSlot)
 
             // Before 250 ms idle passes, no extra call fires and "1 of 1" stays shown.
             advanceTimeBy(SEARCH_IDLE_REFRESH_MS - 1)
             runCurrent()
             assertEquals(1, calls.size)
-            assertEquals(SearchCountSlot.Text("1 of 1", "1 of 1", CountTone.Primary, compact = "1/1"), state.countSlot)
+            assertEquals(SearchCountSlot.Text("1 of 1", "1 of 1", CountTone.Primary), state.countSlot)
 
             // At 250 ms idle, refresh fires with direction=0; pending result keeps "1 of 1" stable
             // (no flicker while < 150 ms spinner delay).
@@ -402,13 +402,13 @@ class PaneSearchBarTest {
             runCurrent()
             assertEquals(2, calls.size)
             assertEquals("err:0:48", calls[1])
-            assertEquals(SearchCountSlot.Text("1 of 1", "1 of 1", CountTone.Primary, compact = "1/1"), state.countSlot)
+            assertEquals(SearchCountSlot.Text("1 of 1", "1 of 1", CountTone.Primary), state.countSlot)
 
             // Next 120 ms pending tick lands with terminal "2 of 2" before the 150 ms spinner delay.
             advanceTimeBy(SEARCH_TICK_DELAY_MS)
             runCurrent()
             assertEquals(3, calls.size)
-            assertEquals(SearchCountSlot.Text("2 of 2", "2 of 2", CountTone.Primary, compact = "2/2"), state.countSlot)
+            assertEquals(SearchCountSlot.Text("2 of 2", "2 of 2", CountTone.Primary), state.countSlot)
         } finally {
             job.cancel()
         }
@@ -990,7 +990,7 @@ class PaneSearchBarTest {
     @Test fun anInvalidRegexIsATerminalDangerStateThatRecoversWhenThePatternIsFixed() {
         var state = PaneSearchState(query = "(err").onSearchStarted()
         state = state.onNativeResult(decodeFindResult(-2L))
-        assertEquals(SearchCountSlot.Text("Invalid", "Invalid regular expression", CountTone.Danger, compact = "Bad"), state.countSlot)
+        assertEquals(SearchCountSlot.Text("Invalid", "Invalid regular expression", CountTone.Danger), state.countSlot)
         assertFalse(state.canNavigate)
         assertTrue(state.invalidPattern)
         assertTrue(decodeFindResult(-1L) is NativeFindResult.Unavailable)
@@ -1090,8 +1090,9 @@ class PaneSearchBarTest {
         assertTrue("Previous reaches Next", prev.right <= next.left + 0.5.dp)
         assertTrue("Next reaches Close", next.right <= close.left + 0.5.dp)
         assertTrue("the field ${field.width} must keep room for the query and count", field.width.value >= 82f)
-        val count = compose.onNodeWithText("2/9").getUnclippedBoundsInRoot()
-        assertTrue("the count ${count.right} must stay inside the field ${field.right}", count.left >= field.left && count.right <= field.right)
+        val count = compose.onNodeWithText("2 of 9").getUnclippedBoundsInRoot()
+        assertTrue("the count ${count.top} must sit below the field ${field.bottom}", count.top >= field.bottom - 0.5.dp)
+        assertTrue("the count ${count.right} must stay inside the bar ${bar.right}", count.left >= bar.left && count.right <= bar.right)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -1122,14 +1123,15 @@ class PaneSearchBarTest {
         }
     }
 
-    @Test fun aLongStatusAtTwoHundredFortyDpKeepsTheQueryAndCaretRoom() {
+    @Test fun aLongStatusAtTwoHundredFortyDpMovesBelowTheQueryAndKeepsTheCaretRoom() {
         val cases = listOf(
-            Triple("3 of 120", "3/120", PaneSearchState(query = "err(or|no)", lastTerminal = SearchTerminalState.Matches(3, 120))),
-            Triple("No matches", "0/0", PaneSearchState(query = "err(or|no)", lastTerminal = SearchTerminalState.NoMatches)),
-            Triple("Invalid", "Bad", PaneSearchState(query = "err(or|no)", lastTerminal = SearchTerminalState.Invalid)),
-            Triple("Unavailable", "N/A", PaneSearchState(query = "err(or|no)", lastTerminal = SearchTerminalState.Unavailable)),
+            SearchTerminalState.Matches(3, 120) to "3 of 120",
+            SearchTerminalState.NoMatches to "No matches",
+            SearchTerminalState.Invalid to "Invalid",
+            SearchTerminalState.Unavailable to "Unavailable",
+            SearchTerminalState.Matches(1234, 56789) to "1234 of 56789",
         )
-        var state by mutableStateOf(cases.first().third)
+        var state by mutableStateOf(PaneSearchState(query = "err(or|no)", lastTerminal = cases.first().first))
         compose.setContent {
             VeloTheme {
                 Box(Modifier.width(240.dp)) {
@@ -1148,13 +1150,16 @@ class PaneSearchBarTest {
         compose.waitForIdle()
         compose.onNode(hasSetTextAction()).performClick()
         compose.onNode(hasSetTextAction()).assertIsFocused()
-        val minimumQueryDp = 38f
-        for ((full, compact, next) in cases) {
-            state = next
+        // The status moves below the row on a narrow pane, so the query keeps the field's width at
+        // every count. 65 dp is below the measured field width and leaves room for a caret.
+        val minimumQueryDp = 65f
+        for ((terminal, full) in cases) {
+            state = PaneSearchState(query = "err(or|no)", lastTerminal = terminal)
             compose.waitForIdle()
+            val bar = compose.onNodeWithTag("pane-search-bar").getUnclippedBoundsInRoot()
             val field = compose.onNode(hasSetTextAction()).getUnclippedBoundsInRoot()
             val query = compose.onNodeWithTag("pane-search-query", useUnmergedTree = true).getUnclippedBoundsInRoot()
-            val countNode = compose.onNodeWithText(compact, useUnmergedTree = true)
+            val countNode = compose.onNodeWithText(full, useUnmergedTree = true)
             val count = countNode.getUnclippedBoundsInRoot()
             // The editable paragraph is laid out unbounded (a text field scrolls); its one line and
             // width prove text and a caret exist, and the query box is the visible viewport.
@@ -1163,30 +1168,30 @@ class PaneSearchBarTest {
                 .config[SemanticsActions.GetTextLayoutResult].action?.invoke(editable)
             val editableLayout = editable.single()
             println(
-                "240 dp full='$full' compact='$compact': field ${field.width}, query ${query.width} " +
-                    "(paragraph ${editableLayout.size.width}px, ${editableLayout.lineCount} line), count ${count.width}",
+                "240 dp '$full': field ${field.width}, query ${query.width} " +
+                    "(paragraph ${editableLayout.size.width}px, ${editableLayout.lineCount} line), " +
+                    "count ${count.width} below=${count.top >= field.bottom}",
             )
             assertTrue("$full: the query viewport ${query.width} collapses below $minimumQueryDp dp", query.width.value >= minimumQueryDp)
             assertEquals("$full: the editable paragraph must stay one line", 1, editableLayout.lineCount)
             assertTrue("$full: the editable paragraph is empty", editableLayout.size.width > 0)
             assertTrue("$full: the query box starts outside the field", query.left >= field.left)
-            assertTrue("$full: the count ${count.left} overlaps the query ${query.right}", query.right <= count.left + 0.5.dp)
-            assertTrue("$full: the count ${count.right} leaves the field ${field.right}", count.right <= field.right)
+            assertTrue("$full: the count ${count.top} must sit below the field ${field.bottom}", count.top >= field.bottom - 0.5.dp)
+            assertTrue("$full: the count ${count.right} leaves the bar ${bar.right}", count.left >= bar.left && count.right <= bar.right)
             val layouts = mutableListOf<TextLayoutResult>()
             countNode.fetchSemanticsNode()
                 .config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
             val layout = layouts.single()
             assertFalse(
-                "$full: '$compact' must not be clipped (width ${layout.size.width}, max ${layout.layoutInput.constraints.maxWidth})",
+                "$full: the status must not be clipped (width ${layout.size.width}, max ${layout.layoutInput.constraints.maxWidth})",
                 layout.isLineEllipsized(0) || layout.multiParagraph.maxIntrinsicWidth > layout.layoutInput.constraints.maxWidth,
             )
-            val spoken = when (full) {
-                "3 of 120" -> "3 of 120"
-                "No matches" -> "No matches"
-                "Invalid" -> "Invalid regular expression"
-                else -> "Search unavailable"
+            val spoken = when (terminal) {
+                SearchTerminalState.Invalid -> "Invalid regular expression"
+                SearchTerminalState.Unavailable -> "Search unavailable"
+                else -> full
             }
-            compose.onNodeWithContentDescription(spoken).assertExists()
+            if (spoken != full) compose.onNodeWithContentDescription(spoken).assertExists()
         }
     }
 

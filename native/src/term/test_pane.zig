@@ -3920,24 +3920,35 @@ test "find options: idle refresh does zero scan or compile work, writes do not s
     try std.testing.expectEqual(@as(u32, 202 + (stream_ticks - 1)), res.count);
 }
 
-test "find options: adversarial backtracking patterns and compile limits terminate bounded without hanging (#928)" {
+test "find options: a resource limit makes the search unavailable, clears hits, and recovers (#928)" {
     const pane = try newPane();
     defer pane.destroy();
     pane.resize(80, 6, 6, 12);
     pane.write("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!\r\n");
 
-    // Lower match limit through the deterministic test seam for fast proof, then also verify default limit.
+    // Lower match limit through the deterministic test seam for fast proof, then also verify the
+    // production limit. A limit must not be reported as "No matches": it is unavailable.
     pane.opt_search.limits.match_limit = 5_000;
     const hits_before = pane.opt_search.stats.limit_hits;
-    const r1 = try findCompleteOpts(pane, "(a+)+$", 0, 0, P.search_opt_regex);
-    try std.testing.expectEqual(@as(u32, 0), r1.count);
+    try std.testing.expectError(error.SearchUnavailable, pane.find("(a+)+$", 0, 0, P.search_opt_regex));
     try std.testing.expect(pane.opt_search.stats.limit_hits > hits_before);
+    try std.testing.expect(pane.search_hit == null and pane.search_hits.items.len == 0);
+    // Repeating the refused pattern is stable, bounded and still unavailable.
+    try std.testing.expectError(error.SearchUnavailable, pane.find("(a+)+$", 0, 0, P.search_opt_regex));
 
     const hits_before2 = pane.opt_search.stats.limit_hits;
     pane.opt_search.limits.match_limit = 50_000; // production default
-    const r2 = try findCompleteOpts(pane, "(a|aa)+$", 0, 0, P.search_opt_regex);
-    try std.testing.expectEqual(@as(u32, 0), r2.count);
+    try std.testing.expectError(error.SearchUnavailable, pane.find("(a|aa)+$", 0, 0, P.search_opt_regex));
     try std.testing.expect(pane.opt_search.stats.limit_hits > hits_before2);
+    try std.testing.expect(pane.search_hit == null and pane.search_hits.items.len == 0);
+
+    // A query change recovers with real hits on the same pane.
+    const recovered = try findCompleteOpts(pane, "a+!", 0, 0, P.search_opt_regex);
+    try std.testing.expectEqual(@as(u32, 1), recovered.count);
+    try std.testing.expect(pane.search_hit != null);
+    // And mask 0 still runs the Ghostty engine afterwards.
+    const plain = try findComplete(pane, "!", 0);
+    try std.testing.expectEqual(@as(u32, 1), plain.count);
 
     // Compile limits reject excessive nesting and overlong patterns cleanly as InvalidPattern.
     var nested: [200]u8 = undefined;

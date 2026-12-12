@@ -10,8 +10,8 @@ Velo links libghostty-vt 1.1.0 statically into libvelocore.so. The pinned
 source archive is identified by native/build.zig.zon. Ghostty is MIT;
 Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors.
 
-Velo links PCRE2's 10.49 source with upstream post-release fixes (commit
-9ad4a2e956) statically into libvelocore.so for bounded regular-expression pane
+Velo links a PCRE2 10.50.0-DEV snapshot (upstream main at commit 9ad4a2e956,
+after the 10.49 release) statically into libvelocore.so for bounded regular-expression pane
 search, built without its optional JIT. PCRE2 is BSD-3-Clause with the PCRE2
 exception; Copyright (c) 1997-2007 University of Cambridge and (c) 2007-2024
 Philip Hazel. See licenses/native/pcre2-BSD-3-Clause.txt.

@@ -11,8 +11,9 @@
         .pcre2 = .{
             .url = "git+https://github.com/PCRE2Project/pcre2.git#9ad4a2e956876747a5022bf04614c7e39e71d4ec",
             .hash = "pcre2-10.50.0-DEV-IZ6r6yDTrgCmI3jcBntPIdZLWLhNORGZZSi8hxQkc11x",
-            // PCRE2 10.49 + upstream Zig 0.17 build.zig fix (#1028): bounded 8-bit Unicode regex
-            // engine without JIT for pane search options (#928).
+            // PCRE2 main at 9ad4a2e956 (10.50.0-DEV, after the 10.49 release; 10.49's own
+            // build.zig does not run on Zig 0.17.1): bounded 8-bit Unicode regex engine without
+            // JIT for pane search options (#928).
         },
     },
     .minimum_zig_version = "0.17.1",

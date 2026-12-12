@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -78,6 +79,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -250,10 +252,9 @@ internal sealed interface SearchTerminalState {
 internal enum class CountTone { Primary, Secondary, Danger }
 
 /**
- * What the trailing count slot inside the search field displays right now (#911).
- * [Text.compact] is the narrow-pane wording (#928): a pane under [SEARCH_NARROW_PANE_WIDTH] has
- * about 60 dp for the query and this slot together, so it shows a shorter string while [spoken]
- * stays the full accessible name.
+ * What the count slot displays right now (#911, #928). On a narrow pane the slot moves below the
+ * query row instead of sharing the field with the query, so the strings stay the sheet's full
+ * words at every width.
  */
 internal sealed interface SearchCountSlot {
     data object Blank : SearchCountSlot
@@ -262,11 +263,7 @@ internal sealed interface SearchCountSlot {
         val shown: String,
         val spoken: String = shown,
         val tone: CountTone,
-        val compact: String = shown,
-    ) : SearchCountSlot {
-        /** What the slot draws: [compact] below the narrow threshold, [shown] from it up (#928). */
-        fun shownAt(narrow: Boolean): String = if (narrow) compact else shown
-    }
+    ) : SearchCountSlot
 }
 
 /**
@@ -276,7 +273,6 @@ internal sealed interface SearchCountSlot {
  * - Still running past 150 ms: shows the 14 dp spinner ("Searching", not a live region).
  * - Terminal result: swaps directly to `"n of m"`, `"No matches"`, `"Unavailable"`
  *   (spoken `"Search unavailable"`), or `"Invalid"` (spoken `"Invalid regular expression"`).
- *   A narrow pane draws the [SearchCountSlot.Text.compact] wording instead (#928).
  * [options] is the mask every find for this query carries; clearing the query keeps it (#928).
  */
 internal data class PaneSearchState(
@@ -292,10 +288,10 @@ internal data class PaneSearchState(
             running && showSpinner -> SearchCountSlot.Spinner
             else -> when (val t = lastTerminal) {
                 null -> SearchCountSlot.Blank
-                is SearchTerminalState.Matches -> SearchCountSlot.Text("${t.position} of ${t.count}", tone = CountTone.Primary, compact = "${t.position}/${t.count}")
-                SearchTerminalState.NoMatches -> SearchCountSlot.Text("No matches", tone = CountTone.Secondary, compact = "0/0")
-                SearchTerminalState.Unavailable -> SearchCountSlot.Text("Unavailable", spoken = "Search unavailable", tone = CountTone.Danger, compact = "N/A")
-                SearchTerminalState.Invalid -> SearchCountSlot.Text("Invalid", spoken = "Invalid regular expression", tone = CountTone.Danger, compact = "Bad")
+                is SearchTerminalState.Matches -> SearchCountSlot.Text("${t.position} of ${t.count}", tone = CountTone.Primary)
+                SearchTerminalState.NoMatches -> SearchCountSlot.Text("No matches", tone = CountTone.Secondary)
+                SearchTerminalState.Unavailable -> SearchCountSlot.Text("Unavailable", spoken = "Search unavailable", tone = CountTone.Danger)
+                SearchTerminalState.Invalid -> SearchCountSlot.Text("Invalid", spoken = "Invalid regular expression", tone = CountTone.Danger)
             }
         }
 
@@ -510,17 +506,17 @@ internal fun PaneSearchBar(
             val raw = conn.searchGate.runIfCurrent(block, targetEpoch) {
                 conn.find(block, targetQuery, step, currentInsetPx, targetOptions)
             } ?: return@launch
-            if (currentQuery != targetQuery || !currentActive) return@launch
+            if (currentQuery != targetQuery || currentOptions != targetOptions || !currentActive) return@launch
             var decoded = decodeFindResult(raw)
             while (decoded is NativeFindResult.Found && decoded.pending) {
                 delay(SEARCH_TICK_DELAY_MS)
-                if (currentQuery != targetQuery || !currentActive) return@launch
+                if (currentQuery != targetQuery || currentOptions != targetOptions || !currentActive) return@launch
                 val nextRaw = conn.searchGate.runIfCurrent(block, targetEpoch) {
                     conn.find(block, targetQuery, 0, currentInsetPx, targetOptions)
                 } ?: return@launch
                 decoded = decodeFindResult(nextRaw)
             }
-            if (currentQuery == targetQuery && currentActive) {
+            if (currentQuery == targetQuery && currentOptions == targetOptions && currentActive) {
                 state = state.onNativeResult(decoded)
             }
         }
@@ -618,10 +614,9 @@ internal fun PaneSearchBarContent(
     val focused by fieldInteraction.collectIsFocusedAsState()
     val placeholder = "Find in $label"
     val fieldTextStyle = VeloTheme.type.body.copy(fontSize = 15.sp, lineHeight = 18.sp, color = overlay.text)
-    // The narrow slot's status is a step smaller so a 240 dp pane keeps a usable query viewport (#928).
+    // A narrow pane draws the status below the row in a step smaller so the query keeps the field.
     val countTextStyle = VeloTheme.type.caption.copy(fontSize = 12.sp, lineHeight = 14.sp, fontFeatureSettings = "tnum")
     val narrowCountTextStyle = countTextStyle.copy(fontSize = 11.sp)
-    val invalidPattern = query.isNotEmpty() && state.lastTerminal == SearchTerminalState.Invalid
 
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val narrow = maxWidth < SEARCH_NARROW_PANE_WIDTH
@@ -642,6 +637,7 @@ internal fun PaneSearchBarContent(
                         true
                     },
                 shape = RoundedCornerShape(14.dp),
+                borderColor = overlay.glassEdge,
             ) {
                 Column(
                     Modifier
@@ -673,7 +669,7 @@ internal fun PaneSearchBarContent(
                                 .focusRequester(focus)
                                 .semantics {
                                     contentDescription = placeholder
-                                    if (invalidPattern) error("Invalid regular expression")
+                                    if (state.invalidPattern) error("Invalid regular expression")
                                 }
                                 .onPreviewKeyEvent {
                                     if (!active || (it.key != Key.Enter && it.key != Key.NumPadEnter)) return@onPreviewKeyEvent false
@@ -716,38 +712,11 @@ internal fun PaneSearchBarContent(
                                         }
                                         innerTextField()
                                     }
-                                    when (val slot = state.countSlot) {
-                                        SearchCountSlot.Blank -> Unit
-                                        SearchCountSlot.Spinner -> {
-                                            Spacer(Modifier.width(if (narrow) 4.dp else 6.dp))
-                                            CircularProgressIndicator(
-                                                modifier = Modifier
-                                                    .size(14.dp)
-                                                    .semantics { contentDescription = "Searching" },
-                                                color = overlay.secondary,
-                                                strokeWidth = 2.dp,
-                                            )
-                                        }
-                                        is SearchCountSlot.Text -> {
-                                            Spacer(Modifier.width(if (narrow) 4.dp else 6.dp))
-                                            val color = when (slot.tone) {
-                                                CountTone.Primary -> overlay.text
-                                                CountTone.Secondary -> overlay.secondary
-                                                CountTone.Danger -> overlay.dangerText
-                                            }
-                                            Text(
-                                                text = slot.shownAt(narrow),
-                                                modifier = Modifier.semantics {
-                                                    liveRegion = LiveRegionMode.Polite
-                                                    if ((narrow && slot.compact != slot.spoken) || slot.spoken != slot.shown) {
-                                                        contentDescription = slot.spoken
-                                                    }
-                                                },
-                                                style = if (narrow) narrowCountTextStyle else countTextStyle,
-                                                color = color,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                            )
+                                    if (!narrow) {
+                                        val slot = state.countSlot
+                                        if (slot != SearchCountSlot.Blank) {
+                                            Spacer(Modifier.width(6.dp))
+                                            SearchCountStatus(slot, countTextStyle, overlay)
                                         }
                                     }
                                 }
@@ -756,6 +725,22 @@ internal fun PaneSearchBarContent(
                         SearchIconButton(Icons.Default.KeyboardArrowUp, "Previous match", onPrev, enabled = state.canNavigate, overlay = overlay, tag = "pane-search-prev")
                         SearchIconButton(Icons.Default.KeyboardArrowDown, "Next match", onNext, enabled = state.canNavigate, overlay = overlay, tag = "pane-search-next")
                         SearchIconButton(Icons.Default.Close, "Close search", onClose, overlay = overlay, tag = "pane-search-close")
+                    }
+                    // A narrow pane moves the count below the row instead of letting it squeeze the
+                    // query and caret: the field keeps its full width and the sheet's full wording
+                    // still fits the bar (#928).
+                    if (narrow && state.countSlot != SearchCountSlot.Blank) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp, start = 4.dp, end = 4.dp)
+                                .height(16.dp)
+                                .testTag("pane-search-count-row"),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SearchCountStatus(state.countSlot, narrowCountTextStyle, overlay)
+                        }
                     }
                     if (optionsExpanded) {
                         Row(
@@ -865,9 +850,11 @@ private fun SearchTuneButton(
             Box(
                 Modifier
                     .align(Alignment.TopEnd)
+                    .offset(x = (-5).dp, y = 5.dp)
                     .size(7.dp)
                     .clip(CircleShape)
                     .background(overlay.accent)
+                    .border(1.5.dp, overlay.surface, CircleShape)
                     .testTag("pane-search-options-dot"),
             )
         }
@@ -900,8 +887,8 @@ private fun SearchOptionChip(
     overlay: SurfaceColors,
     onToggle: (Boolean) -> Unit,
 ) {
-    val shape = RoundedCornerShape(8.dp)
-    val labelStyle = VeloTheme.type.caption.copy(fontSize = 13.sp, lineHeight = 16.sp)
+    val shape = RoundedCornerShape(15.dp)
+    val labelStyle = VeloTheme.type.caption.copy(fontSize = 12.sp, lineHeight = 16.sp)
     val base = modifier
         .height(30.dp)
         .clip(shape)
@@ -917,6 +904,36 @@ private fun SearchOptionChip(
             text = label,
             style = labelStyle,
             color = if (on) overlay.onAccent else overlay.secondary,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+/** The count slot's content: spinner, or the sheet's terminal text with its polite live region. */
+@Composable
+private fun SearchCountStatus(slot: SearchCountSlot, style: TextStyle, overlay: SurfaceColors) {
+    when (slot) {
+        SearchCountSlot.Blank -> Unit
+        SearchCountSlot.Spinner -> CircularProgressIndicator(
+            modifier = Modifier
+                .size(14.dp)
+                .semantics { contentDescription = "Searching" },
+            color = overlay.secondary,
+            strokeWidth = 2.dp,
+        )
+        is SearchCountSlot.Text -> Text(
+            text = slot.shown,
+            modifier = Modifier.semantics {
+                liveRegion = LiveRegionMode.Polite
+                if (slot.spoken != slot.shown) contentDescription = slot.spoken
+            },
+            style = style,
+            color = when (slot.tone) {
+                CountTone.Primary -> overlay.text
+                CountTone.Secondary -> overlay.secondary
+                CountTone.Danger -> overlay.dangerText
+            },
             maxLines = 1,
             softWrap = false,
         )

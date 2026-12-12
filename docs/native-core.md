@@ -14,8 +14,8 @@ file-disjoint. Every file imports only what its row lists.
 | Audio | `native/src/audio/*.zig`: the key sounds (`audio/KeySynth.zig`, `audio/KeyMixer.zig`, `audio/KeyQueue.zig`, `audio/KeyPlayer.zig`, `audio/KeyGate.zig`) and their AAudio output (`audio/KeyStream.zig`) | each other (relative), std; `audio/KeyStream.zig` also `input/KeyFeel.zig` and `input/KeyStroke.zig` (relative), `sys/jni.zig` (logcat) and `pane` (its thread's name) |
 
 Named modules (set up in build.zig): `c` (host translate-c of `src/c.h`, ghostty only),
-`pcre2` (host translate-c of the 8-bit `pcre2.h` from PCRE2 10.49 plus upstream fixes
-`9ad4a2e956`, built without JIT; import `pcre2`),
+`pcre2` (host translate-c of the 8-bit `pcre2.h` from PCRE2 main at `9ad4a2e956`
+(10.50.0-DEV, after 10.49), built without JIT; import `pcre2`),
 `pane` (root `src/term/Pane.zig`, imports `c` and `pcre2`), `jni_c` (host translate-c of NDK `jni.h`).
 There is no `core` module: Zig 0.17 rejects imports outside a module's root directory, so
 every root that needs Core sits in `src/` and imports `rex/Core.zig` relatively:

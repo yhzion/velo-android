@@ -16,7 +16,7 @@
 //!   `stats.compile_count`).
 //! - Per-tick sizing: `Limits.rows_per_tick = 5120` (formatted in 1024-row sub-chunks) keeps each
 //!   pane-lock hold bounded to a few milliseconds while finishing a 20k-line scrollback in 4-5 ticks
-//! - Regex engine: pinned PCRE2 10.49+ (commit 9ad4a2e956, Zig 0.17 build.zig) 8-bit without JIT
+//! - Regex engine: pinned PCRE2 main at 9ad4a2e956 (10.50.0-DEV, after 10.49) 8-bit without JIT
 //!   (`SUPPORT_JIT` off), compiled with
 //!   `PCRE2_UTF | PCRE2_UCP | PCRE2_DOLLAR_ENDONLY | PCRE2_NEVER_BACKSLASH_C` (plus
 //!   `PCRE2_CASELESS` when `opt_case` is off) so `\C` can never split a UTF-8 code unit,
@@ -715,11 +715,21 @@ pub const OptionsSearch = struct {
         self.options = opts;
         self.active = true;
 
+        // A failure that is not a syntax error (OOM, a missing compiled pattern) leaves `active`
+        // false so the next call reconfigures instead of reporting zero matches until the needle
+        // changes. A syntax error keeps `active` true: `invalid_pattern` is the stable state and
+        // `step` returns before any scan (#928).
         if ((opts & opt_word) != 0) {
-            try self.ensureWordMatcher();
+            self.ensureWordMatcher() catch |err| {
+                self.active = false;
+                return err;
+            };
         }
         if ((opts & opt_regex) != 0) {
-            try self.compileRegex(gpa, needle, opts);
+            self.compileRegex(gpa, needle, opts) catch |err| {
+                if (err != error.InvalidPattern) self.active = false;
+                return err;
+            };
         }
     }
 
@@ -1687,7 +1697,11 @@ pub const OptionsSearch = struct {
                     rc == pcre2.PCRE2_ERROR_DEPTHLIMIT or
                     rc == pcre2.PCRE2_ERROR_HEAPLIMIT)
                 {
+                    // A resource limit stopped the scan, so the count is incomplete. Reporting the
+                    // hits found so far (often none) would read as "No matches"; make the search
+                    // unavailable until the query changes (#928).
                     self.stats.limit_hits += 1;
+                    return error.SearchUnavailable;
                 }
                 break;
             }
