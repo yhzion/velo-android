@@ -86,6 +86,9 @@ class BoldBrightSettingTest {
         compose.waitForIdle()
         assertEquals("boldBright" to "dark", pushed.last())
         assertEquals(3, pushed.size)
+        // Written, not only in memory and pushed: a fresh Settings over the same preferences reads the choice
+        // back, so the page's write is what a later start of the app would see.
+        assertEquals(BoldBright.Dark, Settings(fake.context.getSharedPreferences("fidelity-settings", android.content.Context.MODE_PRIVATE)).boldBright)
 
         // Off again from the UI, not only as a remote's first value: the choice is handed to the core like the
         // other three, so a person who turns the setting back off moves a connected core's panes too.
@@ -95,9 +98,11 @@ class BoldBrightSettingTest {
         assertEquals("boldBright" to "off", pushed.last())
         assertEquals(4, pushed.size)
 
-        // Kept: the settings read again from the same preferences have the choice.
-        val again = Settings(fake.context.getSharedPreferences("fidelity-settings", android.content.Context.MODE_PRIVATE))
-        assertEquals(BoldBright.Off, again.boldBright)
+        // Kept, and written as `off` rather than only being the default of a missing key: the stored string
+        // says so, which a removed write cannot fake.
+        val prefs = fake.context.getSharedPreferences("fidelity-settings", android.content.Context.MODE_PRIVATE)
+        assertEquals("off", prefs.getString("boldBright", null))
+        assertEquals(BoldBright.Off, Settings(prefs).boldBright)
     }
 
     @Test fun anUnknownSavedChoiceReadsAsOff() {
