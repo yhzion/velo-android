@@ -765,8 +765,9 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_panePointerScroll(
     self.core.panePointerScroll(block_text.bytes, dx_px, dy_px, x_px, y_px);
 }
 
-/// Negative values mean unavailable. Otherwise bits 32..61 hold the count,
-/// bits 0..31 the one-based position, and bit 62 indicates remaining search work.
+/// Negative values mean error: -1 unavailable, -2 invalid regex pattern (#928).
+/// Otherwise bits 32..61 hold the count, bits 0..31 the one-based position,
+/// and bit 62 indicates remaining search work.
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneFind(
     env: Env,
     _: c.jclass,
@@ -775,6 +776,7 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneFind(
     needle: c.jstring,
     direction: c.jint,
     top_inset_px: c.jint,
+    options: c.jint,
 ) callconv(.c) c.jlong {
     const self = handleFrom(core) orelse return -1;
     const id = Text.init(env, block) orelse return -1;
@@ -782,7 +784,12 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneFind(
     const query = Text.init(env, needle) orelse return -1;
     defer query.deinit();
     const inset: f32 = @floatFromInt(@max(top_inset_px, 0));
-    const result = self.core.paneFind(id.bytes, query.bytes, direction, inset) catch return -1;
+    const result = self.core.paneFind(id.bytes, query.bytes, direction, inset, @bitCast(options)) catch |err| {
+        return switch (err) {
+            error.InvalidPattern => -2,
+            else => -1,
+        };
+    };
     return (@as(i64, @intFromBool(result.pending)) << 62) | (@as(i64, result.count) << 32) | result.position;
 }
 

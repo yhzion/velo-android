@@ -270,7 +270,7 @@ test "copy mode: a find puts the cursor on the match and shows it; outside copy 
     try std.testing.expectEqual(@as(u64, 0), scrollOffset(p));
     try std.testing.expect(p.selectionBounds() != null);
     // The search closes and the cursor stays: Shift goes on from the match.
-    _ = try p.find("", 0, 0);
+    _ = try p.find("", 0, 0, 0);
     try std.testing.expect(p.copyModeKey(Keys.KEYCODE_DPAD_RIGHT, true));
     try expectSelected(p, "he");
     try std.testing.expect(p.copyModeKey(Keys.KEYCODE_ESCAPE, false));
@@ -1440,7 +1440,7 @@ test "pointer scroll: a find that moves the viewport drops what it left" {
     try settle(p);
     try std.testing.expectEqual(@as(?f32, 5), p.pointer_off);
     const before = scrollOffset(p);
-    _ = try p.find("row 7", -1, 0);
+    _ = try p.find("row 7", -1, 0, 0);
     try std.testing.expect(scrollOffset(p) != before); // the match is far off the screen
     try std.testing.expectEqual(@as(?f32, null), p.pointer_off);
     const found = scrollOffset(p);
@@ -3206,14 +3206,24 @@ test "pan: alternate scroll honors the application's cursor keys and opt-out" {
 }
 
 fn findComplete(pane: *Pane, query: []const u8, direction: i32) !P.SearchResult {
-    return findCompleteWithInset(pane, query, direction, 0);
+    return findCompleteOpts(pane, query, direction, 0, 0);
 }
 
 fn findCompleteWithInset(pane: *Pane, query: []const u8, direction: i32, top_inset_px: f32) !P.SearchResult {
-    var result = try pane.find(query, direction, top_inset_px);
+    return findCompleteOpts(pane, query, direction, top_inset_px, 0);
+}
+
+fn findCompleteOpts(pane: *Pane, query: []const u8, direction: i32, top_inset_px: f32, options: u32) !P.SearchResult {
+    return (try findCompleteCountTicks(pane, query, direction, top_inset_px, options)).result;
+}
+
+fn findCompleteCountTicks(pane: *Pane, query: []const u8, direction: i32, top_inset_px: f32, options: u32) !struct { result: P.SearchResult, ticks: u32 } {
+    var result = try pane.find(query, direction, top_inset_px, options);
+    var ticks: u32 = 1;
     for (0..1000) |_| {
-        if (!result.pending) return result;
-        result = try pane.find(query, 0, top_inset_px);
+        if (!result.pending) return .{ .result = result, .ticks = ticks };
+        result = try pane.find(query, 0, top_inset_px, options);
+        ticks += 1;
     }
     return error.SearchTimedOut;
 }
@@ -3247,7 +3257,7 @@ test "find traverses history and live grid, wraps Korean, preserves hard lines a
     _ = try pane.restoreSnapshot(stream);
     try std.testing.expect(pane.search == null and pane.search_hit == null);
     _ = try findComplete(pane, "hello", 0);
-    _ = try pane.find("", 0, 0);
+    _ = try pane.find("", 0, 0, 0);
     try std.testing.expect(pane.search == null and pane.search_hit == null and pane.search_hits.items.len == 0);
 }
 
@@ -3279,7 +3289,7 @@ test "find collects viewport hits across scrollback and live grid, excludes off-
     try std.testing.expect(active_in_list);
 
     // Empty needle clears both the active hit and the viewport hit list.
-    _ = try pane.find("", 0, 0);
+    _ = try pane.find("", 0, 0, 0);
     try std.testing.expect(pane.search == null and pane.search_hit == null and pane.search_hits.items.len == 0);
 
     // Snapshot restore also clears both.
@@ -3305,7 +3315,7 @@ test "find keeps the selected match below the search bar's top inset (#911)" {
     _ = try findCompleteWithInset(pane, "target", 1, 0);
     try std.testing.expectEqual(@as(u64, 20), scrollOffset(pane));
     // With a 24 px top inset (2 rows), the viewport scrolls up 2 rows so row 20 lands at viewport row 2 (y = 24 px).
-    _ = try pane.find("", 0, 0);
+    _ = try pane.find("", 0, 0, 0);
     _ = try findCompleteWithInset(pane, "target", 1, 24);
     try std.testing.expectEqual(@as(u64, 18), scrollOffset(pane));
     const hit_y_px = pane.pad + @as(f32, @floatFromInt(pane.search_hit.?.start.y - scrollOffset(pane))) * 12 - pane.pan_y;
@@ -3455,6 +3465,489 @@ test "background search sync leaves selection null so find still navigates and r
     const revealed_offset = scrollOffset(pane);
     try std.testing.expect(revealed_offset < bottom_offset);
     try std.testing.expect(hit.start.y >= revealed_offset and hit.start.y < revealed_offset + 6);
+}
+
+test "find options: toggling all eight option masks on one logical line yields exact expected counts and returns to mask 0 cleanly (#928)" {
+    const pane = try newPane();
+    defer pane.destroy();
+    pane.resize(80, 6, 6, 12);
+    pane.write("E.r e.r e.r xE.r E.r_ E.r끝 e.r7 e.r7 e.r7 Err Err Err Err err err err err err xErr xErr xErr xErr xErr xErr xerr xerr xerr xerr xerr xerr xerr");
+
+    const expected = [_]u32{ 9, 4, 31, 14, 3, 1, 12, 5 };
+    for (expected, 0..) |want, mask| {
+        const res = try findCompleteOpts(pane, "E.r", 0, 0, @intCast(mask));
+        try std.testing.expectEqual(want, res.count);
+        try std.testing.expect(!res.pending);
+        if (want > 0) {
+            try std.testing.expectEqual(@as(u32, 1), res.position);
+            try std.testing.expect(pane.search_hit != null);
+        }
+    }
+    // Returning to mask 0 with the same query leaves no stale options state.
+    const back = try findCompleteOpts(pane, "E.r", 0, 0, 0);
+    try std.testing.expectEqual(@as(u32, 9), back.count);
+    try std.testing.expect(!pane.opt_search.active);
+    try std.testing.expect(pane.search != null);
+}
+
+test "find options: literal Case overlaps matches identically to mask 0 on lowercase ASCII and Hangul (#928)" {
+    const pane = try newPane();
+    defer pane.destroy();
+    pane.resize(40, 6, 6, 12);
+    pane.write("aaaaaa\r\nbanana\r\n가가가가\r\n");
+
+    const queries = [_]struct { needle: []const u8, expected: u32 }{
+        .{ .needle = "aa", .expected = 5 },
+        .{ .needle = "ana", .expected = 2 },
+        .{ .needle = "가가", .expected = 3 },
+    };
+    for (queries) |q| {
+        const r0 = try findCompleteOpts(pane, q.needle, 0, 0, 0);
+        try std.testing.expectEqual(q.expected, r0.count);
+        var hits0: [8]P.SearchHit = undefined;
+        hits0[0] = pane.search_hit.?;
+        for (1..r0.count) |k| {
+            _ = try findCompleteOpts(pane, q.needle, 1, 0, 0);
+            hits0[k] = pane.search_hit.?;
+        }
+        _ = try pane.find("", 0, 0, 0);
+
+        const r1 = try findCompleteOpts(pane, q.needle, 0, 0, P.search_opt_case);
+        try std.testing.expectEqual(r0.count, r1.count);
+        try std.testing.expectEqual(hits0[0], pane.search_hit.?);
+        for (1..r1.count) |k| {
+            _ = try findCompleteOpts(pane, q.needle, 1, 0, P.search_opt_case);
+            try std.testing.expectEqual(hits0[k], pane.search_hit.?);
+        }
+        _ = try pane.find("", 0, 0, P.search_opt_case);
+    }
+
+    // Regex stays standard PCRE2 non-overlapping ("aa" on "aaaaaa" -> 3 matches).
+    const r_re = try findCompleteOpts(pane, "aa", 0, 0, P.search_opt_regex | P.search_opt_case);
+    try std.testing.expectEqual(@as(u32, 3), r_re.count);
+}
+
+test "find options: backslash-C is rejected at compile time on Hangul and clearing or turning Regex off recovers (#928)" {
+    const pane = try newPane();
+    defer pane.destroy();
+    pane.resize(30, 4, 6, 12);
+    pane.write("한글 \\C literal\r\n");
+
+    // `\C` must be rejected at compile time (PCRE2_NEVER_BACKSLASH_C) so UTF-8 code units are never split.
+    try std.testing.expectError(error.InvalidPattern, pane.find("\\C", 0, 0, P.search_opt_regex));
+    try std.testing.expect(pane.search_hit == null and pane.search_hits.items.len == 0);
+    try std.testing.expectError(error.InvalidPattern, pane.find("\\C", 0, 0, P.search_opt_regex | P.search_opt_word));
+    try std.testing.expect(pane.search_hit == null and pane.search_hits.items.len == 0);
+
+    // Turning Regex off recovers immediately and finds literal `\C`.
+    const lit = try findCompleteOpts(pane, "\\C", 0, 0, P.search_opt_case);
+    try std.testing.expectEqual(@as(u32, 1), lit.count);
+    try std.testing.expect(pane.search_hit != null);
+
+    // Clearing after invalid `\C` also recovers cleanly.
+    try std.testing.expectError(error.InvalidPattern, pane.find("\\C", 0, 0, P.search_opt_regex));
+    const cleared = try pane.find("", 0, 0, P.search_opt_regex);
+    try std.testing.expectEqual(@as(u32, 0), cleared.count);
+    try std.testing.expect(!pane.opt_search.active);
+}
+
+test "find options: case-sensitive literal and regex respect ASCII and Korean text while case-off folds case (#928)" {
+    const pane = try newPane();
+    defer pane.destroy();
+    pane.resize(40, 8, 6, 12);
+    pane.write("Error error ERROR\r\n한글Error 한글error\r\ncafé CAFÉ\r\n");
+
+    // Literal + Case: exact UTF-8 bytes only.
+    const lit_case = try findCompleteOpts(pane, "Error", 0, 0, P.search_opt_case);
+    try std.testing.expectEqual(@as(u32, 2), lit_case.count);
+    try std.testing.expectEqual(@as(u32, 1), lit_case.position);
+    // Newest match is "한글Error" on row 1 (한 at 0..1, 글 at 2..3, Error at 4..8).
+    try std.testing.expectEqual(@as(u32, 1), pane.search_hit.?.start.y);
+    try std.testing.expectEqual(@as(u16, 4), pane.search_hit.?.start.x);
+    try std.testing.expectEqual(@as(u16, 8), pane.search_hit.?.end.x);
+
+    const lit_kr = try findCompleteOpts(pane, "한글Error", 0, 0, P.search_opt_case);
+    try std.testing.expectEqual(@as(u32, 1), lit_kr.count);
+    try std.testing.expectEqual(@as(u16, 0), pane.search_hit.?.start.x);
+    try std.testing.expectEqual(@as(u16, 8), pane.search_hit.?.end.x);
+
+    // Literal + Word (case off): ASCII folds case, matching Error/error/ERROR on row 0.
+    const lit_ci_word = try findCompleteOpts(pane, "error", 0, 0, P.search_opt_word);
+    try std.testing.expectEqual(@as(u32, 3), lit_ci_word.count);
+
+    // Regex without Case: case-insensitive including Unicode café / CAFÉ.
+    const re_ci = try findCompleteOpts(pane, "café", 0, 0, P.search_opt_regex);
+    try std.testing.expectEqual(@as(u32, 2), re_ci.count);
+    // Regex + Case: exact case only.
+    const re_cs = try findCompleteOpts(pane, "café", 0, 0, P.search_opt_regex | P.search_opt_case);
+    try std.testing.expectEqual(@as(u32, 1), re_cs.count);
+}
+
+test "find options: regex supports grouping, alternation, classes, quantifiers, escapes, anchors, and backreferences (#928)" {
+    const pane = try newPane();
+    defer pane.destroy();
+    pane.resize(60, 10, 6, 12);
+    pane.write("start foo1 bar2 foo3\r\n");
+    pane.write("ver 12.345 and 6.7 end\r\n");
+    pane.write("abbc abbbc abbbbbc\r\n");
+    pane.write("dup-dup ok-no tag-tag\r\n");
+
+    // Grouping + alternation.
+    try std.testing.expectEqual(@as(u32, 2), (try findCompleteOpts(pane, "(foo|bar)(1|2)", 0, 0, P.search_opt_regex)).count);
+    // Character classes + escapes.
+    try std.testing.expectEqual(@as(u32, 2), (try findCompleteOpts(pane, "\\d+\\.\\d+", 0, 0, P.search_opt_regex)).count);
+    // Quantifiers.
+    try std.testing.expectEqual(@as(u32, 2), (try findCompleteOpts(pane, "ab{2,3}c", 0, 0, P.search_opt_regex)).count);
+    // Anchors on logical lines.
+    try std.testing.expectEqual(@as(u32, 1), (try findCompleteOpts(pane, "^start", 0, 0, P.search_opt_regex)).count);
+    try std.testing.expectEqual(@as(u32, 0), (try findCompleteOpts(pane, "^foo1", 0, 0, P.search_opt_regex)).count);
+    try std.testing.expectEqual(@as(u32, 1), (try findCompleteOpts(pane, "end$", 0, 0, P.search_opt_regex)).count);
+    try std.testing.expectEqual(@as(u32, 0), (try findCompleteOpts(pane, "ver$", 0, 0, P.search_opt_regex)).count);
+    // Backreferences.
+    try std.testing.expectEqual(@as(u32, 2), (try findCompleteOpts(pane, "(\\w+)-\\1", 0, 0, P.search_opt_regex)).count);
+    // Hard line breaks are never crossed by regex.
+    try std.testing.expectEqual(@as(u32, 0), (try findCompleteOpts(pane, "foo3.*ver", 0, 0, P.search_opt_regex)).count);
+    try std.testing.expectEqual(@as(u32, 0), (try findCompleteOpts(pane, "foo3\\nver", 0, 0, P.search_opt_regex)).count);
+}
+
+test "find options: malformed regex returns InvalidPattern, clears hits, stays stable on idle refresh, and recovers (#928)" {
+    const pane = try newPane();
+    defer pane.destroy();
+    pane.resize(30, 6, 6, 12);
+    pane.write("alpha beta [unclosed\r\n");
+
+    // Seed a valid hit first so we prove invalid syntax clears stale hits and selection.
+    try std.testing.expectEqual(@as(u32, 1), (try findCompleteOpts(pane, "alpha", 0, 0, P.search_opt_case)).count);
+    try std.testing.expect(pane.search_hit != null);
+    try std.testing.expectEqual(@as(usize, 1), pane.search_hits.items.len);
+
+    // Unclosed bracket rejected, never treated as a literal (even though "[unclosed" is on screen).
+    try std.testing.expectError(error.InvalidPattern, pane.find("[unclosed", 0, 0, P.search_opt_regex));
+    try std.testing.expect(pane.search_hit == null);
+    try std.testing.expectEqual(@as(usize, 0), pane.search_hits.items.len);
+
+    // Repeated idle refreshes with the malformed pattern do zero scan and zero recompile.
+    const scans_before = pane.opt_search.stats.scan_calls;
+    const rows_before = pane.opt_search.stats.rows_scanned;
+    const compiles_before = pane.opt_search.stats.compile_count;
+    for (0..5) |_| {
+        try std.testing.expectError(error.InvalidPattern, pane.find("[unclosed", 0, 0, P.search_opt_regex));
+    }
+    try std.testing.expectEqual(scans_before, pane.opt_search.stats.scan_calls);
+    try std.testing.expectEqual(rows_before, pane.opt_search.stats.rows_scanned);
+    try std.testing.expectEqual(compiles_before, pane.opt_search.stats.compile_count);
+
+    // Syntax that would break naive word-wrapping (`a)(b`) is still rejected with Regex | Word.
+    try std.testing.expectError(error.InvalidPattern, pane.find("a)(b", 0, 0, P.search_opt_regex | P.search_opt_word));
+    try std.testing.expect(pane.search_hit == null);
+
+    // Empty needle clears even when options bits are still set.
+    const cleared = try pane.find("", 0, 0, P.search_opt_case | P.search_opt_regex | P.search_opt_word);
+    try std.testing.expectEqual(@as(u32, 0), cleared.count);
+    try std.testing.expectEqual(@as(u32, 0), cleared.position);
+    try std.testing.expect(!cleared.pending);
+    try std.testing.expect(!pane.opt_search.active);
+
+    // Fixing the pattern recovers cleanly.
+    try std.testing.expectError(error.InvalidPattern, pane.find("(abc", 0, 0, P.search_opt_regex));
+    const recovered = try findCompleteOpts(pane, "beta", 0, 0, P.search_opt_regex);
+    try std.testing.expectEqual(@as(u32, 1), recovered.count);
+    try std.testing.expect(pane.search_hit != null);
+}
+
+test "find options: zero-width regex patterns terminate cleanly on ASCII and Hangul and respect Word on both sides (#928)" {
+    const pane = try newPane();
+    defer pane.destroy();
+    pane.resize(20, 6, 6, 12);
+    pane.write("ab\r\n한글");
+
+    // `^` matches once per non-empty logical line.
+    const caret = try findCompleteOpts(pane, "^", 0, 0, P.search_opt_regex);
+    try std.testing.expectEqual(@as(u32, 2), caret.count);
+    try std.testing.expectEqual(@as(u32, 1), pane.search_hit.?.start.y);
+    try std.testing.expectEqual(@as(u16, 0), pane.search_hit.?.start.x);
+
+    // `a*` on "ab" (matches "a" at 0..1, "" at 1, "" at 2) and "한글" (matches "" at 0, 3, 6 -> 3 codepoint boundaries).
+    const astar = try findCompleteOpts(pane, "a*", 0, 0, P.search_opt_regex);
+    try std.testing.expectEqual(@as(u32, 6), astar.count);
+
+    // `\b` on "ab" (2) and "한글" (2) -> 4 total.
+    const wb = try findCompleteOpts(pane, "\\b", 0, 0, P.search_opt_regex);
+    try std.testing.expectEqual(@as(u32, 4), wb.count);
+
+    // Zero-width match with Word checks BOTH sides: on " a ", zero-width `^` matches at 0
+    // (edge + space), while on "a" it is rejected because right side is 'a' (a word code point).
+    const wp = try newPane();
+    defer wp.destroy();
+    wp.resize(20, 4, 6, 12);
+    wp.write(" a \r\na");
+    const zw_word = try findCompleteOpts(wp, "^", 0, 0, P.search_opt_regex | P.search_opt_word);
+    try std.testing.expectEqual(@as(u32, 1), zw_word.count);
+    try std.testing.expectEqual(@as(u32, 0), wp.search_hit.?.start.y);
+}
+
+test "find options: word boundaries handle identifiers, punctuation, Hangul, line edges, and soft wraps (#928)" {
+    const pane = try newPane();
+    defer pane.destroy();
+    pane.resize(12, 10, 6, 12);
+    pane.write("foo_bar1\r\n");
+    pane.write("(foo) foo!\r\n");
+    pane.write("한글! a한글 한글1\r\n");
+    pane.write("한글,끝 한글_\r\n");
+    // Soft-wrapped word: "123456789 " (10 cols) + "한" (cols 10..11) + "글단어!" (wrapped next row).
+    pane.write("123456789 한글단어!");
+
+    try std.testing.expectEqual(@as(u32, 2), (try findCompleteOpts(pane, "foo", 0, 0, P.search_opt_word)).count);
+    try std.testing.expectEqual(@as(u32, 1), (try findCompleteOpts(pane, "foo_bar1", 0, 0, P.search_opt_word)).count);
+    // "한글" matches "한글!" (row 2) and "한글,끝" (row 3), NOT "a한글", "한글1", "한글_", or "한글단어!".
+    try std.testing.expectEqual(@as(u32, 2), (try findCompleteOpts(pane, "한글", 0, 0, P.search_opt_word)).count);
+    // Soft-wrapped "한글단어" spans a soft wrap and passes Word (space before, '!' after).
+    const wrapped = try findCompleteOpts(pane, "한글단어", 0, 0, P.search_opt_word);
+    try std.testing.expectEqual(@as(u32, 1), wrapped.count);
+    try std.testing.expect(pane.search_hit.?.start.y < pane.search_hit.?.end.y);
+    // Regex + Word alternation prefers a longer whole-word branch ("foobar") over partial ("foo").
+    const alt = try newPane();
+    defer alt.destroy();
+    alt.resize(30, 4, 6, 12);
+    alt.write("foobar");
+    const alt_res = try findCompleteOpts(alt, "foo|foobar", 0, 0, P.search_opt_regex | P.search_opt_word);
+    try std.testing.expectEqual(@as(u32, 1), alt_res.count);
+    try std.testing.expectEqual(@as(u16, 0), alt.search_hit.?.start.x);
+    try std.testing.expectEqual(@as(u16, 5), alt.search_hit.?.end.x);
+}
+
+test "find options: wide Unicode cells, spacer-head soft wraps, graphemes, and carriage-return overwrites map to exact cells (#928)" {
+    // Wide cells in the middle of a match: 'A'(0) '한'(1..2) 'B'(3) '글'(4..5) 'C'(6).
+    const pane = try newPane();
+    defer pane.destroy();
+    pane.resize(20, 6, 6, 12);
+    pane.write("A한B글C\r\n");
+    pane.write("e\u{0301}x\r\n");
+    // Carriage return overwrites the left half of '한' with 'X', leaving 'X', ' ', '글'(2..3).
+    pane.write("한글\rX");
+
+    const wide_res = try findCompleteOpts(pane, "한B글", 0, 0, P.search_opt_case);
+    try std.testing.expectEqual(@as(u32, 1), wide_res.count);
+    try std.testing.expectEqual(@as(u32, 0), pane.search_hit.?.start.y);
+    try std.testing.expectEqual(@as(u16, 1), pane.search_hit.?.start.x);
+    try std.testing.expectEqual(@as(u16, 4), pane.search_hit.?.end.x);
+
+    // Grapheme cluster ("e\u{0301}" occupies cell 0, 'x' occupies cell 1).
+    const gr_res = try findCompleteOpts(pane, "e\u{0301}x", 0, 0, P.search_opt_case);
+    try std.testing.expectEqual(@as(u32, 1), gr_res.count);
+    try std.testing.expectEqual(@as(u32, 1), pane.search_hit.?.start.y);
+    try std.testing.expectEqual(@as(u16, 0), pane.search_hit.?.start.x);
+    try std.testing.expectEqual(@as(u16, 1), pane.search_hit.?.end.x);
+
+    // Carriage-return partial wide overwrite: 'X'(0) ' '(1) '글'(2..3) on row 2.
+    const cr_res = try findCompleteOpts(pane, "X 글", 0, 0, P.search_opt_case);
+    try std.testing.expectEqual(@as(u32, 1), cr_res.count);
+    try std.testing.expectEqual(@as(u32, 2), pane.search_hit.?.start.y);
+    try std.testing.expectEqual(@as(u16, 0), pane.search_hit.?.start.x);
+    try std.testing.expectEqual(@as(u16, 2), pane.search_hit.?.end.x);
+
+    // Spacer-head wrap: on 5 cols, "abcd" fills 0..3, col 4 is spacer_head, '한' starts at (0, 1).
+    const wrap = try newPane();
+    defer wrap.destroy();
+    wrap.resize(5, 4, 6, 12);
+    wrap.write("abcd한글");
+    const sh_res = try findCompleteOpts(wrap, "cd한", 0, 0, P.search_opt_case);
+    try std.testing.expectEqual(@as(u32, 1), sh_res.count);
+    try std.testing.expectEqual(@as(u16, 2), wrap.search_hit.?.start.x);
+    try std.testing.expectEqual(@as(u32, 0), wrap.search_hit.?.start.y);
+    try std.testing.expectEqual(@as(u16, 0), wrap.search_hit.?.end.x);
+    try std.testing.expectEqual(@as(u32, 1), wrap.search_hit.?.end.y);
+
+    // Long wrapped line (2000+ chars across 25+ rows).
+    const long_pane = try newPane();
+    defer long_pane.destroy();
+    long_pane.resize(40, 8, 6, 12);
+    long_pane.write("HEAD");
+    for (0..500) |_| long_pane.write("abcd");
+    long_pane.write("TAIL");
+    const long_res = try findCompleteOpts(long_pane, "HEAD|TAIL", 0, 0, P.search_opt_regex | P.search_opt_case);
+    try std.testing.expectEqual(@as(u32, 2), long_res.count);
+    // Newest is TAIL at row 50 (2004 / 40 = 50, col 4..7).
+    try std.testing.expectEqual(@as(u32, 50), long_pane.search_hit.?.start.y);
+    try std.testing.expectEqual(@as(u16, 4), long_pane.search_hit.?.start.x);
+    try std.testing.expectEqual(@as(u16, 7), long_pane.search_hit.?.end.x);
+}
+
+test "find options: navigation, wrapping, top inset, copy mode, alt-screen, resize, and snapshot restore match mask 0 (#928)" {
+    const pane = try newPane();
+    defer pane.destroy();
+    pane.setFontSizePx(10); // 6x12 cells
+    pane.resize(20, 6, 6, 12);
+    pane.surface_w = 120;
+    pane.surface_h = 72;
+    var buf: [32]u8 = undefined;
+    for (0..40) |i| {
+        if (i == 5) pane.write("TargetAlpha\r\n") else if (i == 20) pane.write("TargetBeta\r\n") else if (i == 38) pane.write("TargetGamma\r\n") else pane.write(try std.fmt.bufPrint(&buf, "row {d}\r\n", .{i}));
+    }
+
+    // Newest-first ordering & wrap: position 1 = row 38, 2 = row 20, 3 = row 5.
+    const opts = P.search_opt_regex | P.search_opt_case;
+    const first = try findCompleteOpts(pane, "Target[A-Z][a-z]+", 0, 24, opts);
+    try std.testing.expectEqual(@as(u32, 3), first.count);
+    try std.testing.expectEqual(@as(u32, 1), first.position);
+    try std.testing.expectEqual(@as(u32, 38), pane.search_hit.?.start.y);
+
+    // Next (direction 1) moves to older row 20 and respects 24 px top inset (2 rows -> offset 18).
+    const second = try findCompleteOpts(pane, "Target[A-Z][a-z]+", 1, 24, opts);
+    try std.testing.expectEqual(@as(u32, 2), second.position);
+    try std.testing.expectEqual(@as(u32, 20), pane.search_hit.?.start.y);
+    try std.testing.expectEqual(@as(u64, 18), scrollOffset(pane));
+    try std.testing.expectEqual(@as(usize, 1), pane.search_hits.items.len);
+
+    // Next -> row 5 (pos 3), Next wraps -> row 38 (pos 1), Prev wraps -> row 5 (pos 3).
+    try std.testing.expectEqual(@as(u32, 3), (try findCompleteOpts(pane, "Target[A-Z][a-z]+", 1, 0, opts)).position);
+    try std.testing.expectEqual(@as(u32, 5), pane.search_hit.?.start.y);
+    try std.testing.expectEqual(@as(u32, 1), (try findCompleteOpts(pane, "Target[A-Z][a-z]+", 1, 0, opts)).position);
+    try std.testing.expectEqual(@as(u32, 3), (try findCompleteOpts(pane, "Target[A-Z][a-z]+", -1, 0, opts)).position);
+
+    // Copy mode places cursor on match; clearing with options set keeps copy-mode cursor.
+    try std.testing.expect(pane.copyModeKey(0, false));
+    _ = try findCompleteOpts(pane, "TargetBeta", 0, 0, P.search_opt_case);
+    try expectSelected(pane, "T");
+    _ = try pane.find("", 0, 0, P.search_opt_case | P.search_opt_word);
+    try std.testing.expect(!pane.opt_search.active);
+    try std.testing.expect(pane.search_hit == null and pane.search_hits.items.len == 0);
+    try std.testing.expect(pane.copyModeKey(Keys.KEYCODE_DPAD_RIGHT, true));
+    try expectSelected(pane, "Ta");
+    try std.testing.expect(pane.copyModeKey(Keys.KEYCODE_ESCAPE, false));
+
+    // Alternate-screen switch clears primary hits immediately and restores them on return.
+    _ = try findCompleteOpts(pane, "TargetGamma", 0, 0, P.search_opt_case);
+    try std.testing.expect(pane.search_hit != null and pane.search_hits.items.len == 1);
+    pane.write("\x1b[?1049h");
+    try std.testing.expect(pane.search_hit == null and pane.search_hits.items.len == 0);
+    try std.testing.expectEqual(@as(u32, 0), (try findCompleteOpts(pane, "TargetGamma", 0, 0, P.search_opt_case)).count);
+    pane.write("\x1b[?1049l");
+    try std.testing.expect(pane.search_hit != null and pane.search_hits.items.len == 1);
+    try std.testing.expectEqual(@as(u32, 1), (try findCompleteOpts(pane, "TargetGamma", 0, 0, P.search_opt_case)).count);
+
+    // Resize clears stale hits immediately; subsequent find locates reflowed coordinates.
+    pane.resize(10, 6, 6, 12);
+    try std.testing.expect(pane.search_hit == null and pane.search_hits.items.len == 0);
+    const after_resize = try findCompleteOpts(pane, "TargetGamma", 0, 0, P.search_opt_case);
+    try std.testing.expectEqual(@as(u32, 1), after_resize.count);
+    try std.testing.expect(pane.search_hit.?.start.y < pane.search_hit.?.end.y);
+
+    // Snapshot restore tears down options search completely.
+    _ = try pane.restoreSnapshot(stream);
+    try std.testing.expect(!pane.opt_search.active);
+    try std.testing.expect(pane.search_hit == null and pane.search_hits.items.len == 0);
+}
+
+test "find options: idle refresh does zero scan or compile work, writes do not scan scrollback, and streaming never restarts a 20k scan (#928)" {
+    const pane = try newPane();
+    defer pane.destroy();
+    pane.resize(80, 24, 6, 12);
+    const unlimited: usize = std.math.maxInt(usize);
+    try std.testing.expectEqual(c.GHOSTTY_SUCCESS, c.ghostty_terminal_set(pane.term, c.GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &unlimited));
+    // Populate 20,000 logical lines (one hit every 100 lines = 200 matches), batched into 16 KiB
+    // writes so setup does not spend 20k separate lock/bump roundtrips.
+    var batch: std.ArrayList(u8) = .empty;
+    defer batch.deinit(std.testing.allocator);
+    var line_buf: [96]u8 = undefined;
+    for (0..20_000) |i| {
+        const line = if (i % 100 == 0)
+            try std.fmt.bufPrint(&line_buf, "line {d:0>5} TargetWord 한글\r\n", .{i})
+        else
+            try std.fmt.bufPrint(&line_buf, "line {d:0>5} filler_text_0123456789\r\n", .{i});
+        try batch.appendSlice(std.testing.allocator, line);
+        if (batch.items.len >= 16_384) {
+            pane.write(batch.items);
+            batch.clearRetainingCapacity();
+        }
+    }
+    if (batch.items.len > 0) pane.write(batch.items);
+    var total_rows: usize = 0;
+    try std.testing.expectEqual(c.GHOSTTY_SUCCESS, c.ghostty_terminal_get(pane.term, c.GHOSTTY_TERMINAL_DATA_TOTAL_ROWS, &total_rows));
+    try std.testing.expect(total_rows >= 20_000);
+    // Tick-count enforcement on 20k lines for Case, Regex, Word, and Combined:
+    // must be chunked (> 1 tick) yet small (<= 6 ticks so Kotlin's 120ms poll stays fast).
+    const cases = [_]struct { query: []const u8, opts: u32, want: u32 }{
+        .{ .query = "TargetWord", .opts = P.search_opt_case, .want = 200 },
+        .{ .query = "Target[A-Za-z]+", .opts = P.search_opt_regex, .want = 200 },
+        .{ .query = "targetword", .opts = P.search_opt_word, .want = 200 },
+        .{ .query = "Target[A-Z][a-z]+", .opts = P.search_opt_case | P.search_opt_regex | P.search_opt_word, .want = 200 },
+    };
+    for (cases) |tc| {
+        const run = try findCompleteCountTicks(pane, tc.query, 0, 0, tc.opts);
+        try std.testing.expectEqual(tc.want, run.result.count);
+        try std.testing.expect(!run.result.pending);
+        try std.testing.expect(run.ticks >= 2 and run.ticks <= 6);
+    }
+
+    // Unchanged idle refresh must perform ZERO scan work and ZERO recompilation.
+    const scans_idle = pane.opt_search.stats.scan_calls;
+    const rows_idle = pane.opt_search.stats.rows_scanned;
+    const compiles_idle = pane.opt_search.stats.compile_count;
+    for (0..10) |_| {
+        const idle_res = try pane.find("Target[A-Z][a-z]+", 0, 0, P.search_opt_case | P.search_opt_regex | P.search_opt_word);
+        try std.testing.expectEqual(@as(u32, 200), idle_res.count);
+        try std.testing.expect(!idle_res.pending);
+    }
+    try std.testing.expectEqual(scans_idle, pane.opt_search.stats.scan_calls);
+    try std.testing.expectEqual(rows_idle, pane.opt_search.stats.rows_scanned);
+    try std.testing.expectEqual(compiles_idle, pane.opt_search.stats.compile_count);
+
+    // Terminal writes must NOT scan scrollback in the write path, and a post-write find must only
+    // scan the active + newly scrolled tail (not rescan all 20,000 rows) without recompiling.
+    pane.write("streamed TargetWord one\r\nstreamed TargetWord two\r\n");
+    try std.testing.expectEqual(scans_idle, pane.opt_search.stats.scan_calls);
+    try std.testing.expectEqual(rows_idle, pane.opt_search.stats.rows_scanned);
+    const after_stream = try findCompleteCountTicks(pane, "Target[A-Z][a-z]+", 0, 0, P.search_opt_case | P.search_opt_regex | P.search_opt_word);
+    try std.testing.expectEqual(@as(u32, 202), after_stream.result.count);
+    try std.testing.expectEqual(@as(u32, 1), after_stream.ticks);
+    try std.testing.expect(pane.opt_search.stats.rows_scanned - rows_idle < 200);
+    try std.testing.expectEqual(compiles_idle, pane.opt_search.stats.compile_count);
+
+    // Streaming writes arriving between EVERY pending tick must NOT starve or restart a 20k scan.
+    const restarts_before = pane.opt_search.stats.full_restarts;
+    var res = try pane.find("TargetWord", 0, 0, P.search_opt_case | P.search_opt_word);
+    try std.testing.expect(res.pending);
+    var stream_ticks: u32 = 1;
+    while (res.pending) {
+        pane.write("mid-scan TargetWord\r\n");
+        res = try pane.find("TargetWord", 0, 0, P.search_opt_case | P.search_opt_word);
+        stream_ticks += 1;
+        if (stream_ticks > 10) return error.SearchStarved;
+    }
+    try std.testing.expectEqual(restarts_before, pane.opt_search.stats.full_restarts);
+    try std.testing.expect(stream_ticks >= 2 and stream_ticks <= 6);
+    try std.testing.expectEqual(@as(u32, 202 + (stream_ticks - 1)), res.count);
+}
+
+test "find options: adversarial backtracking patterns and compile limits terminate bounded without hanging (#928)" {
+    const pane = try newPane();
+    defer pane.destroy();
+    pane.resize(80, 6, 6, 12);
+    pane.write("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!\r\n");
+
+    // Lower match limit through the deterministic test seam for fast proof, then also verify default limit.
+    pane.opt_search.limits.match_limit = 5_000;
+    const hits_before = pane.opt_search.stats.limit_hits;
+    const r1 = try findCompleteOpts(pane, "(a+)+$", 0, 0, P.search_opt_regex);
+    try std.testing.expectEqual(@as(u32, 0), r1.count);
+    try std.testing.expect(pane.opt_search.stats.limit_hits > hits_before);
+
+    const hits_before2 = pane.opt_search.stats.limit_hits;
+    pane.opt_search.limits.match_limit = 50_000; // production default
+    const r2 = try findCompleteOpts(pane, "(a|aa)+$", 0, 0, P.search_opt_regex);
+    try std.testing.expectEqual(@as(u32, 0), r2.count);
+    try std.testing.expect(pane.opt_search.stats.limit_hits > hits_before2);
+
+    // Compile limits reject excessive nesting and overlong patterns cleanly as InvalidPattern.
+    var nested: [200]u8 = undefined;
+    @memset(nested[0..100], '(');
+    @memset(nested[100..200], ')');
+    try std.testing.expectError(error.InvalidPattern, pane.find(&nested, 0, 0, P.search_opt_regex));
+
+    var overlong: [5000]u8 = undefined;
+    @memset(&overlong, 'a');
+    try std.testing.expectError(error.InvalidPattern, pane.find(&overlong, 0, 0, P.search_opt_regex));
 }
 
 test {

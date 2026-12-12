@@ -10,6 +10,11 @@ The native core separates protocol and rendering responsibilities. This file des
 Core imports `term/Pane.zig` and never calls libghostty-vt directly. Term never touches
 the network, JSON or JNI.
 
+`term/SearchOptions.zig` is the search engine behind `Pane.find` when the options mask is not
+0 (case, regex, whole word, #928); mask 0 stays on libghostty-vt's `GhosttySearch`. It scans
+logical lines in bounded chunks, caches the compiled pattern per needle and options, and bounds
+PCRE2 by compile and match limits.
+
 Terminal size and block ownership are Core's: when to send `session.own_block` and
 `com.superlogical.terminal.resize` is decided in `rex/Core.zig` with `rex/SizeRules.zig`,
 from `paneSurface`, `panePreview`, input, settings and the app's `{"op":"fit"}` and

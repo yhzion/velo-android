@@ -297,15 +297,15 @@ class ShadowVeloCore {
         }
 
         /**
-         * Each `paneFind` call recorded as `block:needle:direction:topInsetPx`, plus an optional
-         * hook [onPaneFind] for concurrency tests (#911). Never fakes native search answers for UI
-         * tests: returns 0L (Robolectric's default for unshadowed Long methods). A test that sets
-         * [onPaneFind] clears it in `finally`.
+         * Each `paneFind` call recorded as `block:needle:direction:topInsetPx:options`, plus an
+         * optional hook [onPaneFind] for concurrency tests (#911). Never fakes native search
+         * answers for UI tests: returns 0L (Robolectric's default for unshadowed Long methods).
+         * A test that sets [onPaneFind] clears it in `finally`.
          */
         val finds = CopyOnWriteArrayList<String>()
         @Volatile var onPaneFind: (() -> Unit)? = null
-        @JvmStatic @Implementation fun paneFind(core: Long, block: String, needle: String, direction: Int, topInsetPx: Int): Long {
-            finds += "$block:$needle:$direction:$topInsetPx"
+        @JvmStatic @Implementation fun paneFind(core: Long, block: String, needle: String, direction: Int, topInsetPx: Int, options: Int): Long {
+            finds += "$block:$needle:$direction:$topInsetPx:$options"
             onPaneFind?.invoke()
             return 0L
         }
