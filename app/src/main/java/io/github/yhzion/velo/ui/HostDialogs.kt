@@ -37,81 +37,104 @@ import io.github.yhzion.velo.TailnetState
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.remoteLabel
 import io.github.yhzion.velo.core.SshRouteDraft
-import io.github.yhzion.velo.core.isSshLocator
-import io.github.yhzion.velo.core.readyToConfirm
-import io.github.yhzion.velo.core.route
-import io.github.yhzion.velo.core.withTypedHopAdded
+import io.github.yhzion.velo.core.remoteWithUrl
 import io.github.yhzion.velo.ui.screenSafeDrawing
 
 import io.github.yhzion.velo.ui.theme.VeloDialog
 import io.github.yhzion.velo.ui.theme.VeloTextField
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.ButtonKind
+import io.github.yhzion.velo.ui.theme.MinTouch
 import io.github.yhzion.velo.ui.theme.VeloButton
 import io.github.yhzion.velo.ui.theme.rounded
 
 /**
+ * What "Add Remote…" holds while it is open (H1): whether it is open, the [name] typed and the address [typed] (or scanned). The
+ * settings keep it in their session, so folding or unfolding the screen, or leaving the page and coming back, does not lose what was
+ * typed; it is in memory only and goes with the settings. A draft with something typed beyond what it opened with is [dirty].
+ */
+@Stable
+internal class AddRemoteDraft(label: String = "", address: String = "") {
+    // What the dialog opened with (a link or a test may fill it): leaving it so loses nothing the person typed.
+    private var startName = label
+    private var startAddress = address
+    var open by mutableStateOf(false)
+    var name by mutableStateOf(label)
+    var typed by mutableStateOf(RemoteAddressInput(address))
+
+    /** Something was typed or scanned beyond what the dialog opened with: closing it now would lose that. */
+    val dirty get() = name != startName || typed.text != startAddress
+
+    /** Forgets what was typed: the dialog was left on purpose, or its remote was added. */
+    fun clear() {
+        startName = ""
+        startAddress = ""
+        name = ""
+        typed = RemoteAddressInput()
+    }
+}
+
+/**
  * "Add Remote…" (canvas DlgAddRemote block): a label and a typed address (any locator the core
  * accepts), or a scanned HTTPS URL from the QR button in the address field, with examples under
- * it. [add] returns the label of the remote that already has the URL (the dialog stays open and
- * says so), else null once saved. A blank label becomes the machine name. The address, which a
- * remote needs, has the keys first. [label] and [address] fill it as it opens.
- *
- * For an address the core takes as an ssh login, an Advanced row under the address holds the login's jump hosts and proxy (#886,
- * [SshRouteRows]); there is none for any other address, which judges nothing of what the rows hold. What they hold goes to [add] with
- * the label and the URL, and Add stays disabled while a hop or a proxy field in it is refused; a hop typed and not yet added is added
- * then. An address a saved remote already has keeps the rows that remote has, and the dialog says so. [saved] are the remotes it
- * offers as a jump host.
+ * it, and nothing else (D4): an ssh login's jump hosts and proxy are set in the remote's details, which Settings offer once it is
+ * added. [add] returns the label of the remote that already has the URL (the dialog stays open and
+ * says so), else null once saved; an address a [saved] remote has says so before Add is pressed. A blank label becomes the machine
+ * name. The address, which a remote needs, has the keys first. [label] and [address] fill it as it opens when no [draft] is given;
+ * a [draft] holds what is typed outside the dialog, and Back, Escape and a tap beside it ask before they drop what it holds.
  */
 @Composable
-fun AddRemoteDialog(
+internal fun AddRemoteDialog(
     add: (label: String, url: String, route: SshRouteDraft) -> String?, onDismiss: () -> Unit, label: String = "", address: String = "",
     saved: List<Remote>,
     tailnetState: TailnetState = Tailnet.state,
+    draft: AddRemoteDraft = remember { AddRemoteDraft(label, address) },
 ) {
     val context = LocalContext.current
-    var name by remember { mutableStateOf(label) }
-    var typed by remember { mutableStateOf(RemoteAddressInput(address)) }
     var taken by remember { mutableStateOf<String?>(null) }
-    // Memory only: the draft holds the proxy's password, which is never kept.
-    var route by remember { mutableStateOf(SshRouteDraft()) }
-    var advanced by remember { mutableStateOf(false) }
+    var discarding by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
     var cameraUnavailable by remember { mutableStateOf(false) }
     var cameraDenied by remember { mutableStateOf(false) }
     val fieldFocus = remember { FocusRequester() }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { scanning = it; cameraDenied = !it }
+    val typed = draft.typed
     val accepted = typed.acceptedUrl
-    val sshLogin = accepted?.takeIf(::isSshLocator)
-    // Only an ssh login's rows are on screen to be judged: another address saves none of what they hold.
-    val refused = sshLogin?.let { !route.readyToConfirm(target = it) } ?: false
-    val ready = accepted != null && !refused
+    // A saved remote has the address: said at once, as Add's answer would say it.
+    val have = accepted?.let { remoteWithUrl(saved, it) }?.label
+    val ready = accepted != null && have == null
     val lockedOut = tailnetState as? TailnetState.LockedOut
     var showLockout by remember(lockedOut != null) { mutableStateOf(false) }
 
-    VeloDialog("Add Remote", onDismiss, confirmText = "Add", modifier = Modifier.testTag("add-remote-dialog"), confirmEnabled = ready,
+    // Back, Escape, a tap beside the dialog and Cancel: ask first while something is typed.
+    fun leave() { if (draft.dirty) discarding = true else onDismiss() }
+
+    VeloDialog("Add Remote", ::leave, confirmText = "Add", modifier = Modifier.testTag("add-remote-dialog"), confirmEnabled = ready,
         fieldFocus = fieldFocus, tagPrefix = "add-remote", scrimTag = "dialog-scrim", onConfirm = {
-            val url = typed.acceptedUrl
-            if (url != null && !refused) {
-                val have = add(name.trim(), url, route.withTypedHopAdded())
-                if (have != null) taken = have else onDismiss()
+            val url = draft.typed.acceptedUrl
+            if (url != null && ready) {
+                val already = add(draft.name.trim(), url, SshRouteDraft())
+                if (already != null) taken = already else {
+                    draft.clear()
+                    onDismiss()
+                }
             }
         }) {
         if (lockedOut != null) {
             TailnetLockWarningRow(expanded = showLockout, onClick = { showLockout = !showLockout })
             if (showLockout) TailnetLockBlock(lockedOut.nodeKey, lockedOut.rotationKey, tagPrefix = "add-remote-locked-out")
         }
-        VeloTextField(name, { name = it; taken = null }, Modifier.fillMaxWidth(), label = "Label",
+        VeloTextField(draft.name, { draft.name = it; taken = null }, Modifier.fillMaxWidth(), label = "Label",
             placeholder = accepted?.let(::remoteLabel).orEmpty(), tagPrefix = "add-remote-label")
-        VeloTextField(typed.text, { typed = RemoteAddressInput(it); taken = null }, Modifier.fillMaxWidth().focusRequester(fieldFocus),
+        VeloTextField(typed.text, { draft.typed = RemoteAddressInput(it); taken = null }, Modifier.fillMaxWidth().focusRequester(fieldFocus),
             label = "Address", help = ADDRESS_PLACEHOLDER, mono = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            error = typed.problem ?: taken?.let { "Already added as $it" }, tagPrefix = "add-remote-address",
+            error = typed.problem ?: (have ?: taken)?.let { "Already added as $it" }, tagPrefix = "add-remote-address",
             trailing = {
                 // Read here, inside the dialog: its surface has the overlay's colours.
                 val glass = VeloTheme.surface
                 Box(
-                    Modifier.testTag("add-remote-scan-qr").size(VeloTheme.medium(40.dp)).clip(CircleShape).background(glass.glassSelected)
+                    Modifier.testTag("add-remote-scan-qr").size(VeloTheme.medium(40.dp).coerceAtLeast(MinTouch)).clip(CircleShape).background(glass.glassSelected)
                         .clickable(role = Role.Button, onClickLabel = null) {
                             cameraUnavailable = !context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
                             if (cameraUnavailable) cameraDenied = false
@@ -123,33 +146,26 @@ fun AddRemoteDialog(
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Default.QrCodeScanner, "Scan QR code", Modifier.size(VeloTheme.medium(18.dp)), tint = glass.text) }
             })
-        // Only for an address the core takes as an ssh login (#886).
-        sshLogin?.let { login ->
-            SshRouteRows(advanced, { advanced = !advanced }, route, { route = it; taken = null }, saved, target = login, tagPrefix = "add-remote")
-            // An address a saved remote already has: nothing of these rows is kept, and that remote's are the ones to change.
-            val kept = route.withTypedHopAdded().route()
-            if (kept != null && !kept.isEmpty()) taken?.let { label ->
-                Text(notSavedNote(label), Modifier.fillMaxWidth().testTag("add-remote-route-not-saved"), style = VeloTheme.type.caption,
-                    color = VeloTheme.surface.secondary)
-            }
-        }
         if (cameraUnavailable) Text(CameraUnavailableMessage, color = VeloTheme.surface.secondary)
         if (cameraDenied) CameraDeniedNotice { cameraDenied = false }
         if (scanning) {
             Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(rounded(VeloTheme.radii.card))) {
                 QrScanner(onUnavailable = { scanning = false; cameraUnavailable = true }) { payloads ->
                     scanning = false
-                    typed = typed.scan(payloads)
+                    draft.typed = draft.typed.scan(payloads)
                     taken = null
                 }
             }
         }
         AddressExamples()
     }
+    if (discarding) VeloDialog("Discard this remote?", onDismissRequest = { discarding = false }, confirmText = "Discard", cancelText = "Keep editing",
+        text = "The label and address you typed are not saved.", destructive = true, tagPrefix = "add-remote-discard", onConfirm = {
+            discarding = false
+            draft.clear()
+            onDismiss()
+        })
 }
-
-/** What the dialog says under the Advanced rows once Add found the address saved already: nothing of them is kept. */
-internal fun notSavedNote(label: String): String = "Not saved: $label is already saved. Change its jump hosts and proxy in its details."
 
 /** What an address looks like: a Rex server's and an ssh login's, in a box under the fields. */
 @Composable

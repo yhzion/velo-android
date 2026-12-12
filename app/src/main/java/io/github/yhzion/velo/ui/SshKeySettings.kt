@@ -52,6 +52,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -339,6 +342,39 @@ private fun readKeyFile(context: Context, uri: Uri): String? = try {
 }
 
 /**
+ * What the SSH key page keeps in the settings' session ([SettingsSession.slot]): a change of the keys under way ([busy]), why the
+ * last one failed, the questions waiting for an answer, and the key file waiting for its passphrase ([locked], the file's text:
+ * memory only, never saved with the screen's state, and gone with the settings or the dialog).
+ */
+@Stable
+internal class KeyForm {
+    var busy by mutableStateOf(false)
+    var problem by mutableStateOf<KeyPageProblem?>(null)
+    var confirming by mutableStateOf<KeyPageAction?>(null)
+    var removing by mutableStateOf<KeyRow?>(null)
+    var locked by mutableStateOf<String?>(null)
+    var passphraseError by mutableStateOf<String?>(null)
+}
+
+internal val KeyFormSlot = SettingsSlot<KeyForm>("ssh-key")
+
+/** What the page says while a key is worked on: opening a key with a passphrase takes a few seconds. */
+internal const val KEY_BUSY = "Working on the key. A passphrase can take a few seconds."
+
+/** A spinner and [KEY_BUSY], said as a polite live region while a change of the keys runs. */
+@Composable
+private fun KeyBusyLine() {
+    val c = VeloTheme.surface
+    Row(
+        Modifier.fillMaxWidth().testTag("ssh-busy").padding(vertical = VeloTheme.space.s8).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.space.s12),
+    ) {
+        CircularProgressIndicator(Modifier.size(VeloTheme.medium(20.dp)).clearAndSetSemantics {}, color = c.secondary, strokeWidth = 2.dp)
+        Text(KEY_BUSY, style = VeloTheme.type.caption, color = c.secondary)
+    }
+}
+
+/**
  * Settings → Remotes → SSH → SSH key: the keys logins offer, in their order ([keyRows]): this
  * phone's key, then the imported keys. Each key's line can be copied, or turned into the command
  * that installs it on a host (convenience B), copied or shared. "Import a key…" adds a private key
@@ -352,7 +388,13 @@ private fun readKeyFile(context: Context, uri: Uri): String? = try {
 @Composable
 internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatchers.IO) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val session = LocalSettingsSession.current
+    val ownScope = rememberCoroutineScope()
+    // A change of the keys runs in the settings' scope and its state is the settings' too (H1): leaving the page or folding the
+    // screen keeps a key being opened (its bcrypt work takes seconds) and the question waiting for its passphrase.
+    val scope = session?.scope ?: ownScope
+    val form = session?.slot(KeyFormSlot) { KeyForm() } ?: remember { KeyForm() }
+    val feedback = rememberCopyFeedback()
     val c = VeloTheme.surface
     // Each change of the keys reads them again.
     var reads by remember { mutableIntStateOf(0) }
@@ -364,16 +406,16 @@ internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatch
         if (list == KeyList.Unavailable) reads++
         onPauseOrDispose {}
     }
-    var busy by remember { mutableStateOf(false) }
+    var busy by form::busy
     // Why the last change did not happen; said under its own button ([problemUnder]).
-    var problem by remember { mutableStateOf<KeyPageProblem?>(null) }
+    var problem by form::problem
     // Replace, waiting for its question's answer ([keyPageQuestion]).
-    var confirming by remember { mutableStateOf<KeyPageAction?>(null) }
+    var confirming by form::confirming
     // An imported key waiting for Remove's question ([removeKeyQuestion]).
-    var removing by remember { mutableStateOf<KeyRow?>(null) }
+    var removing by form::removing
     // A key file that waits for its passphrase, and why the last one did not open it.
-    var locked by remember { mutableStateOf<String?>(null) }
-    var passphraseError by remember { mutableStateOf<String?>(null) }
+    var locked by form::locked
+    var passphraseError by form::passphraseError
 
     fun import(pem: String, passphrase: String?) {
         busy = true
@@ -468,7 +510,10 @@ internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatch
 
     fun act(row: KeyRow, action: KeyAction) {
         when (action) {
-            KeyAction.Copy, KeyAction.CopyInstallCommand -> keyActionText(action, row.key)?.let { copyPlainText(context, it) }
+            KeyAction.Copy, KeyAction.CopyInstallCommand -> keyActionText(action, row.key)?.let {
+                copyPlainText(context, it)
+                feedback.done(row.key.id)
+            }
             KeyAction.Share -> keyActionText(action, row.key)?.let { shareText(context, it) }
             KeyAction.Remove -> removing = row
         }
@@ -481,9 +526,11 @@ internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatch
     Column(Modifier.fillMaxWidth().testTag("ssh-content").padding(bottom = space.s24)) {
         GroupHeader(PHONE_KEY_HEADER, Modifier.testTag("ssh-phone-key-header"), first = true)
         val phone = rows.firstOrNull { it.key.phone }
-        if (phone != null) PhoneKeyCard(phone, ::act)
+        if (phone != null) PhoneKeyCard(phone, feedback.copied == phone.key.id, ::act)
         // One node while the keys load and after they could not be read: it says so by a change.
         else LiveText(if (shown == KeyList.Unavailable) KEYS_UNAVAILABLE else "", c.secondary)
+        // While the passphrase question is open it says so itself, over the page.
+        if (busy && locked == null) KeyBusyLine()
         Text(AUTHORIZED_KEYS_TEXT, Modifier.fillMaxWidth().testTag("ssh-install-hint").padding(start = VeloTheme.medium(6.dp), end = VeloTheme.medium(6.dp), top = VeloTheme.medium(10.dp)),
             style = VeloTheme.type.caption.paragraph(1.5.em), color = c.secondary)
         if (shown is KeyList.Ready) {
@@ -493,7 +540,7 @@ internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatch
                     // Named by its place among the keys logins offer, the phone key being the first.
                     // Keyed by the key: an open menu stays with its key when a removal reloads the list.
                     if (!row.key.phone) key(row.key.id) {
-                        ImportedKeyRow(row, (index + 1).toString(), busy, ::act)
+                        ImportedKeyRow(row, (index + 1).toString(), busy, feedback.copied == row.key.id, ::act)
                         GroupDivider(full = true)
                     }
                 }
@@ -547,6 +594,7 @@ internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatch
                 keyboardActions = KeyboardActions(onDone = { unlock() }),
                 visualTransformation = PasswordVisualTransformation(),
             )
+            if (busy) KeyBusyLine()
         }
     }
 }
@@ -556,7 +604,7 @@ internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatch
  * (convenience B), and Copy and Share. Every button names the key for a screen reader.
  */
 @Composable
-private fun PhoneKeyCard(row: KeyRow, onAction: (KeyRow, KeyAction) -> Unit) {
+private fun PhoneKeyCard(row: KeyRow, copied: Boolean, onAction: (KeyRow, KeyAction) -> Unit) {
     val c = VeloTheme.surface
     val space = VeloTheme.space
     RaisedCard(Modifier.testTag("ssh-phone-key-card"), padding = VeloTheme.medium(18.dp) + VeloTheme.sizes.edge) {
@@ -587,6 +635,7 @@ private fun PhoneKeyCard(row: KeyRow, onAction: (KeyRow, KeyAction) -> Unit) {
             VeloButton(KeyAction.Share.label, { onAction(row, KeyAction.Share) }, Modifier.weight(1f), row = true, tag = "ssh-share-key",
                 contentDescription = keyActionDescription(KeyAction.Share, row))
         }
+        CopiedNote(copied, Modifier.fillMaxWidth().testTag("ssh-phone-key-copied"))
     }
 }
 
@@ -596,7 +645,7 @@ private fun PhoneKeyCard(row: KeyRow, onAction: (KeyRow, KeyAction) -> Unit) {
  * that installs it. Remove waits while [busy]. [place] names the row's parts for tests.
  */
 @Composable
-private fun ImportedKeyRow(row: KeyRow, place: String, busy: Boolean, onAction: (KeyRow, KeyAction) -> Unit) {
+private fun ImportedKeyRow(row: KeyRow, place: String, busy: Boolean, copied: Boolean, onAction: (KeyRow, KeyAction) -> Unit) {
     val c = VeloTheme.surface
     var menu by remember { mutableStateOf(false) }
     Row(
@@ -605,14 +654,19 @@ private fun ImportedKeyRow(row: KeyRow, place: String, busy: Boolean, onAction: 
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.space.s12),
     ) {
         Box(Modifier.weight(1f)) {
-            Column(
+            Row(
                 Modifier.fillMaxWidth().clickable(onClickLabel = "Copy or share ${row.spoken}", role = Role.Button) { menu = true },
-                verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(2.dp)),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.space.s8),
             ) {
-                Text(row.name, Modifier.fillMaxWidth().testTag("ssh-imported-key-name-$place").semantics { heading() }, style = VeloTheme.type.body, color = c.text,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(keySummary(row.key), Modifier.fillMaxWidth().testTag("ssh-imported-key-fingerprint-$place"), style = monoAt(12.5f), color = c.secondary,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(2.dp))) {
+                    Text(row.name, Modifier.fillMaxWidth().testTag("ssh-imported-key-name-$place").semantics { heading() }, style = VeloTheme.type.body, color = c.text,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(keySummary(row.key), Modifier.fillMaxWidth().testTag("ssh-imported-key-fingerprint-$place"), style = monoAt(12.5f), color = c.secondary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    CopiedNote(copied, Modifier.fillMaxWidth().testTag("ssh-imported-key-copied-$place"))
+                }
+                // The key opens a menu: the arrow says so, as a menu button's does.
+                Icon(Icons.Default.ArrowDropDown, null, Modifier.testTag("ssh-imported-key-menu-cue-$place").size(VeloTheme.medium(24.dp)), tint = c.secondary)
             }
             VeloMenu(menu, { menu = false }) {
                 for (action in row.actions - KeyAction.Remove) MenuItem(action.label, {

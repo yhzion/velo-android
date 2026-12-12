@@ -42,6 +42,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 
@@ -83,6 +86,41 @@ fun VeloTextField(
     minHeight: Dp = VeloTheme.sizes.field, iconGap: Dp = VeloTheme.space.s8,
     /** On the text's own box, between the icon and [trailing]. */
     inputModifier: Modifier = Modifier,
+) = FieldFrame(value.isEmpty(), modifier, placeholder, label, error, icon, trailing, help, mono, tagPrefix, minHeight, iconGap, inputModifier) { style, brush, interaction, semantic, decoration ->
+    BasicTextField(
+        value, onValueChange, semantic, singleLine = true, textStyle = style, cursorBrush = brush,
+        keyboardOptions = keyboardOptions, keyboardActions = keyboardActions, visualTransformation = visualTransformation,
+        interactionSource = interaction, decorationBox = decoration,
+    )
+}
+
+/**
+ * [VeloTextField] for a text that also keeps its selection: a field that opens with its text selected, so that typing
+ * replaces it (the rename dialogs), holds the [TextFieldValue] itself.
+ */
+@Composable
+fun VeloTextField(
+    value: TextFieldValue, onValueChange: (TextFieldValue) -> Unit, modifier: Modifier = Modifier,
+    placeholder: String = "", label: String? = null, error: String? = null,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default, keyboardActions: KeyboardActions = KeyboardActions.Default,
+    help: String? = null, mono: Boolean = false, tagPrefix: String? = null,
+) = FieldFrame(value.text.isEmpty(), modifier, placeholder, label, error, null, null, help, mono, tagPrefix, VeloTheme.sizes.field, VeloTheme.space.s8, Modifier) { style, brush, interaction, semantic, decoration ->
+    BasicTextField(
+        value, onValueChange, semantic, singleLine = true, textStyle = style, cursorBrush = brush,
+        keyboardOptions = keyboardOptions, keyboardActions = keyboardActions, interactionSource = interaction, decorationBox = decoration,
+    )
+}
+
+/**
+ * What [VeloTextField] draws around the text input [input] it is given: the label above, the glass pill with its rim, the
+ * placeholder while the field is [empty], and the help or error under it. [input] receives the text style, the cursor,
+ * the interaction source the rim follows, the semantics modifier and the decoration box of the pill.
+ */
+@Composable
+private fun FieldFrame(
+    empty: Boolean, modifier: Modifier, placeholder: String, label: String?, error: String?, icon: Painter?, trailing: (@Composable () -> Unit)?,
+    help: String?, mono: Boolean, tagPrefix: String?, minHeight: Dp, iconGap: Dp, inputModifier: Modifier,
+    input: @Composable (TextStyle, Brush, MutableInteractionSource, Modifier, @Composable (@Composable () -> Unit) -> Unit) -> Unit,
 ) {
     val c = VeloTheme.surface
     val type = VeloTheme.type
@@ -101,11 +139,9 @@ fun VeloTextField(
     Column(modifier.part("field"), verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(6.dp))) {
         // The input says the label itself ([fieldDescription]): drawn text only, so it is not read twice.
         if (label != null) Text(label, Modifier.padding(start = VeloTheme.space.s4).clearAndSetSemantics {}, style = type.caption, color = c.secondary)
-        BasicTextField(
-            value, onValueChange, Modifier.fillMaxWidth().semantics { description?.let { contentDescription = it } }, singleLine = true,
-            textStyle = textStyle.copy(color = c.onGlass), cursorBrush = SolidColor(focusColor),
-            keyboardOptions = keyboardOptions, keyboardActions = keyboardActions, visualTransformation = visualTransformation,
-            interactionSource = interaction,
+        input(
+            textStyle.copy(color = c.onGlass), SolidColor(focusColor), interaction,
+            Modifier.fillMaxWidth().semantics { description?.let { contentDescription = it } },
         ) { field ->
             val bare = icon == null && trailing == null
             Row(Modifier.then(if (bare) Modifier.part("input") else Modifier).heightIn(min = minHeight).glassControl(Capsule, ring = ring)
@@ -117,7 +153,7 @@ fun VeloTextField(
                 }
                 Box(Modifier.weight(1f).then(if (bare) Modifier else Modifier.part("input")).then(inputModifier), contentAlignment = Alignment.CenterStart) {
                     // Without a label the placeholder is the input's name, which the input already says.
-                    if (value.isEmpty()) Text(placeholder, if (!labelNamesField(label)) Modifier.clearAndSetSemantics {} else Modifier, style = textStyle, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (empty) Text(placeholder, if (!labelNamesField(label)) Modifier.clearAndSetSemantics {} else Modifier, style = textStyle, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     field()
                 }
                 if (trailing != null) {

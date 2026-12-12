@@ -94,9 +94,9 @@ class SshRouteTest {
         assertTrue(blank.copy(host = "proxy", port = "1080").readyToConfirm(lab.url))
     }
 
-    @Test fun theSavedFormIsTheAddedHopsAndTheProxyWithoutItsPasswordNeverTheHopBeingTyped() {
+    @Test fun theSavedFormIsTheAddedHopsAndTheProxyNeverTheHopBeingTyped() {
         val draft = SshRouteDraft(jumps = listOf("ssh://ops@edge.example", "me@gate"), typed = "me@lab",
-            scheme = ProxyScheme.Http, host = " Proxy.Example ", port = " 3128 ", username = " alice ", password = "s3cret")
+            scheme = ProxyScheme.Http, host = " Proxy.Example ", port = " 3128 ", username = " alice ")
         assertEquals(
             SshRoute(listOf("ssh://ops@edge.example", "me@gate"), SshProxy(ProxyScheme.Http, "Proxy.Example", 3128, "alice")),
             draft.route(),
@@ -198,14 +198,9 @@ class SshRouteTest {
         assertEquals(80, SshRouteDraft(scheme = ProxyScheme.Socks5, host = "proxy", port = "0080").route()!!.proxy!!.port)
     }
 
-    @Test fun aDraftSToStringNeverSaysThePassword() {
-        val draft = SshRouteDraft(scheme = ProxyScheme.Socks5, host = "proxy", port = "1080", password = "s3cret")
-        assertEquals("SshRouteDraft(jumps=[], typed=, scheme=Socks5, host=proxy, port=1080, username=)", draft.toString())
-    }
-
     @Test fun theSavedFormOfARouteFillsTheRowsAgain() {
         val route = SshRoute(listOf("ssh://ops@edge.example", "me@gate"), SshProxy(ProxyScheme.Socks5, "proxy.example", 1080, "alice"))
-        assertEquals(SshRouteDraft(route.jumps, "", ProxyScheme.Socks5, "proxy.example", "1080", "alice", ""), route.draft())
+        assertEquals(SshRouteDraft(route.jumps, "", ProxyScheme.Socks5, "proxy.example", "1080", "alice"), route.draft())
         assertEquals(route, route.draft().route())
         assertEquals(SshRouteDraft(), SshRoute().draft())
         assertTrue(SshRoute().isEmpty())

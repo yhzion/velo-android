@@ -25,6 +25,8 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +53,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.yhzion.velo.ui.theme.MinTouch
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.em
 import io.github.yhzion.velo.R
 import io.github.yhzion.velo.NeedsLogsReason
@@ -114,9 +121,26 @@ fun tailnetChip(state: TailnetState, paused: Boolean): TailnetChip = when {
     else -> TailnetChip("Off", Status.Off)
 }
 
-/** The line under the node's switch: why the node is held back or failed, or else what turning it off does. */
-fun nodeCaption(state: TailnetState, paused: Boolean): String = when {
-    state is TailnetState.Error -> tailnetStatusLine(state, paused = false)
+/**
+ * An error the node reported ([TailnetState.Error.message]) as a sentence: Tailscale and Velo word them as fragments
+ * ("no network", "the node is stopped"), so the first letter is capital and a full stop ends it. A message that is a
+ * sentence already stays as it is.
+ */
+fun tailnetErrorSentence(message: String): String {
+    val text = message.trim()
+    if (text.isEmpty()) return text
+    val capital = text.replaceFirstChar { it.uppercaseChar() }
+    return if (capital.last() in ".!?") capital else "$capital."
+}
+
+/**
+ * The line under the node's switch: why the node is held back or failed, or else what turning it off does. An error the
+ * Connection part already says ([saidBelow]) is not said twice: the card then says what off does, as for any state that
+ * needs no words of its own.
+ */
+fun nodeCaption(state: TailnetState, paused: Boolean, saidBelow: String? = null): String = when {
+    state is TailnetState.Error && tailnetErrorSentence(state.message) == saidBelow -> NodeOffExplanation
+    state is TailnetState.Error -> "Error: ${tailnetErrorSentence(state.message)}"
     paused && state != TailnetState.Off -> tailnetStatusLine(state, paused = true)
     else -> NodeOffExplanation
 }
@@ -147,6 +171,55 @@ internal const val CONTROL_SERVER = "tailscale-control-server"
 
 /** What the control server's field says under itself; the search finds Control server by it too. */
 internal const val ControlServerHelp = "For Headscale or another control server you run. Sign out before you change it."
+
+/** What a copy says once the text is on the clipboard. */
+internal const val COPIED = "Copied"
+
+/**
+ * What a copy button remembers: which copy was made last ([copied], by the name its button gave), for two seconds. The
+ * words [COPIED] show beside the button as a polite live region ([CopiedNote]), so a screen reader hears them, and Android
+ * 13 and later, which show their own confirmation of a copy, are not told twice by a toast.
+ */
+@Stable
+internal class CopyFeedback(private val scope: CoroutineScope) {
+    var copied by mutableStateOf<String?>(null)
+        private set
+    private var clear: Job? = null
+
+    /** The copy named [what] was made. */
+    fun done(what: String) {
+        clear?.cancel()
+        copied = what
+        clear = scope.launch {
+            delay(COPIED_MS)
+            copied = null
+        }
+    }
+}
+
+private const val COPIED_MS = 2_000L
+
+@Composable
+internal fun rememberCopyFeedback(): CopyFeedback {
+    val scope = rememberCoroutineScope()
+    return remember(scope) { CopyFeedback(scope) }
+}
+
+/**
+ * The [COPIED] words of the copy [shown]: a polite live region that is always there and no height while it says nothing,
+ * so a screen reader is told when its words change (as [LiveText] on the SSH key page is) and nothing moves.
+ */
+@Composable
+internal fun CopiedNote(shown: Boolean, modifier: Modifier = Modifier) {
+    Text(
+        if (shown) COPIED else "",
+        modifier.then(if (shown) Modifier else Modifier.height(0.dp)).clearAndSetSemantics {
+            liveRegion = LiveRegionMode.Polite
+            if (shown) contentDescription = COPIED
+        },
+        style = VeloTheme.type.caption, color = VeloTheme.surface.secondary,
+    )
+}
 
 /** The Connection part's word for the relay in use ([TailnetRelay]): a region's code as the node writes it. */
 internal fun relayText(relay: TailnetRelay): String = when (relay) {
@@ -185,7 +258,7 @@ private fun ConnectionPart(connection: TailnetConnection, hideLockedOutWarning: 
             Text(cantConnect?.let { "Can't connect" } ?: connection.step.text, Modifier.fillMaxWidth().testTag("tailscale-connection-step-text"),
                 style = VeloTheme.type.body, color = if (cantConnect != null) c.dangerText else c.text)
             if (cantConnect != null) {
-                Text(cantConnect, Modifier.fillMaxWidth().testTag("tailscale-connection-reason"),
+                Text(tailnetErrorSentence(cantConnect), Modifier.fillMaxWidth().testTag("tailscale-connection-reason"),
                     style = VeloTheme.type.caption.paragraph(1.45.em), color = c.secondary)
             }
         }
@@ -258,7 +331,8 @@ internal fun DeviceSettings(host: SettingsHost) {
                 StateChip(chip.text, chip.status, Modifier.testTag("tailscale-state-chip"))
             }
             Box(Modifier.fillMaxWidth().height(hairline()).background(c.divider))
-            NodeSwitch(s.tailnet, host::setTailnet, nodeCaption(state, host.tailnetPaused), standsForControl(ControlServerRow.Node))
+            NodeSwitch(s.tailnet, host::setTailnet,
+                nodeCaption(state, host.tailnetPaused, saidBelow = host.tailnetConnection?.cantConnect?.let(::tailnetErrorSentence)), standsForControl(ControlServerRow.Node))
             if (state == TailnetState.NeedsLogs) NeedsLogsRow(host)
             if (state is TailnetState.LockedOut) TailnetLockBlock(state.nodeKey, state.rotationKey)
             if (offersLogIn(s, state)) {
@@ -395,8 +469,13 @@ private fun NodeSwitch(on: Boolean, onChange: (Boolean) -> Unit, caption: String
 
 /** The "Send logs to Tailscale" switch (#787), off until the person turns it on; its line says what on means. */
 @Composable
-private fun LogsSwitch(on: Boolean, onChange: (Boolean) -> Unit) =
+private fun LogsSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
     CardSwitch(on, onChange, "Send logs to Tailscale", SendLogsExplanation, "tailscale-send-logs")
+    Text(SEND_LOGS_RESTART_NOTE, Modifier.fillMaxWidth().testTag("tailscale-send-logs-note"), style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
+}
+
+/** What changing the switch does besides its words: the node starts again, so every remote reconnects. */
+internal const val SEND_LOGS_RESTART_NOTE = "Changing this restarts the node, so every remote reconnects."
 
 /**
  * A switch of the node's card ([tag] names its parts): the whole row takes the tap; the line under its words says what
@@ -454,6 +533,7 @@ internal fun TailnetLockBlock(
     val c = VeloTheme.surface
     val space = VeloTheme.space
     val clipboard = LocalClipboardManager.current
+    val feedback = rememberCopyFeedback()
     val command = tailnetLockSignCommand(nodeKey, rotationKey)
     Column(
         modifier.fillMaxWidth().testTag(tagPrefix),
@@ -477,12 +557,13 @@ internal fun TailnetLockBlock(
             CodeBlock(command, textTag = "$tagPrefix-command")
             VeloButton(
                 COPY_COMMAND,
-                { clipboard.setText(AnnotatedString(command)) },
+                { clipboard.setText(AnnotatedString(command)); feedback.done("command") },
                 Modifier.fillMaxWidth(),
                 kind = ButtonKind.Primary,
                 icon = rememberVectorPainter(Icons.Default.ContentCopy),
                 tag = "$tagPrefix-copy",
             )
+            CopiedNote(feedback.copied == "command", Modifier.fillMaxWidth().testTag("$tagPrefix-copied"))
         } else {
             Text(
                 TailnetLockedOutKeyUnknown,
@@ -534,6 +615,9 @@ internal fun TailnetLockWarningRow(expanded: Boolean, onClick: () -> Unit, modif
 private fun Addresses(ips: List<String>) {
     val c = VeloTheme.surface
     val clipboard = LocalClipboardManager.current
+    val feedback = rememberCopyFeedback()
+    // Stacked two apart, so each button keeps the least touch size whatever the interface size.
+    val touch = VeloTheme.medium(44.dp).coerceAtLeast(MinTouch)
     Column(
         Modifier.groupBleed().testTag("tailscale-addresses").fillMaxWidth()
             .padding(start = VeloTheme.space.s16, end = VeloTheme.space.s8, top = VeloTheme.space.s12, bottom = VeloTheme.space.s8),
@@ -543,13 +627,14 @@ private fun Addresses(ips: List<String>) {
         for (ip in ips) {
             val id = if (':' in ip) "ipv6" else "ipv4"
             Row(
-                Modifier.fillMaxWidth().testTag("tailscale-address-$id").heightIn(min = VeloTheme.medium(44.dp)),
+                Modifier.fillMaxWidth().testTag("tailscale-address-$id").heightIn(min = touch),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.space.s8),
             ) {
                 Text(ip, Modifier.weight(1f).testTag("tailscale-address-$id-value"), style = monoAt(14f), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                CopiedNote(feedback.copied == ip, Modifier.testTag("tailscale-address-$id-copied"))
                 Box(
-                    Modifier.testTag("tailscale-address-$id-copy").size(VeloTheme.medium(44.dp)).clip(rounded(VeloTheme.medium(22.dp)))
-                        .clickable(role = Role.Button, onClickLabel = "Copy $ip") { clipboard.setText(AnnotatedString(ip)) },
+                    Modifier.testTag("tailscale-address-$id-copy").size(touch).clip(rounded(touch / 2))
+                        .clickable(role = Role.Button, onClickLabel = "Copy $ip") { clipboard.setText(AnnotatedString(ip)); feedback.done(ip) },
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Default.ContentCopy, "Copy $ip", Modifier.size(VeloTheme.medium(18.dp)), tint = VeloTheme.colors.textOnRaised) }
             }

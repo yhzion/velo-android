@@ -43,11 +43,15 @@ import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.isSshLocator
 import io.github.yhzion.velo.core.sshHostPort
 import io.github.yhzion.velo.core.usableUrl
+import io.github.yhzion.velo.ui.theme.GroupCard
 import io.github.yhzion.velo.ui.theme.GroupDivider
+import io.github.yhzion.velo.ui.theme.GroupHeader
 import io.github.yhzion.velo.ui.theme.OverlayHost
 import io.github.yhzion.velo.ui.theme.PopoverSurface
 import io.github.yhzion.velo.ui.theme.SwitchRow
 import io.github.yhzion.velo.ui.theme.VeloButton
+import io.github.yhzion.velo.ui.theme.VeloDialog
+import io.github.yhzion.velo.ui.theme.shownSetting
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -116,6 +120,18 @@ internal const val HOST_KEYS_DIFFER_TEXT = "This phone keeps two different keys 
  */
 internal const val HOST_KEY_FORGET_TEXT = "Forget also forgets the passwords saved for this host."
 
+/** What the host key's Forget asks first, and the button that confirms it. */
+internal const val HOST_KEY_FORGET_TITLE = "Forget host key and saved passwords?"
+
+/**
+ * What the question before the host key's Forget says of what goes ([hostPort]: the host and port its key is kept under,
+ * null while that is not known): the host's key, and every password saved for it (#29). Nothing else is forgotten, and the
+ * next login shows the key again and asks for the password.
+ */
+internal fun hostKeyForgetQuestion(hostPort: String?): String =
+    "This phone stops trusting the host key of ${hostPort ?: "this host"} and erases every password saved for it. " +
+        "The next login shows the key and asks for the password again."
+
 /** The Password row's value while one is saved: sealed with the Keystore's key ([SshSecrets]). */
 internal const val PASSWORD_SAVED = "Saved on this phone, encrypted"
 
@@ -128,14 +144,15 @@ internal const val FORGET = "Forget"
 /**
  * What the phone remembers for an ssh remote, one row each: its [label], what a screen reader
  * says of its Forget button ([forgetDescription]), and the notice once it is forgotten ([notice]).
- * No Forget asks first: each only makes the next login ask or probe again.
+ * Only the host key's Forget asks first ([hostKeyForgetQuestion]): it erases the key and every password saved for the host;
+ * the others only make the next login ask or probe again. The [tag] is the row's setting when the search goes to it.
  */
-internal enum class SshDetail(val label: String, val forgetDescription: String, val notice: String) {
+internal enum class SshDetail(val label: String, val forgetDescription: String, val notice: String, val tag: String? = null) {
     /**
      * The key trusted for the remote's `host:port`. Forgotten, the next login asks the user to check
      * it again, and to type the password: the passwords saved for the host go with its key (#29).
      */
-    HostKey("Host key", "Forget host key and the passwords saved for this host", "Forgot the host key and the passwords saved for this host"),
+    HostKey("Host key", "Forget host key and the passwords saved for this host", "Forgot the host key and the passwords saved for this host", "remote-details-host-key"),
     /** The pool's server socket and a refusal of its forward. Forgotten, the next login probes again. */
     ServerSocket("Server socket", "Forget server socket", "Forgot the server socket"),
     /** The saved password. Forgotten, the next login that needs one asks for it. */
@@ -347,9 +364,9 @@ private fun dateAndTime(context: Context, seconds: Long): String =
  * alone: on, it declares its actions; off, it answers each request itself (`setting{remoteControl}`).
  */
 @Composable
-private fun OpenLinksRow(app: AppController, remote: Remote) {
+private fun OpenLinksRow(app: AppController, remote: Remote, divided: Boolean = true) {
     var on by remember(remote.id) { mutableStateOf(app.store.openLinks(remote.id)) }
-    GroupDivider()
+    if (divided) GroupDivider()
     OpenLinksSwitch(on) { value ->
         on = value
         app.store.saveOpenLinks(remote.id, value)
@@ -369,16 +386,84 @@ internal fun OpenLinksSwitch(on: Boolean, onChange: (Boolean) -> Unit) =
  */
 private const val NOTICE_STEP_MS = 200L
 
-/** The details of [remote] from its menu: the running server's version and API revision, and for an ssh remote its jump hosts and proxy ([SshRouteSetting]) and what the phone remembers for its login ([SshDetails]). */
+/** The Details page's section of what the phone keeps for the login: its jump hosts, proxy and what it remembers ([SshRouteSetting], [SshDetails]). */
+internal const val SECURITY_ROUTE = "Security & route"
+
+/** The Details page's section of what Velo does on the remote's behalf: its links and questions and its New Tab with list. */
+internal const val AUTOMATION = "Automation"
+
+/** The Details page's first section: what is known of the remote's server and of how its connection last ended. */
+internal const val DIAGNOSTICS = "Diagnostics"
+
+/**
+ * What the Last connection ended line says for [remote], and the built-in node at that time when one is recorded.
+ */
+private fun lastEnded(app: AppController, remote: Remote, state: UiState?, context: Context): Pair<List<String>, String?> {
+    val end = ConnectionEnds[remote.url]
+    val lines = when {
+        end != null -> listOfNotNull(dateAndTime(context, end.at / 1000), end.reason?.words, end.phase.words)
+        state?.status == "connected" -> listOf("No disconnect yet")
+        app.rexServers.kept(remote.id) != null -> listOf("No disconnect recorded this run")
+        else -> listOf("Never connected")
+    }
+    return lines to end?.node
+}
+
+/**
+ * The details of [remote]: the running server's version and API revision, and for an ssh remote its jump hosts and proxy
+ * ([SshRouteSetting]) and what the phone remembers for its login ([SshDetails]). In the settings they are a page of their own
+ * ([RemoteDetailsPage]), which the page's title and Back and Escape close; anywhere else, as the sidebar's menu opens them,
+ * they are a popover with a Done button.
+ */
 @Composable
 internal fun RemoteDetailsPanel(app: AppController, remote: Remote, onDismiss: () -> Unit) {
+    if (LocalSettingsSession.current != null) RemoteDetailsPage(app, remote) else RemoteDetailsPopover(app, remote, onDismiss)
+}
+
+/**
+ * A saved remote's page in the settings, in three groups: [DIAGNOSTICS] (the server, and how the connection last ended),
+ * [SECURITY_ROUTE] for an ssh login (its jump hosts, proxy and what the phone remembers) and [AUTOMATION] (links and
+ * questions from Rex, and New Tab with). The page's name and Back are the shell's.
+ */
+@Composable
+private fun RemoteDetailsPage(app: AppController, remote: Remote) {
+    val c = VeloTheme.surface
+    val ssh = isSshLocator(remote.url)
+    val state = app.connectionOf(remote)?.steady
+    val (ended, node) = lastEnded(app, remote, state, LocalContext.current)
+    Column(Modifier.fillMaxWidth().testTag("remote-details-content").padding(bottom = VeloTheme.space.s24)) {
+        Text(if (ssh) sshLogin(remote.url) else remote.url, Modifier.fillMaxWidth().testTag("remote-details-address").padding(horizontal = VeloTheme.medium(4.dp)),
+            style = VeloTheme.type.caption.copy(fontFamily = FontFamily.Monospace), color = c.secondary)
+        GroupHeader(DIAGNOSTICS, Modifier.testTag("remote-details-diagnostics-header"), first = true)
+        GroupCard(Modifier.testTag("remote-details-diagnostics-group")) {
+            ServerDiagnostics(app.rexServers.server(remote.id, state), app.rexServers.stable, divided = false)
+            ServerDetail("Last connection ended", ended)
+            node?.let { ServerDetail("Built-in node at that time", listOf(it)) }
+        }
+        if (ssh) {
+            GroupHeader(SECURITY_ROUTE, Modifier.testTag("remote-details-security-header"))
+            GroupCard(Modifier.testTag("remote-details-security-group")) {
+                SshRouteSetting(app, remote)
+                SshDetails(app, remote)
+            }
+        }
+        GroupHeader(AUTOMATION, Modifier.testTag("remote-details-automation-header"))
+        GroupCard(Modifier.testTag("remote-details-automation-group")) {
+            OpenLinksRow(app, remote, divided = false)
+            TabStartsEditor(app.store, remote)
+        }
+    }
+}
+
+/** The details as the sidebar's menu opens them: a popover over the workspace, closed by Done, Back or a tap beside it. */
+@Composable
+private fun RemoteDetailsPopover(app: AppController, remote: Remote, onDismiss: () -> Unit) {
     val s = VeloTheme.sizes
     val c = VeloTheme.surface
     val ssh = isSshLocator(remote.url)
     val address = if (ssh) sshLogin(remote.url) else remote.url
     val state = app.connectionOf(remote)?.steady
-    val end = ConnectionEnds[remote.url]
-    val context = LocalContext.current
+    val (ended, node) = lastEnded(app, remote, state, LocalContext.current)
     OverlayHost(onDismiss) {
         PopoverSurface(Modifier.align(Alignment.Center).padding(s.overlayMargin).width(s.dialogWidth)) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(s.menuPadding), verticalArrangement = Arrangement.spacedBy(s.menuPadding)) {
@@ -386,14 +471,8 @@ internal fun RemoteDetailsPanel(app: AppController, remote: Remote, onDismiss: (
                 Text(listOf(remote.label, address).filter { it.isNotBlank() }.distinct().joinToString(" · "),
                     style = VeloTheme.type.caption, color = c.secondary)
                 ServerDiagnostics(app.rexServers.server(remote.id, state), app.rexServers.stable)
-                val lastEnd = when {
-                    end != null -> listOfNotNull(dateAndTime(context, end.at / 1000), end.reason?.words, end.phase.words)
-                    state?.status == "connected" -> listOf("No disconnect yet")
-                    app.rexServers.kept(remote.id) != null -> listOf("No disconnect recorded this run")
-                    else -> listOf("Never connected")
-                }
-                ServerDetail("Last connection ended", lastEnd)
-                end?.node?.let { ServerDetail("Built-in node at that time", listOf(it)) }
+                ServerDetail("Last connection ended", ended)
+                node?.let { ServerDetail("Built-in node at that time", listOf(it)) }
                 OpenLinksRow(app, remote)
                 TabStartsEditor(app.store, remote)
                 if (ssh) SshRouteSetting(app, remote)
@@ -427,15 +506,16 @@ internal fun agoText(epochMs: Long, now: Long = System.currentTimeMillis()): Str
  * compared with ([stable]), and the server's own API revision ([io.github.yhzion.velo.ServerSeen.apiRevision], from
  * `server.version`: the welcome's is the revision Velo asked for). A remote that is not connected shows what its server
  * said when it last was, and when ([ago]). [NOT_KNOWN_YET] for what is not known. A server older than the latest Stable
- * has a caution dot and a note on how to update it on that device: no button, since Rex cannot update a server from afar.
+ * has a caution dot and a note on how to update it on that device: no button, since Rex cannot update a server from afar. The
+ * first line has no hairline over it when it is [divided] false, as at the top of a group.
  */
 @Composable
-internal fun ServerDiagnostics(server: RemoteServer?, stable: StableRex?, ago: (Long) -> String = { agoText(it) }) {
+internal fun ServerDiagnostics(server: RemoteServer?, stable: StableRex?, ago: (Long) -> String = { agoText(it) }, divided: Boolean = true) {
     // Shown after a " · ", said after a comma.
     val lastSeen = server?.takeIf { !it.live }?.let { "last seen ${ago(it.seen.seenAt)}" }
     fun line(value: Any?) = value?.let { listOfNotNull("$it", lastSeen) } ?: listOf(NOT_KNOWN_YET)
     val older = server?.mark == ServerMark.Older
-    ServerDetail("Rex Server version", line(server?.seen?.version), if (older) "older than the latest Stable" else null, marked = older)
+    ServerDetail("Rex Server version", line(server?.seen?.version), if (older) "older than the latest Stable" else null, marked = older, divided = divided)
     ServerDetail(LATEST_STABLE, listOf(stable?.version ?: NOT_KNOWN_YET))
     ServerDetail("Control API revision", line(server?.seen?.apiRevision))
     if (server != null && older) UpdateNote(server)
@@ -474,10 +554,10 @@ private fun UpdateNote(server: RemoteServer) {
  * before it.
  */
 @Composable
-private fun ServerDetail(label: String, value: List<String>, said: String? = null, marked: Boolean = false) {
+private fun ServerDetail(label: String, value: List<String>, said: String? = null, marked: Boolean = false, divided: Boolean = true) {
     val s = VeloTheme.sizes
     val c = VeloTheme.surface
-    GroupDivider()
+    if (divided) GroupDivider()
     Column(Modifier.fillMaxWidth().heightIn(min = s.row).padding(vertical = s.cellInset)
         .clearAndSetSemantics { contentDescription = (listOf(label) + value + listOfNotNull(said)).joinToString(", ") }, verticalArrangement = Arrangement.Center) {
         Text(label, style = VeloTheme.type.bodyStrong, color = c.text)
@@ -545,6 +625,8 @@ private fun SshDetails(app: AppController, remote: Remote) {
         loaded = true
     }
     var forgetting by remember { mutableStateOf(false) }
+    // The host key's Forget, waiting for its question's answer ([hostKeyForgetQuestion]).
+    var asking by remember { mutableStateOf(false) }
     // The last notice, numbered, so each one gets its own time on screen; null: the notice is empty.
     var notice by remember { mutableStateOf<Pair<Int, String>?>(null) }
     var notices by remember { mutableIntStateOf(0) }
@@ -604,8 +686,13 @@ private fun SshDetails(app: AppController, remote: Remote) {
             onFocus = { has ->
                 if (has) focused[0] = row.detail else if (focused[0] == row.detail) focused[0] = null
                 if (!has && focusRow == row.detail) focusRow = null
-            }, forgetEnabled = !forgetting) { forget(row.detail) }
+            }, forgetEnabled = !forgetting) { if (row.detail == SshDetail.HostKey) asking = true else forget(row.detail) }
     }
+    if (asking) VeloDialog(HOST_KEY_FORGET_TITLE, onDismissRequest = { asking = false }, text = hostKeyForgetQuestion(kept?.hostPort),
+        confirmText = FORGET, destructive = true, tagPrefix = "forget-host-key", onConfirm = {
+            asking = false
+            forget(SshDetail.HostKey)
+        })
     // Always there, a line high, so the Done button does not move when a notice comes. A screen
     // reader hears its content description: Compose reports a change of it with the words
     // (CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION), and a change of a Text's text without them.
@@ -632,7 +719,7 @@ internal fun DetailRow(row: SshDetailRow, focus: FocusRequester, takesFocus: Boo
     val c = VeloTheme.surface
     // Not read while composing: a change recomposes nothing.
     var focused by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().heightIn(min = s.row), verticalAlignment = Alignment.CenterVertically,
+    Row(Modifier.fillMaxWidth().shownSetting(row.detail.tag).heightIn(min = s.row), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(s.rowGap)) {
         Column(Modifier.weight(1f).focusRequester(focus).focusProperties { canFocus = takesFocus }
             .onFocusChanged {

@@ -33,9 +33,13 @@ import io.github.yhzion.velo.ui.theme.VeloButton
 import io.github.yhzion.velo.ui.theme.VeloSegmented
 import io.github.yhzion.velo.ui.theme.VeloTextField
 import io.github.yhzion.velo.ui.theme.VeloTheme
+import io.github.yhzion.velo.ui.theme.shownSetting
 
 /** The name of the remote details' list of shells and commands (#672), as the tab menu names the item that offers them. */
 internal const val TAB_STARTS_TITLE = "New Tab with"
+
+/** What the value's field says while only spaces are typed: nothing is added for it. */
+internal const val TAB_START_BLANK = "Enter a shell or a command."
 
 /** What the list is for, under its name. */
 internal const val TAB_STARTS_NOTE = "Shells and commands that New Tab with… in a tab's menu and the palette starts on this remote. Kept on this phone."
@@ -63,7 +67,7 @@ internal fun TabStartsEditor(store: HostStore, remote: Remote) {
         list = store.tabStarts(remote.id)
     }
     GroupDivider()
-    Column(Modifier.fillMaxWidth().padding(vertical = s.cellInset).semantics(mergeDescendants = true) {}) {
+    Column(Modifier.fillMaxWidth().shownSetting("remote-details-tab-starts").padding(vertical = s.cellInset).semantics(mergeDescendants = true) {}) {
         Text(TAB_STARTS_TITLE, style = VeloTheme.type.bodyStrong, color = c.text)
         Text(TAB_STARTS_NOTE, style = VeloTheme.type.caption, color = c.secondary)
     }
@@ -88,7 +92,7 @@ internal fun TabStartsEditor(store: HostStore, remote: Remote) {
     VeloTextField(value, { value = it; taken = false }, Modifier.fillMaxWidth(), label = tabStartKindLabel(kind),
         placeholder = if (kind == TabStart.Kind.Shell) "fish" else "npm run dev", mono = true, tagPrefix = "tab-start-value",
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
-        error = if (taken) "Already added" else null)
+        error = if (taken) "Already added" else if (value.isNotEmpty() && value.isBlank()) TAB_START_BLANK else null)
     VeloTextField(name, { name = it }, Modifier.fillMaxWidth(), label = "Name", placeholder = value.trim(), tagPrefix = "tab-start-name")
     VeloButton("Add", {
         if (store.addTabStart(remote.id, TabStart(name, kind, value))) {

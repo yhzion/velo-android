@@ -19,6 +19,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Terminal: pane search now highlights every match in theme colors, floats its bar over the pane without shrinking it, updates counts without flicker, and keeps your query across panes.
 - Settings: window, tab and screen behaviour have a Workspace category; folding or unfolding keeps the open page, its scroll and what was typed.
 - Settings: a rex://settings link reaches open Settings, once any dialog open in them is closed.
+- Settings: a saved remote opens its own details page; Add Remote is a short form that keeps what you typed; Forget host key and Stop forwarding ask first; the unused proxy password field is gone.
 
 ### Fixed
 
