@@ -67,10 +67,12 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
- * Tailnet Lock lockout UI and wiring (#889): Settings › Remotes › Tailscale, the start and pairing
- * sign-in cards, and Add Remote's one-line warning that opens the same lockout block. Each surface
- * shows the exact `tailscale lock sign <node-key>` CLI command with a Copy command button (or says
- * the node key is not known yet when empty), and nothing is persisted.
+ * Tailnet Lock lockout UI and wiring (#889, #902): Settings › Remotes › Tailscale, the start and
+ * pairing sign-in cards, and Add Remote's one-line warning that opens the same lockout block. Each
+ * surface shows `tailscale lock sign <node-key> <rotation-key>` when both keys are known, falls
+ * back to `tailscale lock sign <node-key>` when the rotation key is unknown or unreadable (or says
+ * the node key is not known yet when empty), offers a Copy command button, and persists neither the
+ * lockout nor the keys.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w393dp-h894dp-420dpi",
@@ -427,6 +429,91 @@ class TailnetLockTest {
         }
     }
 
+    @Test fun allZeroSelfPublicKeyUsesLockStatusNodeKeyOrShowsKeyNotKnownYet() {
+        val zeroKey = "nodekey:" + "0".repeat(64)
+        val zeroSelfStatus = """{"status":{"BackendState":"Running","TailscaleIPs":["100.64.0.9"],"Health":["$TailnetLockedOutHealth"],""" +
+            """"Self":{"HostName":"velo-phone","DNSName":"velo-phone.tailnet.example.","PublicKey":"$zeroKey"}}}"""
+        prefs.edit().putBoolean("tailnet", true).apply()
+        RecordingNode.statusOverride = zeroSelfStatus
+        RecordingNode.lockStatusOverride = """{"node_key":"","public_key":"$rotationKey"}"""
+        val app = controller()
+        try {
+            // Neither Self.PublicKey (all zeros) nor tka/status has a real node key -> "not known yet" and no command.
+            awaitNode { Tailnet.state == TailnetState.LockedOut("", rotationKey) }
+            val host = AppSettingsHost(app, context)
+            compose.setContent {
+                CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
+                    VeloTheme(UiSize.Medium) { DeviceSettings(host) }
+                }
+            }
+            compose.onNodeWithTag("tailscale-locked-out-key-unknown", useUnmergedTree = true).assertTextEquals(TailnetLockedOutKeyUnknown)
+            absent("tailscale-locked-out-command", "all-zero node key must not render a broken command")
+            absent("tailscale-locked-out-copy", "all-zero node key must not offer Copy command")
+
+            // Once tka/status reports the real node key, it replaces the all-zero Self.PublicKey.
+            RecordingNode.lockStatusOverride = lockStatusWithRotation
+            awaitNode { Tailnet.state == TailnetState.LockedOut(nodeKey, rotationKey) }
+            compose.onNodeWithTag("tailscale-locked-out-command", useUnmergedTree = true).assertTextEquals(expectedTwoArgCommand)
+        } finally {
+            RecordingNode.statusOverride = null
+            RecordingNode.lockStatusOverride = null
+            end(app)
+        }
+    }
+
+    @Test fun transientFailedLockStatusReadKeepsRotationKeyAndDropsItWhenNodeKeyChanges() {
+        val rotatedNodeKey = "nodekey:1111111111111111111111111111111111111111111111111111111111111111"
+        val rotatedStatus = """{"status":{"BackendState":"Running","TailscaleIPs":["100.64.0.9"],"Health":["$TailnetLockedOutHealth"],""" +
+            """"Self":{"HostName":"velo-phone","DNSName":"velo-phone.tailnet.example.","PublicKey":"$rotatedNodeKey"}}}"""
+        prefs.edit().putBoolean("tailnet", true).apply()
+        RecordingNode.statusOverride = lockedStatus
+        RecordingNode.lockStatusOverride = lockStatusWithRotation
+        val app = controller()
+        try {
+            // 1. Good read populates both keys.
+            awaitNode { Tailnet.state == TailnetState.LockedOut(nodeKey, rotationKey) }
+            val host = AppSettingsHost(app, context)
+            compose.setContent {
+                CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
+                    VeloTheme(UiSize.Medium) { DeviceSettings(host) }
+                }
+            }
+            compose.onNodeWithTag("tailscale-locked-out-command", useUnmergedTree = true).assertTextEquals(expectedTwoArgCommand)
+
+            // 2. Transient failed read on the next poll with the same node key keeps the rotation key.
+            val readsBeforeFail = RecordingNode.operations.count { it == "lockStatus" }
+            RecordingNode.lockStatusOverride = null
+            fun drainWorker() {
+                val worker = org.robolectric.util.ReflectionHelpers.getStaticField<java.util.concurrent.ExecutorService>(Tailnet::class.java, "worker")
+                worker.submit {}.get(8, java.util.concurrent.TimeUnit.SECONDS)
+                shadowOf(Looper.getMainLooper()).idle()
+                compose.waitForIdle()
+            }
+            awaitNode { RecordingNode.operations.count { it == "lockStatus" } > readsBeforeFail }
+            drainWorker()
+            assertEquals(TailnetState.LockedOut(nodeKey, rotationKey), Tailnet.state)
+            compose.onNodeWithTag("tailscale-locked-out-command", useUnmergedTree = true).assertTextEquals(expectedTwoArgCommand)
+
+            // 3. Subsequent good read continues cleanly with both keys.
+            val readsBeforeGood = RecordingNode.operations.count { it == "lockStatus" }
+            RecordingNode.lockStatusOverride = lockStatusWithRotation
+            awaitNode { RecordingNode.operations.count { it == "lockStatus" } > readsBeforeGood }
+            drainWorker()
+            assertEquals(TailnetState.LockedOut(nodeKey, rotationKey), Tailnet.state)
+            compose.onNodeWithTag("tailscale-locked-out-command", useUnmergedTree = true).assertTextEquals(expectedTwoArgCommand)
+
+            // 4. Failed read after the node key changes drops the stale rotation key.
+            RecordingNode.statusOverride = rotatedStatus
+            RecordingNode.lockStatusOverride = null
+            awaitNode { Tailnet.state == TailnetState.LockedOut(rotatedNodeKey, "") }
+            compose.onNodeWithTag("tailscale-locked-out-command", useUnmergedTree = true).assertTextEquals("tailscale lock sign $rotatedNodeKey")
+        } finally {
+            RecordingNode.statusOverride = null
+            RecordingNode.lockStatusOverride = null
+            end(app)
+        }
+    }
+
     @Test fun firstLoginThatReturnsLockedOffersLogOutAndKeepsTheControlServerLocked() {
         prefs.edit().putBoolean("tailnet", true).apply()
         RecordingNode.statusOverride = lockedStatus
@@ -497,16 +584,17 @@ class TailnetLockTest {
     @Test fun pairingShowsTheLockoutBlockInsteadOfSignInAndFinishesWhenConnected() {
         prefs.edit().putBoolean("tailnet", true).apply()
         RecordingNode.statusOverride = lockedStatus
+        RecordingNode.lockStatusOverride = lockStatusWithRotation
         val app = controller()
         val clipboard = RecordingClipboard()
         try {
-            awaitNode { Tailnet.state == TailnetState.LockedOut(nodeKey) }
+            awaitNode { Tailnet.state == TailnetState.LockedOut(nodeKey, rotationKey) }
             val remote = "https://fixture.example.ts.net"
             assertNull(app.pairRemote("", remote))
             val target = checkNotNull(app.savedConnection(checkNotNull(app.pairingRemoteId)))
             val unreachable = ConnectionFailure("unreachable", "could not reach the server")
             target.onError(unreachable.code, unreachable.text, "")
-            assertFalse(pairingOffersLogin(unreachable, TailnetState.LockedOut(nodeKey), "fixture.example.ts.net", "", false))
+            assertFalse(pairingOffersLogin(unreachable, TailnetState.LockedOut(nodeKey, rotationKey), "fixture.example.ts.net", "", false))
 
             compose.setContent {
                 CompositionLocalProvider(LocalClipboardManager provides clipboard) {
@@ -514,9 +602,9 @@ class TailnetLockTest {
                 }
             }
             compose.onNodeWithText("Log in to Tailscale").assertDoesNotExist()
-            compose.onNodeWithTag("tailscale-locked-out-command", useUnmergedTree = true).assertTextEquals(expectedCommand)
+            compose.onNodeWithTag("tailscale-locked-out-command", useUnmergedTree = true).assertTextEquals(expectedTwoArgCommand)
             compose.onNodeWithTag("tailscale-locked-out-copy").performClick()
-            assertEquals(expectedCommand, clipboard.copied?.text)
+            assertEquals(expectedTwoArgCommand, clipboard.copied?.text)
 
             RecordingNode.statusOverride = signedStatus
             awaitNode { Tailnet.state is TailnetState.Running }
@@ -525,6 +613,7 @@ class TailnetLockTest {
             assertNull(app.pairingRemoteId)
         } finally {
             RecordingNode.statusOverride = null
+            RecordingNode.lockStatusOverride = null
             end(app)
         }
     }

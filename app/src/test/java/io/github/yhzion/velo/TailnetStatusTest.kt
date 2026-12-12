@@ -27,6 +27,8 @@ class TailnetStatusTest {
         assertEquals(TailnetState.LockedOut(""), locked("Running", self = ""","Self":null"""))
         assertEquals(TailnetState.LockedOut(""), locked("Running", self = ""","Self":{"HostName":"velo"}"""))
         assertEquals(TailnetState.LockedOut(""), locked("Running", self = ""","Self":{"PublicKey":"   "}"""))
+        val zeroKey = "nodekey:" + "0".repeat(64)
+        assertEquals(TailnetState.LockedOut(""), locked("Running", self = ""","Self":{"PublicKey":"$zeroKey"}"""))
     }
 
     @Test fun stoppedWithLoggingAndLockoutWarningsPrefersNeedsLogs() {
@@ -83,6 +85,7 @@ class TailnetStatusTest {
         assertEquals(null, tailnetLockSignCommand(""))
         assertEquals(null, tailnetLockSignCommand("", rotation))
         assertEquals(null, tailnetLockSignCommand("   ", rotation))
+        assertEquals(null, tailnetLockSignCommand("nodekey:" + "0".repeat(64), rotation))
     }
 
     @Test fun lockStatusAddsRotationKeyAndMissingNodeKeyAndFallsBackSilentlyWhenAbsent() {
@@ -112,6 +115,34 @@ class TailnetStatusTest {
         }
         // Non-LockedOut states are untouched.
         assertEquals(TailnetState.Running("velo", emptyList()), applyTailnetLockStatus(TailnetState.Running("velo", emptyList()), """{"node_key":"$key","public_key":"$rotation"}"""))
+
+        // All-zero Self.PublicKey is treated as unknown; tka/status node_key is preferred when usable.
+        val zeroKey = "nodekey:" + "0".repeat(64)
+        val otherKey = "nodekey:1111111111111111111111111111111111111111111111111111111111111111"
+        assertEquals(
+            TailnetState.LockedOut(key, rotation),
+            applyTailnetLockStatus(TailnetState.LockedOut(zeroKey), """{"node_key":"$key","public_key":"$rotation"}"""),
+        )
+        assertEquals(
+            TailnetState.LockedOut(otherKey, rotation),
+            applyTailnetLockStatus(TailnetState.LockedOut(key), """{"node_key":"$otherKey","public_key":"$rotation"}"""),
+        )
+        val zeroBoth = applyTailnetLockStatus(TailnetState.LockedOut(zeroKey), """{"node_key":"$zeroKey","public_key":"$rotation"}""") as TailnetState.LockedOut
+        assertEquals(TailnetState.LockedOut("", rotation), zeroBoth)
+        assertEquals(null, tailnetLockSignCommand(zeroBoth.nodeKey, zeroBoth.rotationKey))
+
+        // Transient failed read keeps the previous rotation key while the node key matches, and drops it if the key changes.
+        val good = TailnetState.LockedOut(key, rotation)
+        assertEquals(good, applyTailnetLockStatus(TailnetState.LockedOut(key), null, previous = good))
+        assertEquals(good, applyTailnetLockStatus(TailnetState.LockedOut(key), "not json", previous = good))
+        assertEquals(TailnetState.LockedOut(otherKey, ""), applyTailnetLockStatus(TailnetState.LockedOut(otherKey), null, previous = good))
+        assertEquals(TailnetState.LockedOut("", ""), applyTailnetLockStatus(TailnetState.LockedOut(zeroKey), null, previous = good))
+        // A subsequent good read replaces the retained key.
+        val nextRotation = "tlpub:1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+        assertEquals(
+            TailnetState.LockedOut(key, nextRotation),
+            applyTailnetLockStatus(TailnetState.LockedOut(key), """{"node_key":"$key","public_key":"$nextRotation"}""", previous = good),
+        )
     }
 
     @Test fun stoppedNodeIsOff() = assertEquals(TailnetState.Off, parseTailnetStatus("{}"))

@@ -64,14 +64,27 @@ internal const val TailnetLockedOutReason =
 internal const val TailnetLockedOutKeyUnknown = "This device's node key is not known yet."
 
 /**
+ * Trims [raw] and returns it when it is a usable node key, or "" when it is absent, blank, or an
+ * all-zero `nodekey:000…` placeholder that Tailscale emits for `PeerStatus.PublicKey` before a
+ * netmap populates `Self` (#902).
+ */
+internal fun usableNodeKey(raw: String?): String {
+    val key = raw?.trim().orEmpty()
+    if (key.isEmpty()) return ""
+    val body = key.removePrefix("nodekey:")
+    if (body != key && body.isNotEmpty() && body.all { it == '0' }) return ""
+    return key
+}
+
+/**
  * The Tailscale CLI command to run on a trusted signing device so this node can join the tailnet
  * (`cmd/tailscale/cli/tailnet-lock.go:251,481`, `tailscale lock sign <node-key> [<rotation-key>]`):
  * appends [rotationKey] (`tlpub:…`) when known so later key renewals do not re-lock the node,
  * falls back to the one-argument form while [rotationKey] is blank, and returns null while
- * [nodeKey] is blank (#889, #902). Velo never runs this command.
+ * [nodeKey] is blank or all zeros (#889, #902). Velo never runs this command.
  */
 internal fun tailnetLockSignCommand(nodeKey: String, rotationKey: String = ""): String? {
-    val key = nodeKey.trim()
+    val key = usableNodeKey(nodeKey)
     if (key.isEmpty()) return null
     val rotation = rotationKey.trim()
     return if (rotation.isEmpty()) "tailscale lock sign $key" else "tailscale lock sign $key $rotation"
@@ -79,14 +92,23 @@ internal fun tailnetLockSignCommand(nodeKey: String, rotationKey: String = ""): 
 
 /**
  * Adds the keys reported by `tka/status` ([lockStatusJson]: `{"node_key":"…","public_key":"…"}`)
- * to a [TailnetState.LockedOut] read (#902): fills [TailnetState.LockedOut.rotationKey] from
- * `public_key` and fills an empty [TailnetState.LockedOut.nodeKey] from `node_key`. A null,
- * blank, or unreadable answer leaves [state] unchanged without surfacing an error.
+ * to a [TailnetState.LockedOut] read (#902): prefers `tka/status`'s `node_key` when usable (falling
+ * back to `state.nodeKey`, with all-zero `nodekey:000…` keys treated as unknown) and reads
+ * [TailnetState.LockedOut.rotationKey] from `public_key`. When [lockStatusJson] fails (null, blank,
+ * or unreadable), keeps [previous]'s rotation key while the node key is unchanged so a single
+ * failed poll does not drop back to the one-argument command, and drops it if the node key changed.
  */
-internal fun applyTailnetLockStatus(state: TailnetState, lockStatusJson: String?): TailnetState {
-    if (state !is TailnetState.LockedOut || lockStatusJson.isNullOrBlank()) return state
-    val obj = parseStatusObject(lockStatusJson) ?: return state
-    val nodeKey = state.nodeKey.ifEmpty { obj.string("node_key")?.trim().orEmpty() }
+internal fun applyTailnetLockStatus(
+    state: TailnetState,
+    lockStatusJson: String?,
+    previous: TailnetState.LockedOut? = null,
+): TailnetState {
+    if (state !is TailnetState.LockedOut) return state
+    val statusKey = usableNodeKey(state.nodeKey)
+    val retained = previous?.takeIf { statusKey.isNotEmpty() && it.nodeKey == statusKey }?.rotationKey.orEmpty()
+    if (lockStatusJson.isNullOrBlank()) return TailnetState.LockedOut(statusKey, retained)
+    val obj = parseStatusObject(lockStatusJson) ?: return TailnetState.LockedOut(statusKey, retained)
+    val nodeKey = usableNodeKey(obj.string("node_key")).ifEmpty { statusKey }
     val rotationKey = obj.string("public_key")?.trim().orEmpty()
     return TailnetState.LockedOut(nodeKey, rotationKey)
 }
@@ -562,12 +584,13 @@ object Tailnet {
      * [loggedInBefore] is what the reads since this start have seen ([loggedInSince]); each start, stop and logout
      * begins a new chain of reads (a new [generation]) with it false.
      */
-    private fun readStatus(gen: Int, controlUrl: String, loggedInBefore: Boolean) {
+    private fun readStatus(gen: Int, controlUrl: String, loggedInBefore: Boolean, lastLocked: TailnetState.LockedOut? = null) {
         if (generation.get() != gen) return
         val text = TailnetNative.statusJson()
         val read = readTailnetStatus(text, loggedInBefore, controlUrl)
         val raw = read.state
-        val next = if (raw is TailnetState.LockedOut) applyTailnetLockStatus(raw, TailnetNative.lockStatusJson()) else raw
+        val next = if (raw is TailnetState.LockedOut) applyTailnetLockStatus(raw, TailnetNative.lockStatusJson(), lastLocked) else raw
+        val nextLocked = next as? TailnetState.LockedOut
         val suffix = parseMagicDnsSuffix(text)
         val loggedIn = loggedInSince(loggedInBefore, next)
         // The gap is decided before the publish below can run, so it does not depend on whether the main thread
@@ -588,7 +611,7 @@ object Tailnet {
         if (sweepDue(next is TailnetState.Running, paused, lastSweepMs, now, gap)) sweep(gen, text)
         // While Running, often enough that the native dialer's Running evidence (5 s) stays fresh.
         val delay = if (next is TailnetState.Running) RUNNING_POLL_MS else STARTING_POLL_MS
-        worker.schedule({ readStatus(gen, controlUrl, loggedIn) }, delay, TimeUnit.MILLISECONDS)
+        worker.schedule({ readStatus(gen, controlUrl, loggedIn, nextLocked) }, delay, TimeUnit.MILLISECONDS)
     }
 
     /**
@@ -706,7 +729,7 @@ private fun tailnetStateOf(status: JsonObject, loggedInBefore: Boolean, controlU
     // NeedsLogs must take precedence over LockedOut while Stopped so Turn on stays reachable.
     if (backend == "Stopped" && loggingRequired(health)) return TailnetState.NeedsLogs
     if (lockedOutByTailnetLock(health)) {
-        val key = (status["Self"] as? JsonObject)?.string("PublicKey")?.trim().orEmpty()
+        val key = usableNodeKey((status["Self"] as? JsonObject)?.string("PublicKey"))
         return TailnetState.LockedOut(key)
     }
     val authUrl = status.string("AuthURL") ?: ""

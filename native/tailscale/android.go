@@ -12,8 +12,9 @@
 // environment Go took when the library loaded; tailscale_setenv sets one in that copy.
 //
 // Bounded calls: tailscale_dial has no deadline (a node that lost the tailnet blocks the
-// caller), so the app dials with tailscale_dial_timeout. tailscale_logout and
-// tailscale_https_get (the discovery sweep) are not in libtailscale either.
+// caller), so the app dials with tailscale_dial_timeout. tailscale_logout,
+// tailscale_lock_status_json (the node's Tailnet Lock keys) and tailscale_https_get (the
+// discovery sweep) are not in libtailscale either.
 
 package main
 
