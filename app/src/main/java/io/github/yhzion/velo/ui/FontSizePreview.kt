@@ -25,11 +25,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import io.github.yhzion.velo.cellLineHeight
+import io.github.yhzion.velo.effectiveLineHeight
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.rounded
 import kotlinx.coroutines.withContext
@@ -53,8 +53,8 @@ private fun faceMetrics(face: Typeface): FaceMetrics {
 /**
  * Under the Font size slider: a few terminal lines in the terminal's font at the chosen size, as
  * the terminal draws them (each cell 0.6 of the size wide and as high as the font's line at the
- * size its 'M' fills that width, on the pane's black with its padding), and how many columns and
- * rows the focused pane holds at it.
+ * size its 'M' fills that width, times the Line height factor, on the pane's black with its
+ * padding), and how many columns and rows the focused pane holds at them.
  * Both follow the focused pane's pinch scale, so they show what that pane will show.
  */
 @Composable
@@ -75,15 +75,18 @@ internal fun FontSizePreview(host: SettingsHost) {
     // terminal's own linear sp ([AppController] pxPerSp), not Compose's, which grows large text less.
     val pane = host.focusedPaneText()
     val fontPx = pane?.fontPx ?: (settings.fontSize * density.density * density.fontScale).coerceAtLeast(4f)
-    // The line height the core uses: the face's, or the rasterizer's while the face loads or failed to.
-    val lineHeight = metrics?.lineHeight ?: remember(font.id) { rasterizer.lineHeight }
+    // The line height the core uses: the face's own, or the rasterizer's while the face loads or failed to, scaled by
+    // the person's Line height factor (#907) as every core is sent it.
+    val fontLineHeight = metrics?.lineHeight ?: remember(font.id) { rasterizer.lineHeight }
+    val lineHeight = effectiveLineHeight(fontLineHeight, settings.lineHeightScale)
     val cellW = ceil(fontPx * 0.6f)
-    val cellH = ceil(fontPx * lineHeight.coerceIn(1f, 2f))
+    val cellH = ceil(fontPx * lineHeight)
     val space = VeloTheme.space
     val shape = rounded(VeloTheme.medium(10.dp))
-    // At least three of the board's lines tall (1.55 of the size), so that the box keeps its place
-    // while the lines in it keep the terminal's own height.
-    val least = with(density) { (settings.fontSize.sp.toDp() * 1.55f * 3) } + space.s12 * 2
+    // As tall as three of the board's lines at the top of the Line height slider's range (#907), so that the box keeps
+    // its height and the rows under it hold still while the slider moves; the lines in it keep the terminal's own height.
+    val tallest = ceil(fontPx * effectiveLineHeight(fontLineHeight, LineHeightScaleRange.endInclusive))
+    val least = with(density) { (tallest * 3).toDp() } + space.s12 * 2
     Column(Modifier.fillMaxWidth().padding(top = space.s4)) {
         Box(
             Modifier.fillMaxWidth().testTag("appearance-font-sample").heightIn(min = least).clip(shape).background(backdrop.surface)
@@ -117,7 +120,7 @@ internal fun FontSizePreview(host: SettingsHost) {
             val grid = gridFit(paneSize.width, paneSize.height, fontPx, lineHeight, pad * density.density)
             Text(
                 "About ${grid.cols} columns × ${grid.rows} rows in the current pane",
-                Modifier.padding(top = sizes.menuPadding), style = VeloTheme.type.caption, color = VeloTheme.surface.secondary,
+                Modifier.padding(top = sizes.menuPadding).testTag("appearance-font-grid"), style = VeloTheme.type.caption, color = VeloTheme.surface.secondary,
             )
         }
     }

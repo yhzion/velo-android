@@ -3505,6 +3505,33 @@ test "pointer select: a triple click keeps a line's indentation and drops its tr
     _ = p.pointerSelect(.release, gamma[0], gamma[1], 3, false);
 }
 
+test "pointer select: a line's copy and a triple click at its row survive a taller line height" {
+    const p = try pointerPane(12, 4, "alpha one\r\nbeta two\r\ngamma\r\ndelta");
+    defer p.destroy();
+    // A line's gesture on the second row selects that line at the font's line height: cells 6 x 12.
+    const beta = cellAt(1, 1);
+    try std.testing.expect(p.pointerSelect(.press, beta[0], beta[1], 3, false).selected);
+    try expectSelected(p, "beta two");
+    try std.testing.expect(p.pointerSelect(.release, beta[0], beta[1], 3, false).selected);
+
+    // A taller line height resizes every cell, as a changed `fontLineHeight` does (Pane.setFont).
+    p.setFont(1.5);
+    p.lock.lock();
+    const cell = p.cellSizeLocked();
+    p.lock.unlock();
+    try std.testing.expectEqual(@as(u32, 6), cell.w);
+    try std.testing.expectEqual(@as(u32, 15), cell.h);
+    // The line the gesture selected is still the text a copy takes.
+    try expectSelected(p, "beta two");
+
+    // A triple click at y = 28 is row 2 at the font's 12 px cells ("gamma") and row 1 at the new 15 px ones ("beta two"),
+    // so a hit test that kept the old cell height would select the wrong line.
+    const at = [2]f32{ beta[0], 28 };
+    try std.testing.expect(p.pointerSelect(.press, at[0], at[1], 3, false).selected);
+    try expectSelected(p, "beta two");
+    _ = p.pointerSelect(.release, at[0], at[1], 3, false);
+}
+
 test "pointer select: moving a line selection's start keeps the copy trimmed" {
     const p = try pointerPane(12, 3, "  gamma  \r\ndelta");
     defer p.destroy();

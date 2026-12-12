@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.yhzion.velo.Settings
+import io.github.yhzion.velo.effectiveLineHeight
 import io.github.yhzion.velo.ui.theme.GroupCard
 import io.github.yhzion.velo.ui.theme.GroupDivider
 import io.github.yhzion.velo.ui.theme.GroupHeader
@@ -35,6 +36,7 @@ import io.github.yhzion.velo.ui.theme.shownSetting
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.util.Locale
 import kotlin.math.roundToInt
 
 private val PaneStyles = listOf("comfortable", "compact")
@@ -43,8 +45,9 @@ private val PaneStyles = listOf("comfortable", "compact")
  * Appearance (canvas SetAppearance block): the interface's size, pane style, overview, where the
  * rail sits, where minimized windows sit, what closing a session's last tab does, balancing splits after this phone's
  * split or close and keeping the screen on;
- * the active pane's highlight; the terminal's font, which opens Terminal Font ([openFont]), its size with a sample,
- * improving the contrast of text that is hard to read, and the cursor's shape, thickness, corners and movement with Force style.
+ * the active pane's highlight; the terminal's font, which opens Terminal Font ([openFont]), its size with a sample, the
+ * line height between its lines, improving the contrast of text that is hard to read, and the cursor's shape, thickness,
+ * corners and movement with Force style.
  */
 @Composable
 internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
@@ -112,6 +115,8 @@ internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
             NavigationRow("Font", openFont, value = s.font.label, tag = "appearance-font")
             GroupDivider()
             FontSizeSetting(host)
+            GroupDivider()
+            LineHeightSetting(host)
             GroupDivider()
             SwitchRow(TEXT_CONTRAST, s.textContrast, { on ->
                 s.saveTextContrast(on)
@@ -256,6 +261,54 @@ private const val FontSizeName = "Font size"
 
 /** The font size as a whole number: the text beside the slider and the slider's own state say it alike. */
 fun fontSizeValue(size: Float): String = size.roundToInt().toString()
+
+/** What the line height slider is called, by a screen reader as on the row. */
+private const val LineHeightName = "Line height"
+
+/**
+ * The Line height slider's range (#907): a factor on the font's own line height in tenths, from a little tighter than
+ * the font's own to half again as tall, with the default in the middle. The font size sample sizes itself by the top of
+ * the range, so the row under it holds still while the slider moves.
+ */
+internal val LineHeightScaleRange = 0.9f..1.5f
+
+/** The factor as the row and the slider say it: one decimal and a times sign, "1.0×" at the default. */
+internal fun lineHeightValue(scale: Float): String = String.format(Locale.US, "%.1f×", scale)
+
+/**
+ * The terminal's line height (Appearance › Terminal, #907): a factor on the font's own line height, its value beside
+ * its name and a slider under them. The slider says the name and the value, so a screen reader stops on it alone and
+ * hears them once (#200). A change saves the factor and sends the effective height to every core at once, as the font
+ * size row sends its size; a very tall font caps the effective value, so the slider's top can look inert there.
+ */
+@Composable
+private fun LineHeightSetting(host: SettingsHost) {
+    val s = host.settings
+    val space = VeloTheme.space
+    val value = lineHeightValue(s.lineHeightScale)
+    Row(
+        Modifier.groupBleed().shownSetting("appearance-line-height").testTag("appearance-line-height-row")
+            .fillMaxWidth().groupInset().padding(end = space.s4, top = VeloTheme.medium(14.dp)),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(LineHeightName, Modifier.testTag("appearance-line-height-label").saidElsewhere(LineHeightName), style = VeloTheme.type.body, color = VeloTheme.surface.text)
+        Text(value, Modifier.testTag("appearance-line-height-value").saidElsewhere(value), style = VeloTheme.type.value, color = VeloTheme.surface.secondary)
+    }
+    Column(Modifier.fillMaxWidth().padding(end = space.s4, bottom = space.s16)) {
+        VeloSlider(
+            s.lineHeightScale, { s.saveLineHeightScale(it) },
+            Modifier.fillMaxWidth().testTag("appearance-line-height-slider").semantics {
+                contentDescription = LineHeightName
+                stateDescription = value
+            },
+            valueRange = LineHeightScaleRange, steps = 5,
+            onValueChangeFinished = {
+                // The same value the connect push sends: the font's own line height scaled by the saved factor.
+                host.pushSetting("fontLineHeight", effectiveLineHeight(host.rasterizer.lineHeight, s.lineHeightScale))
+            },
+        )
+    }
+}
 
 /**
  * The cursor's thickness (Appearance › Terminal, #906): its value beside its name, and a slider under them from a tenth

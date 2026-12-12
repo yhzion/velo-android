@@ -88,6 +88,7 @@ private val settings: Map<String, SettingsRoute> = mapOf(
     "improvetextcontrast" to shown(SettingsCategory.Appearance, "appearance-text-contrast"),
     "boldtextusesbrightcolors" to shown(SettingsCategory.Appearance, "appearance-bold-bright"),
     "fontsize" to shown(SettingsCategory.Appearance, "appearance-font-size"),
+    "lineheight" to shown(SettingsCategory.Appearance, "appearance-line-height"),
     "closinglasttab" to shown(SettingsCategory.Appearance, "appearance-last-tab"),
     "keepkeyboardopen" to shown(SettingsCategory.Keyboard, "keyboard-keep-open"),
     "openkeyboardmanually" to shown(SettingsCategory.Keyboard, "keyboard-button-only"),
