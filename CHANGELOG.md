@@ -12,7 +12,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Changed
 
-- Settings: a group's border and the selected option in a row of choices now stand out clearly, a slider shows a blue ring when it has the keyboard's focus, and a long option wraps to a second line.
+- Settings: a group's border and the selected option in a row of choices (in popovers too) now stand out clearly; a keyboard-focused slider shows a blue ring; long options wrap at a large text size.
 
 ### Fixed
 

@@ -86,7 +86,7 @@ colour that differs between Dark and Light counts twice); a token whose value wa
 measured one to meet a contrast ratio counts as derived. The redesign's values are not in
 those counts; each names its board.
 
-Colours come in five groups, one per kind of surface, and every group has the same seventeen
+Colours come in five groups, one per kind of surface, and every group has the same nineteen
 roles. A screen area reads the group of the surface it sits on. That is what lets the sidebar
 stay dark in Light: it has its own group, dark in both appearances, while the chrome and the
 overlays of Light are light. The fifth group, `sheet`, is the redesign's settings: chrome's
@@ -102,10 +102,13 @@ the raised card on the sheet and on the sidebar: text, secondary text and destru
 (`textOnRaised`) reaches 4.5 on it;
 text on an accent or danger fill reaches 4.5; every state colour and every glyph of an icon-only
 control reaches 3 on what it is drawn on; a selected row differs from its surface by 1.1 or more
-(the Duo's own pill is 1.12) and a glass control by 1.25 or more through its fill or its edge. An
-overlay is drawn over a blur of the terminals, and a terminal can show any colour, so its
-surface is tested as the fill the app really draws (`VeloColors.overlayOver`) over each of 729
-colours, the corners of the colour cube among them. The same test holds the other way: red,
+(the Duo's own pill is 1.12) and a glass control by 1.25 or more through its fill or its edge. Of
+the edges the Settings restructure adds (#917), `selectedEdge` reaches 3 over the glass and over
+the selected cell and row on the sheet, the sidebar and the dark overlay, and `groupEdge` reaches
+3 over the surface on the sheet and the sidebar. An overlay is drawn over a blur of the
+terminals, and a terminal can show any colour, so its surface is tested as the fill the app
+really draws (`VeloColors.overlayOver`) over each of 729 colours, the corners of the colour
+cube among them. The same test holds the other way: red,
 green and blue behind an overlay must give fills 15 % of a channel apart or more, so that the
 blur can be seen. The focus border, `paneFocus`, composited over the terminal's default background
 (black, the renderer's clear colour before a palette arrives), reaches 3 against that background and
@@ -144,6 +147,8 @@ The app requests light system-bar icons over its dark surfaces, regardless of de
 | `danger` | Failed or not connected; a destructive action, as a mark, an outline or a fill. | `#FF453A` | derived: the iOS system red of the dark appearance |
 | `dangerText` | A destructive action and an error, as text. | `#FF6B61` | derived: the sheet's |
 | `onDanger` | Text on a [danger] fill (a destructive confirm button). | `#000000` | derived: as onAccent |
+| `selectedEdge` | The line that says which one is selected: inside a segmented control's selected cell, round a selected row's pill (#917). | `#7A7A7A` | the `glassEdge`'s own: this group sets none |
+| `groupEdge` | The border of a group of rows (#917). | `#2B2C30` | the `divider`'s own: this group sets none |
 
 **Sidebar: the sidebar and its search field. Dark in both appearances** (`VeloTheme.colors.sidebar`)
 
@@ -166,6 +171,8 @@ The app requests light system-bar icons over its dark surfaces, regardless of de
 | `danger` | Failed or not connected; a destructive action, as a mark, an outline or a fill. | `#FF453A` | derived: the iOS system red of the dark appearance | `#FF453A` | derived: the iOS system red of the dark appearance |
 | `dangerText` | A destructive action and an error, as text. | `#FF6B61` | derived: the sheet's | `#FF453A` | derived: as danger |
 | `onDanger` | Text on a [danger] fill (a destructive confirm button). | `#0B0C11` | derived: the surface | `#000000` | derived |
+| `selectedEdge` | The line that says which one is selected, where the fill alone is too faint to see: inside a segmented control's selected cell, round a selected row's pill. Held to 3:1 against the glass and the selected fills (#917). | `#9EA2AA` | derived (#917): the sheet's, as its glass and its selected cell are | `#9EA2AA` | derived (#917): Dark's; the light sidebar's glass is dark too |
+| `groupEdge` | The border of a group of rows: the group's boundary, held to 3:1 against the surface (#917). | `#61656E` | derived (#917): the sheet's, 3.3 on the surface | `#61656E` | derived (#917): Dark's |
 
 **Chrome: the pane header, the key bar, the rail, the full screens** (`VeloTheme.colors.chrome`)
 
@@ -188,6 +195,8 @@ The app requests light system-bar icons over its dark surfaces, regardless of de
 | `danger` | Failed or not connected; a destructive action, as a mark, an outline or a fill. | `#FF453A` | derived: the iOS system red of the dark appearance | `#D70015` | derived: the iOS system red, darker variant |
 | `dangerText` | A destructive action and an error, as text. | `#FF6B61` | derived: the sheet's, on the same fill | `#D70015` | derived: as danger |
 | `onDanger` | Text on a [danger] fill (a destructive confirm button). | `#0B0C11` | derived | `#FFFFFF` | derived |
+| `selectedEdge` | The line that says which one is selected (#917). | `#424348` | the `glassEdge`'s own: this group sets none, so the line is as faint as the glass's rim | `#6E6E70` | derived (#917): on light glass the edge is darker than the cell, 4.7 over glass and 3.4 over the selected cell |
+| `groupEdge` | The border of a group of rows (#917). | `#2B2C30` | the `divider`'s own: this group sets none | `#888A8E` | derived (#917): 3.3 over the surface, as the dark sheet's |
 
 **Overlay: menus, dialogs, popovers, the command palette** (`VeloTheme.colors.overlay`)
 
@@ -210,6 +219,8 @@ The app requests light system-bar icons over its dark surfaces, regardless of de
 | `danger` | Failed or not connected; a destructive action, as a mark, an outline or a fill. | `#FF9994` | derived: the dark red lightened to 4.5 as text over the lightest the material gets | `#B80012` | derived: chrome's red darkened to 4.5 as text over the darkest the material gets |
 | `dangerText` | A destructive action and an error, as text. | `#FF9994` | Tokens board "dangerOnOverlay": the destructive menu item | `#B80012` | derived: as danger |
 | `onDanger` | Text on a [danger] fill (a destructive confirm button). | `#0B0C11` | derived | `#FFFFFF` | derived |
+| `selectedEdge` | The line that says which one is selected: a segmented control in a popover (`SshRouteEditor`, `TabStarts`) is ringed as on the sheet (#917). | `#9EA2AA` | derived (#917): the sheet's, 4.23 over glass and 3.27 over the selected cell, where the glass's own edge is 2.38 and 1.84 | `#AEAFB3` | the `glassEdge`'s own: the light reference sets none |
+| `groupEdge` | The border of a group of rows (#917). | `#444854` | the `divider`'s own: this group sets none | `#C6C6C8` | the `divider`'s own: the light reference sets none |
 
 **Sheet: Settings, as the redesign draws it. Dark only** (`VeloTheme.colors.sheet`; Light uses chrome's)
 
@@ -223,13 +234,15 @@ The app requests light system-bar icons over its dark surfaces, regardless of de
 | `glassEdge` | `#383C42` | Tokens board "glassEdge" |
 | `glassSelected` | `#3A3D44` | Tokens board "glassSelected": the selected cell, a switch that is off |
 | `selected` | `#1D1E23` | Tokens board "selected": the selected row, a disabled button |
-| `divider` | `#2B2C30` | Tokens board "divider": a group's border and its hairlines |
+| `divider` | `#2B2C30` | Tokens board "divider": the hairlines between a group's rows; a group's own border is `groupEdge` |
 | `accent` | `#63A2F6` | Tokens board "accent": links, a switch that is on, the primary button |
 | `onAccent` | `#0B0C11` | Tokens board "onAccent" |
 | `ok`, `warning` | `#30D158`, `#FF9F0A` | Tokens board |
 | `danger` | `#FF453A` | Tokens board: a field's error ring, the outlined destructive button's rim at 50 %, a destructive dialog's confirm |
 | `dangerText` | `#FF6B61` | Controls board: the outlined destructive button and a field's error line |
 | `onDanger` | `#0B0C11` | derived: the Overlays board writes white on the red, 3.4; dark text reaches 5.7 |
+| `selectedEdge` | `#9EA2AA` | derived (#917): the line inside the selected cell of a segmented control and round a selected row; 5.9 over glass and 4.2 over the selected cell, whose fill alone is 1.4 |
+| `groupEdge` | `#61656E` | derived (#917): a group's border, a step above the divider; 3.3 over the surface, where the divider is 1.4 |
 
 **Of the appearance** (`VeloTheme.colors`)
 
@@ -244,7 +257,9 @@ The app requests light system-bar icons over its dark surfaces, regardless of de
 | `paneFocus` | The edge of the pane that takes the keys. | `#7FA6F5` at 70 % | derived: chrome's accent at 70 %, the strength the app uses today | `#63A2F6` at 70 % | derived: the backdrop's accent at 70 %, as Dark's strength; chrome's #336FB1 reads 2.46 on black |
 
 The settings categories' icon tiles have a tint each (`CategoryTints`, Controls board):
-appearance `#5B4FC4`, keyboard `#3E4A5E`, notifications `#9A3B62`, remotes `#2F6B57`, about `#2F5E9E`.
+appearance `#5B4FC4`, workspace `#7A5212` (not the board's, but the Workspace category's: a warm
+bronze a white icon reads on, 6.9), keyboard `#3E4A5E`, notifications `#9A3B62`, remotes `#2F6B57`,
+about `#2F5E9E`.
 
 ### Velo keycaps (`KeyCapColors`, `KeyCapShape`), the same in both appearances
 
@@ -376,7 +391,7 @@ A plain number is the Large size read from the images; "at Medium" is the redesi
 | `overlayMargin` | 8 | An overlay's distance from the window's edge and from its anchor (MB1 sheet inset 8.1). |
 | `blur` | 24 | How far the picture behind an overlay is blurred. derived: far enough that no letter of a terminal can be read through it. |
 | `overlayShadow` | 12 | The shadow under an overlay, as an elevation. derived: M03 shows a soft shadow of about 6 px around the menu. |
-| `edge` | 1 | The glass edge, a group's border and a divider (Controls board). Not scaled. |
+| `edge` | 1 | The glass edge, a group's border and a divider (Controls board). Not scaled. A segmented control's selected cell is ringed with a line of its own, 1.5, of `selectedEdge` (#917). |
 | `paneFocus` | 2 | The edge of the pane that takes the keys. derived: the app's width today. |
 | `switchWidth`, `switchHeight` | 51, 31 at Medium | A switch's track (Controls board). |
 | `switchInset` | 2 at Medium | From a switch's track to its knob (Controls board). |
@@ -429,7 +444,7 @@ as near the boards' as whole pixels allow.
 | `textAt(size, weight)` | A style of a size the scale does not name (14, 12.5), scaled with the Size setting, on the browser's line of Roboto. |
 | `monoAt(size, weight)` | The same in JetBrains Mono (`rememberMono`), on the browser's line of that face (ascent 1020, descent 300 of 1000 units): 17 at 13, 20 at 15. Keys, addresses, fingerprints and license texts use it. |
 | `Modifier.lineBox(style)` | Holds a title or a heading to its style's line: Android never makes a line shorter than the font's own (25.8 at 22 sp, where the board's is 25). |
-| `hairline()` | A group's border and dividers: `edge` on whole pixels, rounded down, as the browser paints a 1 px border (2 px at 420 dpi). |
+| `hairline()` | A group's border and dividers, and the ring of a selected list row: `edge` on whole pixels, rounded down, as the browser paints a 1 px border (2 px at 420 dpi). |
 
 ### The Size setting (`UiSize`)
 
@@ -805,7 +820,7 @@ Each reads the colours of the surface it is on. Every icon-only control takes a
 | Round glass button | `GlassIconButton(icon: ImageVector, contentDescription: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, selected: Boolean = false)` | `RailButton` (`ui/Rail.kt:61`), `ToolbarButton` (`ui/Sidebar.kt:375`) where it stands alone, the Material `IconButton` of the back arrows (`ui/SettingsScreen.kt:33,47`, `ui/PairingScreen.kt:71`) |
 | Round glass switch | `GlassIconSwitch(icon: ImageVector, contentDescription: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier)` | nothing before it: the sidebar's pin (sidebar-dock), an on/off switch read with its state; the icon shows the state, the glass stays as `GlassIconButton`'s |
 | Capsule of several icons | `GlassCapsule(modifier: Modifier = Modifier, vertical: Boolean = false, content: @Composable () -> Unit)` with `CapsuleIcon(icon, contentDescription: String, onClick, modifier = Modifier, enabled = true, selected = false, accent = false, badge = false)` | the row of `ToolbarButton`s at the top of the sidebar (`ui/Sidebar.kt:163-167`); `selected` is the activity toggle's on state, drawn in `glassSelected` unless `accent = true` is passed with it: then the cell is the accent's fill with an `onAccent` glyph (the Activity eye), and a `badge` on it is an `onAccent` dot in an `accent` ring; `badge` the Duo's dot on the eye |
-| List row | `ListRow(title: String, onClick: () -> Unit, modifier = Modifier, subtitle: String? = null, selected = false, enabled = true, dimmed = false, strong = false, onClickLabel: String? = null, onLongClick: (() -> Unit)? = null, onLongClickLabel: String? = null, leading: (@Composable () -> Unit)? = null, trailing: (@Composable RowScope.() -> Unit)? = null)` | the pane and tab rows (`ui/Sidebar.kt:240,249`), `HostHeader` (`:308`, `strong`, `dimmed` and `subtitle` for its note), `DeviceHeader` (`:284`), `FoundServerRow` (`:273`), `SidebarRow` (`:384`), the session line (`:198`) |
+| List row | `ListRow(title: String, onClick: () -> Unit, modifier = Modifier, subtitle: String? = null, selected = false, enabled = true, dimmed = false, strong = false, onClickLabel: String? = null, onLongClick: (() -> Unit)? = null, onLongClickLabel: String? = null, leading: (@Composable () -> Unit)? = null, trailing: (@Composable RowScope.() -> Unit)? = null)` | the pane and tab rows (`ui/Sidebar.kt:240,249`), `HostHeader` (`:308`, `strong`, `dimmed` and `subtitle` for its note), `DeviceHeader` (`:284`), `FoundServerRow` (`:273`), `SidebarRow` (`:384`), the session line (`:198`). A `selected` row's pill is ringed with a `hairline()` of `selectedEdge` (#917) |
 | Button inside a row | `RowIconButton(icon, contentDescription: String, onClick, modifier = Modifier, enabled = true)` | the 36 dp chevron and `…` boxes of `HostHeader` (`ui/Sidebar.kt:327,333`) |
 | Section header | `SectionHeader(text: String, modifier = Modifier, onClick: (() -> Unit)? = null, onClickLabel: String? = null, trailing: (@Composable RowScope.() -> Unit)? = null)` | the session label and "FOUND ON TAILNET" texts (`ui/Sidebar.kt:190,210`), `Section` (`ui/SettingsScreen.kt:94`) |
 | Status mark | `StatusMark(status: Status, contentDescription: String, modifier = Modifier, icon: ImageVector? = null)`, `enum class Status { Ok, Warning, Danger, Active, Off }` | `ConnectionDot` (`ui/Sidebar.kt:354`), the node's dot in `DeviceHeader` (`:286-288`), the activity dot (`:366-369`), `LinkGlyph` (`ui/Rail.kt:50`, with `icon`). A dot or a glyph; it takes no tap |
@@ -824,14 +839,14 @@ As the redesign's Controls board draws them, at Medium. A switch's knob is white
 
 | component | signature | what it is |
 |---|---|---|
-| Group | `GroupHeader(text, modifier, first = false)`, `GroupCard(modifier, content)`, `GroupDivider(modifier, full = false)`, `Modifier.groupBleed()`, `Modifier.groupInset()` | the heading is the caption at Medium weight, 20 above it (12 when `first`), held to its line (`lineBox`); the group has no fill, a `hairline` border of `divider` and the `group` radius, and its rows sit inside the border, 16 from its start and 12 from its end. A divider runs from the rows' start to the border, or from border to border with `full` (under a saved remote). A row that draws itself reaches the border with `groupBleed` and keeps the group's room with `groupInset`. On an overlay a group is a glass card with the `card` radius |
+| Group | `GroupHeader(text, modifier, first = false)`, `GroupCard(modifier, content)`, `GroupDivider(modifier, full = false)`, `Modifier.groupBleed()`, `Modifier.groupInset()` | the heading is the caption at Medium weight, 20 above it (12 when `first`), held to its line (`lineBox`); the group has no fill, a `hairline` border of `groupEdge`, which stands 3:1 out of the surface (#917), and the `group` radius, and its rows sit inside the border, 16 from its start and 12 from its end. A divider runs from the rows' start to the border, or from border to border with `full` (under a saved remote). A row that draws itself reaches the border with `groupBleed` and keeps the group's room with `groupInset`. On an overlay a group is a glass card with the `card` radius |
 | Setting row | `SettingRow(label, modifier, tag = null, labelFills = true, saidByControl = false, enabled = true, control)` | a label with its control at the end, 60 high; a row that is not `enabled` writes its label in `disabled`; a control too wide to sit beside the label goes under it. The label takes the room the control leaves (Appearance), or only its words with `labelFills` false (Keyboard). `tag` names `-row` and `-label` |
 | Switch row | `SwitchRow(label, checked, onCheckedChange, modifier, subtitle = null, enabled = true, tag = null, paragraph = false, subtitleLine = Unspecified)` | the whole row is the switch (`Role.Switch`), 60 high or 64 with a second line; a `paragraph` subtitle of more than a line is set at 1.4 em, 12 above and below; `subtitleLine` sets the line of a subtitle that may wrap on a narrow phone (Typing: 18 at 13), the paddings as they are. The label and subtitle are as wide as the wider of them. `tag` names `-row`, `-label`, `-caption`, `-switch` |
 | Navigation row | `NavigationRow(title, onClick, modifier, value = null, subtitle = null, enabled = true, trailing = null)` | a row that opens a page: its value in `secondary`, then a chevron |
 | Action row | `ActionRow(text, icon: ImageVector, onClick, modifier, enabled = true)` | words and an icon in the accent: Add Remote… |
 | Switch | `VeloSwitch(checked, modifier, enabled = true)` | drawn only, the row takes the tap; on, the accent; off, `glassSelected`; not enabled, plain glass and a `disabled` knob |
 | Slider | `VeloSlider(value, onValueChange, modifier, valueRange, steps, onValueChangeFinished)` | a tap, a drag along it, the left and right keys and a screen reader's own actions move it |
-| Segmented control | `VeloSegmented(options, selected, label, modifier, optionTag = null, cellPadding = 12, stretch = false, marked = { false }, enabled = true, onPick)` | a glass track with a rim; one that is not `enabled` takes no tap and is drawn whole at `DimmedControlAlpha` (40 %), its choice still shown; the chosen cell is `glassSelected` and Medium; `optionTag` tags each drawn cell, inside the track's rim. `cellPadding` is the room at each side of a cell's words (14 for Row and Grid). A `marked` choice has a 6 dp dot of the accent 6 before its words (the key bar's layout this screen uses), which a screen reader does not read. In the settings sheet the cells wrap instead of being cut, and share the control's width with `stretch` (Monospaced, All fonts) |
+| Segmented control | `VeloSegmented(options, selected, label, modifier, optionTag = null, cellPadding = 12, stretch = false, marked = { false }, enabled = true, onPick)` | a glass track with a rim; one that is not `enabled` takes no tap and is drawn whole at `DimmedControlAlpha` (40 %), its choice still shown; the chosen cell is `glassSelected` and Medium, ringed inside with 1.5 dp of `selectedEdge` (#917); `optionTag` tags each drawn cell, inside the track's rim. `cellPadding` is the room at each side of a cell's words (14 for Row and Grid). A `marked` choice has a 6 dp dot of the accent 6 before its words (the key bar's layout this screen uses), which a screen reader does not read. A cell's words too long for one line wrap to a second and the cell grows to hold them; a third line is cut off with an ellipsis. With `stretch` the cells share the control's width (Monospaced, All fonts) and are all as tall as the tallest on their row; without it a choice that does not fit on a row goes to the next one whole (#917) |
 | Menu button | `MenuButton(text, onClick, modifier, enabled = true, contentDescription = null, tag = null, small = false)` | a 44 high glass pill with the current choice and a chevron; it opens a `SelectMenu`. `small` is the 40 high pill with 14 words of a row that holds a switch too (an alert's sound) |
 | Close button | `CloseButton(onClick, modifier, contentDescription = "Close")` | the 48 glass disc of a sheet's header, with a light line along its top |
 
