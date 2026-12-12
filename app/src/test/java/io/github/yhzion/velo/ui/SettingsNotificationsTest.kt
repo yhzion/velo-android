@@ -180,9 +180,13 @@ class SettingsNotificationsTest {
     private fun stops(): Map<String, Pair<Float, Int>> = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.RequestFocus), useUnmergedTree = true)
         .fetchSemanticsNodes().associate { it.config.getOrNull(SemanticsProperties.TestTag)!! to (it.positionInRoot.y to it.size.height) }
 
-    /** The test tag of the one input-focused stop. */
+    /**
+     * The test tag of the one input-focused stop: its own, or its nearest tagged parent's, as the settings' search
+     * field names its text field (#918).
+     */
     private fun focusedTag(): String? = compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Focused, true), useUnmergedTree = true)
-        .fetchSemanticsNodes().singleOrNull()?.config?.getOrNull(SemanticsProperties.TestTag)
+        .fetchSemanticsNodes().singleOrNull()
+        ?.let { node -> generateSequence(node) { it.parent }.firstNotNullOfOrNull { it.config.getOrNull(SemanticsProperties.TestTag) } }
 
     /** What a screen reader was read since [from], without the empty sayings a page's scroll can give. */
     private fun spoken(from: Int): List<List<String>> = live.readOut(from).filter { it.isNotEmpty() }

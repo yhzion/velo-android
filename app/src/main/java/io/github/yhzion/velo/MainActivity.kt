@@ -192,9 +192,16 @@ class MainActivity : ComponentActivity() {
         var settings by rememberSaveable { mutableStateOf(false) }
         // The `rex://settings/…` link Settings opens at, as the link spells its path ([RexLink.Settings.asText]); null: its start.
         var settingsLink by rememberSaveable { mutableStateOf<String?>(null) }
+        // Counts every opening: a link that comes while Settings is open goes to its page, the same link again too (#918).
+        var settingsOpening by rememberSaveable { mutableIntStateOf(0) }
+        fun openSettings(link: String?) {
+            settingsLink = link
+            settingsOpening++
+            settings = true
+        }
         // A settings link another app's intent brought ([onNewIntent]) opens when the screens are next drawn, once.
         val brought = broughtSettingsLink
-        if (brought != null) SideEffect { settingsLink = brought; settings = true; broughtSettingsLink = null }
+        if (brought != null) SideEffect { openSettings(brought); broughtSettingsLink = null }
         var tailscale by rememberSaveable { mutableStateOf(false) }
         var pairing by rememberSaveable { mutableStateOf(false) }
         val paired = app.pairingRemoteId?.let(app::savedConnection)
@@ -231,7 +238,7 @@ class MainActivity : ComponentActivity() {
             // server found there, connect a saved one again, or scan a code. The computer picked there stays on the
             // start screen while it opens: at once when it is fast, as step 3 when not.
             conn == null || openingView != OpeningView.None -> StartScreen(
-                app, onAddByQr = { pairing = true }, onSettings = { settingsLink = null; settings = true },
+                app, onAddByQr = { pairing = true }, onSettings = { openSettings(null) },
                 opening = opening.takeIf { openingView == OpeningView.Show }, keep = opening?.url,
                 onConnect = { server ->
                     if (opening == null) {
@@ -246,11 +253,11 @@ class MainActivity : ComponentActivity() {
             )
             else -> CompositionLocalProvider(LocalMacroKeys provides app.settings.macros) {
                 Workspace(app, conn, input, fold, gate, notificationLaunches, settingsOpen = settings,
-                    onSettings = { link -> settingsLink = link?.asText(); settings = true }, onTailscale = { tailscale = true })
+                    onSettings = { link -> openSettings(link?.asText()) }, onTailscale = { tailscale = true })
             }
         }
         if (settings && !notice && !pairing && !tailscale && paired == null) SettingsSheet(app, onClose = { settings = false },
-            start = settingsLink?.let { rexSettingsRoute(settingsLinkPath(it)) } ?: SettingsRoute())
+            start = settingsLink?.let { rexSettingsRoute(settingsLinkPath(it)) } ?: SettingsRoute(), startGeneration = settingsOpening)
         // First time a remote is connected: ask whether Velo may stay connected off screen.
         if (!notice && !pairing && !tailscale && paired == null && conn?.connected == true) BackgroundPrompt(app)
         // An SSH login that waits for the user (a host key, a password): over whatever screen is up.

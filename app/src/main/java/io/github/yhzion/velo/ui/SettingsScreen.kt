@@ -18,8 +18,24 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.ui.theme.LocalOverlayLayer
+import io.github.yhzion.velo.ui.theme.hairline
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,16 +114,18 @@ internal fun TailscaleScreen(host: SettingsHost, onBack: () -> Unit) {
 
 /** The settings categories: the line icon on the tile of its tint, and what the category holds (canvas SetNav block). */
 internal enum class SettingsCategory(val title: String, val id: String, @DrawableRes val icon: Int, val summary: String) {
-    Appearance("Appearance", "appearance", R.drawable.ic_category_appearance, "Size, highlight color, font"),
-    Keyboard("Keyboard", "keyboard", R.drawable.ic_category_keyboard, "Key bar, typing, tap gestures"),
+    Appearance("Appearance", "appearance", R.drawable.ic_category_appearance, "Size, highlight color, font, cursor"),
+    Workspace("Workspace", "workspace", R.drawable.ic_category_workspace, "Overview, rail, closing tabs, screen on"),
+    Keyboard("Keyboard", "keyboard", R.drawable.ic_category_keyboard, "Key bar, macros, key feel, tap gestures"),
     Notifications("Notifications", "notifications", R.drawable.ic_category_notifications, "Alerts, sounds, background"),
-    Remotes("Remotes", "remotes", R.drawable.ic_category_remotes, "Tailscale, SSH key, saved"),
+    Remotes("Remotes", "remotes", R.drawable.ic_category_remotes, "Tailscale, SSH key, saved, remote control"),
     // About's line is the installed version and the release found ([aboutSummary]).
     About("About", "about", R.drawable.ic_category_about, ""),
     ;
 
     val tint: Color get() = when (this) {
         Appearance -> CategoryTints.appearance
+        Workspace -> CategoryTints.workspace
         Keyboard -> CategoryTints.keyboard
         Notifications -> CategoryTints.notifications
         Remotes -> CategoryTints.remotes
@@ -115,10 +133,20 @@ internal enum class SettingsCategory(val title: String, val id: String, @Drawabl
     }
 }
 
-/** The pages under a category, by their title. */
-internal enum class SettingsLevel(val title: String) {
-    Device("Tailscale"), Font("Terminal Font"), Updates("Updates"), SshKey(SSH_KEY_ROW),
-    Licenses("Open source licenses"), License("License"),
+/**
+ * The pages under a category, by their title and the [category] they are under. A saved remote's details are titled
+ * by the remote ([remoteName]).
+ */
+internal enum class SettingsLevel(val title: String, val category: SettingsCategory) {
+    Highlight("Highlight color", SettingsCategory.Appearance), Font("Terminal Font", SettingsCategory.Appearance),
+    Cursor("Cursor", SettingsCategory.Appearance),
+    KeyBar("Key bar", SettingsCategory.Keyboard), Macros("Macros", SettingsCategory.Keyboard),
+    KeyFeel("Key feel & sounds", SettingsCategory.Keyboard), TapGestures("Tap gestures", SettingsCategory.Keyboard),
+    AlertTypes("Alert types", SettingsCategory.Notifications),
+    Device("Tailscale", SettingsCategory.Remotes), SshKey(SSH_KEY_ROW, SettingsCategory.Remotes),
+    RemoteDetails("", SettingsCategory.Remotes),
+    Updates("Updates", SettingsCategory.About), Licenses("Open source licenses", SettingsCategory.About),
+    License("License", SettingsCategory.About),
 }
 
 /** About's line in the categories: the installed version, and the newer release found, if any. */
@@ -126,8 +154,9 @@ internal fun aboutSummary(version: String, available: String?): String =
     "Version $version" + (available?.let { " · $it available" } ?: "")
 
 /**
- * Where the settings open: a [category], a [level] under it, the [license] a license page shows.
- * Without a category, the folded screen shows the categories and the unfolded one Appearance.
+ * Where the settings open: a [category], a [level] under it, the [license] a license page shows, the saved remote
+ * ([remoteId]) its details show. Without a category, the folded screen shows the categories and the unfolded one
+ * Appearance.
  */
 internal data class SettingsRoute(
     val category: SettingsCategory? = null,
@@ -137,9 +166,10 @@ internal data class SettingsRoute(
     val open: SettingsOpen = SettingsOpen(),
     /**
      * The setting the page opens at, by its row's tag: the page scrolls to the row and marks it
-     * ([Modifier.shownSetting]), as a `rex://settings/…` link asks ([rexSettingsRoute]).
+     * ([Modifier.shownSetting]), as a `rex://settings/…` link or a search result asks ([rexSettingsRoute]).
      */
     val setting: String? = null,
+    val remoteId: String? = null,
 )
 
 /**
@@ -160,61 +190,83 @@ internal val LocalSettingsOpen = staticCompositionLocalOf { SettingsOpen() }
 
 /**
  * The settings, as a modal over the screen ([SettingsPanel]), opened at [start]. Back goes up one level; the close
- * button, a tap beside the sheet on the unfolded screen and Back at the top close it ([onClose]).
+ * button, a tap beside the sheet on the unfolded screen and Back at the top close it ([onClose]). A new
+ * [startGeneration] while they are open goes to [start] again, as a second link does.
  */
 @Composable
-internal fun SettingsSheet(app: AppController, onClose: () -> Unit, start: SettingsRoute = SettingsRoute()) {
+internal fun SettingsSheet(app: AppController, onClose: () -> Unit, start: SettingsRoute = SettingsRoute(), startGeneration: Int = 0) {
     val context = LocalContext.current.applicationContext
-    SettingsSheet(remember(app) { AppSettingsHost(app, context) }, onClose, start)
+    SettingsSheet(remember(app) { AppSettingsHost(app, context) }, onClose, start, startGeneration)
 }
 
 @Composable
-internal fun SettingsSheet(host: SettingsHost, onClose: () -> Unit, start: SettingsRoute = SettingsRoute()) {
-    OverlayHost(onDismissRequest = onClose) { SettingsPanel(host, onClose, start) }
+internal fun SettingsSheet(host: SettingsHost, onClose: () -> Unit, start: SettingsRoute = SettingsRoute(), startGeneration: Int = 0) {
+    OverlayHost(onDismissRequest = onClose) { SettingsPanel(host, onClose, start, startGeneration) }
 }
 
 /**
  * The settings themselves, opened at [start]. On the unfolded screen the categories are beside
  * the one that is open; on the folded screen and a phone the categories come first and a category
- * takes their place. Terminal Font, Tailscale, SSH key, Updates and the licenses open as pages
- * under their category.
+ * takes their place. The pages under a category ([SettingsLevel]) open under it.
+ *
+ * Where they are is the [session]'s (#918): one page is composed for both layouts and moved between them, so folding
+ * or unfolding the screen keeps everything on it. A [startGeneration] other than the session's goes to [start]: a
+ * `rex://settings/…` link that comes while the settings are open, the same link again too.
+ *
+ * Hardware Escape steps down one layer at a time (H9): a dialog over the settings closes itself first (in the app it
+ * is a window of its own, which the key reaches first); then the search's words are cleared, a page goes back to its
+ * category, the folded screen's category to the categories, and the settings close.
  */
 @Composable
-internal fun SettingsPanel(host: SettingsHost, onClose: () -> Unit, start: SettingsRoute = SettingsRoute()) {
-    var category by rememberSaveable { mutableStateOf(start.category) }
-    var level by rememberSaveable { mutableStateOf(start.level) }
-    // The open license page: a component's id, or a Go module's inside the Go modules page.
-    var license by rememberSaveable { mutableStateOf(start.license) }
+internal fun SettingsPanel(
+    host: SettingsHost, onClose: () -> Unit, start: SettingsRoute = SettingsRoute(), startGeneration: Int = 0,
+    session: SettingsSession = rememberSettingsSession(start, startGeneration),
+) {
+    LaunchedEffect(session, startGeneration) {
+        if (session.generation != startGeneration) {
+            session.generation = startGeneration
+            session.go(start)
+        }
+    }
     // The licenses the list shows: a page, its parent and Back's label are found among them.
     val catalog = host.licenses
-    val licensed = license?.takeIf { level == SettingsLevel.License }?.let { findLicense(it, catalog) }
     val scrollStates = rememberSaveableStateHolder()
-    // The setting the page opens at ([start.setting]), until its row has shown it.
-    val shownSetting = remember { ShownSetting(start.setting) }
 
     val window = LocalConfiguration.current
     val expanded = !isCompact(window.screenWidthDp.toFloat(), window.screenHeightDp.toFloat())
+    // Unfolded, a category is always shown; folding the screen goes on showing it rather than the categories.
+    val category = session.category ?: SettingsCategory.Appearance.takeIf { expanded || session.wasExpanded }
+    SideEffect {
+        if (!expanded && category != null) session.keep(category)
+        session.wasExpanded = expanded
+    }
     val shown = category ?: SettingsCategory.Appearance
-    val home = !expanded && category == null && level == null
+    val licensed = session.license?.takeIf { session.level == SettingsLevel.License }?.let { findLicense(it, catalog) }
+    val remote = session.remoteId?.let { id -> host.saved.firstOrNull { it.id == id } }
+    // A license that is no longer listed falls back to the list, and a saved remote that is gone to the remotes.
+    val page = when (val level = session.level) {
+        SettingsLevel.License -> if (licensed != null) level else SettingsLevel.Licenses
+        SettingsLevel.RemoteDetails -> level.takeIf { remote != null }
+        else -> level
+    }
+    val home = !expanded && category == null && page == null
     val back: (() -> Unit)? = when {
         // A license page goes back to the page that listed it: the Go modules, or all licenses.
-        level == SettingsLevel.License -> ({
-            val parent = license?.let { licenseParent(it, catalog) }
-            if (parent != null) license = parent.id else level = SettingsLevel.Licenses
-        })
-        level != null -> ({ level = null })
-        !expanded && category != null -> ({ category = null })
+        page == SettingsLevel.License -> ({ session.upFromLicense(licenseParent(licensed!!.id, catalog)?.id) })
+        page != null -> session::toCategory
+        !expanded && category != null -> session::toCategories
         else -> null
     }
     val title = when {
         licensed != null -> licensed.name
-        level != null -> level!!.title
+        page == SettingsLevel.RemoteDetails -> remoteName(remote!!)
+        page != null -> page.title
         else -> shown.title
     }
     // On the unfolded screen a page under a category names the page Back returns to.
     val above = when {
-        level == SettingsLevel.License -> licensed?.let { licenseParent(it.id, catalog)?.name } ?: SettingsLevel.Licenses.title
-        level != null -> shown.title
+        licensed != null -> licenseParent(licensed.id, catalog)?.name ?: SettingsLevel.Licenses.title
+        page != null -> page.category.title
         else -> null
     }
     val context = LocalContext.current
@@ -223,16 +275,85 @@ internal fun SettingsPanel(host: SettingsHost, onClose: () -> Unit, start: Setti
     val installed = rememberInstalledCode()
     val nav = NavState(
         selected = shown.takeIf { expanded }, about = aboutSummary(version, status.available(installed)),
-        dot = status.unseen(installed), onSelect = { category = it; level = null },
+        dot = status.unseen(installed), onSelect = session::select,
     )
-    BackHandler(enabled = back != null) { back?.invoke() }
-    CompositionLocalProvider(LocalSettingsOpen provides start.open, LocalShownSetting provides shownSetting) { SettingsLayout(onClose, nav, expanded, home, title, above, back, scrollStates) { top, modifier, scrolls ->
-        // Each page keeps its own place; each license page keeps its own place in its text.
-        scrollStates.SaveableStateProvider(licensed?.let { "License:${it.id}" } ?: level?.name ?: shown.name) {
-            SettingsPageContent(host, shown, level, licensed, top, modifier, scrolls,
-                openLevel = { category = shown; level = it }, openLicense = { license = it; level = SettingsLevel.License })
+    val searching = expanded || home
+    val hits = if (searching && session.query.isNotBlank()) searchSettings(session.query, host.settings, host.saved) else null
+    val root = remember { RootFocus() }
+    // A dialog the tests draw over the same window ([LocalOverlayLayer]) keeps Escape for itself, as its own window does.
+    val layer = LocalOverlayLayer.current
+    val before = remember(layer) { layer?.open?.toList().orEmpty() }
+    val escapes = escapeSteps(root, overlaid = { layer != null && layer.open.any { it !in before } }) {
+        if (searching && session.query.isNotEmpty()) session.query = ""
+        else {
+            // The focused row may leave with its page: the settings keep the focus, so the next Escape reaches them.
+            root.take()
+            if (back != null) back() else onClose()
         }
-    } }
+    }
+    val open = OpenPage(
+        title, above, back, shown, page, licensed, remote.takeIf { page == SettingsLevel.RemoteDetails },
+        key = licensed?.let { "License:${it.id}" } ?: remote?.takeIf { page == SettingsLevel.RemoteDetails }?.let { "RemoteDetails:${it.id}" }
+            ?: page?.name ?: shown.name,
+    )
+    // One page for both layouts, moved between them: everything it remembers stays as the screen folds (H1).
+    val detail = remember(session, scrollStates) {
+        movableContentOf { h: SettingsHost, wide: Boolean, at: OpenPage -> SettingsDetail(h, session, scrollStates, wide, at) }
+    }
+    BackHandler(enabled = back != null) { back?.invoke() }
+    CompositionLocalProvider(
+        LocalSettingsOpen provides start.open, LocalShownSetting provides session.shown, LocalSettingsSession provides session,
+    ) {
+        SettingsLayout(
+            onClose, nav, expanded, home, title, back, scrollStates, escapes,
+            searchField = { SettingsSearchField(session, Modifier.fillMaxWidth()) },
+            results = hits?.let { found -> { SettingsSearchResults(found, onPick = { session.go(it.route) }) } },
+        ) { detail(host, expanded, open) }
+    }
+}
+
+/**
+ * The focus the settings hold so that hardware keys reach them when nothing inside has it. It is never a stop of its
+ * own: once a row has the focus, moving the focus passes it by, and it takes the focus back only when asked ([take]).
+ */
+@Stable
+private class RootFocus {
+    val requester = FocusRequester()
+    /** Whether something inside the settings has the focus, not the settings themselves. */
+    var inside = false
+
+    /** Takes the focus from whatever inside has it, which may be about to leave. */
+    fun take() {
+        inside = false
+        requester.requestFocus()
+    }
+}
+
+/**
+ * Hardware Escape over the settings ([step]): one step as the key comes up after it went down here, none while it is
+ * held, and none for a key whose press went to a dialog that has closed since. The settings hold the key's focus
+ * ([root]) when nothing in them has it, so the key reaches them; Escape is theirs alone while nothing is [overlaid],
+ * and the window's own handling, which would close the settings at once, never sees it.
+ */
+@Composable
+private fun escapeSteps(root: RootFocus, overlaid: () -> Boolean, step: () -> Unit): Modifier {
+    val pressed = remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(root) { if (!focused) root.requester.requestFocus() }
+    return Modifier.onPreviewKeyEvent { event ->
+        if (event.key != Key.Escape || overlaid()) return@onPreviewKeyEvent false
+        when (event.type) {
+            KeyEventType.KeyDown -> if (event.nativeKeyEvent.repeatCount == 0) pressed.value = true
+            KeyEventType.KeyUp -> if (pressed.value) {
+                pressed.value = false
+                step()
+            }
+        }
+        true
+    }.onFocusChanged {
+        focused = it.hasFocus
+        root.inside = it.hasFocus && !it.isFocused
+    }.focusProperties { canFocus = !root.inside }.focusRequester(root.requester).focusTarget()
 }
 
 /**
@@ -259,25 +380,26 @@ internal fun rememberPageScroll(): PageScroll {
 internal fun Modifier.pageScroll(scroll: PageScroll): Modifier = onGloballyPositioned { scroll.view = it }.verticalScroll(scroll.state)
 
 /**
- * The settings around the open page: on the unfolded screen the sheet with its header, the
- * categories and the page beside them; on a folded screen the categories' screen or the page
- * with its header. [page] draws the page given what goes over it, its modifier, and how a page
- * that does not scroll itself scrolls.
+ * The settings around the open page: on the unfolded screen the sheet with its header, the search and the categories,
+ * and the page beside them; on a folded screen the search over the categories, or the page with its header. The
+ * search's [results] take the categories' place while there are words to search for. [keys] is what the settings do
+ * with hardware keys. [page] draws the open page, the same one in both layouts ([SettingsPanel]).
  */
 @Composable
 private fun SettingsLayout(
-    onClose: () -> Unit, nav: NavState, expanded: Boolean, home: Boolean, title: String, above: String?,
-    back: (() -> Unit)?, scrollStates: androidx.compose.runtime.saveable.SaveableStateHolder,
-    page: @Composable (top: @Composable () -> Unit, modifier: Modifier, scrolls: @Composable (Modifier, @Composable () -> Unit) -> Unit) -> Unit,
+    onClose: () -> Unit, nav: NavState, expanded: Boolean, home: Boolean, title: String, back: (() -> Unit)?,
+    scrollStates: SaveableStateHolder, keys: Modifier, searchField: @Composable () -> Unit, results: (@Composable () -> Unit)?,
+    page: @Composable () -> Unit,
 ) {
     val sizes = VeloTheme.sizes
+    val space = VeloTheme.space
 
     // The page's saying is provided here, so the page and the line beside its scroll read one holder, however the
     // page is composed (#220 review).
     CompositionLocalProvider(LocalPageSaying provides remember { PageSaying() }) {
-    Box(Modifier.fillMaxSize().testTag("screen-settings")) {
+    Box(keys.fillMaxSize().testTag("screen-settings")) {
         if (expanded) SettingsPanelSurface(
-            Modifier.align(Alignment.Center).padding(VeloTheme.space.s8).widthIn(max = sizes.sheetWidth).fillMaxSize().testTag("settings-sheet"),
+            Modifier.align(Alignment.Center).padding(space.s8).widthIn(max = sizes.sheetWidth).fillMaxSize().testTag("settings-sheet"),
         ) {
             Column(Modifier.fillMaxSize()) {
                 SheetHeader(onClose)
@@ -286,20 +408,15 @@ private fun SettingsLayout(
                         Box(
                             Modifier.testTag("settings-nav-column").width(sizes.sheetList + sizes.edge).fillMaxHeight()
                                 .background(VeloTheme.colors.sidebar.surface).drawEndLine(VeloTheme.surface.divider),
-                        ) { CategoryList(nav, chevrons = false, Modifier.width(sizes.sheetList).verticalScroll(rememberScrollState())) }
-                    }
-                    val top: @Composable () -> Unit = { PageTitle(title, above, back) }
-                    page(top, Modifier.weight(1f).fillMaxHeight().padding(horizontal = VeloTheme.space.s24)) { modifier, content ->
-                        val scroll = rememberPageScroll()
-                        // The page's spoken line is composed beside the scroll and not inside it: Compose sends a
-                        // node's coming through its parent, and a parent inside the scroll is no live region (#220).
-                        Box(modifier) {
-                            Column(Modifier.fillMaxSize().testTag("settings-detail").pageScroll(scroll)) {
-                                CompositionLocalProvider(LocalPageScroll provides scroll) { content() }
+                        ) {
+                            Column(Modifier.width(sizes.sheetList).verticalScroll(rememberScrollState())) {
+                                Box(Modifier.padding(start = space.s8, end = space.s8, top = space.s8)) { searchField() }
+                                if (results != null) Box(Modifier.padding(space.s8)) { results() }
+                                else CategoryList(nav, chevrons = false, Modifier.fillMaxWidth())
                             }
-                            PageSayingLine()
                         }
                     }
+                    Box(Modifier.weight(1f).fillMaxHeight()) { page() }
                 }
             }
         } else SettingsPanelSurface(Modifier.fillMaxSize(), fullScreen = true) {
@@ -308,18 +425,12 @@ private fun SettingsLayout(
                 Box(Modifier.fillMaxWidth().weight(1f)) {
                     if (home) scrollStates.SaveableStateProvider("categories") {
                         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                            Column(Modifier.testTag("settings-detail").padding(start = VeloTheme.space.s16, end = VeloTheme.space.s16, top = VeloTheme.space.s8)) {
-                                CategoryList(nav, chevrons = true, Modifier.fillMaxWidth())
+                            Column(Modifier.testTag("settings-detail").padding(start = space.s16, end = space.s16, top = space.s8)) {
+                                Box(Modifier.padding(bottom = space.s12)) { searchField() }
+                                if (results != null) results() else CategoryList(nav, chevrons = true, Modifier.fillMaxWidth())
                             }
                         }
-                    } else page({}, Modifier.testTag("settings-detail").padding(start = VeloTheme.space.s16, end = VeloTheme.space.s16, top = VeloTheme.space.s4)) { modifier, content ->
-                        val scroll = rememberPageScroll()
-                        // The page's spoken line beside the scroll, as in the unfolded layout above (#220).
-                        Box(Modifier.fillMaxSize()) {
-                            Column(Modifier.fillMaxSize().pageScroll(scroll)) { Column(modifier) { CompositionLocalProvider(LocalPageScroll provides scroll) { content() } } }
-                            PageSayingLine()
-                        }
-                    }
+                    } else page()
                 }
             }
         }
@@ -339,34 +450,76 @@ private fun Modifier.drawBottomLine(color: Color) = drawBehind {
 }
 
 /**
- * The page of [category] or of the [level] under it. [top] goes first (the page's title on the
- * unfolded screen); [scrolls] lays out a page that does not scroll itself. The font list and a
- * license's text scroll themselves, so they take [modifier] and [top] themselves.
+ * The open page as [SettingsPanel] found it: its header ([title], the page Back returns to ([above]) and Back), its
+ * [category] and the [level] under it, the license or saved [remote] it shows, and the [key] its place is kept by.
+ */
+private class OpenPage(
+    val title: String, val above: String?, val back: (() -> Unit)?, val category: SettingsCategory, val level: SettingsLevel?,
+    val licensed: LicenseComponent?, val remote: Remote?, val key: String,
+)
+
+/**
+ * The open [page], composed once for both layouts: [expanded] only changes its modifiers and whether its title is
+ * drawn on it, never where its content is called, so nothing it remembers starts again as the screen folds. Each page
+ * keeps its own place ([scrollStates]); each license page keeps its own place in its text.
  */
 @Composable
-private fun SettingsPageContent(
-    host: SettingsHost, category: SettingsCategory, level: SettingsLevel?, licensed: LicenseComponent?,
-    top: @Composable () -> Unit, modifier: Modifier, scrolls: @Composable (Modifier, @Composable () -> Unit) -> Unit,
-    openLevel: (SettingsLevel) -> Unit, openLicense: (String) -> Unit,
-) {
-    // The pages that scroll themselves take the modifier untagged; the tag travels with it for both widths (#220).
-    if (level == SettingsLevel.Font) TerminalFontSettings(host, modifier.testTag("settings-detail"), top)
-    else if (licensed != null) LicenseDetail(licensed, open = openLicense, modifier = modifier.testTag("settings-detail"), host = host, top = top)
-    else scrolls(modifier) {
-        top()
-        if (level == SettingsLevel.Device) DeviceSettings(host)
-        else if (level == SettingsLevel.Updates) AppUpdateSettings(host)
-        else if (level == SettingsLevel.SshKey) SshKeySettings(host.sshSecrets, host.io)
-        // A license that is no longer listed falls back to the list.
-        else if (level == SettingsLevel.Licenses || level == SettingsLevel.License) OpenSourceLicenseList(host.licenses, open = openLicense)
-        else when (category) {
-            SettingsCategory.Appearance -> AppearanceSettings(host, openFont = { openLevel(SettingsLevel.Font) })
+private fun SettingsDetail(host: SettingsHost, session: SettingsSession, scrollStates: SaveableStateHolder, expanded: Boolean, page: OpenPage) {
+    val space = VeloTheme.space
+    val modifier = if (expanded) Modifier.fillMaxSize().padding(horizontal = space.s24)
+    else Modifier.testTag("settings-detail").padding(start = space.s16, end = space.s16, top = space.s4)
+    val top: @Composable () -> Unit = { if (expanded) PageTitle(page.title, page.above, page.back) }
+    scrollStates.SaveableStateProvider(page.key) {
+        // The pages that scroll themselves take the modifier untagged; the tag travels with it for both widths (#220).
+        if (page.level == SettingsLevel.Font) TerminalFontSettings(host, modifier.testTag("settings-detail"), top)
+        else if (page.licensed != null) LicenseDetail(page.licensed, open = session::openLicense, modifier = modifier.testTag("settings-detail"), host = host, top = top)
+        else ScrollPage(expanded, modifier) {
+            top()
+            PageContent(host, session, page)
+        }
+    }
+}
+
+/**
+ * A page that does not scroll itself, scrolled. Its spoken line is composed beside the scroll and not inside it:
+ * Compose sends a node's coming through its parent, and a parent inside the scroll is no live region (#220).
+ */
+@Composable
+private fun ScrollPage(expanded: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
+    val scroll = rememberPageScroll()
+    Box(if (expanded) modifier else Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().then(if (expanded) Modifier.testTag("settings-detail") else Modifier).pageScroll(scroll)) {
+            Column(if (expanded) Modifier else modifier) { CompositionLocalProvider(LocalPageScroll provides scroll) { content() } }
+        }
+        PageSayingLine()
+    }
+}
+
+/**
+ * What the [page] shows. A page under a category that has no layout of its own yet shows the page that holds its
+ * rows, which reads where it is from the [LocalSettingsSession]: Workspace and Appearance's Highlight color and Cursor
+ * are Appearance's ([AppearanceSettings]), the key bar, macros, key feel and tap gestures the Keyboard page's, Alert
+ * types the Notifications page's. A saved remote's details are the host's ([SettingsHost.RemoteDetails]).
+ */
+@Composable
+private fun PageContent(host: SettingsHost, session: SettingsSession, page: OpenPage) {
+    when (page.level) {
+        SettingsLevel.Device -> DeviceSettings(host)
+        SettingsLevel.Updates -> AppUpdateSettings(host)
+        SettingsLevel.SshKey -> SshKeySettings(host.sshSecrets, host.io)
+        SettingsLevel.Licenses, SettingsLevel.License -> OpenSourceLicenseList(host.licenses, open = session::openLicense)
+        SettingsLevel.KeyBar, SettingsLevel.Macros, SettingsLevel.KeyFeel, SettingsLevel.TapGestures -> KeyboardSettings(host.settings, host.typingSounds)
+        SettingsLevel.AlertTypes -> NotificationSettings(host)
+        SettingsLevel.RemoteDetails -> host.RemoteDetails(page.remote!!, onDismiss = page.back!!)
+        SettingsLevel.Highlight, SettingsLevel.Cursor, SettingsLevel.Font, null -> when (page.category) {
+            SettingsCategory.Appearance, SettingsCategory.Workspace ->
+                AppearanceSettings(host, openFont = { session.openLevel(SettingsLevel.Font) })
             SettingsCategory.Keyboard -> KeyboardSettings(host.settings, host.typingSounds)
             SettingsCategory.Notifications -> NotificationSettings(host)
-            SettingsCategory.Remotes -> RemoteSettings(host, openDevice = { openLevel(SettingsLevel.Device) },
-                openSshKey = { openLevel(SettingsLevel.SshKey) })
-            SettingsCategory.About -> AboutSettings(host, openUpdates = { openLevel(SettingsLevel.Updates) },
-                openLicenses = { openLevel(SettingsLevel.Licenses) })
+            SettingsCategory.Remotes -> RemoteSettings(host, openDevice = { session.openLevel(SettingsLevel.Device) },
+                openSshKey = { session.openLevel(SettingsLevel.SshKey) })
+            SettingsCategory.About -> AboutSettings(host, openUpdates = { session.openLevel(SettingsLevel.Updates) },
+                openLicenses = { session.openLevel(SettingsLevel.Licenses) })
         }
     }
 }
@@ -453,8 +606,10 @@ private class NavState(val selected: SettingsCategory?, val about: String, val d
 
 /**
  * The categories. On the folded screen ([chevrons]) each is a bordered card with what it holds
- * under its name and a chevron; beside the page on the unfolded screen, a row whose pill marks
- * the open one. About has the update dot while a release has not been seen (canvas SetNav block).
+ * under its name and a chevron; beside the page on the unfolded screen, a one-line row whose pill marks
+ * the open one with the selected edge and a bar of the accent at its start: the pill's fill alone is 1.1 against the
+ * sidebar, and the bar is 6.6 against the pill (SC 1.4.11, G3). About has the update dot while a release has not
+ * been seen (canvas SetNav block).
  */
 @Composable
 private fun CategoryList(nav: NavState, chevrons: Boolean, modifier: Modifier) {
@@ -473,8 +628,10 @@ private fun CategoryList(nav: NavState, chevrons: Boolean, modifier: Modifier) {
             val shape = rounded(if (chevrons) VeloTheme.radii.card else VeloTheme.radii.nav)
             Row(
                 Modifier.testTag("settings-nav-$id").fillMaxWidth()
-                    .heightIn(min = if (chevrons) sizes.row + sizes.edge * 2 else sizes.row).clip(shape)
+                    .heightIn(min = if (chevrons) sizes.row + sizes.edge * 2 else sizes.row)
+                    .then(if (selected && !chevrons) Modifier.selectedBar(c.accent) else Modifier).clip(shape)
                     .then(if (chevrons) Modifier.border(sizes.edge, c.divider, shape) else Modifier.background(if (selected) c.selected else Color.Transparent))
+                    .then(if (selected && !chevrons) Modifier.border(hairline(), c.selectedEdge, shape) else Modifier)
                     .selectable(selected, role = Role.Tab) { nav.onSelect(category) }
                     .padding(horizontal = VeloTheme.space.s12 + if (chevrons) sizes.edge else 0.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -495,6 +652,20 @@ private fun CategoryList(nav: NavState, chevrons: Boolean, modifier: Modifier) {
             }
         }
     }
+}
+
+/** The width of the bar that marks the open category beside its page, and how far it sits in from the pill's start. */
+internal val SelectedBarWidth = 3.dp
+internal val SelectedBarInset = 6.dp
+
+/** The bar at the start of the open category's pill, half its height, over what the row draws and not clipped by the pill. */
+private fun Modifier.selectedBar(color: Color) = drawWithContent {
+    drawContent()
+    val width = SelectedBarWidth.toPx()
+    val inset = SelectedBarInset.toPx()
+    val height = size.height / 2
+    val x = if (layoutDirection == LayoutDirection.Ltr) inset else size.width - inset - width
+    drawRoundRect(color, Offset(x, (size.height - height) / 2), Size(width, height), CornerRadius(width / 2))
 }
 
 

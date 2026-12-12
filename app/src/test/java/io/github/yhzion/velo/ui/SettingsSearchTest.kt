@@ -1,0 +1,96 @@
+package io.github.yhzion.velo.ui
+
+import io.github.yhzion.velo.FakePrefs
+import io.github.yhzion.velo.Settings
+import io.github.yhzion.velo.core.Remote
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** What the settings' search finds and where each find goes (#918). */
+class SettingsSearchTest {
+    private val settings = Settings(FakePrefs())
+    private val ssh = Remote("r1", "Lab", "ssh://me@lab.example")
+    private val ssh2 = Remote("r2", "", "ssh://me@build.example")
+    private val web = Remote("r3", "Home", "https://home.example")
+
+    private fun first(query: String, saved: List<Remote> = emptyList()) = searchSettings(query, settings, saved).first()
+
+    @Test fun eachOfTheWordsPeopleLookForFindsItsSettingFirstAndItsPage() {
+        assertEquals(SettingsRoute(SettingsCategory.Workspace, setting = "workspace-undo-close"), first("undo").route)
+        assertEquals("Undo Close lasts", first("undo").title)
+        assertEquals(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyBar, setting = "keyboard-joystick-delay"), first("joystick").route)
+        assertEquals(SettingsRoute(SettingsCategory.Remotes, setting = "remotes-program-copy"), first("clipboard").route)
+        assertEquals("Cursor", first("cursor").title)
+        assertEquals(SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Cursor, setting = "appearance-cursor-style"), first("cursor").route)
+        assertEquals(SettingsRoute(SettingsCategory.Remotes, SettingsLevel.RemoteDetails, setting = "remote-details-advanced", remoteId = "r1"),
+            first("proxy", listOf(ssh)).route)
+        assertEquals("Line height", first("line height").title)
+        assertEquals(BOLD_BRIGHT, first("bold").title)
+    }
+
+    @Test fun theKoreanWordsFindTheSameSettings() {
+        assertEquals("workspace-undo-close", first("되돌리기").route.setting)
+        assertEquals("keyboard-joystick-delay", first("조이스틱").route.setting)
+        assertEquals("remotes-program-copy", first("클립보드").route.setting)
+        assertEquals(SettingsLevel.Cursor, first("커서").route.level)
+        assertEquals(SettingsLevel.Font, first("글꼴").route.level)
+        assertEquals(SettingsLevel.KeyFeel, first("키 감").route.level)
+        assertEquals("remote-details-advanced", first("프록시", listOf(ssh)).route.setting)
+    }
+
+    @Test fun aHiddenRowIsFoundWithWhatItWaitsForAndGoesThere() {
+        settings.saveRailPosition(RailPosition.Right)
+        val hidden = first("switch action")
+        assertEquals("Shown when Rail position is Dynamic", hidden.hint)
+        assertEquals(SettingsRoute(SettingsCategory.Workspace, setting = "workspace-rail-position"), hidden.route)
+
+        settings.saveRailPosition(RailPosition.Dynamic)
+        val shown = first("switch action")
+        assertNull(shown.hint)
+        assertEquals("workspace-rail-switch-action", shown.route.setting)
+    }
+
+    @Test fun aRemotesOwnSettingIsListedForEachRemoteThatHasItAndForNoneWithoutOne() {
+        val proxies = searchSettings("proxy", settings, listOf(ssh, web, ssh2)).filter { it.title == "Proxy" }
+        assertEquals(listOf("r1", "r2"), proxies.map { it.route.remoteId })
+        assertEquals(listOf("Remotes › Lab", "Remotes › ssh://me@build.example"), proxies.map { it.place })
+
+        val none = searchSettings("proxy", settings, listOf(web)).single { it.title == "Proxy" }
+        assertEquals("In an SSH remote's details", none.hint)
+        assertEquals(SettingsRoute(SettingsCategory.Remotes, setting = "remotes-add-remote-row"), none.route)
+
+        val links = searchSettings("open links", settings, listOf(web)).single()
+        assertEquals("r3", links.route.remoteId)
+    }
+
+    @Test fun aSavedRemoteIsFoundByItsNameAndAddressAndOpensItsDetails() {
+        val hit = searchSettings("lab", settings, listOf(ssh, web)).single { it.key.startsWith("remote@") }
+        assertEquals(SettingsRoute(SettingsCategory.Remotes, SettingsLevel.RemoteDetails, remoteId = "r1"), hit.route)
+        assertEquals("Home", searchSettings("home.example", settings, listOf(ssh, web)).single().title)
+    }
+
+    @Test fun wordsThatNameNothingFindNothingAndEveryWordMustBeFound() {
+        assertTrue(searchSettings("zebra", settings, emptyList()).isEmpty())
+        assertTrue(searchSettings("cursor zebra", settings, emptyList()).isEmpty())
+        assertTrue(searchSettings("   ", settings, emptyList()).isEmpty())
+    }
+
+    @Test fun everySettingIsUnderItsPagesCategoryAndHasAKoreanName() {
+        for (entry in SettingsCatalog) {
+            entry.level?.let { assertEquals(entry.title, it.category, entry.category) }
+            assertTrue(entry.title, entry.ko.any { it in '\uAC00'..'\uD7A3' })
+        }
+    }
+
+    @Test fun aRowNamedByTheTagItHadBeforeItMovedGoesToWorkspace() {
+        assertEquals(SettingsRoute(SettingsCategory.Workspace, setting = "workspace-minimized"),
+            SettingsRoute(SettingsCategory.Appearance, setting = "appearance-capsule-corner").resolved())
+        assertEquals(SettingsRoute(SettingsCategory.Workspace, setting = "workspace-keep-screen-on"),
+            SettingsRoute(SettingsCategory.Appearance, setting = "appearance-keep-screen-on").resolved())
+        assertEquals("appearance-minimized", rowTagToday("workspace-minimized"))
+        // A page's own category wins over the one the route names.
+        assertEquals(SettingsCategory.Keyboard, SettingsRoute(SettingsCategory.Appearance, SettingsLevel.KeyBar).resolved().category)
+    }
+}

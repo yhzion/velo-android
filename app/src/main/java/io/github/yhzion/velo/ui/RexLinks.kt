@@ -62,6 +62,7 @@ private fun slug(name: String) = name.lowercase().replace("-", "").replace("_", 
 private val areas: Map<String, SettingsRoute> = mapOf(
     "terminal" to SettingsRoute(SettingsCategory.Appearance),
     "interface" to SettingsRoute(SettingsCategory.Appearance),
+    "workspace" to SettingsRoute(SettingsCategory.Workspace),
     "keyboard" to SettingsRoute(SettingsCategory.Keyboard),
     "notifications" to SettingsRoute(SettingsCategory.Notifications),
     "remotehosts" to SettingsRoute(SettingsCategory.Remotes),
@@ -73,30 +74,67 @@ private val areas: Map<String, SettingsRoute> = mapOf(
 private val pages: Map<String, SettingsRoute> = mapOf(
     "terminalfont" to SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Font),
     "typography" to SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Font),
+    "highlightcolor" to SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Highlight),
+    "keybar" to SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyBar),
+    "macros" to SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.Macros),
+    "keyfeel" to SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyFeel),
+    "tapgestures" to SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.TapGestures),
+    "alerts" to SettingsRoute(SettingsCategory.Notifications, SettingsLevel.AlertTypes),
     "sshkey" to SettingsRoute(SettingsCategory.Remotes, SettingsLevel.SshKey),
     "softwareupdate" to SettingsRoute(SettingsCategory.About, SettingsLevel.Updates),
 )
 
-/** A setting by the name a link gives it, and the row of Velo's page (by its tag) that is the same setting. */
+/**
+ * A setting by the name a link gives it, and the row of Velo's that is the same setting, by its tag: the catalog
+ * ([settingRoute]) says which page holds the row, a page under a category when it has one (Cursor's rows, the key bar's).
+ */
 private val settings: Map<String, SettingsRoute> = mapOf(
-    "cursor" to shown(SettingsCategory.Appearance, "appearance-cursor-style"),
-    "cursorstyle" to shown(SettingsCategory.Appearance, "appearance-cursor-style"),
-    "forcestyle" to shown(SettingsCategory.Appearance, "appearance-force-cursor-style"),
-    "thickness" to shown(SettingsCategory.Appearance, "appearance-cursor-thickness"),
-    "roundedcorners" to shown(SettingsCategory.Appearance, "appearance-cursor-rounded"),
-    "smoothmovement" to shown(SettingsCategory.Appearance, "appearance-cursor-smooth"),
-    "improvetextcontrast" to shown(SettingsCategory.Appearance, "appearance-text-contrast"),
-    "boldtextusesbrightcolors" to shown(SettingsCategory.Appearance, "appearance-bold-bright"),
-    "fontsize" to shown(SettingsCategory.Appearance, "appearance-font-size"),
-    "lineheight" to shown(SettingsCategory.Appearance, "appearance-line-height"),
-    "closinglasttab" to shown(SettingsCategory.Appearance, "appearance-last-tab"),
-    "keepkeyboardopen" to shown(SettingsCategory.Keyboard, "keyboard-keep-open"),
-    "openkeyboardmanually" to shown(SettingsCategory.Keyboard, "keyboard-button-only"),
-    "keybarlayout" to shown(SettingsCategory.Keyboard, "keyboard-layout"),
-    "hapticfeedback" to shown(SettingsCategory.Keyboard, "keyboard-haptics"),
+    "cursor" to settingRoute("appearance-cursor-style"),
+    "cursorstyle" to settingRoute("appearance-cursor-style"),
+    "forcestyle" to settingRoute("appearance-force-cursor-style"),
+    "thickness" to settingRoute("appearance-cursor-thickness"),
+    "roundedcorners" to settingRoute("appearance-cursor-rounded"),
+    "smoothmovement" to settingRoute("appearance-cursor-smooth"),
+    "improvetextcontrast" to settingRoute("appearance-text-contrast"),
+    "boldtextusesbrightcolors" to settingRoute("appearance-bold-bright"),
+    "fontsize" to settingRoute("appearance-font-size"),
+    "lineheight" to settingRoute("appearance-line-height"),
+    "closinglasttab" to settingRoute("workspace-last-tab"),
+    "keepkeyboardopen" to settingRoute("keyboard-keep-open"),
+    "openkeyboardmanually" to settingRoute("keyboard-button-only"),
+    "keybarlayout" to settingRoute("keyboard-layout"),
+    "hapticfeedback" to settingRoute("keyboard-haptics"),
 )
 
-private fun shown(category: SettingsCategory, tag: String) = SettingsRoute(category, setting = tag)
+/**
+ * The rows that moved from Appearance to Workspace (#918), by the tag they had and the one they have now: a route
+ * that names a row by its old tag still finds it.
+ */
+private val movedTags: Map<String, String> = mapOf(
+    "appearance-overview" to "workspace-overview",
+    "appearance-rail-position" to "workspace-rail-position",
+    "appearance-rail-switch-action" to "workspace-rail-switch-action",
+    "appearance-capsule-corner" to "workspace-minimized",
+    "appearance-minimized" to "workspace-minimized",
+    "appearance-last-tab" to "workspace-last-tab",
+    "appearance-undo-close" to "workspace-undo-close",
+    "appearance-auto-balance" to "workspace-auto-balance",
+    "appearance-keep-screen-on" to "workspace-keep-screen-on",
+)
+
+/** The tag the setting [tag] has now: a moved row's new one, else the same. */
+internal fun settingTag(tag: String): String = movedTags[tag] ?: tag
+
+/**
+ * This route as the settings go to it: a row named by its old tag by its new one, a setting's own page and category
+ * as the catalog places it when the route names no page, and a page's own category ([SettingsLevel.category]).
+ */
+internal fun SettingsRoute.resolved(): SettingsRoute {
+    val tag = setting?.let(::settingTag)
+    val entry = tag?.let(::catalogEntry)
+    val level = level ?: entry?.level
+    return copy(category = level?.category ?: entry?.category ?: category, level = level, setting = tag)
+}
 
 /**
  * Where Settings opens for [link]. Rex names an area of its Settings and then a setting of it. Velo has a page for
