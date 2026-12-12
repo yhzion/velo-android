@@ -3837,11 +3837,11 @@ pub const Core = struct {
         return true;
     }
 
-    pub fn paneFind(self: *Core, block: []const u8, needle: []const u8, direction: i32, top_inset_px: f32) !@import("pane").SearchResult {
+    pub fn paneFind(self: *Core, block: []const u8, needle: []const u8, direction: i32, top_inset_px: f32, options: u32) !@import("pane").SearchResult {
         self.lock.lock();
         defer self.lock.unlock();
         const entry = self.entries.get(block) orelse return error.UnknownBlock;
-        return entry.pane.find(needle, direction, top_inset_px);
+        return entry.pane.find(needle, direction, top_inset_px, options);
     }
 
     /// Selected text of the pane, or its visible screen text. Caller frees.

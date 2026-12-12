@@ -52,6 +52,10 @@ pub const Atlas = @import("Atlas.zig");
 pub const GlyphCache = @import("GlyphCache.zig");
 /// Trace sections and thread names, for the core outside this module too.
 pub const Trace = @import("Trace.zig");
+pub const SearchOptions = @import("SearchOptions.zig");
+pub const search_opt_case: u32 = SearchOptions.opt_case;
+pub const search_opt_regex: u32 = SearchOptions.opt_regex;
+pub const search_opt_word: u32 = SearchOptions.opt_word;
 
 pub const GlyphBitmap = struct {
     /// Tightly packed. len == w*h → A8 coverage; len == w*h*4 → RGBA8888 premultiplied.
@@ -692,6 +696,8 @@ pub const Pane = struct {
     search_hit: ?SearchHit = null,
     /// Matches on the visible viewport rows, in screen coordinates, owned by `gpa` (#911).
     search_hits: std.ArrayList(SearchHit) = .empty,
+    /// Bounded search engine for case-sensitive, regex, and whole-word options (#928).
+    opt_search: SearchOptions.OptionsSearch = .{},
     /// Monotonic timestamp (ns) of the last search feed/sync (`syncSearchLocked`, #911).
     search_sync_ns: i128 = 0,
     /// True when a write was throttled out of `syncSearchLocked` and awaits the next sync/find (#911).
@@ -834,6 +840,7 @@ pub const Pane = struct {
 
     fn freeHandles(self: *Pane) void {
         c.ghostty_search_free(self.search);
+        self.opt_search.deinit(self.gpa);
         self.search_hits.deinit(self.gpa);
         self.search_hits = .empty;
         if (self.key_event != null) c.ghostty_key_event_free(self.key_event);
@@ -946,7 +953,11 @@ pub const Pane = struct {
         self.bump();
         // Refresh a live search immediately on alternate-screen switch, else throttled to at most
         // every `search_sync_interval_ns` so eviction or in-place overwrites do not paint stale cells.
-        self.syncSearchLocked(screen_changed);
+        if (self.opt_search.active) {
+            self.syncOptSearchOnWriteLocked(screen_changed);
+        } else {
+            self.syncSearchLocked(screen_changed);
+        }
     }
 
     fn activeScreenLocked(self: *const Pane) c.GhosttyTerminalScreen {
@@ -978,7 +989,11 @@ pub const Pane = struct {
         self.pointer_off = null; // the lines are divided anew: the rows are others now
         self.bump();
         // Reflow changes hit coordinates immediately: refresh both `search_hits` and `search_hit`.
-        self.syncSearchLocked(true);
+        if (self.opt_search.active) {
+            self.syncOptSearchOnResizeLocked();
+        } else {
+            self.syncSearchLocked(true);
+        }
     }
 
     /// The cursor shape a program that asks for none gets, and whether it stays when the
@@ -1502,7 +1517,7 @@ pub const Pane = struct {
             self.scroll_off -= @as(f32, @floatFromInt(rows)) * ch;
         }
         if (after.offset == 0) self.scroll_off = @min(self.scroll_off, 0);
-        if (rows != 0 and after.offset != before.offset) self.syncSearchLocked(true);
+        if (rows != 0 and after.offset != before.offset) self.syncSearchOnScrollLocked();
         if (after.offset + after.len == after.total) self.scroll_off = @max(self.scroll_off, 0);
         // After the ends had their say: a turn past either leaves nothing to take back.
         if (source == .pointer) self.pointer_off = if (left != 0) self.scroll_off else kept;
@@ -1799,7 +1814,7 @@ pub const Pane = struct {
             if (self.surface_h != 0) self.pan_y = revealCell(self.pan_y, self.pad, 0, self.cellSizeLocked().h, self.surface_h);
             self.clampPanBoundsLocked();
         }
-        if (row_moved) self.syncSearchLocked(true);
+        if (row_moved) self.syncSearchOnScrollLocked();
         if (!row_moved and self.pan_y == pan_y and self.scroll_off == scroll_off) return false;
         self.wake = true;
         self.lock.signal();
@@ -1826,7 +1841,7 @@ pub const Pane = struct {
             self.scrollRestLocked();
             self.pointer_off = null;
             _ = c.ghostty_terminal_scroll_viewport(self.term, .{ .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM });
-            self.syncSearchLocked(true);
+            self.syncSearchOnScrollLocked();
             self.reveal_ready_cursor = true;
             self.clampPanLocked();
             return true;
@@ -1893,7 +1908,7 @@ pub const Pane = struct {
             .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW,
             .value = .{ .row = @intCast(top) },
         });
-        if (top != bar.offset) self.syncSearchLocked(true);
+        if (top != bar.offset) self.syncSearchOnScrollLocked();
         self.scrollRestLocked();
         self.pointer_off = null;
         const cs = self.cellSizeLocked();
@@ -2296,9 +2311,49 @@ pub const Pane = struct {
         self.refreshViewportHitsLocked() catch {};
     }
 
+    fn syncSearchOnScrollLocked(self: *Pane) void {
+        if (self.opt_search.active) {
+            self.refreshOptViewportHitsLocked() catch {};
+            return;
+        }
+        self.syncSearchLocked(true);
+    }
+
+    fn syncOptSearchOnWriteLocked(self: *Pane, screen_changed: bool) void {
+        if (screen_changed) {
+            const restored = self.opt_search.onScreenSwitch(self.gpa, self.activeScreenLocked());
+            // A refused scan restores no primary segments into a highlight (#928).
+            self.setSearchHitLocked(if (self.opt_search.limit_failed) null else restored);
+            self.refreshOptViewportHitsLocked() catch {};
+            return;
+        }
+        // Do not scan scrollback in the write path (#928): mark dirty so the next `find` catches up.
+        self.opt_search.markDirty();
+        self.search_sync_pending = true;
+    }
+
+    fn syncOptSearchOnResizeLocked(self: *Pane) void {
+        self.opt_search.onResize(self.gpa);
+        self.search_sync_pending = true;
+        self.setSearchHitLocked(null);
+        self.clearSearchHitsLocked();
+    }
+
+    fn refreshOptViewportHitsLocked(self: *Pane) !void {
+        if (!self.opt_search.active or self.opt_search.invalid_pattern or self.opt_search.limit_failed) {
+            self.clearSearchHitsLocked();
+            return;
+        }
+        var next: std.ArrayList(SearchHit) = .empty;
+        defer next.deinit(self.gpa);
+        try self.opt_search.collectViewportHits(self.gpa, self.term, &next);
+        try self.replaceSearchHitsLocked(next.items);
+    }
+
     fn closeSearchLocked(self: *Pane) void {
         c.ghostty_search_free(self.search);
         self.search = null;
+        self.opt_search.close(self.gpa);
         self.search_sync_ns = 0;
         self.search_sync_pending = false;
         self.setSearchHitLocked(null);
@@ -2308,13 +2363,25 @@ pub const Pane = struct {
     /// One bounded step on the current screen and its local history. Selection is
     /// independent of touch selection. `top_inset_px` reserves the top of the pane
     /// surface (for the floating search bar) when scrolling to reveal a match (#911).
+    /// `options` is a bitmask of `search_opt_case` (1), `search_opt_regex` (2), and
+    /// `search_opt_word` (4); 0 keeps libghostty-vt's default literal search (#928).
     /// Never retain Ghostty grid references after unlocking.
-    pub fn find(self: *Pane, needle: []const u8, direction: i32, top_inset_px: f32) !SearchResult {
+    pub fn find(self: *Pane, needle: []const u8, direction: i32, top_inset_px: f32, options: u32) !SearchResult {
         self.lock.lock();
         defer self.lock.unlock();
         if (needle.len == 0) {
             self.closeSearchLocked();
             return .{};
+        }
+        const opts = options & SearchOptions.opt_mask;
+        if (opts != 0) {
+            return self.findWithOptionsLocked(needle, direction, top_inset_px, opts);
+        }
+        // Mask 0: tear down any custom options search and run libghostty-vt's default engine.
+        if (self.opt_search.active) {
+            self.opt_search.close(self.gpa);
+            self.setSearchHitLocked(null);
+            self.clearSearchHitsLocked();
         }
         if (self.search == null and c.ghostty_search_new(null, &self.search, self.term) != c.GHOSTTY_SUCCESS)
             return error.SearchUnavailable;
@@ -2378,6 +2445,71 @@ pub const Pane = struct {
         }
         try self.refreshViewportHitsLocked();
         return .{ .count = @intCast(count), .position = position, .pending = status != c.GHOSTTY_SEARCH_STATUS_COMPLETE };
+    }
+
+    fn findWithOptionsLocked(self: *Pane, needle: []const u8, direction: i32, top_inset_px: f32, opts: u32) !SearchResult {
+        if (self.search != null) {
+            c.ghostty_search_free(self.search);
+            self.search = null;
+            self.search_sync_ns = 0;
+            self.search_sync_pending = false;
+        }
+        const outcome = self.opt_search.step(
+            self.gpa,
+            self.term,
+            self.generation(),
+            self.activeScreenLocked(),
+            needle,
+            opts,
+            direction,
+        ) catch |err| {
+            self.setSearchHitLocked(null);
+            self.clearSearchHitsLocked();
+            return err;
+        };
+        self.search_sync_pending = false;
+        self.search_gen = self.generation();
+
+        if (outcome.selected_hit) |hit| {
+            self.setSearchHitLocked(hit);
+            if (outcome.navigated) {
+                self.pointer_off = null;
+                self.scrollHitIntoViewportLocked(hit);
+                if (self.gridRef(c.GHOSTTY_POINT_TAG_SCREEN, hit.start)) |start_ref| {
+                    self.revealSearchMatchLocked(&start_ref, top_inset_px);
+                    if (self.copy_mode) {
+                        var cursor: c.GhosttySelection = .{
+                            .start = self.glyphEdge(start_ref, true) orelse start_ref,
+                            .end = undefined,
+                            .rectangle = false,
+                        };
+                        cursor.end = cursor.start;
+                        self.copy_line_x = null;
+                        self.setSelectionLocked(&cursor);
+                    }
+                }
+                self.wake = true;
+                self.lock.signal();
+            }
+        } else {
+            self.setSearchHitLocked(null);
+        }
+        try self.refreshOptViewportHitsLocked();
+        return .{ .count = outcome.count, .position = outcome.position, .pending = outcome.pending };
+    }
+
+    /// Scroll the terminal viewport so `hit.start.y` is visible if it currently lies outside the
+    /// viewport, matching libghostty-vt's `GHOSTTY_SEARCH_SCROLL_IF_NEEDED` policy (#928).
+    fn scrollHitIntoViewportLocked(self: *Pane, hit: SearchHit) void {
+        var bar: c.GhosttyTerminalScrollbar = .{};
+        if (c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar) != c.GHOSTTY_SUCCESS) return;
+        const row_y: u64 = hit.start.y;
+        if (row_y < bar.offset or row_y >= bar.offset + bar.len) {
+            _ = c.ghostty_terminal_scroll_viewport(self.term, .{
+                .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW,
+                .value = .{ .row = @intCast(row_y) },
+            });
+        }
     }
 
     /// Scroll the viewport and pan offset so `ref` (a selected search match) lands visible and

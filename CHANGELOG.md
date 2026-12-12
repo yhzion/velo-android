@@ -4,6 +4,12 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+
+- Settings: a downloaded update stays ready to install after folding or leaving Updates, with progress and Cancel; Updates says when your build is ahead of its channel; the license list has a search.
+
+## 2.37.0 - 2026-12-12
+
 ### Added
 
 - Ports: the command palette lists the running port forwards of every connected remote, from any session, and closes one, some, or all of them.
@@ -12,6 +18,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Terminal: a Line height setting in Appearance adds or removes space between the terminal's lines, as a factor of the font's own height.
 - Settings: search finds settings by English or Korean name, common words, or the text under them, and opens their page at the setting's row where it has one, or at the setting it waits for.
 - Settings: Escape on a hardware keyboard steps back one level at a time.
+- Terminal: pane search has Case, Regex and Word options that work together; an invalid pattern is refused in place, and toggling them keeps your query and focus.
 
 ### Changed
 
@@ -19,7 +26,6 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Terminal: pane search now highlights every match in theme colors, floats its bar over the pane without shrinking it, updates counts without flicker, and keeps your query across panes.
 - Settings: window, tab and screen behaviour have a Workspace category; folding or unfolding keeps the open page, its scroll and what was typed.
 - Settings: a rex://settings link reaches open Settings, once any dialog open in them is closed.
-- Settings: a downloaded update stays ready to install after folding or leaving Updates, with progress and Cancel; Updates says when your build is ahead of its channel; the license list has a search.
 
 ### Fixed
 
