@@ -468,26 +468,34 @@ class UpdatesStateTest {
     }
 
     @Test fun aChannelChangedWhileACheckIsStillReadIsTheOneTheButtonSaysAtOnce() {
-        val begun = CountDownLatch(1)
+        val edgeBegun = CountDownLatch(1)
+        val stableBegun = CountDownLatch(1)
         val given = CountDownLatch(1)
         val github = Github()
-        // Both channels' answers are held: nothing else of a check redraws the page when the channel changes.
-        answer = {
-            begun.countDown()
+        // Both channels' answers are held. The check's state ends where it began as the channel changes, checking still,
+        // so nothing of it is left to redraw the page: the button changes by the channel alone.
+        answer = { channel ->
+            (if (channel == UpdateChannel.Edge) edgeBegun else stableBegun).countDown()
             if (!given.await(10, TimeUnit.SECONDS)) throw IOException("the test never let the answers go")
             listOf(older)
         }
         UpdateSettings.select(context, UpdateChannel.Edge)
         try {
             show(listOf(older), io = github)
-            assertTrue("Edge was asked", begun.await(10, TimeUnit.SECONDS))
+            assertTrue("Edge was asked", edgeBegun.await(10, TimeUnit.SECONDS))
             compose.waitForIdle()
             compose.onNodeWithTag("updates-channel-menu").assertContentDescriptionEquals("Channel: Edge")
 
+            // The page says the new channel before its answer comes.
             compose.runOnIdle { controller.select(UpdateChannel.Stable) }
             compose.waitForIdle()
             compose.onNodeWithTag("updates-channel-menu").assertContentDescriptionEquals("Channel: Stable")
             compose.onNodeWithTag("updates-last-checked").assertTextEquals("Checking GitHub Releases…")
+
+            // Stable's read is begun on a thread of its own, which the page does not wait for: what was asked is read once
+            // that thread has entered GitHub, and not before.
+            assertTrue("Stable was asked", stableBegun.await(10, TimeUnit.SECONDS))
+            assertEquals(listOf(UpdateChannel.Edge to 0L, UpdateChannel.Stable to 0L), asked.toList())
             assertEquals(2, checks.get())
         } finally { given.countDown() }
     }
