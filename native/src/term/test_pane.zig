@@ -3327,7 +3327,7 @@ test "find keeps the selected match below the search bar's top inset (#911)" {
     try std.testing.expectEqual(@as(f32, 48), zoomed.pan_y);
 }
 
-test "find survives terminal writes and re-feeds to count and highlight new matches (#911)" {
+test "find survives terminal writes, throttles writes deterministically, and re-feeds on find (#911)" {
     const pane = try newPane();
     defer pane.destroy();
     pane.setFontSizePx(10); // 6x12 cells
@@ -3342,21 +3342,31 @@ test "find survives terminal writes and re-feeds to count and highlight new matc
     const first_hit = pane.search_hit.?;
     try std.testing.expectEqual(@as(usize, 1), pane.search_hits.items.len);
 
-    // New output arrives while search is open: search state and existing highlights stay intact
-    // instead of vanishing on `bump()`.
+    // Pin inside the 100 ms throttle window deterministically: search survives and does not resync.
+    pane.search_sync_ns = P.monoNow() + 60 * std.time.ns_per_s;
     pane.write("second err\r\n");
     try std.testing.expect(pane.search != null);
-    try std.testing.expect(pane.search_hit != null);
+    try std.testing.expect(pane.search_sync_pending);
     try std.testing.expectEqual(first_hit, pane.search_hit.?);
     try std.testing.expectEqual(@as(usize, 1), pane.search_hits.items.len);
 
-    // The next find re-feeds (`search_gen != generation()`), picks up the new match, and keeps
-    // the previously selected hit active (now index 2 of 2, newest first).
-    const refreshed = try findComplete(pane, "err", 0);
-    try std.testing.expectEqual(@as(u32, 2), refreshed.count);
-    try std.testing.expectEqual(@as(u32, 2), refreshed.position);
+    // Once past the 100 ms throttle window, a write resyncs viewport hits and clears pending.
+    pane.search_sync_ns = 1;
+    pane.write("third err\r\n");
+    try std.testing.expect(!pane.search_sync_pending);
     try std.testing.expectEqual(first_hit, pane.search_hit.?);
-    try std.testing.expectEqual(@as(usize, 2), pane.search_hits.items.len);
+    try std.testing.expectEqual(@as(usize, 3), pane.search_hits.items.len);
+
+    // A burst tail throttled inside the window is picked up by the next `find` (idle refresh).
+    pane.search_sync_ns = P.monoNow() + 60 * std.time.ns_per_s;
+    pane.write("fourth err\r\n");
+    try std.testing.expect(pane.search_sync_pending);
+    const refreshed = try findComplete(pane, "err", 0);
+    try std.testing.expect(!pane.search_sync_pending);
+    try std.testing.expectEqual(@as(u32, 4), refreshed.count);
+    try std.testing.expectEqual(@as(u32, 4), refreshed.position);
+    try std.testing.expectEqual(first_hit, pane.search_hit.?);
+    try std.testing.expectEqual(@as(usize, 4), pane.search_hits.items.len);
 }
 
 test "find refreshes hit coordinates on resize, alt-screen switch, and throttled overwrite, and does nothing with no live search (#911)" {
@@ -3369,7 +3379,8 @@ test "find refreshes hit coordinates on resize, alt-screen switch, and throttled
     try std.testing.expectEqual(@as(i128, 0), idle.search_sync_ns);
     try std.testing.expect(idle.search == null and idle.search_hit == null and idle.search_hits.items.len == 0);
 
-    // (b1) Resize reflows "needle" onto row 1: both `search_hit` and `search_hits` must move off row 0.
+    // (b1) Resize reflows "needle" onto row 1: sync updates `search_hits` onto row 1 and leaves
+    // `search_hit == null` (never stale on row 0, and never stealing selection before `find`).
     const pane = try newPane();
     defer pane.destroy();
     pane.setFontSizePx(10); // 6x12 cells
@@ -3383,14 +3394,19 @@ test "find refreshes hit coordinates on resize, alt-screen switch, and throttled
 
     // Narrowing to 10 cols pushes "needle" onto row 1 col 0..5.
     pane.resize(10, 6, 6, 12);
-    try std.testing.expect(pane.search_hit != null);
-    try std.testing.expectEqual(@as(u32, 1), pane.search_hit.?.start.y);
-    try std.testing.expectEqual(@as(u16, 0), pane.search_hit.?.start.x);
+    try std.testing.expect(pane.search_hit == null);
     try std.testing.expectEqual(@as(usize, 1), pane.search_hits.items.len);
     for (pane.search_hits.items) |h| {
         try std.testing.expectEqual(@as(u32, 1), h.start.y);
+        try std.testing.expectEqual(@as(u16, 0), h.start.x);
         try std.testing.expect(!h.contains(10, 0));
     }
+    // Subsequent `find` with direction 0 selects and reveals the reflowed match.
+    const after_resize = try findComplete(pane, "needle", 0);
+    try std.testing.expectEqual(@as(u32, 1), after_resize.count);
+    try std.testing.expectEqual(@as(u32, 1), after_resize.position);
+    try std.testing.expectEqual(@as(u32, 1), pane.search_hit.?.start.y);
+    try std.testing.expectEqual(@as(u16, 0), pane.search_hit.?.start.x);
 
     // (b2) Alternate-screen switch clears primary hits immediately without waiting for `find`.
     pane.write("\x1b[?1049h");
@@ -3406,6 +3422,39 @@ test "find refreshes hit coordinates on resize, alt-screen switch, and throttled
     pane.write("\rplain     ");
     try std.testing.expect(pane.search_hit == null);
     try std.testing.expectEqual(@as(usize, 0), pane.search_hits.items.len);
+}
+
+test "background search sync leaves selection null so find still navigates and reveals the first match (#911)" {
+    const pane = try newPane();
+    defer pane.destroy();
+    pane.setFontSizePx(10); // 6x12 cells
+    pane.resize(20, 6, 6, 12);
+    pane.surface_w = 120;
+    pane.surface_h = 72;
+    pane.write("initial\r\n");
+
+    // Start a live search before any match exists (`selected == false`).
+    try std.testing.expectEqual(@as(u32, 0), (try findComplete(pane, "deepmatch", 0)).count);
+    try std.testing.expect(pane.search != null and pane.search_hit == null);
+
+    // Push "deepmatch" deep into scrollback off the viewport, then force a sync via resize.
+    pane.write("deepmatch\r\n");
+    for (0..30) |_| pane.write("filler\r\n");
+    const bottom_offset = scrollOffset(pane);
+    try std.testing.expect(bottom_offset > 10);
+    pane.resize(20, 6, 6, 12);
+    // Forced sync must NOT steal selection or scroll the viewport.
+    try std.testing.expect(pane.search_hit == null);
+    try std.testing.expectEqual(bottom_offset, scrollOffset(pane));
+
+    // Next `find` with direction 0 navigates to and reveals the first match in scrollback.
+    const found = try findComplete(pane, "deepmatch", 0);
+    try std.testing.expectEqual(@as(u32, 1), found.count);
+    try std.testing.expectEqual(@as(u32, 1), found.position);
+    const hit = pane.search_hit.?;
+    const revealed_offset = scrollOffset(pane);
+    try std.testing.expect(revealed_offset < bottom_offset);
+    try std.testing.expect(hit.start.y >= revealed_offset and hit.start.y < revealed_offset + 6);
 }
 
 test {

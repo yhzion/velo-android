@@ -694,6 +694,8 @@ pub const Pane = struct {
     search_hits: std.ArrayList(SearchHit) = .empty,
     /// Monotonic timestamp (ns) of the last search feed/sync (`syncSearchLocked`, #911).
     search_sync_ns: i128 = 0,
+    /// True when a write was throttled out of `syncSearchLocked` and awaits the next sync/find (#911).
+    search_sync_pending: bool = false,
     /// Keyboard copy mode is open on this pane (`copyModeKey` 0 until Escape): a find moves its cursor.
     copy_mode: bool = false,
     /// The cursor's column before a whole-line extension put it at a row's edge; the next copy-mode move starts there.
@@ -2268,14 +2270,19 @@ pub const Pane = struct {
         }
     }
 
-    /// Refresh `search_hits` and `search_hit` while a search is live without scrolling the
-    /// viewport (#911). When `force` is false (ordinary output), throttled by `search_sync_ns`
-    /// so a fast log does not feed on every write; resize, screen switch, and scroll pass true.
+    /// Refresh `search_hits` and any surviving `search_hit` while a search is live without
+    /// scrolling the viewport or creating a new selection (#911). When `force` is false (ordinary
+    /// output), throttled by `search_sync_ns` so a fast log does not feed on every write; a
+    /// skipped write sets `search_sync_pending` so the next `find` or post-window sync catches up.
     fn syncSearchLocked(self: *Pane, force: bool) void {
         if (self.search == null) return;
         const now = monoNow();
-        if (!force and self.search_sync_ns != 0 and now - self.search_sync_ns < search_sync_interval_ns) return;
+        if (!force and self.search_sync_ns != 0 and now - self.search_sync_ns < search_sync_interval_ns) {
+            self.search_sync_pending = true;
+            return;
+        }
         self.search_sync_ns = now;
+        self.search_sync_pending = false;
         if (c.ghostty_search_feed(self.search) != c.GHOSTTY_SUCCESS) return;
         self.search_gen = self.generation();
         var status: c.GhosttySearchStatus = undefined;
@@ -2283,19 +2290,8 @@ pub const Pane = struct {
             if (c.ghostty_search_tick(self.search, &status) != c.GHOSTTY_SUCCESS) break;
             if (status != c.GHOSTTY_SEARCH_STATUS_RUNNING) break;
         }
-        var count: usize = 0;
-        var index: usize = 0;
-        _ = c.ghostty_search_get(self.search, c.GHOSTTY_SEARCH_DATA_TOTAL_MATCHES, &count);
-        const selected = c.ghostty_search_get(self.search, c.GHOSTTY_SEARCH_DATA_SELECTED_INDEX, &index) == c.GHOSTTY_SUCCESS;
-        // If no selection survived (for example after resize reset `ScreenSearch`), pick the newest
-        // match without moving the viewport (`GHOSTTY_SEARCH_SCROLL_NONE`).
-        if (count > 0 and !selected) {
-            const none: c.GhosttySearchScroll = c.GHOSTTY_SEARCH_SCROLL_NONE;
-            const restore: c.GhosttySearchScroll = c.GHOSTTY_SEARCH_SCROLL_IF_NEEDED;
-            _ = c.ghostty_search_set(self.search, c.GHOSTTY_SEARCH_OPT_SELECT_SCROLL, &none);
-            _ = c.ghostty_search_select_next(self.search);
-            _ = c.ghostty_search_set(self.search, c.GHOSTTY_SEARCH_OPT_SELECT_SCROLL, &restore);
-        }
+        // Refresh-only: update coordinates of an existing selection (or null when none survived)
+        // and viewport hits without creating a selection, so the next `find` still reveals it.
         self.refreshSelectedHitLocked();
         self.refreshViewportHitsLocked() catch {};
     }
@@ -2304,9 +2300,11 @@ pub const Pane = struct {
         c.ghostty_search_free(self.search);
         self.search = null;
         self.search_sync_ns = 0;
+        self.search_sync_pending = false;
         self.setSearchHitLocked(null);
         self.clearSearchHitsLocked();
     }
+
     /// One bounded step on the current screen and its local history. Selection is
     /// independent of touch selection. `top_inset_px` reserves the top of the pane
     /// surface (for the floating search bar) when scrolling to reveal a match (#911).
@@ -2325,10 +2323,11 @@ pub const Pane = struct {
             return error.SearchUnavailable;
         var status: c.GhosttySearchStatus = undefined;
         _ = c.ghostty_search_get(self.search, c.GHOSTTY_SEARCH_DATA_STATUS, &status);
-        if (self.search_gen != self.generation() or status == c.GHOSTTY_SEARCH_STATUS_FEED_REQUIRED) {
+        if (self.search_gen != self.generation() or self.search_sync_pending or status == c.GHOSTTY_SEARCH_STATUS_FEED_REQUIRED) {
             if (c.ghostty_search_feed(self.search) != c.GHOSTTY_SUCCESS) return error.SearchUnavailable;
             self.search_gen = self.generation();
             self.search_sync_ns = monoNow();
+            self.search_sync_pending = false;
         }
         for (0..4) |_| {
             if (c.ghostty_search_tick(self.search, &status) != c.GHOSTTY_SUCCESS) return error.SearchUnavailable;
@@ -2373,6 +2372,7 @@ pub const Pane = struct {
         if (navigate) {
             if (c.ghostty_search_feed(self.search) != c.GHOSTTY_SUCCESS) return error.SearchUnavailable;
             self.search_sync_ns = monoNow();
+            self.search_sync_pending = false;
             _ = c.ghostty_search_get(self.search, c.GHOSTTY_SEARCH_DATA_STATUS, &status);
             _ = c.ghostty_search_get(self.search, c.GHOSTTY_SEARCH_DATA_TOTAL_MATCHES, &count);
         }

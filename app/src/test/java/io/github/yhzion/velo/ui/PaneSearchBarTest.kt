@@ -381,13 +381,13 @@ class PaneSearchBarTest {
             assertEquals(1, calls.size)
             assertEquals(SearchCountSlot.Text("1 of 1", "1 of 1", CountTone.Primary), state.countSlot)
 
-            // Before 500 ms idle passes, no extra call fires and "1 of 1" stays shown.
+            // Before 250 ms idle passes, no extra call fires and "1 of 1" stays shown.
             advanceTimeBy(SEARCH_IDLE_REFRESH_MS - 1)
             runCurrent()
             assertEquals(1, calls.size)
             assertEquals(SearchCountSlot.Text("1 of 1", "1 of 1", CountTone.Primary), state.countSlot)
 
-            // At 500 ms idle, refresh fires with direction=0; pending result keeps "1 of 1" stable
+            // At 250 ms idle, refresh fires with direction=0; pending result keeps "1 of 1" stable
             // (no flicker while < 150 ms spinner delay).
             advanceTimeBy(1)
             runCurrent()
@@ -566,6 +566,60 @@ class PaneSearchBarTest {
             assertTrue("closing search must send a clear", ShadowVeloCore.finds.any { it == "a::0:0" })
         } finally {
             conn.destroy()
+        }
+    }
+
+    @Test fun replacingConnectionOrLeavingOwnerClearsOldNativeSearch() {
+        ShadowVeloCore.finds.clear()
+        val windowA = WindowInfo("wA", layout = LayoutNode(block = "a"))
+        val windowB = WindowInfo("wB", layout = LayoutNode(block = "b"))
+        val connA = fakeConnection(ApplicationProvider.getApplicationContext(), UiState(status = "connected", server = "a", window = windowA.id, windows = listOf(windowA)))
+        val connB = fakeConnection(ApplicationProvider.getApplicationContext(), UiState(status = "connected", server = "b", window = windowB.id, windows = listOf(windowB)))
+        var activeConn by mutableStateOf(connA)
+        var target by mutableStateOf("a")
+        var showOwner by mutableStateOf(true)
+        try {
+            compose.setContent {
+                VeloTheme {
+                    Box {
+                        if (showOwner) {
+                            val host = rememberPaneSearchHost(activeConn)
+                            val curTarget = target
+                            SideEffect {
+                                host.targetBlock = curTarget
+                                host.query = "err"
+                            }
+                            key(activeConn) {
+                                PaneSearchOverlay(host, activeConn, curTarget, "Pane")
+                            }
+                        }
+                    }
+                }
+            }
+            fun settle() {
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(300)
+                compose.waitForIdle()
+            }
+            settle()
+            ShadowVeloCore.finds.clear()
+
+            // Switching to connB replaces `PaneSearchHost` while connA stays alive: connA's native
+            // search on "a" must be cleared instead of leaking background syncs.
+            activeConn = connB
+            target = "b"
+            settle()
+            assertTrue("replacing connection must clear the old target", ShadowVeloCore.finds.any { it == "a::0:0" })
+
+            // Leaving the owner composition (e.g. Workspace -> Pairing/Tailscale screen) while
+            // connB stays alive must clear connB's native search on "b".
+            ShadowVeloCore.finds.clear()
+            showOwner = false
+            settle()
+            assertTrue("leaving owner composition must clear active target", ShadowVeloCore.finds.any { it == "b::0:0" })
+        } finally {
+            connA.destroy()
+            connB.destroy()
         }
     }
 

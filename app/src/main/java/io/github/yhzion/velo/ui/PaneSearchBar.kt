@@ -99,7 +99,7 @@ internal const val SEARCH_COLORS_SETTING = "searchColors"
 internal const val SEARCH_DEBOUNCE_MS = 150L
 internal const val SEARCH_SPINNER_DELAY_MS = 150L
 internal const val SEARCH_TICK_DELAY_MS = 120L
-internal const val SEARCH_IDLE_REFRESH_MS = 500L
+internal const val SEARCH_IDLE_REFRESH_MS = 250L
 internal const val SEARCH_ANIM_MS = 150
 internal val SEARCH_NARROW_PANE_WIDTH = 264.dp
 
@@ -123,6 +123,28 @@ internal class PaneSearchHost {
     var targetBlock by mutableStateOf<String?>(null)
     var query by mutableStateOf("")
     var onClose: () -> Unit = {}
+    internal var disposed: Boolean = false
+}
+
+/**
+ * Creates and owns a [PaneSearchHost] for [conn] (#911). Replacing [conn] (remote switch) or
+ * leaving the owner (`Workspace` -> pairing/Tailscale screen) clears any active native search on
+ * the old connection, while remounting `PaneCard` under the same host preserves it.
+ */
+@Composable
+internal fun rememberPaneSearchHost(conn: HostConnection): PaneSearchHost {
+    val host = remember(conn) { PaneSearchHost() }
+    DisposableEffect(conn, host) {
+        onDispose {
+            val block = host.targetBlock
+            host.disposed = true
+            host.targetBlock = null
+            if (block != null) {
+                conn.searchGate.clearSync(block) { conn.find(block, "", 0, 0) }
+            }
+        }
+    }
+    return host
 }
 
 internal val LocalPaneSearch = staticCompositionLocalOf<PaneSearchHost?> { null }
@@ -292,8 +314,9 @@ internal fun PaneSearchOverlay(
     DisposableEffect(conn, block) {
         onDispose {
             // Keep the native search and its selection alive if `PaneCard` merely remounted for
-            // the same target (zoom toggle, sibling close, docked<->floating, #911).
-            if (wasActive && host.targetBlock != block) {
+            // the same target (zoom toggle, sibling close, docked<->floating, #911). When the
+            // owner disposed (`host.disposed`), `rememberPaneSearchHost` already cleared it once.
+            if (wasActive && !host.disposed && host.targetBlock != block) {
                 wasActive = false
                 conn.searchGate.clearSync(block) { conn.find(block, "", 0, 0) }
             }
@@ -381,7 +404,7 @@ internal suspend fun runPaneSearchLoop(
 /**
  * Event-driven pane search bar shared by Workspace search and copy-mode search (#911).
  * Debounces typed queries, executes native `find` off the UI thread through `conn.searchGate`,
- * ticks at 120 ms while pending, refreshes at 500 ms idle so terminal output updates hits and
+ * ticks at 120 ms while pending, refreshes at 250 ms idle so terminal output updates hits and
  * counts, and reports its measured bottom offset as a top inset for scroll-to-hit.
  */
 @Composable

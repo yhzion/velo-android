@@ -741,7 +741,7 @@ internal fun Workspace(
     }
     var searchFor by remember(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
     var pendingSearch by remember(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
-    val paneSearch = remember(conn) { PaneSearchHost() }
+    val paneSearch = rememberPaneSearchHost(conn)
     var copyModeSearching by remember(conn, copyModeFor) { mutableStateOf(false) }
     var restoreSearchKeyboard by remember { mutableStateOf(false) }
     fun openSearch(block: String) {
