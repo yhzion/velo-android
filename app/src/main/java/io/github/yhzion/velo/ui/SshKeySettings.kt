@@ -18,6 +18,7 @@ import io.github.yhzion.velo.ui.theme.VeloMenu
 import io.github.yhzion.velo.ui.theme.RaisedCard
 import io.github.yhzion.velo.ui.theme.MenuItem
 import io.github.yhzion.velo.ui.theme.ButtonKind
+import io.github.yhzion.velo.ui.theme.shownSetting
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
@@ -251,6 +252,9 @@ internal fun keysNote(count: Int): String? = if (count > MAX_OFFERED_KEYS) "Velo
 /** A button of the SSH key page itself: Import adds a key after the ones kept; Replace makes a new phone key. */
 internal enum class KeyPageAction(val label: String) { Import("Import a key…"), Replace("Replace key…") }
 
+/** What replacing the phone key costs, said under Replace and in its question. */
+internal const val REPLACE_KEY_NOTE = "Hosts that know only the current key ask for a password again."
+
 /**
  * The page's own buttons while the keys are [list]: none while they are read. While the
  * Keystore cannot open the phone key there is no Import ([SshSecrets.importKey] would refuse);
@@ -271,7 +275,7 @@ internal data class KeyQuestion(val title: String, val text: String, val confirm
  */
 internal fun keyPageQuestion(action: KeyPageAction): KeyQuestion? = when (action) {
     KeyPageAction.Import -> null
-    KeyPageAction.Replace -> KeyQuestion("Replace this phone's key?", "Hosts that know only the current key ask for a password again.", "Replace key")
+    KeyPageAction.Replace -> KeyQuestion("Replace this phone's key?", REPLACE_KEY_NOTE, "Replace key")
 }
 
 /** What Remove asks before an imported key goes (Global Constraints). */
@@ -498,7 +502,7 @@ internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatch
                 if (KeyPageAction.Import in pageActions) ImportKeyRow(enabled = !busy, problemUnder(KeyPageGroup.ImportedKeys, problem, shown)) { act(KeyPageAction.Import) }
             }
         }
-        if (KeyPageAction.Replace in pageActions) Column(Modifier.padding(top = space.s24), verticalArrangement = Arrangement.spacedBy(space.s8)) {
+        if (KeyPageAction.Replace in pageActions) Column(Modifier.padding(top = space.s24).shownSetting("ssh-replace-key"), verticalArrangement = Arrangement.spacedBy(space.s8)) {
             VeloButton(KeyPageAction.Replace.label, { act(KeyPageAction.Replace) }, Modifier.fillMaxWidth(), enabled = !busy, tag = "ssh-replace-key-button")
             // Under Replace: what it costs, or its failure and every failure while the keys are not listed.
             val failure = problemUnder(KeyPageGroup.PhoneKey, problem, shown)
@@ -637,7 +641,7 @@ private fun ImportKeyRow(enabled: Boolean, problem: String, onClick: () -> Unit)
     val ink = if (enabled) c.accent else c.disabled
     val label = KeyPageAction.Import.label
     Row(
-        Modifier.groupBleed().testTag("ssh-import-key-button").fillMaxWidth().heightIn(min = VeloTheme.medium(56.dp))
+        Modifier.groupBleed().shownSetting("ssh-import-key").testTag("ssh-import-key-button").fillMaxWidth().heightIn(min = VeloTheme.medium(56.dp))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .clearAndSetSemantics {
                 liveRegion = LiveRegionMode.Polite

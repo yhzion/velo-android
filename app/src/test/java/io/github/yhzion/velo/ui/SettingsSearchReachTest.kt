@@ -59,12 +59,20 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Every setting the search finds reaches its row (#918): each find goes to the page and the row this test names for
- * it, and that row is drawn there and takes the ask (it is brought into view and marked). Every switch the pages draw,
- * and every label, line, hint or name of a row, is found first by its words and goes to that row, or to the page that
- * draws it. The pages are walked as the person sees them, including a saved remote's details, and what is walked is
- * read from the pages rather than the search's own list, so a row or a line added to a page without its place in the
- * search is caught here, whichever page a leaf later moves it to.
+ * Every setting the search finds reaches its row (#918). Three checks:
+ * - Each catalog entry's find goes to the page and row this test names for it ([expected]), and that row is drawn
+ *   there and takes the ask (it is brought into view and marked); a page found at its top is asked for its top.
+ * - An entry held back by another setting goes to that setting's row instead.
+ * - The walk reads the pages, not the catalog: every category top, every page under one and a saved remote's
+ *   details, as drawn with the default settings. Every switch must be found first by what it says or writes and go to
+ *   its own row, whether or not the catalog has that row. Every Text tagged `-label`, `-caption`, `-line`, `-hint`,
+ *   `-note` or `-name` (a row's title, the line under it, a fixed hint, an action row's words) must be found first and
+ *   go to the row it belongs to ([ownedBy], else its own tag), or, for a row that opens a page and a page's own line,
+ *   to that page ([goesToPage]). A tagged text in none of these fails until a leaf places it, or lists it in
+ *   [notSettings] with why it is no setting's words.
+ * The walk does not read lines drawn only in another state (Split one row again, the full macro list's limit, a key
+ * list that could not be read), a field's name or help (said by its description, tagged `-help`), dialogs or the
+ * choices of a menu; the search's own tests name the ones that are settings' words.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -155,6 +163,7 @@ class SettingsSearchReachTest {
         "Up and Down" to route(Keyboard, KeyBar, "keyboard-joystick-vertical"),
         "Left and Right" to route(Keyboard, KeyBar, "keyboard-joystick-horizontal"),
         "Draw keys on their own surface" to route(Keyboard, KeyBar, "keyboard-bar-surface"),
+        SplitAgainLabel to route(Keyboard, KeyBar, SplitAgainRow),
         "Macros" to route(Keyboard, Macros),
         "Create macro" to route(Keyboard, Macros, "keyboard-create-macro-row"),
         "Open keyboard when a session connects" to route(Keyboard, setting = "keyboard-keep-open"),
@@ -181,6 +190,8 @@ class SettingsSearchReachTest {
         "Node name" to route(Remotes, Device, "tailscale-name"),
         "Sidebar icon" to route(Remotes, Device, "tailscale-icon"),
         SSH_KEY_ROW to route(Remotes, SshKey),
+        KeyPageAction.Import.label to route(Remotes, SshKey, "ssh-import-key"),
+        KeyPageAction.Replace.label to route(Remotes, SshKey, "ssh-replace-key"),
         "Add Remote" to route(Remotes, setting = "remotes-add-remote-row"),
         REMOTE_PROGRAM_COPY to route(Remotes, setting = "remotes-program-copy"),
         REMOTE_OPEN_LINKS to route(Remotes, RemoteDetails, "remote-details-open-links"),
@@ -230,6 +241,8 @@ class SettingsSearchReachTest {
             settings.saveTapGestures(true)
             settings.saveActivitySounds(true)
             settings.saveStayConnected(true)
+            // Two rows of the person's own: the two rows' editor has Split one row again.
+            settings.saveKeyBarGrid("A,B;C,")
             settings.savePaneHighlight(PaneHighlight(null, 0x7FA6F5))
             // A control server of the person's own: the Control server row is on the page.
             settings.tailnetControl.select("https://hs.example")
@@ -258,6 +271,7 @@ class SettingsSearchReachTest {
         val waiting = mapOf(
             "Switch action" to route(Workspace, setting = "workspace-rail-position"),
             "Custom color" to route(Appearance, Highlight, "appearance-highlight-custom"),
+            SplitAgainLabel to route(Keyboard, KeyBar, "keyboard-layout"),
             "Double tap" to route(Keyboard, TapGestures, "keyboard-tap-gestures"),
             "Triple tap" to route(Keyboard, TapGestures, "keyboard-tap-gestures"),
             "Sound volume" to route(Notifications, setting = "notifications-sounds"),
@@ -296,18 +310,53 @@ class SettingsSearchReachTest {
         "remote-details-advanced-label" to "a row that shows the jump hosts and proxy, found as those",
     )
 
+    /**
+     * Rows whose words name a page rather than one of its rows, by their tag, and that page: a row that opens a page
+     * under its category (it is drawn on the category, its words go to the page it opens), and a page's own line. The
+     * page's find may still name a row of that page (Cursor's opens at Cursor style). The rows that open Cursor, the key
+     * bar, Macros, Key feel & sounds, Tap gestures and Alert types are drawn once their leaves give those pages their
+     * own rows, under the tags here.
+     */
+    private val goesToPage = mapOf(
+        "appearance-highlight" to route(Appearance, Highlight),
+        "appearance-font" to route(Appearance, Font),
+        "appearance-cursor" to route(Appearance, Cursor),
+        "keyboard-key-bar-nav" to route(Keyboard, KeyBar),
+        "keyboard-macros-nav" to route(Keyboard, Macros),
+        "keyboard-key-feel-nav" to route(Keyboard, KeyFeel),
+        "keyboard-tap-gestures-nav" to route(Keyboard, TapGestures),
+        "notifications-alert-types-nav" to route(Notifications, AlertTypes),
+        "remotes-tailscale" to route(Remotes, Device),
+        "remotes-ssh-key" to route(Remotes, SshKey),
+        "ssh-install" to route(Remotes, SshKey),
+        "about-updates" to route(About, Updates),
+        "about-licenses" to route(About, Licenses),
+    )
+
+    /**
+     * Lines that belong to a setting whose row has another tag, by their tag, and that setting's row: each feel's name
+     * and line are the feel list's (Key feel), the one row's editor hint is the key bar's (its Layout row), and the
+     * route's note is the jump hosts' and proxy's row.
+     */
+    private val ownedBy = KeyFeelPreset.entries.associate { "keyboard-feel-${it.setting}" to "keyboard-feel" } + mapOf(
+        "keyboard-key-bar" to "keyboard-layout",
+        "remote-details" to "remote-details-advanced",
+    )
+
     /** A row that a setting the catalog has goes to, by its tag today. */
     private fun isSettingRow(row: String) = SettingsCatalog.any { it.tag?.let(::rowTagToday) == row }
 
     /**
      * What the pages draw is read from the pages, not from the catalog: every switch, which must have a tag, and every
      * tagged label, line, hint, note or name of a row (outside the shell's own `settings-*`), but the few [notSettings].
-     * Each text's first find goes to its row when a setting goes to that row, else to the page that draws it, or, for a
-     * row that names a page, to that page.
+     * A switch's first find goes to its own row, whatever the catalog holds. Another text's first find goes to the row
+     * it belongs to ([ownedBy], else a catalog row of its own tag), or to the page [goesToPage] names for it; a text in
+     * none of these is wrong until the test places it.
      */
     @Test fun everySwitchAndEveryRowTextOnEveryPageIsFoundFirstAndGoesToItsRowOrPage() {
         show()
         val drawnOn = linkedMapOf<Pair<String, String>, MutableSet<SettingsRoute>>()
+        val switches = mutableSetOf<Pair<String, String>>()
         val untagged = mutableListOf<String>()
         for (page in pages) {
             compose.runOnIdle { session.go(page) }
@@ -319,7 +368,10 @@ class SettingsSearchReachTest {
                 if (row == null) { untagged += "$page: ${said ?: texts.firstOrNull()}"; continue }
                 // A row a screen reader says otherwise than it writes (an alert kind's "Activity sound, Work completed")
                 // is found by what it says: the words alone name no one switch.
-                for (line in listOfNotNull(said).ifEmpty { texts }) drawnOn.getOrPut(row to line) { mutableSetOf() } += page
+                for (line in listOfNotNull(said).ifEmpty { texts }) {
+                    drawnOn.getOrPut(row to line) { mutableSetOf() } += page
+                    switches += row to line
+                }
             }
             val parts = SemanticsMatcher("a row's text") { node ->
                 node.tag()?.let { it.contains(rowText) && !it.startsWith("settings-") && it !in notSettings } == true
@@ -329,18 +381,25 @@ class SettingsSearchReachTest {
                 for (line in node.texts()) drawnOn.getOrPut(row to line) { mutableSetOf() } += page
             }
         }
-        val missing = drawnOn.filterNot { (key, on) ->
+        val wrong = drawnOn.mapNotNull { (key, on) ->
             val (row, line) = key
-            val hit = find(line).firstOrNull() ?: return@filterNot false
+            val hit = find(line).firstOrNull() ?: return@mapNotNull "$row: \"$line\" finds nothing"
             val page = hit.route.copy(setting = null)
-            if (isSettingRow(row)) hit.route.setting?.let(::rowTagToday) == row && page in on
-            else page in on || hit.route.setting == null && hit.title.equals(line, ignoreCase = true)
-        }.map { (key, _) -> "${key.first}: \"${key.second}\"" }
+            val reached = hit.route.setting?.let(::rowTagToday)
+            val owner = ownedBy[row] ?: row
+            val right = when {
+                key in switches || row in ownedBy || isSettingRow(row) -> reached == owner && page in on
+                row in goesToPage -> page == goesToPage.getValue(row)
+                else -> return@mapNotNull "$row: \"$line\" is placed nowhere (first find: ${hit.route})"
+            }
+            if (right) null else "$row: \"$line\" goes to ${hit.route} (${hit.title})"
+        }
         assertEquals("untagged switches", emptyList<String>(), untagged)
-        // The walk read rows of each kind: a switch, a feel's line, an editor hint, a page's hint, a label.
+        // The walk read rows of each kind: a switch, a feel's line, an editor hint, a page's hint, a label, an action row.
         val rows = drawnOn.keys.map { it.first }.toSet()
-        assertTrue(rows.toString(), rows.containsAll(listOf("tailscale-send-logs", "keyboard-feel-hand", "keyboard-key-bar", "ssh-install", "tailscale-name")))
-        assertTrue(missing.joinToString("\n"), missing.isEmpty())
+        assertTrue(rows.toString(), rows.containsAll(listOf("tailscale-send-logs", "keyboard-feel-hand", "keyboard-key-bar", "ssh-install",
+            "tailscale-name", "remotes-add-remote-row")))
+        assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
     }
 
     /** The colour at the top of the node [tag], three quarters across: its backdrop, which a row's mark fills. */

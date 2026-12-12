@@ -102,6 +102,18 @@ class RexLinksTest {
         assertEquals(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyFeel, setting = "keyboard-haptics"), rexSettingsRoute(settings("keyboard", "haptic-feedback")))
     }
 
+    @Test fun aSettingsLinkThatNamesAPageAndOneOfItsSettingsOpensAtThatSettingsRow() {
+        // The page wins, and a setting of that page named after it keeps its row: Key feel's Haptic feedback, the
+        // key bar's Layout.
+        assertEquals(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyFeel, setting = "keyboard-haptics"),
+            rexSettingsRoute(settings("keyboard", "key-feel", "haptic-feedback")))
+        assertEquals(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyBar, setting = "keyboard-layout"),
+            rexSettingsRoute(settings("keyboard", "key-bar", "key-bar-layout")))
+        // A setting of another page after it is not the page's: the page, from its top.
+        assertEquals(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyFeel), rexSettingsRoute(settings("keyboard", "key-feel", "key-bar-layout")))
+        assertEquals(SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Font), rexSettingsRoute(settings("terminal", "typography", "cursor-style")))
+    }
+
     @Test fun aSettingsLinkToWhatVeloHasNotOpensSettingsAtItsStart() {
         assertEquals(SettingsRoute(), rexSettingsRoute(settings()))
         assertEquals(SettingsRoute(), rexSettingsRoute(settings("themes", "dark-mode")))

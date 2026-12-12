@@ -34,9 +34,11 @@ import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.rounded
 
 // Settings search (#918): the settings of the six categories and of the pages under them, found by their name, by
-// their Korean name, by the words people look for them with, by the line under them and by the fixed lines their page
-// writes about them, as the settings' search field lists them. Every switch the pages draw, and each of their fixed
-// lines, is found and each find reaches its row (SettingsSearchReachTest).
+// their Korean name, by the words people look for them with, by the line under their row and by the fixed lines their
+// page writes about them, as the settings' search field lists them. It holds settings and the controls that change
+// them (a switch, a choice, a button such as Replace key…), with their titles, the lines under them and their fixed
+// hints; not values, statuses, errors, the choices of a menu or a field's typed words. What SettingsSearchReachTest
+// checks of this is written over that test.
 
 /**
  * What a setting's row waits for while it is not on its page: the [hint] said in the row's place, and the row that
@@ -91,6 +93,7 @@ private val tapsOn = Prerequisite("Shown when Use tap gestures is on", "keyboard
 private val soundsOn = Prerequisite("Shown when Play activity sounds is on", "notifications-sounds", Notifications)
 private val stayOn = Prerequisite("Shown when Stay connected in the background is on", "notifications-stay-connected", Notifications)
 private val customHighlight = Prerequisite("Shown when Custom is chosen", "appearance-highlight-custom", Appearance, SettingsLevel.Highlight)
+private val twoRowsEdited = Prerequisite("Shown after you move a key in Two rows", "keyboard-layout", Keyboard, SettingsLevel.KeyBar)
 
 /**
  * What the control server waits for: nothing while a server of the person's own is its row; else the row that stands
@@ -185,8 +188,11 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
         subtitle = JoystickHorizontalCaption),
     SettingEntry("Draw keys on their own surface", "키를 별도 표면에 그리기", Keyboard, SettingsLevel.KeyBar, "keyboard-bar-surface",
         subtitle = KeyBarSurfaceCaption, words = "advanced, surface, latency, 고급, 지연"),
+    SettingEntry(SplitAgainLabel, "한 줄 다시 나누기", Keyboard, SettingsLevel.KeyBar, SplitAgainRow,
+        words = "two rows, reset, forget, start over, 두 줄, 초기화", needs = until(twoRowsEdited) { it.keyBarGrid != null }),
     SettingEntry("Macros", "매크로", Keyboard, SettingsLevel.Macros, words = "macro, shortcut, sequence, 단축 동작"),
-    SettingEntry("Create macro", "매크로 만들기", Keyboard, SettingsLevel.Macros, "keyboard-create-macro-row", words = "macro, new, 새 매크로"),
+    SettingEntry("Create macro", "매크로 만들기", Keyboard, SettingsLevel.Macros, "keyboard-create-macro-row", words = "macro, new, 새 매크로",
+        notes = listOf(MacrosLimitNote)),
     SettingEntry("Open keyboard when a session connects", "세션이 연결되면 키보드 열기", Keyboard, tag = "keyboard-keep-open",
         words = "keep keyboard open, soft keyboard, ime, 키보드 열기, 키보드 유지"),
     SettingEntry("Open keyboard from its button only", "버튼으로만 키보드 열기", Keyboard, tag = "keyboard-button-only",
@@ -235,8 +241,12 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
         words = "this device, icon, change icon, 아이콘, 이 기기"),
     SettingEntry(SSH_KEY_ROW, "SSH 키", Remotes, SettingsLevel.SshKey, words = "ssh, key, fingerprint, public key, 공개 키, 지문",
         notes = listOf(AUTHORIZED_KEYS_TEXT)),
+    SettingEntry(KeyPageAction.Import.label, "키 가져오기", Remotes, SettingsLevel.SshKey, "ssh-import-key",
+        words = "import, private key, key file, 개인 키, 키 파일"),
+    SettingEntry(KeyPageAction.Replace.label, "키 교체", Remotes, SettingsLevel.SshKey, "ssh-replace-key", subtitle = REPLACE_KEY_NOTE,
+        words = "new key, regenerate, phone key, 새 키, 키 바꾸기"),
     SettingEntry("Add Remote", "원격 추가", Remotes, tag = "remotes-add-remote-row",
-        words = "add host, server, pair, qr code, new remote, 서버 추가, 페어링"),
+        words = "add host, server, pair, qr code, new remote, 서버 추가, 페어링", notes = listOf(AddRemoteCommand)),
     SettingEntry(REMOTE_PROGRAM_COPY, "프로그램이 이 폰에 복사", Remotes, tag = "remotes-program-copy", subtitle = REMOTE_PROGRAM_COPY_LINE,
         words = "clipboard, copy, osc 52, remote control, 클립보드, 복사"),
     SettingEntry(REMOTE_OPEN_LINKS, "Rex의 링크와 질문", Remotes, SettingsLevel.RemoteDetails, "remote-details-open-links",
@@ -275,8 +285,8 @@ internal fun settingRoute(tag: String): SettingsRoute {
 internal data class SettingsHit(val key: String, val title: String, val place: String, val hint: String?, val route: SettingsRoute)
 
 /**
- * The settings [query] finds, the best first: a name that is the words, then one that starts with them, then a name
- * holding them, then the Korean name, the other words, the lines written about it and the place. Every word of the
+ * The settings [query] finds, the best first: a name, English or Korean, that is the words, then one that starts with
+ * them, then one holding them, then the other words, the lines written about it and the place. Every word of the
  * query must be found. A row hidden behind another setting, with these [settings] and the node in [tailnet]
  * ([SettingEntry.needs]), is found with that setting's hint, and goes to it. A saved remote's own settings are listed
  * for each remote in [saved], and none is chosen for the person when there is none.

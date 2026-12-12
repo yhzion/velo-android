@@ -160,6 +160,23 @@ class SettingsSearchTest {
         assertEquals("tailscale-node", first("paused while velo").route.setting)
     }
 
+    @Test fun aButtonThatChangesASettingAndTheLinesUnderItAreFoundAndGoToItsRow() {
+        val sshKey = { tag: String -> SettingsRoute(SettingsCategory.Remotes, SettingsLevel.SshKey, setting = tag) }
+        assertEquals(sshKey("ssh-replace-key"), first("replace key").route)
+        assertEquals(sshKey("ssh-replace-key"), first("hosts that know only").route)
+        assertEquals(sshKey("ssh-import-key"), first("import a key").route)
+        assertEquals(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.Macros, setting = "keyboard-create-macro-row"),
+            first("save up to 32 macros").route)
+        // Split one row again forgets two rows the person arranged: before there are any, its find names the Layout row.
+        val before = first("split one row again")
+        assertEquals("Shown after you move a key in Two rows", before.hint)
+        assertEquals(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyBar, setting = "keyboard-layout"), before.route)
+        settings.saveKeyBarGrid("A,B;C,")
+        val after = first("split one row again")
+        assertNull(after.hint)
+        assertEquals(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyBar, setting = SplitAgainRow), after.route)
+    }
+
     @Test fun eachCopyCommandGoesToItsOwnRow() {
         assertEquals("about-copy-version", first("copy version").route.setting)
         assertEquals("about-copy-debug", first("copy debug").route.setting)

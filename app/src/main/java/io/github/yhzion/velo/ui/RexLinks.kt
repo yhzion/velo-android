@@ -139,13 +139,18 @@ internal fun SettingsRoute.resolved(): SettingsRoute {
 /**
  * Where Settings opens for [link]. Rex names an area of its Settings and then a setting of it. Velo has a page for
  * some areas ([areas]), a page under a category for some of their pages ([pages]) and a row for some settings of the
- * same name ([settings]): the first page the link names wins, else the first setting, else its area's page. A link
- * whose area Velo has no page for opens Settings at its start.
+ * same name ([settings]): the first page the link names wins, at the row of a setting named after it that is on that
+ * page (`keyboard/key-feel/haptic-feedback` is Key feel's Haptic feedback), else at its top; without a page, the first
+ * setting, else its area's page. A link whose area Velo has no page for opens Settings at its start.
  */
 internal fun rexSettingsRoute(link: RexLink.Settings): SettingsRoute {
     val names = link.path.map(::slug)
-    return names.firstNotNullOfOrNull(pages::get)
-        ?: names.firstNotNullOfOrNull(settings::get)
+    val at = names.indexOfFirst { it in pages }
+    if (at >= 0) {
+        val page = pages.getValue(names[at])
+        return names.drop(at + 1).firstNotNullOfOrNull { name -> settings[name]?.takeIf { it.level == page.level } } ?: page
+    }
+    return names.firstNotNullOfOrNull(settings::get)
         ?: names.firstOrNull()?.let(areas::get)
         ?: SettingsRoute()
 }

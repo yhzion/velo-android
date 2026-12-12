@@ -399,7 +399,7 @@ fun NavigationRow(
 @Composable
 fun ActionRow(
     text: String, icon: ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
-    /** The row's test tag; it spans the group, as the row does. */
+    /** The row's test tag; it spans the group, as the row does. Its words are `<tag>-label`. */
     tag: String? = null,
 ) {
     val c = VeloTheme.surface
@@ -411,7 +411,7 @@ fun ActionRow(
         horizontalArrangement = Arrangement.spacedBy(VeloTheme.medium(14.dp)),
     ) {
         Icon(icon, null, Modifier.size(VeloTheme.medium(22.dp)), tint = color)
-        Text(text, style = VeloTheme.type.bodyStrong, color = color)
+        Text(text, tagged(tag, "label"), style = VeloTheme.type.bodyStrong, color = color)
     }
 }
 
