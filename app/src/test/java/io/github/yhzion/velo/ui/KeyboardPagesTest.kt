@@ -10,8 +10,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import io.github.yhzion.velo.fidelity.FakeSettingsHost
@@ -41,10 +43,12 @@ class KeyboardPagesTest {
     private val s = host.settings
     private val width = mutableStateOf(FoldedWidth)
     private lateinit var session: SettingsSession
-    private fun show() {
+    private fun show(fontScale: Float = 1f) {
         compose.setContent {
             session = rememberSettingsSession(SettingsRoute(SettingsCategory.Keyboard))
-            SettingsShellFrame(host, host, width.value, session, layered = false)
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                SettingsShellFrame(host, host, width.value, session, layered = false)
+            }
         }
     }
 
@@ -61,6 +65,12 @@ class KeyboardPagesTest {
         node("keyboard-macros-nav-value").assertTextEquals("None")
         node("keyboard-tap-gestures-nav-value").assertTextEquals("Off")
         node("keyboard-key-feel-nav-value").assertTextEquals("Haptics · Medium · Pebbles in hand")
+        for (id in listOf("key-bar", "macros", "key-feel", "tap-gestures")) {
+            val value = compose.textLayout("keyboard-$id-nav-value")
+            assertEquals(1, value.lineCount)
+            assertTrue("$id: ${value.multiParagraph.maxIntrinsicWidth} px in ${value.size.width} px",
+                !value.isLineEllipsized(0) && value.multiParagraph.maxIntrinsicWidth <= value.size.width)
+        }
         compose.runOnIdle {
             s.saveMacro(null, "M", "key Space")
             s.saveHaptics(false)
@@ -73,6 +83,7 @@ class KeyboardPagesTest {
         node("keyboard-macros-nav-value").assertTextEquals("1 saved")
         node("keyboard-key-feel-nav-value").assertTextEquals("Off")
         node("keyboard-tap-gestures-nav-value").assertTextEquals("2x Tab · 3x Enter")
+        assertTrue(!compose.textLayout("keyboard-tap-gestures-nav-value").isLineEllipsized(0))
         for ((id, target) in mapOf("key-bar" to "bar-surface-row", "macros" to "create-macro-row",
             "key-feel" to "try-hint", "tap-gestures" to "enter-warning")) {
             node("keyboard-$target").assertDoesNotExist()
@@ -82,6 +93,25 @@ class KeyboardPagesTest {
             compose.onRoot().pressEscape()
             node("keyboard-keep-open-row").assertIsDisplayed()
         }
+    }
+
+    @Test fun largeTextKeepsTheTitleAndOnlyEllipsizesAValueWiderThanItsOwnLine() {
+        show(fontScale = 1.3f)
+        val tag = "keyboard-key-feel-nav"
+        fun titleFits() {
+            val title = compose.textLayout("$tag-label")
+            assertEquals(1, title.lineCount)
+            assertTrue(!title.isLineEllipsized(0) && title.multiParagraph.maxIntrinsicWidth <= title.size.width)
+        }
+        titleFits()
+        compose.runOnIdle { width.value = 320 }
+        titleFits()
+        val value = compose.textLayout("$tag-value")
+        assertTrue(value.multiParagraph.maxIntrinsicWidth > value.size.width && value.isLineEllipsized(0))
+        assertTrue(node("$tag-value").getUnclippedBoundsInRoot().top >= node("$tag-label").getUnclippedBoundsInRoot().bottom)
+        compose.runOnIdle { width.value = UnfoldedWidth }
+        titleFits()
+        assertTrue(!compose.textLayout("$tag-value").isLineEllipsized(0))
     }
 
     @Test fun aMacroStepKeepsItsDraftAcrossBothFolds() {
@@ -105,7 +135,7 @@ class KeyboardPagesTest {
         s.saveTripleTapKey(TapKey.None)
         show()
         node("keyboard-tap-gestures-nav-row").performClick()
-        node("keyboard-tap-gestures-caption").assertTextEquals("Single taps wait briefly for another tap.")
+        node("keyboard-tap-gestures-caption").assertTextEquals("When enabled, single taps wait briefly for another tap.")
         node("keyboard-no-taps").assertDoesNotExist()
         node("keyboard-tap-gestures-row").performClick()
         node("keyboard-no-taps").assertIsDisplayed()
@@ -151,6 +181,13 @@ class KeyboardPagesTest {
         node("keyboard-layout-caption").assertTextEquals("This screen uses one row.")
         compose.runOnIdle { s.saveSidebarDocked(true) }
         node("keyboard-layout-caption").assertTextEquals("This screen uses two rows with the sidebar beside the panes, one row with it closed.")
+        node("keyboard-layout-two-rows").performClick()
+        node("keyboard-grid-width-note").assertDoesNotExist()
+        val beside = node("keyboard-key-grid-strip").fetchSemanticsNode().size.width
+        compose.runOnIdle { s.saveSidebarDocked(false) }
+        val closed = node("keyboard-key-grid-strip").fetchSemanticsNode().size.width
+        assertTrue("Two rows use the narrower bar: $beside vs $closed", beside < closed)
+        compose.runOnIdle { s.saveSidebarDocked(true) }
         compose.runOnIdle { s.saveKeyBar(listOf("Esc")) }
         node("keyboard-layout-caption").assertTextEquals("This screen uses one row.")
     }

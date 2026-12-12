@@ -37,7 +37,6 @@ import androidx.compose.ui.unit.em
 import io.github.yhzion.velo.Settings
 import io.github.yhzion.velo.ui.theme.GroupCard
 import io.github.yhzion.velo.ui.theme.GroupDivider
-import io.github.yhzion.velo.ui.theme.GroupHeader
 import io.github.yhzion.velo.ui.theme.KeyTouch
 import io.github.yhzion.velo.ui.theme.SettingRow
 import io.github.yhzion.velo.ui.theme.ShownTap
@@ -167,7 +166,6 @@ internal fun TypingSettings(s: Settings, sounds: TypingSounds) {
     tap.sounds = sounds
     tap.settings = s
     tap.group = rememberKeyCapGroup(TryTapKey)
-    GroupHeader("Typing", Modifier.testTag("keyboard-typing-header"), first = true)
     GroupCard(Modifier.testTag("keyboard-typing-group")) {
         SwitchRow("Haptic feedback", s.haptics, { on ->
             s.saveHaptics(on)

@@ -956,8 +956,8 @@ internal fun KeyMoveAnnouncement(speech: EditorSpeech) {
 /**
  * Whether the workspace's bar shows the two-row grid in this window, for the row [keys]: the core's rule
  * ([KeyLayoutRules.usesGrid]) for a window taller than wide and whether the one row fits a bar [barWidth] px wide,
- * judged as the bar judges it ([keyBarOneRowFits], with the legends measured as it measures them). [content] is
- * composed with the answer, in the same frame.
+ * judged as the bar judges it ([keyBarOneRowFits], with the legends measured as it measures them). [content] gets
+ * the layout with the sidebar closed and whether it varies at [besideWidth] with the sidebar beside the panes.
  */
 @Composable
 internal fun WithUsedLayout(keys: List<String>, barWidth: Int, besideWidth: Int = barWidth,

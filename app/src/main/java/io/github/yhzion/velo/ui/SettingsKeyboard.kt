@@ -6,7 +6,12 @@ import android.os.Build
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
-import io.github.yhzion.velo.ui.theme.NavigationRow
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.Icon
+import androidx.compose.ui.layout.Layout
 import io.github.yhzion.velo.ui.theme.VeloDialog
 import io.github.yhzion.velo.ui.theme.Feel
 import io.github.yhzion.velo.ui.theme.textAt
@@ -114,7 +119,7 @@ internal const val JoystickHorizontalCaption = "How far apart its arrows go towa
 
 internal const val SidebarLayoutNote = "This screen uses two rows with the sidebar beside the panes, one row with it closed."
 internal const val ConnectCaption = "Opens it once. You can still close it."
-internal const val TapDelay = "Single taps wait briefly for another tap."
+internal const val TapDelay = "When enabled, single taps wait briefly for another tap."
 internal const val NoTapKeys = "Choose a key for Double tap or Triple tap, or turn off tap gestures."
 internal const val NoJoystick = "Joystick is off for this layout. Add the Arrows key above to use it."
 
@@ -169,12 +174,31 @@ private fun KeyboardOverview(s: Settings, open: (SettingsLevel) -> Unit) {
     }
 }
 
-/** A long feel name must not take the space the page title needs. */
+/** Keep the value on one line. If it cannot fit beside the title, give it the whole line below. */
 @Composable
 private fun KeyboardPage(level: SettingsLevel, tag: String, summary: String, open: (SettingsLevel) -> Unit) {
-    NavigationRow(level.title, { open(level) }, tag = tag) {
-        Text(summary, Modifier.weight(1f, fill = false).testTag("$tag-value"), style = VeloTheme.type.value,
-            color = VeloTheme.surface.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val space = VeloTheme.space
+    Row(Modifier.groupBleed().shownSetting(tag).testTag("$tag-row").fillMaxWidth()
+        .heightIn(min = VeloTheme.sizes.row.coerceAtLeast(MinTouch)).clickable(role = Role.Button) { open(level) }
+        .groupInset().padding(vertical = VeloTheme.medium(6.dp)),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(space.s12)) {
+        Layout(content = {
+            Text(level.title, Modifier.testTag("$tag-label"), style = VeloTheme.type.body, color = VeloTheme.surface.text)
+            Text(summary, Modifier.testTag("$tag-value"), style = VeloTheme.type.value,
+                color = VeloTheme.surface.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }, modifier = Modifier.weight(1f)) { children, constraints ->
+            val loose = constraints.copy(minWidth = 0, minHeight = 0)
+            val title = children[0].measure(loose)
+            val value = children[1].measure(loose)
+            val end = constraints.maxWidth - value.width
+            val beside = title.width + space.s12.roundToPx() <= end
+            val height = if (beside) maxOf(title.height, value.height) else title.height + space.s4.roundToPx() + value.height
+            layout(constraints.maxWidth, height) {
+                title.placeRelative(0, if (beside) (height - title.height) / 2 else 0)
+                value.placeRelative(end, if (beside) (height - value.height) / 2 else height - value.height)
+            }
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(space.s16), tint = VeloTheme.surface.secondary)
     }
 }
 
@@ -192,8 +216,9 @@ internal const val SplitAgainRow = "keyboard-split-again"
 private fun KeyBarSettings(s: Settings) {
     val opens = LocalSettingsOpen.current.keyBarLayout
     val shown = LocalShownSetting.current
-    GroupHeader("Key bar", Modifier.testTag("keyboard-key-bar-header"), first = true)
-    WithUsedLayout(s.keyBar, workspaceKeyBarWidthPx(s), workspaceKeyBarWidthPx(s, sidebar = true)) { used, varies ->
+    val closedWidth = workspaceKeyBarWidthPx(s)
+    val besideWidth = workspaceKeyBarWidthPx(s, sidebar = true)
+    WithUsedLayout(s.keyBar, closedWidth, besideWidth) { used, varies ->
         // The page opens on the layout this window uses and stays on the chosen one: an edit that changes which layout
         // the window uses moves the dot, not the editor under the hand.
         var layout by rememberSaveable { mutableStateOf(opens ?: used) }
@@ -206,7 +231,7 @@ private fun KeyBarSettings(s: Settings) {
                 }
                 when (layout) {
                     KeyBarLayout.OneRow -> OneRowEditor(s)
-                    KeyBarLayout.TwoRows -> GridEditor(s)
+                    KeyBarLayout.TwoRows -> GridEditor(s, if (varies) besideWidth else closedWidth)
                 }
             }
             val arrows = if (layout == KeyBarLayout.OneRow) ArrowsKey in s.keyBar else ArrowsKey in rememberKeyBarGrid(s).cells
@@ -338,7 +363,7 @@ private fun OneRowEditor(s: Settings) {
  * at once; an edit that changes nothing saves nothing, so the grid stays derived.
  */
 @Composable
-private fun GridEditor(s: Settings) {
+private fun GridEditor(s: Settings, previewWidth: Int) {
     val rules = LocalKeyLayoutRules.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -360,9 +385,9 @@ private fun GridEditor(s: Settings) {
     board.save = s::saveKeyBarGrid
     board.edge = with(density) { VeloTheme.medium(KeyScrollEdge).toPx() }
     board.step = with(density) { VeloTheme.medium(KeyScrollStep).toPx() }
-    // The width the bar had the last time it showed two rows; until it has, the width it has in this window.
+    // Until the first two-row screen, use the width that would actually show two rows here.
     val lastWidth = s.twoRowWidth
-    val barWidth = lastWidth?.let { (it * density.density).roundToInt() } ?: workspaceKeyBarWidthPx(s)
+    val barWidth = lastWidth?.let { (it * density.density).roundToInt() } ?: previewWidth
     KeyEditor(s, drag, board, speech, onBar = onBar, changes = grid,
         preview = { radius ->
             Column(verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(10.dp))) {
@@ -614,16 +639,17 @@ private fun <T> JoystickRow(
  */
 @Composable
 private fun TapGestureSettings(s: Settings) {
-    GroupHeader("Tap gestures", Modifier.testTag("keyboard-tap-gestures-header"), first = true)
     GroupCard(Modifier.testTag("keyboard-tap-gestures-group")) {
-        SwitchRow("Use tap gestures", s.tapGestures, s::saveTapGestures, tag = "keyboard-tap-gestures", subtitle = TapDelay)
+        SwitchRow("Use tap gestures", s.tapGestures, s::saveTapGestures, tag = "keyboard-tap-gestures",
+            subtitle = TapDelay, subtitleLine = CaptionLine)
         if (s.tapGestures) {
             GroupDivider()
             TapKeyRow("Double tap", "keyboard-double-tap", s.doubleTapKey, s::saveDoubleTapKey)
             GroupDivider()
             TapKeyRow("Triple tap", "keyboard-triple-tap", s.tripleTapKey, s::saveTripleTapKey)
             if (s.doubleTapKey == TapKey.None && s.tripleTapKey == TapKey.None) {
-                WarningNote(NoTapKeys, Modifier.padding(bottom = VeloTheme.space.s12).testTag("keyboard-no-taps")
+                WarningNote(NoTapKeys, Modifier.groupBleed().padding(start = VeloTheme.space.s12, end = VeloTheme.space.s12, bottom = VeloTheme.space.s12)
+                    .testTag("keyboard-no-taps")
                     .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite })
             }
             if (s.doubleTapKey == TapKey.Enter || s.tripleTapKey == TapKey.Enter) {

@@ -477,13 +477,22 @@ class KeyGridEditorTest {
         assertEquals(HapticFeedbackConstants.REJECT, lastHaptic())
         compose.onNodeWithTag(keyTestTag("Esc")).assertExists()
         compose.onNodeWithTag("keyboard-last-key").assertExists()
+    }
+
+    @Test fun tappingTheOnlyGridKeyKeepsItAndAnnouncesWhy() {
+        val keyRules = FakeKeyLayoutRules(groups = BoardKeyGroups, shown = KeyGrid(1, listOf("Esc", null)), saves = null)
+        show(keyRules)
+        compose.onNodeWithTag("keyboard-last-key").assertDoesNotExist()
+        live.settle()
+        val from = live.mark()
         forgetHaptic()
         compose.onNodeWithTag("keyboard-chip-esc").performClick()
-        compose.waitForIdle()
+        live.settle()
         assertEquals(listOf("gridToggle", null, bar, "Esc"), keyRules.edits.last())
         assertEquals(HapticFeedbackConstants.REJECT, lastHaptic())
         compose.onNodeWithTag("keyboard-chip-esc").assertIsSelected()
-        compose.onNodeWithText("Keep at least one key on the bar").assertExists()
+        compose.onNodeWithText("Keep at least one key on the bar").assertIsDisplayed()
+        assertEquals(listOf(View.ACCESSIBILITY_LIVE_REGION_POLITE to listOf("Keep at least one key on the bar")), live.liveEvents(from))
         assertNull(settings.keyBarGrid)
     }
 

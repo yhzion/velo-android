@@ -46,7 +46,6 @@ import io.github.yhzion.velo.ui.theme.ActionRow
 import io.github.yhzion.velo.ui.theme.GroupCard
 import io.github.yhzion.velo.ui.theme.NavigationRow
 import io.github.yhzion.velo.ui.theme.GroupDivider
-import io.github.yhzion.velo.ui.theme.GroupHeader
 import io.github.yhzion.velo.ui.theme.VeloButton
 import io.github.yhzion.velo.ui.theme.VeloDialog
 import io.github.yhzion.velo.ui.theme.VeloTheme
@@ -60,7 +59,6 @@ internal fun MacroSettings(s: Settings) {
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var placementFailed by rememberSaveable { mutableStateOf(false) }
     val rules = LocalKeyLayoutRules.current
-    GroupHeader("Macros", Modifier.testTag("keyboard-macros-header"), first = true)
     // Rows, as every other group: a saved macro opens its editor (Appearance's Font), Create macro adds one (Remotes'
     // Add Remote…). The rows bring their height and padding; a button placed straight in the group had none (#443).
     val full = s.macros.size >= MAX_MACROS
@@ -86,7 +84,7 @@ internal fun MacroSettings(s: Settings) {
         close = { creating = false; editId = null },
         delete = { selected?.let { s.deleteMacro(it.id) }; editId = null })
     if (placementFailed) VeloDialog("Macro saved", { placementFailed = false }, "OK", { placementFailed = false },
-        text = "The key bar couldn’t fit this macro. Make room in Key bar and add it there.", tagPrefix = "macro-full")
+        text = "The macro wasn’t added to the key bar. You can add it in Key bar.", tagPrefix = "macro-full")
 }
 
 /** Creating appends a fresh id. Ask for both edits before saving either; an unsaved grid follows the row. */

@@ -965,7 +965,7 @@ class KeyBarEditorTest {
 
     @Test fun theBarSOnlyKeyHasNoRemoveAndGoesBackWhenItIsLetGoOverTheRemoveZone() {
         settings.saveKeyBar(listOf("Esc"))
-        // The core keeps one key on the bar: it refuses the removal (null), by a drop and by a tap alike.
+        // The core keeps one key on the bar: it refuses the removal (null).
         val keyRules = FakeKeyLayoutRules(drop = BarDrop.OnCell(GridCell(0, 0)), row = null)
         show(keyRules)
         assertTrue("the only key has no action: ${customActions(keyTestTag("Esc")).map { it.label }}", customActions(keyTestTag("Esc")).isEmpty())
@@ -982,14 +982,22 @@ class KeyBarEditorTest {
         // The hand is told no, as for a removal.
         assertEquals(HapticFeedbackConstants.REJECT, lastHaptic())
         compose.onNodeWithTag(keyTestTag("Esc")).assertExists()
-        // A tap on its key of the list leaves it too.
         compose.onNodeWithTag("keyboard-last-key").assertExists()
+    }
+
+    @Test fun tappingTheOnlyKeyKeepsItAndAnnouncesWhy() {
+        settings.saveKeyBar(listOf("Esc"))
+        val keyRules = FakeKeyLayoutRules(row = null)
+        show(keyRules)
+        compose.onNodeWithTag("keyboard-last-key").assertDoesNotExist()
+        live.settle()
+        val from = live.mark()
         forgetHaptic()
         compose.onNodeWithTag("keyboard-chip-esc").performClick()
-        compose.waitForIdle()
+        live.settle()
         assertEquals(HapticFeedbackConstants.REJECT, lastHaptic())
-        assertEquals(androidx.compose.ui.semantics.LiveRegionMode.Polite,
-            compose.onNodeWithTag("keyboard-last-key").fetchSemanticsNode().config[SemanticsProperties.LiveRegion])
+        compose.onNodeWithTag("keyboard-last-key").assertIsDisplayed()
+        assertEquals(listOf(View.ACCESSIBILITY_LIVE_REGION_POLITE to listOf("Keep at least one key on the bar")), live.liveEvents(from))
         assertEquals(listOf("rowToggle", listOf("Esc"), "Esc"), keyRules.edits.last())
         assertEquals(listOf("Esc"), settings.keyBar)
         compose.onNodeWithTag("keyboard-chip-esc").assertIsSelected()
