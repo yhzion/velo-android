@@ -265,6 +265,13 @@ fun fontSizeValue(size: Float): String = size.roundToInt().toString()
 /** What the line height slider is called, by a screen reader as on the row. */
 private const val LineHeightName = "Line height"
 
+/**
+ * The Line height slider's range (#907): a factor on the font's own line height in tenths, from a little tighter than
+ * the font's own to half again as tall, with the default in the middle. The font size sample sizes itself by the top of
+ * the range, so the row under it holds still while the slider moves.
+ */
+internal val LineHeightScaleRange = 0.9f..1.5f
+
 /** The factor as the row and the slider say it: one decimal and a times sign, "1.0×" at the default. */
 internal fun lineHeightValue(scale: Float): String = String.format(Locale.US, "%.1f×", scale)
 
@@ -294,7 +301,7 @@ private fun LineHeightSetting(host: SettingsHost) {
                 contentDescription = LineHeightName
                 stateDescription = value
             },
-            valueRange = 0.9f..1.5f, steps = 5,
+            valueRange = LineHeightScaleRange, steps = 5,
             onValueChangeFinished = {
                 // The same value the connect push sends: the font's own line height scaled by the saved factor.
                 host.pushSetting("fontLineHeight", effectiveLineHeight(host.rasterizer.lineHeight, s.lineHeightScale))

@@ -25,7 +25,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
@@ -84,9 +83,10 @@ internal fun FontSizePreview(host: SettingsHost) {
     val cellH = ceil(fontPx * lineHeight)
     val space = VeloTheme.space
     val shape = rounded(VeloTheme.medium(10.dp))
-    // At least three of the board's lines tall (1.55 of the size), so that the box keeps its place
-    // while the lines in it keep the terminal's own height.
-    val least = with(density) { (settings.fontSize.sp.toDp() * 1.55f * 3) } + space.s12 * 2
+    // As tall as three of the board's lines at the top of the Line height slider's range (#907), so that the box keeps
+    // its height and the rows under it hold still while the slider moves; the lines in it keep the terminal's own height.
+    val tallest = ceil(fontPx * effectiveLineHeight(fontLineHeight, LineHeightScaleRange.endInclusive))
+    val least = with(density) { (tallest * 3).toDp() } + space.s12 * 2
     Column(Modifier.fillMaxWidth().padding(top = space.s4)) {
         Box(
             Modifier.fillMaxWidth().testTag("appearance-font-sample").heightIn(min = least).clip(shape).background(backdrop.surface)

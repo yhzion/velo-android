@@ -81,6 +81,8 @@ class LineHeightSettingTest {
         assertEquals(taller, pushed.last().second as Float, 0f)
         // The factor went in: the height sent is not the font's own at 1.0×.
         assertNotEquals(effectiveLineHeight(fake.rasterizer.lineHeight, 1f), pushed.last().second as Float)
+        // Written, not only in memory and pushed: a later start reads 1.5 back, which is not the default.
+        assertEquals(1.5f, Settings(fake.context.getSharedPreferences("fidelity-settings", android.content.Context.MODE_PRIVATE)).lineHeightScale, 0f)
 
         // Back to the default: the value says so and the font's own height goes again.
         slider().performSemanticsAction(SemanticsActions.SetProgress) { it(1f) }
@@ -89,10 +91,20 @@ class LineHeightSettingTest {
         assertEquals("1.0×", valueText())
         assertEquals(effectiveLineHeight(fake.rasterizer.lineHeight, 1f), pushed.last().second as Float, 0f)
         assertEquals(2, pushed.size)
-
-        // Written, not only in memory and pushed: a later start reads the factor back.
-        assertEquals(1f, Settings(fake.context.getSharedPreferences("fidelity-settings", android.content.Context.MODE_PRIVATE)).lineHeightScale, 0f)
     }
+
+    @Test fun theSampleKeepsItsHeightAcrossTheSlidersRangeSoTheRowHoldsStill() {
+        showAppearance(mutableListOf<Pair<String, Any>>())
+        // The font size sample sits above the Line height row: a sample that grew with the factor would push the
+        // slider down under the finger while the person drags it (#907).
+        val atTheDefault = sampleHeight()
+        slider().performSemanticsAction(SemanticsActions.SetProgress) { it(1.5f) }
+        compose.waitForIdle()
+        assertEquals("the sample is as tall at 1.5× as at 1.0×", atTheDefault, sampleHeight())
+    }
+
+    /** The font size sample's box, measured in px as the screen lays it out. */
+    private fun sampleHeight(): Int = compose.onNodeWithTag("appearance-font-sample", useUnmergedTree = true).fetchSemanticsNode().size.height
 
     @Test fun theSamplesGridFollowsTheFactorAsEveryCoreDoes() {
         val pushed = mutableListOf<Pair<String, Any>>()

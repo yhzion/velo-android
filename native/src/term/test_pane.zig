@@ -3524,8 +3524,9 @@ test "pointer select: a line's copy and a triple click at its row survive a tall
     // The line the gesture selected is still the text a copy takes.
     try expectSelected(p, "beta two");
 
-    // A triple click at the same row, now a cell taller, still selects that line.
-    const at = [2]f32{ beta[0], 1 * 15 + 7 };
+    // A triple click at y = 28 is row 2 at the font's 12 px cells ("gamma") and row 1 at the new 15 px ones ("beta two"),
+    // so a hit test that kept the old cell height would select the wrong line.
+    const at = [2]f32{ beta[0], 28 };
     try std.testing.expect(p.pointerSelect(.press, at[0], at[1], 3, false).selected);
     try expectSelected(p, "beta two");
     _ = p.pointerSelect(.release, at[0], at[1], 3, false);

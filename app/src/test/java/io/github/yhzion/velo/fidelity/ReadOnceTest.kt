@@ -386,6 +386,11 @@ class ReadOnceTest {
         assertSliderRowSaysItsValueOnce("appearance-font-size", "Font size", listOf("Font size", "13"))
     }
 
+    @Test fun theLineHeightRowSaysItsValueOnce() {
+        scene("settings-appearance")
+        assertSliderRowSaysItsValueOnce("appearance-line-height", "Line height", listOf("Line height", "1.0×"))
+    }
+
     /**
      * The slider tagged `<tag>-slider` says [said], its name and its value, and is still a slider. The row's [label] and
      * its shown value are no stops, so the stop before the slider is something else and the value is heard once.
