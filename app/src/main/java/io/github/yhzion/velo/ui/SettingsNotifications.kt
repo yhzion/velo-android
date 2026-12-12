@@ -678,8 +678,9 @@ private const val VolumeName = "Activity sound volume"
  * and whether it plays a sound, which one (a menu; a pick plays it). A switch that cannot act now
  * is dimmed and takes no tap, and keeps what was saved for it (D5, #921): its notification while
  * Show background notifications is off or Android holds this kind back, its sound while Play
- * activity sounds is off. The sound menu is on only while a pick would be heard, so no pick is
- * swallowed. [stopHearing] ends a sound picked to hear it when the kind's sound is turned off.
+ * activity sounds is off. The sound menu is on only while this kind's sound and all activity sounds are on, so no
+ * pick is swallowed; whether what is picked is then heard, the phone and the kind's channel say. [stopHearing] ends
+ * a sound played to hear it when the kind's sound is turned off.
  */
 @Composable
 private fun AlertSettings(
@@ -713,7 +714,8 @@ private fun AlertSettings(
         }
         GroupDivider()
         val soundDescription = "Activity sound, ${kind.label}"
-        // A pick plays its sound, so the menu is on only while that sound would be heard: this kind's and all activity sounds on.
+        // A pick plays what an alert of the kind would sound like, so the menu is on only while this kind's sound and
+        // all activity sounds are on; whether it is then heard, the phone and the channel say.
         val canPick = soundOpen && settings.plays(kind)
         // What the menu says of why it takes no pick: this kind's sound is off, or all activity sounds are.
         val whyNot = when {

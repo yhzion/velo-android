@@ -108,11 +108,11 @@ import org.robolectric.annotation.GraphicsMode
  * Alert types, the page of the alert kinds under the two switches of the Notifications page (#921). A kind's
  * notification and its sound are each dimmed, and take no tap, while the switch above them is off or Android holds
  * that kind back, and what each kind saved stays saved (D5); the page says why over the kinds, with a Change link
- * back to the switch; a sound menu is on only while its pick would be heard, and a sound the page played to hear it
- * is the page's own to stop, by its kind. The Notifications page keeps to 620dp at the phone's width whatever Android
- * holds back, the phone and the volume: it says what is held back in one line beside the way to allow it (Android's
- * own question, and, where Velo cannot say whether Android asks again, Android's settings too), and why the sounds are
- * silent in one line that follows the ringer and Do Not Disturb as they change while the page is open.
+ * back to the switch; a sound menu is on only while its kind's sound and all activity sounds are on, and a sound the page
+ * played to hear it is the page's own to stop, by its kind. The Notifications page keeps to 620dp at the phone's width
+ * whatever Android holds back, the phone and the volume: it says what is held back in one line beside the way to allow it
+ * (Android's own question, and, where Velo cannot say whether Android asks again, Android's settings too), and why the sounds
+ * are silent in one line that follows the ringer and Do Not Disturb as they change while the page is open.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
