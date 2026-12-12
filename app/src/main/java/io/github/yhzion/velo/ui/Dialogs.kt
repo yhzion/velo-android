@@ -25,9 +25,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import io.github.yhzion.velo.HostConnection
-import io.github.yhzion.velo.ui.theme.Capsule
 import io.github.yhzion.velo.ui.theme.VeloDialog
 import io.github.yhzion.velo.ui.theme.VeloSurface
+import io.github.yhzion.velo.ui.theme.VeloTextField
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -75,10 +75,10 @@ internal fun RenameDialog(title: String, initial: String, allowEmpty: Boolean, o
     val usable = allowEmpty || name.text.isNotBlank()
     fun rename() { if (usable) { onRename(name.text.trim()); onDismiss() } }
     VeloDialog(title, onDismiss, confirmText = "Rename", onConfirm = ::rename, confirmEnabled = usable, fieldFocus = focus) {
-        // VeloTextField takes a String; this field must also retain the initial selection.
-        OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("Name") }, shape = Capsule,
-            textStyle = VeloTheme.type.body, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { rename() }), modifier = Modifier.fillMaxWidth().focusRequester(focus))
+        // The TextFieldValue keeps the initial selection, so typing replaces the name.
+        VeloTextField(name, { name = it }, Modifier.fillMaxWidth().focusRequester(focus), label = "Name",
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { rename() }),
+            tagPrefix = "rename")
         if (allowEmpty) Text("Leave it empty for the automatic name.", color = VeloTheme.surface.secondary, style = VeloTheme.type.caption)
     }
 }

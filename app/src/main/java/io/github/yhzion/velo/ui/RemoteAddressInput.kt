@@ -39,6 +39,9 @@ internal data class RemoteAddressInput(val text: String = "", private val refuse
         else -> locatorSentence(check)
     }
 
+    /** The same text without the refusal of a scan: what the person left on purpose is not shown again. */
+    fun withoutRefusal() = RemoteAddressInput(text)
+
     fun scan(payloads: List<String>): RemoteAddressInput {
         val pick = VeloCore.qrCodes(payloads.toTypedArray())
         val accepted = payloads.getOrNull(pick)?.let { checkLocator(it).url } ?: return copy(refusedQr = QrRefusal.of(pick))

@@ -189,6 +189,30 @@ class SettingsEscapeTest {
         title().assertTextEquals("Settings")
     }
 
+    @Test fun escapeInAnAddRemoteDialogWithSomethingTypedAsksBeforeItDropsIt() {
+        show(FoldedWidth, SettingsRoute(SettingsCategory.Remotes, open = SettingsOpen(addingRemote = RemoteDraft("Lab", "lab.example"))), layered = false)
+        compose.onNode(androidx.compose.ui.test.hasSetTextAction() and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("add-remote-address-field")))
+            .performTextInput(".net")
+        fun escapeTheLatestDialog() {
+            val dialog = ShadowDialog.getLatestDialog()
+            compose.runOnUiThread {
+                dialog.dispatchKeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_ESCAPE))
+                dialog.dispatchKeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_UP, NativeKeyEvent.KEYCODE_ESCAPE))
+            }
+            compose.waitForIdle()
+        }
+        escapeTheLatestDialog()
+        // The question is over the dialog: both are there, and nothing was dropped.
+        compose.onAllNodes(isDialog()).assertCountEquals(2)
+        compose.onNodeWithTag("add-remote-discard-confirm", useUnmergedTree = true).assertExists()
+        // Escape in the question keeps editing; the dialog stays.
+        escapeTheLatestDialog()
+        compose.onAllNodes(isDialog()).assertCountEquals(1)
+        compose.onNodeWithTag("add-remote-dialog", useUnmergedTree = true).assertExists()
+        title().assertTextEquals("Remotes")
+        assertEquals(0, closes)
+    }
+
     @Test fun escapeOverADialogDrawnInTheSameWindowIsTheDialogsAndMovesNothing() {
         show(FoldedWidth, SettingsRoute(SettingsCategory.Remotes, open = SettingsOpen(addingRemote = RemoteDraft("Lab", "lab.example"))))
         compose.onNodeWithTag("add-remote-dialog", useUnmergedTree = true).assertExists()

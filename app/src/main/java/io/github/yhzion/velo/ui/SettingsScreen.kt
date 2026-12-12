@@ -52,6 +52,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import io.github.yhzion.velo.R
+import io.github.yhzion.velo.AddedRemoteOffer
 import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.Settings
 import io.github.yhzion.velo.TailnetState
@@ -175,6 +176,18 @@ internal data class SettingsRoute(
     val setting: String? = null,
     val remoteId: String? = null,
 )
+
+/**
+ * Where the settings open as the [opening]th: at the Remotes page while the details of the ssh remote just added are [offer]ed and
+ * the remote was added in this opening, since the connection screen of that remote took the place of the settings and they are made
+ * again where it was added; else at the page of the settings [link] ([rexSettingsRoute]), or at the categories. An offer of an
+ * earlier opening is not this one's: a link that came after it, while the connection screen was up, is the newer request.
+ */
+internal fun settingsStart(link: String?, offer: AddedRemoteOffer?, opening: Int): SettingsRoute = when {
+    offer != null && offer.opening == opening -> SettingsRoute(category = SettingsCategory.Remotes)
+    link != null -> rexSettingsRoute(settingsLinkPath(link))
+    else -> SettingsRoute()
+}
 
 /**
  * What a page opens with besides its place: the key bar's layout the Keyboard page edits (null: the one this window

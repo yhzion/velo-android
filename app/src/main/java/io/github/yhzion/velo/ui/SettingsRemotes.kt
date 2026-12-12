@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,6 +56,7 @@ import io.github.yhzion.velo.ui.theme.MenuItem
 import io.github.yhzion.velo.ui.theme.RowIconButton
 import io.github.yhzion.velo.ui.theme.Status
 import io.github.yhzion.velo.ui.theme.SwitchRow
+import io.github.yhzion.velo.ui.theme.VeloDialog
 import io.github.yhzion.velo.ui.theme.VeloMenu
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.groupBleed
@@ -63,6 +65,7 @@ import io.github.yhzion.velo.ui.theme.statusColor
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -127,11 +130,14 @@ internal const val REMOTE_PROGRAM_COPY_LINE =
 @Composable
 internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshKey: () -> Unit) {
     val opened = LocalSettingsOpen.current
-    var adding by rememberSaveable { mutableStateOf(opened.addingRemote != null) }
+    val session = LocalSettingsSession.current
+    // What Add Remote… holds lives in the settings' session: folding the screen, or leaving the page, keeps what was typed (H1).
+    val draft = session?.slot(AddRemoteSlot) { newAddDraft(opened.addingRemote) } ?: remember { newAddDraft(opened.addingRemote) }
     var removingId by rememberSaveable { mutableStateOf<String?>(null) }
     var renamingId by rememberSaveable { mutableStateOf<String?>(null) }
-    var detailsId by rememberSaveable { mutableStateOf<String?>(null) }
     var iconId by rememberSaveable { mutableStateOf<String?>(null) }
+    // The forwarded port waiting for the answer to its question: its remote's id and its block.
+    var stopping by remember { mutableStateOf<Pair<String, String>?>(null) }
     val c = VeloTheme.surface
     val state = host.tailnetState
     // Reading the phone key is Keystore work: off the main thread, as the key page reads it.
@@ -167,12 +173,13 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
             for (remote in host.saved) {
                 key(remote.id) {
                     SavedRemoteRow(remote, menuOpen = opened.remoteMenu == remote.id, server = host.remoteServer(remote), sameServer = host.sameServerAs(remote), ago = host::ago,
+                        open = session?.let { { it.openRemote(remote.id) } },
                         // The sidebar's order (#317): its menu asks the rules only while it is open.
                         steps = { up -> remoteStep(host.reorderRules, host.saved.map { it.id }, remote.id, up) },
                         onMove = { move -> host.moveRemote(move.remote, move.before) }) { action ->
                         when (action) {
                             RemoteAction.Rename -> renamingId = remote.id
-                            RemoteAction.Details -> detailsId = remote.id
+                            RemoteAction.Details -> session?.openRemote(remote.id)
                             RemoteAction.Remove -> removingId = remote.id
                             RemoteAction.Disconnect -> host.disconnectRemote(remote.id)
                             RemoteAction.Connect -> host.connectRemote(remote.id)
@@ -191,14 +198,20 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
                                     Text(forward.label, style = VeloTheme.type.body, color = c.text)
                                     Text(forwardDetail(forward), style = VeloTheme.type.caption, color = c.secondary)
                                 }
-                                RowIconButton(Icons.Default.Close, "Stop forwarding ${forward.label}", { host.stopForward(remote, forward.block) })
+                                RowIconButton(Icons.Default.Close, "Stop forwarding ${forward.label}", { stopping = remote.id to forward.block })
                             }
                             GroupDivider()
                         }
                     }
                 }
             }
-            ActionRow(AddRemoteCommand, Icons.Default.Add, { adding = true }, tag = "remotes-add-remote-row")
+            // A remote just added over ssh: its jump hosts and proxy are set in its details, found by its id as the list now is.
+            // The host keeps the offer (not this page): the connection screen of the remote took the settings' place meanwhile.
+            host.addedOffer?.let { offer -> host.saved.firstOrNull { it.id == offer.remoteId } }?.takeIf { session != null }?.let { remote ->
+                ActionRow(addedRemoteCommand(remote), Icons.Default.Settings, { host.clearAddedOffer(); session?.openRemote(remote.id) }, tag = "remotes-added-details")
+                GroupDivider()
+            }
+            ActionRow(AddRemoteCommand, Icons.Default.Add, { draft.open = true }, tag = "remotes-add-remote-row")
         }
         // When the latest Stable the rows compare with is read (#620): with Velo's own update check, and not while it is off.
         Text(if (host.checksUpdates) SAVED_NOTE_CHECKING else SAVED_NOTE_NOT_CHECKING,
@@ -213,10 +226,21 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
                 host.pushSetting("programCopy", on)
             }, subtitle = REMOTE_PROGRAM_COPY_LINE, tag = "remotes-program-copy", paragraph = true)
         }
+        Text(REMOTE_PROGRAM_COPY_NOTE, Modifier.fillMaxWidth().testTag("remotes-program-copy-note").padding(start = VeloTheme.medium(4.dp), end = VeloTheme.medium(4.dp), top = VeloTheme.space.s8),
+            style = VeloTheme.type.caption, color = c.secondary)
     }
-    if (adding) {
-        val draft = opened.addingRemote ?: RemoteDraft()
-        AddRemoteDialog(add = host::addRemote, onDismiss = { adding = false }, label = draft.label, address = draft.address, saved = host.saved, tailnetState = state)
+    if (draft.open) {
+        AddRemoteDialog(add = { label, url, route -> host.addRemote(label, url, route, session?.generation ?: 0) }, onDismiss = { draft.open = false }, saved = host.saved, tailnetState = state, draft = draft)
+    }
+    stopping?.let { (id, block) ->
+        val remote = host.saved.firstOrNull { it.id == id }
+        val forward = remote?.let { r -> host.forwards(r).firstOrNull { it.block == block } }
+        // A forward that ended meanwhile, or a remote that was removed, has nothing to stop: no question is asked for it.
+        if (remote != null && forward != null) VeloDialog(stopForwardTitle(forward.label), onDismissRequest = { stopping = null }, text = STOP_FORWARD_NOTE, confirmText = "Stop forwarding",
+            destructive = true, tagPrefix = "stop-forward", onConfirm = {
+                stopping = null
+                host.stopForward(remote, block)
+            })
     }
     host.saved.firstOrNull { it.id == removingId }?.let { remote ->
         RemoveRemoteDialog(remote, remove = { host.removeRemote(remote.id) }, onDismiss = { removingId = null })
@@ -231,11 +255,25 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
         RemoteIconDialog(remote.label.ifEmpty { "Remote" }, remote.icon, forDevice = false, onSave = { host.setRemoteIcon(remote.id, it) },
             onDismiss = { iconId = null })
     }
-    // A remote removed meanwhile takes its panel with it.
-    host.saved.firstOrNull { it.id == detailsId }?.let { remote ->
-        host.RemoteDetails(remote, onDismiss = { detailsId = null })
-    }
 }
+
+/** The slot the settings keep Add Remote…'s draft in ([AddRemoteDraft]). */
+private val AddRemoteSlot = SettingsSlot<AddRemoteDraft>("remotes-add-remote")
+
+/** A draft for Add Remote…, open and filled when the settings were opened at it ([SettingsOpen.addingRemote]). */
+private fun newAddDraft(start: RemoteDraft?) = AddRemoteDraft(start?.label.orEmpty(), start?.address.orEmpty()).apply { open = start != null }
+
+/** What the row that offers the details of the ssh remote just added says: jump hosts and a proxy are set there. */
+internal fun addedRemoteCommand(remote: Remote) = "Set up ${remote.label.ifEmpty { "Remote" }}'s jump hosts and proxy"
+
+/** What stopping a forwarded port asks, by the forward's [label]. */
+internal fun stopForwardTitle(label: String) = "Stop forwarding $label?"
+
+/** What stopping a forwarded port costs. */
+internal const val STOP_FORWARD_NOTE = "Programs on this phone that use the port lose it. The remote can forward it again."
+
+/** What the Remote Control group says of where the other remote-driven setting is. */
+internal const val REMOTE_PROGRAM_COPY_NOTE = "Each remote has its own Rex link settings, in its details."
 
 /**
  * A row that opens a page: its icon, its name over a [line] about it, what [trailing] adds, and a
@@ -274,6 +312,7 @@ private fun PageRow(
 @Composable
 private fun SavedRemoteRow(
     remote: Remote, menuOpen: Boolean, server: RemoteServer? = null, sameServer: Boolean = false, ago: (Long) -> String = { agoText(it) }, steps: (up: Boolean) -> RemoteMove? = { null }, onMove: (RemoteMove) -> Unit = {},
+    open: (() -> Unit)? = null,
     onAction: (RemoteAction) -> Unit,
 ) {
     val c = VeloTheme.surface
@@ -289,6 +328,14 @@ private fun SavedRemoteRow(
             .padding(start = VeloTheme.space.s16, end = VeloTheme.space.s4, top = VeloTheme.space.s8, bottom = VeloTheme.space.s8),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.medium(14.dp)),
     ) {
+        // A tap on the remote itself opens its details; the menu button beside it keeps the quick actions.
+        // The tap is a node of its own under the row's words, so the name and the address keep their own stops and are
+        // not merged into one that says the name again inside the address.
+        Box(Modifier.weight(1f).testTag("saved-remote-open-$name")) {
+        if (open != null) Box(Modifier.matchParentSize().clickable(role = Role.Button, onClick = open).semantics { contentDescription = "Open details of $name" })
+        Row(
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.medium(14.dp)),
+        ) {
         Icon(painterResource(remoteIconDrawable(remote.icon, forDevice = false)), null, Modifier.size(VeloTheme.medium(22.dp)).testTag("saved-remote-icon-$name"), tint = if (remote.disconnected) c.disabled else c.accent)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(2.dp))) {
             Text(name, Modifier.fillMaxWidth().testTag("saved-remote-name-$name"), style = VeloTheme.type.body, color = ink,
@@ -298,6 +345,8 @@ private fun SavedRemoteRow(
             if (sameServer) Text(SAME_SERVER_NOTE, Modifier.fillMaxWidth().testTag("saved-remote-same-server-$name"), style = VeloTheme.type.caption,
                 color = if (remote.disconnected) c.disabled else c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (server != null) OlderServerLine(name, server, ago)
+        }
+        }
         }
         Box {
             RowIconButton(Icons.Default.MoreHoriz, "Actions for $name", { menu = true }, Modifier.testTag("saved-remote-menu-$name"))

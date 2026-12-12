@@ -421,7 +421,11 @@ class SettingsShellTest {
         field("add-remote-label").assert(hasText("Studio"))
         field("add-remote-address").assert(hasText("https://studio.example"))
 
+        // What was written is not dropped by Cancel alone: it asks first, and the link still waits for that question too.
         compose.onNodeWithTag("add-remote-cancel").performClick()
+        compose.waitForIdle()
+        title().assertTextEquals("Remotes")
+        compose.onNodeWithTag("add-remote-discard-confirm").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("add-remote-dialog").assertDoesNotExist()
         title().assertTextEquals("Key bar")

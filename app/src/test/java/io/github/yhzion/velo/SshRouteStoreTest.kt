@@ -98,13 +98,12 @@ class SshRouteStoreTest {
         assertNull(store.sshRoute("ssh://Me@lab.example:2222"))
     }
 
-    @Test fun aProxyPasswordIsNeverKeptInThePreferences() {
+    @Test fun aProxyIsKeptWithoutAnyPasswordInThePreferences() {
         val prefs = FakePrefs()
         assertTrue(HostStore(prefs).saveSshRoute(lab,
-            SshRouteDraft(scheme = ProxyScheme.Http, host = "proxy.example", port = "3128", username = "alice", password = "hunter2")))
+            SshRouteDraft(scheme = ProxyScheme.Http, host = "proxy.example", port = "3128", username = "alice")))
         val text = text(prefs)
         assertTrue(text, text.contains("\"username\":\"alice\""))
-        assertFalse(text, text.contains("hunter2"))
         assertFalse(text, text.contains("password"))
         assertEquals(SshProxy(ProxyScheme.Http, "proxy.example", 3128, "alice"), HostStore(prefs).sshRoute(lab)!!.proxy)
     }

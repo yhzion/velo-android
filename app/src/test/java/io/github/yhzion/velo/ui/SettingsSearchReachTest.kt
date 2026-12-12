@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalContext
@@ -99,6 +100,9 @@ class SettingsSearchReachTest {
                 OpenLinksSwitch(false) {}
                 TabStartsEditor(store, remote)
                 SshRouteRows(true, {}, SshRouteDraft(), {}, fake.saved, remote.url, "remote-details")
+                // What the phone keeps for the login, as SshDetails draws it: the host key's row takes the ask.
+                val hostKey = sshDetailRows("lab.example:22", "ssh-ed25519 SHA256:abc", null, false, 0L, { "" }).first()
+                DetailRow(hostKey, remember { FocusRequester() }, takesFocus = false, onFocus = {}, forgetEnabled = true) {}
             }
         }
     }
@@ -188,6 +192,7 @@ class SettingsSearchReachTest {
         "Connect through Velo's own Tailscale node" to route(Remotes, Device, "tailscale-node"),
         "Control server" to route(Remotes, Device, CONTROL_SERVER),
         "Send logs to Tailscale" to route(Remotes, Device, "tailscale-send-logs"),
+        "Log out" to route(Remotes, Device, "tailscale-log-out"),
         "Node name" to route(Remotes, Device, "tailscale-name"),
         "Sidebar icon" to route(Remotes, Device, "tailscale-icon"),
         SSH_KEY_ROW to route(Remotes, SshKey),
@@ -196,10 +201,11 @@ class SettingsSearchReachTest {
         "Add Remote" to route(Remotes, setting = "remotes-add-remote-row"),
         REMOTE_PROGRAM_COPY to route(Remotes, setting = "remotes-program-copy"),
         REMOTE_OPEN_LINKS to route(Remotes, RemoteDetails, "remote-details-open-links"),
-        TAB_STARTS_TITLE to route(Remotes, RemoteDetails),
+        TAB_STARTS_TITLE to route(Remotes, RemoteDetails, "remote-details-tab-starts"),
         "Proxy" to route(Remotes, RemoteDetails, "remote-details-advanced"),
         "Jump hosts" to route(Remotes, RemoteDetails, "remote-details-advanced"),
-        "Host key" to route(Remotes, RemoteDetails),
+        "Add jump host" to route(Remotes, RemoteDetails, "remote-details-advanced"),
+        "Host key" to route(Remotes, RemoteDetails, "remote-details-host-key"),
         "Updates" to route(About, Updates),
         "Check for updates automatically" to route(About, Updates, "updates-auto-check"),
         "Notify me about updates" to route(About, Updates, "updates-notify"),
@@ -247,6 +253,8 @@ class SettingsSearchReachTest {
             settings.savePaneHighlight(PaneHighlight(null, 0x7FA6F5))
             // A control server of the person's own: the Control server row is on the page.
             settings.tailnetControl.select("https://hs.example")
+            // Logged in to it: Log out is on the page.
+            settings.tailnetControl.signedIn()
             // Background running already allowed: the battery row says so rather than asking (BackgroundSettings).
             shadowOf(context.getSystemService(PowerManager::class.java)).setIgnoringBatteryOptimizations(context.packageName, true)
         }
@@ -278,6 +286,7 @@ class SettingsSearchReachTest {
             "Sound volume" to route(Notifications, setting = "notifications-sounds"),
             "Battery" to route(Notifications, setting = "notifications-stay-connected"),
             "Control server" to route(Remotes, Device, CONTROL_SERVER),
+            "Log out" to route(Remotes, Device, "tailscale-node"),
         )
         assertEquals(waiting.keys, SettingsCatalog.filter { it.needs(fake.settings, node) != null }.map { it.title }.toSet())
         val wrong = mutableListOf<String>()
@@ -342,6 +351,7 @@ class SettingsSearchReachTest {
     private val ownedBy = KeyFeelPreset.entries.associate { "keyboard-feel-${it.setting}" to "keyboard-feel" } + mapOf(
         "keyboard-key-bar" to "keyboard-layout",
         "remote-details" to "remote-details-advanced",
+        "remote-details-proxy-signin" to "remote-details-advanced",
     )
 
     /** A row that a setting the catalog has goes to, by its tag today. */

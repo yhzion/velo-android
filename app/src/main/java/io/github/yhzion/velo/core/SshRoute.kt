@@ -19,7 +19,7 @@ enum class ProxyScheme(val label: String) {
 /**
  * The proxy an ssh login is reached through (#886): its [scheme], the [host] and [port] it listens on, and the [username] it asks
  * for ("" for none), the host and the username as they were typed, trimmed; an IPv6 [host] without the brackets an address writes
- * around it. It has no password: the one typed is never kept ([SshRouteDraft]), so no saved form has a field for it.
+ * around it. It has no password: Velo asks for it when the proxy requires sign-in and never keeps it ([SshRouteDraft]).
  */
 @Serializable
 data class SshProxy(val scheme: ProxyScheme, val host: String, val port: Int, val username: String = "")
@@ -39,8 +39,7 @@ data class SshRoute(val jumps: List<String> = emptyList(), val proxy: SshProxy? 
 /**
  * What the Advanced rows hold for an ssh login while they are edited (#886): the jump hosts added so far, in their order; the one
  * being typed ([typed]), which is not one of them until it is added ([withTypedHopAdded]); and the proxy, its [scheme] null for none
- * and its [port] as typed. It lives in memory only: [password] is the proxy's, which goes when the draft is saved ([route]) and must
- * never reach a saved state or the preferences.
+ * and its [port] as typed. It has no field for the proxy's password: Velo asks for it when a proxy requires sign-in, and never keeps it.
  */
 data class SshRouteDraft(
     val jumps: List<String> = emptyList(),
@@ -49,12 +48,7 @@ data class SshRouteDraft(
     val host: String = "",
     val port: String = "",
     val username: String = "",
-    val password: String = "",
-) {
-    // It may hold the proxy's password: never in a log or a test's message.
-    override fun toString() =
-        "SshRouteDraft(jumps=$jumps, typed=$typed, scheme=$scheme, host=$host, port=$port, username=$username)"
-}
+)
 
 /** The draft that edits [route]: what it keeps fills the rows, and nothing is typed. */
 fun SshRoute.draft(): SshRouteDraft =
