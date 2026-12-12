@@ -4,6 +4,7 @@ import io.github.yhzion.velo.TabStart
 import io.github.yhzion.velo.LOCAL_NETWORK_STATUS
 import io.github.yhzion.velo.core.PaneJump
 import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.core.ForwardInfo
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
 
@@ -471,6 +472,10 @@ sealed interface PaletteAction {
     data class GoToTab(val remote: Remote, val session: String, val tab: String) : PaletteAction
     /** Create a new session on [remote] and switch to it (#645). */
     data class NewSessionOn(val remote: Remote) : PaletteAction
+    /** Close the running forward [forward] of [remote] from the palette (#909). */
+    data class CloseForward(val remote: Remote, val forward: ForwardInfo) : PaletteAction
+    /** Close every forward the palette's Close Port Forward rows listed ([targets], #909). */
+    data class CloseAllForwards(val targets: List<PaletteForward>) : PaletteAction
 }
 
 const val AddRemoteCommand = "Add Remote…"
