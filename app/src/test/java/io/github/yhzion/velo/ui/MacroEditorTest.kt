@@ -1,5 +1,15 @@
 package io.github.yhzion.velo.ui
 
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
+import androidx.compose.ui.geometry.Offset
+import android.view.KeyEvent
+import org.robolectric.shadows.ShadowDialog
 import android.app.Application
 import android.content.Context
 import android.view.View
@@ -49,6 +59,8 @@ class MacroEditorTest {
     @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
     private val settings = Settings(RuntimeEnvironment.getApplication().getSharedPreferences("macro-editor", Context.MODE_PRIVATE))
 
+    private fun input(name: String) = compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("macro-$name-field")), useUnmergedTree = true)
+
     @Test fun macroChipTogglesPlacementByLabelInEitherLayout() {
         val layout = FakeKeyLayoutRules(groups = BoardKeyGroups)
         val bar = settings.keyBar
@@ -58,7 +70,7 @@ class MacroEditorTest {
             CompositionLocalProvider(LocalTypingFeelRules provides FakeTypingFeelRules(), LocalKeyLayoutRules provides layout,
                 LocalReorderRules provides FakeReorderRules(), LocalSettingsOpen provides SettingsOpen(keyBarLayout = KeyBarLayout.OneRow)) {
                 VeloTheme(UiSize.Medium) {
-                    Column(Modifier.verticalScroll(rememberScrollState())) { KeyboardSettings(settings, BoardTypingSounds) }
+                    Column(Modifier.verticalScroll(rememberScrollState())) { KeyboardSettings(settings, BoardTypingSounds, SettingsLevel.KeyBar) }
                 }
             }
         }
@@ -84,9 +96,9 @@ class MacroEditorTest {
         val restoration = StateRestorationTester(compose)
         restoration.setContent { VeloTheme(UiSize.Medium) { Column { MacroSettings(settings) } } }
         compose.onNodeWithText("Create macro").performClick()
-        compose.onNodeWithTag("macro-name").performTextReplacement("복구")
+        input("name").performTextReplacement("복구")
         compose.onNodeWithText("Add text").performClick()
-        compose.onNodeWithTag("macro-text").performTextReplacement("  복구  ")
+        input("text").performTextReplacement("  복구  ")
         restoration.emulateSavedInstanceStateRestore()
         compose.runOnIdle { assertTrue(settings.macros.isEmpty()) }
         compose.onNodeWithTag("macro-step-confirm").performClick()
@@ -123,10 +135,100 @@ class MacroEditorTest {
         row.assertDoesNotExist()
     }
 
+    private fun dismissBy(code: Int) {
+        compose.waitForIdle()
+        val window = ShadowDialog.getLatestDialog()
+        compose.runOnUiThread {
+            window.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+            window.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        }
+        compose.waitForIdle()
+    }
+
+    @Test fun aDirtyStepAndItsParentSurviveEscapeBackAndOutsideTapsUntilDiscarded() {
+        compose.setContent { VeloTheme(UiSize.Small) { Column { MacroSettings(settings) } } }
+        compose.onNodeWithText("Create macro").performClick()
+        input("name").performTextReplacement("Build")
+        compose.onNodeWithText("Add key combination").performClick()
+        compose.onNodeWithText("Alt").performClick().assertIsOn()
+        dismissBy(KeyEvent.KEYCODE_ESCAPE)
+        compose.onNodeWithTag("macro-discard-cancel").performClick()
+        compose.onNodeWithText("Alt").assertIsOn()
+        compose.onNodeWithTag("macro-step-scrim", true).performTouchInput { click(Offset(2f, 2f)) }
+        compose.onNodeWithTag("macro-discard-confirm").performClick()
+        input("name").assertTextContains("Build")
+        dismissBy(KeyEvent.KEYCODE_BACK)
+        compose.onNodeWithTag("macro-discard-cancel").performClick()
+        compose.onNodeWithTag("macro-editor-scrim", true).performTouchInput { click(Offset(2f, 2f)) }
+        compose.onNodeWithTag("macro-discard-cancel").performClick()
+        input("name").assertTextContains("Build")
+        dismissBy(KeyEvent.KEYCODE_ESCAPE)
+        compose.onNodeWithTag("macro-discard-confirm").performClick()
+        input("name").assertDoesNotExist()
+        assertTrue(settings.macros.isEmpty())
+    }
+
+    private fun createOnBar(layout: KeyLayoutRules) {
+        compose.setContent {
+            CompositionLocalProvider(LocalKeyLayoutRules provides layout) {
+                VeloTheme(UiSize.Small) { Column { MacroSettings(settings) } }
+            }
+        }
+        compose.onNodeWithText("Create macro").performClick()
+        input("name").performTextReplacement("All")
+        compose.onNodeWithText("Add to key bar").performClick()
+        compose.onNodeWithText("Add key combination").performClick()
+        for (mod in listOf("Alt", "Shift", "Ctrl")) compose.onNodeWithText(mod).performClick()
+        compose.onNodeWithText("Select key").performClick()
+        input("search").performTextReplacement("escape")
+        compose.onNodeWithText("Tab").assertDoesNotExist()
+        compose.onNodeWithTag("macro-pick-Esc").performClick()
+        compose.onNodeWithTag("macro-step-confirm").performClick()
+        assertTrue(compose.onNodeWithTag("macro-edit-0").getBoundsInRoot().height >= 48.dp)
+        for (action in listOf("Move step 1 up", "Move step 1 down", "Remove step 1")) {
+            assertTrue(compose.onNodeWithContentDescription(action).getBoundsInRoot().height >= 48.dp)
+        }
+        compose.onNodeWithTag("macro-editor-confirm").performClick()
+        compose.waitForIdle()
+        assertEquals("key Ctrl+Alt+Shift+Esc", settings.macros.single().source)
+    }
+
+    @Test fun aNewMacroGoesOnBothSavedLayoutsByItsId() {
+        val before = settings.keyBar
+        settings.saveKeyBarGrid("Esc;Tab")
+        val layout = object : FakeKeyLayoutRules() {
+            override fun rowToggle(keys: List<String>, key: String) = listOf(key) + keys
+            override fun gridToggle(saved: String?, keys: List<String>, key: String) = "Esc,$key;Tab,"
+        }
+        createOnBar(layout)
+        val id = settings.macros.single().id
+        assertEquals(listOf(id) + before, settings.keyBar)
+        assertEquals("Esc,$id;Tab,", settings.keyBarGrid)
+    }
+
+    @Test fun aRefusedGridEditLeavesBothLayoutsAloneAndKeepsTheMacro() {
+        val before = settings.keyBar
+        settings.saveKeyBarGrid("Esc;Tab")
+        createOnBar(FakeKeyLayoutRules(row = listOf("Esc"), saves = null))
+        compose.onNodeWithTag("macro-full-title").assertTextEquals("Macro saved")
+        assertEquals(before, settings.keyBar)
+        assertEquals("Esc;Tab", settings.keyBarGrid)
+    }
+
+    @Test fun aNewMacroLeavesTheDerivedGridFollowingItsRow() {
+        val layout = object : FakeKeyLayoutRules() {
+            override fun rowToggle(keys: List<String>, key: String) = keys + key
+        }
+        createOnBar(layout)
+        assertEquals(settings.macros.single().id, settings.keyBar.last())
+        assertEquals(null, settings.keyBarGrid)
+        assertTrue(layout.edits.isEmpty())
+    }
+
     @Test fun explicitReturnAndLineFeedCanBePickedInSequence() {
         compose.setContent { VeloTheme(UiSize.Medium) { Column { MacroSettings(settings) } } }
         compose.onNodeWithText("Create macro").performClick()
-        compose.onNodeWithTag("macro-name").performTextReplacement("CRLF")
+        input("name").performTextReplacement("CRLF")
         for (choice in listOf("Return (CR)", "Line feed (LF)")) {
             compose.onNodeWithText("Add key combination").performClick()
             compose.onNodeWithText("Ctrl").performClick()
@@ -144,7 +246,7 @@ class MacroEditorTest {
         compose.setContent { VeloTheme(UiSize.Medium) { Column { MacroSettings(settings) } } }
         compose.onNodeWithText("Create macro").performClick()
         val save = compose.onNodeWithTag("macro-editor-confirm")
-        val name = compose.onNodeWithTag("macro-name")
+        val name = input("name")
         fun click(label: String) = compose.onNodeWithText(label).performClick()
         val apply = compose.onNodeWithTag("macro-step-confirm")
         save.assertIsNotEnabled()
@@ -155,7 +257,7 @@ class MacroEditorTest {
         click("Select key"); click("B")
         apply.performClick()
         click("Add text")
-        val text = compose.onNodeWithTag("macro-text")
+        val text = input("text")
         text.performTextReplacement("line\nkey Enter")
         apply.assertIsNotEnabled()
         text.performTextReplacement(" 한글  abc ")
@@ -169,8 +271,10 @@ class MacroEditorTest {
         click("1. Text: “ 한글  abc ”")
         text.performTextReplacement("discard")
         compose.onNodeWithTag("macro-step-cancel").performClick()
+        compose.onNodeWithTag("macro-discard-confirm").performClick()
         compose.onNodeWithContentDescription("Remove step 2").performClick()
         compose.onNodeWithTag("macro-editor-cancel").performClick()
+        compose.onNodeWithTag("macro-discard-confirm").performClick()
         compose.runOnIdle { assertEquals(created, settings.macros.single()) }
         compose.onNodeWithContentDescription("Edit 표시").performClick()
         name.performTextReplacement("Next")
@@ -180,9 +284,10 @@ class MacroEditorTest {
             assertEquals(originalBar, settings.keyBar)
         }
         compose.onNodeWithContentDescription("Edit Next").performClick()
+        name.performTextReplacement("Still editing")
         compose.onNodeWithText("Delete macro").performClick()
         compose.onNodeWithText("Cancel").performClick()
-        compose.onNodeWithContentDescription("Edit Next").performClick()
+        name.assertTextContains("Still editing")
         compose.onNodeWithText("Delete macro").performClick()
         compose.onNodeWithText("Delete").performClick()
         compose.runOnIdle { assertTrue(settings.macros.isEmpty()) }

@@ -87,6 +87,8 @@ class TypingSettingsTest {
         settings.onKeySoundSetting = { sounds.calls += "changed" }
     }
 
+    private val level = mutableStateOf<SettingsLevel?>(SettingsLevel.KeyFeel)
+
     private fun show() {
         compose.setContent {
             CompositionLocalProvider(
@@ -96,7 +98,7 @@ class TypingSettingsTest {
                 LocalUptimeMillis provides { compose.mainClock.currentTime.also { timeAsked += it } },
             ) {
                 VeloTheme(UiSize.Medium) {
-                    if (pageShown) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings, sounds) }
+                    if (pageShown) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings, sounds, level.value) }
                 }
             }
         }
@@ -182,7 +184,9 @@ class TypingSettingsTest {
         show()
         node("keyboard-haptics-caption").assertTextEquals("Each key clicks as it goes down and comes back up.")
         node("keyboard-key-sounds-caption").assertTextEquals("Only while your phone's sound is on.")
+        compose.runOnIdle { level.value = null }
         node("keyboard-keep-open-row").assertIsOff()
+        compose.runOnIdle { level.value = SettingsLevel.KeyFeel }
         node("keyboard-haptics-row").assertIsOn()
         node("keyboard-key-sounds-row").assertIsOn()
     }
@@ -496,12 +500,15 @@ class TypingSettingsTest {
 
     @Test fun keepKeyboardOpenIsNoChangeOfTheFeel() {
         show()
-        node("keyboard-keep-open-row").performScrollTo().performClick()
+        level.value = null
+        node("keyboard-keep-open-row").assertIsOff().performScrollTo().performClick()
         compose.waitForIdle()
         assertTrue(settings.keepKeyboard)
+        compose.runOnIdle { level.value = SettingsLevel.KeyFeel }
+        compose.waitForIdle()
         assertTrue(typing.tapAsked.isEmpty())
         assertTrue(out.played.isEmpty())
-        assertEquals(listOf("bar shown"), sounds.calls)
+        assertEquals(listOf("bar shown", "bar gone", "bar shown"), sounds.calls)
     }
 
     @Test fun theAnsweringTapShowsTabGoingDownAndComingBackUp() {

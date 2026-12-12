@@ -62,7 +62,7 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * Settings › Keyboard › Typing › Open keyboard from its button only (#654). Off, a tap on the pane that takes the keys
  * opens the keyboard, as before. On, a tap on a pane selects it and never shows the keyboard, also on the pane that
- * takes the keys already; the rail's Keyboard button still opens it. The switch sits under Keep keyboard open, off until
+ * takes the keys already; the rail's Keyboard button still opens it. The switch sits under the session connection switch, off until
  * it is turned on.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -174,13 +174,13 @@ class PaneTapButtonOnlyTest {
         node("keyboard-button-only-row").performScrollTo().assertIsOff()
         node("keyboard-button-only-label").assertTextEquals("Open keyboard from its button only")
         node("keyboard-button-only-caption").assertTextEquals("A tap on a pane only selects it.")
-        // Haptic feedback, the row after it, in sight too: a row the page has not reached yet is not placed.
-        node("keyboard-haptics-row").performScrollTo()
+        // Key feel & sounds, the row after it, in sight too: a row the page has not reached yet is not placed.
+        node("keyboard-key-feel-nav-row").performScrollTo()
         val keep = node("keyboard-keep-open-row").getBoundsInRoot()
         val row = node("keyboard-button-only-row").getBoundsInRoot()
-        val haptics = node("keyboard-haptics-row").getBoundsInRoot()
-        assertTrue("under Keep keyboard open: $keep, $row", row.top > keep.top)
-        assertTrue("over Haptic feedback: $row, $haptics", row.top < haptics.top)
+        val feel = node("keyboard-key-feel-nav-row").getBoundsInRoot()
+        assertTrue("under the session connection switch: $keep, $row", row.top > keep.top)
+        assertTrue("over Key feel & sounds: $row, $feel", row.top < feel.top)
         node("keyboard-button-only-row").performClick()
         compose.waitForIdle()
         node("keyboard-button-only-row").assertIsOn()

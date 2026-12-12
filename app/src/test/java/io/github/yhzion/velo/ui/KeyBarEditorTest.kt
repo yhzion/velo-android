@@ -101,13 +101,13 @@ class KeyBarEditorTest {
      * list at once, with its scroll offered to what lies on it ([LocalPageScroll], #392); else a plain scrolling column.
      */
     @Composable
-    private fun Page(pageHeight: Dp?, offered: Boolean) {
-        if (pageHeight == null) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings, BoardTypingSounds) }
+    private fun Page(pageHeight: Dp?, offered: Boolean, level: SettingsLevel) {
+        if (pageHeight == null) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings, BoardTypingSounds, level) }
         else {
             val scroll = rememberPageScroll().also { page = it }
             // A page that scrolls and does not offer its scroll is one the editor cannot scroll.
             Column(Modifier.fillMaxWidth().height(pageHeight).pageScroll(scroll)) {
-                CompositionLocalProvider(LocalPageScroll provides scroll.takeIf { offered }) { KeyboardSettings(settings, BoardTypingSounds) }
+                CompositionLocalProvider(LocalPageScroll provides scroll.takeIf { offered }) { KeyboardSettings(settings, BoardTypingSounds, level) }
             }
         }
     }
@@ -120,7 +120,7 @@ class KeyBarEditorTest {
 
     private fun show(
         keyRules: KeyLayoutRules, reorder: FakeReorderRules = FakeReorderRules(), opens: KeyBarLayout? = KeyBarLayout.OneRow, pageHeight: Dp? = null,
-        offered: Boolean = true,
+        offered: Boolean = true, level: SettingsLevel = SettingsLevel.KeyBar,
     ) {
         compose.setContent {
             view = live.attach(LocalView.current)
@@ -132,7 +132,7 @@ class KeyBarEditorTest {
                 // The answers chosen for the key feel table (#384): constants, which the view records.
                 LocalKeyFeelRules provides FakeKeyFeelRules(byMoment = EditorFeels),
             ) {
-                VeloTheme(UiSize.Medium) { Page(pageHeight, offered) }
+                VeloTheme(UiSize.Medium) { Page(pageHeight, offered, level) }
             }
         }
         compose.waitForIdle()
@@ -272,7 +272,7 @@ class KeyBarEditorTest {
     }
 
     @Test fun typingHasKeySoundsOnUntilTurnedOffAndSaysWhatEachSwitchDoes() {
-        show(FakeKeyLayoutRules())
+        show(FakeKeyLayoutRules(), level = SettingsLevel.KeyFeel)
         compose.onNodeWithTag("keyboard-haptics-caption", useUnmergedTree = true).assertTextEquals("Each key clicks as it goes down and comes back up.")
         compose.onNodeWithTag("keyboard-key-sounds-caption", useUnmergedTree = true).assertTextEquals("Only while your phone's sound is on.")
         assertTrue(settings.keySounds)
@@ -965,7 +965,7 @@ class KeyBarEditorTest {
 
     @Test fun theBarSOnlyKeyHasNoRemoveAndGoesBackWhenItIsLetGoOverTheRemoveZone() {
         settings.saveKeyBar(listOf("Esc"))
-        // The core keeps one key on the bar: it refuses the removal (null), by a drop and by a tap alike.
+        // The core keeps one key on the bar: it refuses the removal (null).
         val keyRules = FakeKeyLayoutRules(drop = BarDrop.OnCell(GridCell(0, 0)), row = null)
         show(keyRules)
         assertTrue("the only key has no action: ${customActions(keyTestTag("Esc")).map { it.label }}", customActions(keyTestTag("Esc")).isEmpty())
@@ -982,9 +982,22 @@ class KeyBarEditorTest {
         // The hand is told no, as for a removal.
         assertEquals(HapticFeedbackConstants.REJECT, lastHaptic())
         compose.onNodeWithTag(keyTestTag("Esc")).assertExists()
-        // A tap on its key of the list leaves it too.
+        compose.onNodeWithTag("keyboard-last-key").assertExists()
+    }
+
+    @Test fun tappingTheOnlyKeyKeepsItAndAnnouncesWhy() {
+        settings.saveKeyBar(listOf("Esc"))
+        val keyRules = FakeKeyLayoutRules(row = null)
+        show(keyRules)
+        compose.onNodeWithTag("keyboard-last-key").assertDoesNotExist()
+        live.settle()
+        val from = live.mark()
+        forgetHaptic()
         compose.onNodeWithTag("keyboard-chip-esc").performClick()
-        compose.waitForIdle()
+        live.settle()
+        assertEquals(HapticFeedbackConstants.REJECT, lastHaptic())
+        compose.onNodeWithTag("keyboard-last-key").assertIsDisplayed()
+        assertEquals(listOf(View.ACCESSIBILITY_LIVE_REGION_POLITE to listOf("Keep at least one key on the bar")), live.liveEvents(from))
         assertEquals(listOf("rowToggle", listOf("Esc"), "Esc"), keyRules.edits.last())
         assertEquals(listOf("Esc"), settings.keyBar)
         compose.onNodeWithTag("keyboard-chip-esc").assertIsSelected()

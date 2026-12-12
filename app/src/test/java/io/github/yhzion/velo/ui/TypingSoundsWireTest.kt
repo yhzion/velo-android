@@ -90,7 +90,7 @@ class TypingSoundsWireTest {
                 LocalKeyFeelRules provides FakeKeyFeelRules(), LocalKeyStrokeRules provides FakeKeyStrokeRules(), LocalHapticOutput provides RecordingHapticOutput(),
             ) {
                 VeloTheme(UiSize.Medium) {
-                    if (pageShown) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(host.settings, host.typingSounds) }
+                    if (pageShown) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(host.settings, host.typingSounds, SettingsLevel.KeyFeel) }
                 }
             }
         }

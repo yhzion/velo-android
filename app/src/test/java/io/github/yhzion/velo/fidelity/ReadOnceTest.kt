@@ -67,6 +67,7 @@ import io.github.yhzion.velo.ui.ComposerDraft
 import io.github.yhzion.velo.ui.FakeRemoteIconRules
 import io.github.yhzion.velo.ui.LocalRemoteIconRules
 import io.github.yhzion.velo.ui.SettingsCategory
+import io.github.yhzion.velo.ui.SettingsLevel
 import io.github.yhzion.velo.ui.SettingsPanel
 import io.github.yhzion.velo.ui.SettingsRoute
 import io.github.yhzion.velo.ui.TapKey
@@ -115,6 +116,16 @@ class ReadOnceTest {
         }
     }
 
+    private fun showKeyBar() = show {
+        val context = LocalContext.current
+        val host = remember {
+            FakeSettingsHost(context).apply {
+                settings.saveKeyBar(listOf("/", "Ctrl", "Esc", "Tab", "Left", "Down", "Up", "Right", "Enter", "Shift", "Space", "Backspace"))
+            }
+        }
+        VeloTheme(UiSize.Medium) { SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.KeyBar)) }
+    }
+
     private fun scene(name: String) = show { FidelityScenes.getValue(name)() }
 
     /** What the node tagged [tag] says, scrolled into view first. */
@@ -147,7 +158,7 @@ class ReadOnceTest {
             val layer = remember { OverlayLayer() }
             VeloTheme(UiSize.Medium) {
                 OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
-                    SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Keyboard))
+                    SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.TapGestures))
                 }
             }
         }
@@ -168,7 +179,7 @@ class ReadOnceTest {
             val layer = remember { OverlayLayer() }
             VeloTheme(UiSize.Medium) {
                 OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
-                    SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Keyboard))
+                    SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.TapGestures))
                 }
             }
         }
@@ -266,7 +277,7 @@ class ReadOnceTest {
             val layer = remember { OverlayLayer() }
             VeloTheme(UiSize.Medium) {
                 OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
-                    SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Keyboard))
+                    SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.TapGestures))
                 }
             }
         }
@@ -434,7 +445,7 @@ class ReadOnceTest {
     }
 
     @Test fun aKeyOfTheKeyBarSPreviewIsNamedOnce() {
-        scene("settings-keyboard-one-row")
+        showKeyBar()
         assertEquals(listOf("Escape"), said("key-esc"))
         assertEquals(listOf("Control"), said("key-ctrl"))
         assertEquals(listOf("Slash"), said("key-slash"))
@@ -442,7 +453,7 @@ class ReadOnceTest {
     }
 
     @Test fun aKeyOfTheListIsNamedOnceWithItsState() {
-        scene("settings-keyboard-one-row")
+        showKeyBar()
         // A key that is on the bar says so first, as a chosen one of any list does.
         assertEquals(listOf("Selected", "Escape"), said("keyboard-chip-esc"))
         assertEquals(listOf("Not selected", "Alt"), said("keyboard-chip-alt"))

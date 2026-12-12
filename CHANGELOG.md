@@ -4,6 +4,12 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+
+- Keyboard: the key bar, macros, key feel and tap gestures have their own pages. Keys on the bar stay bright. Velo asks before resetting two rows or discarding a macro draft.
+
+## 2.37.0 - 2026-12-12
+
 ### Added
 
 - Ports: the command palette lists the running port forwards of every connected remote, from any session, and closes one, some, or all of them.

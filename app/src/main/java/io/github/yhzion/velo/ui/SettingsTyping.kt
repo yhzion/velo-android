@@ -1,6 +1,5 @@
 package io.github.yhzion.velo.ui
 
-import android.os.Build
 import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -38,7 +37,6 @@ import androidx.compose.ui.unit.em
 import io.github.yhzion.velo.Settings
 import io.github.yhzion.velo.ui.theme.GroupCard
 import io.github.yhzion.velo.ui.theme.GroupDivider
-import io.github.yhzion.velo.ui.theme.GroupHeader
 import io.github.yhzion.velo.ui.theme.KeyTouch
 import io.github.yhzion.velo.ui.theme.SettingRow
 import io.github.yhzion.velo.ui.theme.ShownTap
@@ -147,7 +145,7 @@ private class AnsweringTap(private val scope: CoroutineScope, private val uptime
 }
 
 /**
- * Typing: Keep keyboard open, Open keyboard from its button only (#654), Haptic feedback and Key sounds; under Key
+ * Key feel & sounds: Haptic feedback and Key sounds; under Key
  * sounds, what keeps them silent now (a phone on vibrate or muted, an audio output too slow for them); Volume; the key
  * feels; the Try it bar and the line under it. Each save is answered at once: a feel or a
  * loudness picked, or a sense switched on, taps the bar's Tab key ([AnsweringTap]).
@@ -168,20 +166,7 @@ internal fun TypingSettings(s: Settings, sounds: TypingSounds) {
     tap.sounds = sounds
     tap.settings = s
     tap.group = rememberKeyCapGroup(TryTapKey)
-    GroupHeader("Typing", Modifier.testTag("keyboard-typing-header"))
     GroupCard(Modifier.testTag("keyboard-typing-group")) {
-        SwitchRow("Keep keyboard open", s.keepKeyboard, s::saveKeepKeyboard, tag = "keyboard-keep-open")
-        GroupDivider()
-        SwitchRow("Open keyboard from its button only", s.keyboardButtonOnly, s::saveKeyboardButtonOnly,
-            subtitle = KeyboardButtonOnlyCaption, tag = "keyboard-button-only", subtitleLine = CaptionLine)
-        GroupDivider()
-        // The key bar on a surface of its own (#809): the switch over the phone's own default — the LG
-        // Velvet on, every other device off until it is tried there. The debugging flag
-        // (`velo_key_bar_surface`) is not shown here: it is adb's to flip, and wins while it is set.
-        SwitchRow("Draw keys on their own surface", surfaceKeyBarOn(null, s.keyBarSurface, Build.DEVICE),
-            { on -> s.saveKeyBarSurface(on) },
-            subtitle = KeyBarSurfaceCaption, tag = "keyboard-bar-surface", subtitleLine = CaptionLine)
-        GroupDivider()
         SwitchRow("Haptic feedback", s.haptics, { on ->
             s.saveHaptics(on)
             tap.answer(TypingChange.Haptics, on)
@@ -236,7 +221,7 @@ private fun KeyFeelList(chosen: KeyFeelPreset, dimmed: Boolean, onPick: (KeyFeel
         for (choice in KeyFeelPreset.entries) {
             val checked = choice == chosen
             Row(
-                Modifier.fillMaxWidth().testTag("keyboard-feel-${choice.setting}").heightIn(min = VeloTheme.medium(56.dp)).clip(rounded(VeloTheme.medium(10.dp)))
+                Modifier.fillMaxWidth().testTag("keyboard-feel-${choice.setting}").heightIn(min = VeloTheme.medium(56.dp).coerceAtLeast(48.dp)).clip(rounded(VeloTheme.medium(10.dp)))
                     .background(if (checked) c.selected else Color.Transparent)
                     .selectable(checked, enabled = !dimmed, role = Role.RadioButton) { onPick(choice) }
                     .padding(horizontal = space.s12, vertical = space.s8),

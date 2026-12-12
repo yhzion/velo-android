@@ -91,10 +91,10 @@ class KeyGridEditorTest {
      */
     @Composable
     private fun Page(pageHeight: Dp?) {
-        if (pageHeight == null) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings, BoardTypingSounds) }
+        if (pageHeight == null) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings, BoardTypingSounds, SettingsLevel.KeyBar) }
         else {
             val scroll = rememberPageScroll().also { page = it }
-            Column(Modifier.fillMaxWidth().height(pageHeight).pageScroll(scroll)) { CompositionLocalProvider(LocalPageScroll provides scroll) { KeyboardSettings(settings, BoardTypingSounds) } }
+            Column(Modifier.fillMaxWidth().height(pageHeight).pageScroll(scroll)) { CompositionLocalProvider(LocalPageScroll provides scroll) { KeyboardSettings(settings, BoardTypingSounds, SettingsLevel.KeyBar) } }
         }
     }
 
@@ -188,6 +188,12 @@ class KeyGridEditorTest {
         live.settle()
         val from = live.mark()
         compose.onNodeWithTag("keyboard-split-again-button").performClick()
+        compose.onNodeWithText("Reset two-row layout?").assertExists()
+        assertEquals("Esc,Ctrl;/,Tab", settings.keyBarGrid)
+        compose.onNodeWithTag("keyboard-reset-cancel").performClick()
+        assertEquals("Esc,Ctrl;/,Tab", settings.keyBarGrid)
+        compose.onNodeWithTag("keyboard-split-again-button").performClick()
+        compose.onNodeWithTag("keyboard-reset-confirm").performClick()
         compose.mainClock.advanceTimeBy(3 * FocusStepMillis)
         live.settle()
         assertNull(settings.keyBarGrid)
@@ -470,6 +476,24 @@ class KeyGridEditorTest {
         assertNull(settings.keyBarGrid)
         assertEquals(HapticFeedbackConstants.REJECT, lastHaptic())
         compose.onNodeWithTag(keyTestTag("Esc")).assertExists()
+        compose.onNodeWithTag("keyboard-last-key").assertExists()
+    }
+
+    @Test fun tappingTheOnlyGridKeyKeepsItAndAnnouncesWhy() {
+        val keyRules = FakeKeyLayoutRules(groups = BoardKeyGroups, shown = KeyGrid(1, listOf("Esc", null)), saves = null)
+        show(keyRules)
+        compose.onNodeWithTag("keyboard-last-key").assertDoesNotExist()
+        live.settle()
+        val from = live.mark()
+        forgetHaptic()
+        compose.onNodeWithTag("keyboard-chip-esc").performClick()
+        live.settle()
+        assertEquals(listOf("gridToggle", null, bar, "Esc"), keyRules.edits.last())
+        assertEquals(HapticFeedbackConstants.REJECT, lastHaptic())
+        compose.onNodeWithTag("keyboard-chip-esc").assertIsSelected()
+        compose.onNodeWithText("Keep at least one key on the bar").assertIsDisplayed()
+        assertEquals(listOf(View.ACCESSIBILITY_LIVE_REGION_POLITE to listOf("Keep at least one key on the bar")), live.liveEvents(from))
+        assertNull(settings.keyBarGrid)
     }
 
     @Test fun theGridDoesNotScrollUnderAKeyBeforeTheRuleSaysTheFingerHasMoved() {
@@ -511,14 +535,14 @@ class KeyGridEditorTest {
         compose.waitForIdle()
         compose.onNodeWithTag(Editor).assertIsNotDisplayed()
         val from = page!!.state.value
-        // The answers chosen for the page (the list asked along a view this high): ten steps toward its top, then none.
-        var steps = 10
+        // The answers chosen for the page (the list asked along a view this high): twelve steps toward its top, then none.
+        var steps = 12
         reorder.scrollOf = { asked -> if (asked[2] == view && steps-- > 0) -PageStep else 0f }
         val finger = placeOf("keyboard-chip-page-down").center
         longPress("keyboard-chip-page-down")
         compose.mainClock.advanceTimeBy(400)
         compose.waitForIdle()
-        assertEquals(from - 10 * PageStep.toInt(), page!!.state.value)
+        assertEquals(from - 12 * PageStep.toInt(), page!!.state.value)
         compose.onNodeWithTag(Editor).assertIsDisplayed()
         val cap = placeOf("keyboard-key-lifted").center
         assertEquals(finger.x, cap.x, 1f)
