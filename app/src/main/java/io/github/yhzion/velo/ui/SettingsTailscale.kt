@@ -52,6 +52,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.yhzion.velo.ui.theme.MinTouch
 import kotlinx.coroutines.CoroutineScope
@@ -207,7 +208,9 @@ internal fun rememberCopyFeedback(): CopyFeedback {
 
 /**
  * The [COPIED] words of the copy [shown]: a polite live region that is always there and no height while it says nothing,
- * so a screen reader is told when its words change (as [LiveText] on the SSH key page is) and nothing moves.
+ * so a screen reader is told when its words change (as [LiveText] on the SSH key page is) and nothing moves. A parent that
+ * spaces its children ([Arrangement.spacedBy]) spaces an empty note too: put it in the same child as what it follows
+ * ([WithCopiedNote]), or give it the gap only while it speaks ([gap] at [start] or at the top).
  */
 @Composable
 internal fun CopiedNote(shown: Boolean, modifier: Modifier = Modifier) {
@@ -219,6 +222,18 @@ internal fun CopiedNote(shown: Boolean, modifier: Modifier = Modifier) {
         },
         style = VeloTheme.type.caption, color = VeloTheme.surface.secondary,
     )
+}
+
+/**
+ * [content] with the [CopiedNote] under it, as one child of the parent that lays them out, so the parent's spacing is not added
+ * for a note that says nothing: [gap] separates them only while the note speaks, the parent's spacing in its place.
+ */
+@Composable
+internal fun WithCopiedNote(shown: Boolean, gap: Dp, noteModifier: Modifier = Modifier, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Column(modifier) {
+        content()
+        CopiedNote(shown, Modifier.padding(top = if (shown) gap else 0.dp).then(noteModifier))
+    }
 }
 
 /** The Connection part's word for the relay in use ([TailnetRelay]): a region's code as the node writes it. */
@@ -345,7 +360,7 @@ internal fun DeviceSettings(host: SettingsHost) {
                 SelectionContainer { Text("Open in a browser: $it", style = VeloTheme.type.caption, color = c.secondary) }
             }
             // Under the sign-in action, so under the control server's row too, and there before the first login (#787).
-            LogsSwitch(s.tailnetSendLogs, host::setTailnetSendLogs)
+            LogsSwitch(s.tailnetSendLogs, s.tailnet, host::setTailnetSendLogs)
         }
         // What the node shows of its way to the tailnet, while it is on (#788).
         host.tailnetConnection?.let { ConnectionPart(it, hideLockedOutWarning = state is TailnetState.LockedOut) }
@@ -467,15 +482,31 @@ private fun SidebarIconRow(icon: RemoteIconChoice, onChange: () -> Unit) {
 private fun NodeSwitch(on: Boolean, onChange: (Boolean) -> Unit, caption: String, marks: String?) =
     CardSwitch(on, onChange, "Connect through Velo's own Tailscale node", caption, "tailscale-node", marks)
 
-/** The "Send logs to Tailscale" switch (#787), off until the person turns it on; its line says what on means. */
+/**
+ * The "Send logs to Tailscale" switch (#787), off until the person turns it on; its line says what on means, and the note under
+ * it what changing it does now ([sendLogsNote]: it depends on whether the node runs, [nodeOn]).
+ */
 @Composable
-private fun LogsSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
+private fun LogsSwitch(on: Boolean, nodeOn: Boolean, onChange: (Boolean) -> Unit) {
     CardSwitch(on, onChange, "Send logs to Tailscale", SendLogsExplanation, "tailscale-send-logs")
-    Text(SEND_LOGS_RESTART_NOTE, Modifier.fillMaxWidth().testTag("tailscale-send-logs-note"), style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
+    Text(sendLogsNote(nodeOn, on), Modifier.fillMaxWidth().testTag("tailscale-send-logs-note"), style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
 }
 
-/** What changing the switch does besides its words: the node starts again, so every remote reconnects. */
+/** What changing the switch does while the node runs: the node starts again, so every remote reconnects. */
 internal const val SEND_LOGS_RESTART_NOTE = "Changing this restarts the node, so every remote reconnects."
+
+/** What turning the switch on does while the node is off and the switch is off: it switches the node on too. */
+internal const val SEND_LOGS_NODE_OFF_NOTE = "The node is off. Turning this on also switches the node on."
+
+/** What turning the switch off does while the node is off: it is saved for the node's next start, and nothing starts. */
+internal const val SEND_LOGS_SAVED_NOTE = "The node is off, so turning this off is only saved for its next start."
+
+/** The note under the switch for a node that runs or not ([nodeOn]) and the switch as it is now ([logsOn]). */
+internal fun sendLogsNote(nodeOn: Boolean, logsOn: Boolean): String = when {
+    nodeOn -> SEND_LOGS_RESTART_NOTE
+    logsOn -> SEND_LOGS_SAVED_NOTE
+    else -> SEND_LOGS_NODE_OFF_NOTE
+}
 
 /**
  * A switch of the node's card ([tag] names its parts): the whole row takes the tap; the line under its words says what
@@ -555,15 +586,16 @@ internal fun TailnetLockBlock(
         }
         if (command != null) {
             CodeBlock(command, textTag = "$tagPrefix-command")
-            VeloButton(
-                COPY_COMMAND,
-                { clipboard.setText(AnnotatedString(command)); feedback.done("command") },
-                Modifier.fillMaxWidth(),
-                kind = ButtonKind.Primary,
-                icon = rememberVectorPainter(Icons.Default.ContentCopy),
-                tag = "$tagPrefix-copy",
-            )
-            CopiedNote(feedback.copied == "command", Modifier.fillMaxWidth().testTag("$tagPrefix-copied"))
+            WithCopiedNote(feedback.copied == "command", space.s8, Modifier.fillMaxWidth().testTag("$tagPrefix-copied"), Modifier.fillMaxWidth()) {
+                VeloButton(
+                    COPY_COMMAND,
+                    { clipboard.setText(AnnotatedString(command)); feedback.done("command") },
+                    Modifier.fillMaxWidth(),
+                    kind = ButtonKind.Primary,
+                    icon = rememberVectorPainter(Icons.Default.ContentCopy),
+                    tag = "$tagPrefix-copy",
+                )
+            }
         } else {
             Text(
                 TailnetLockedOutKeyUnknown,
@@ -631,12 +663,15 @@ private fun Addresses(ips: List<String>) {
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.space.s8),
             ) {
                 Text(ip, Modifier.weight(1f).testTag("tailscale-address-$id-value"), style = monoAt(14f), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                CopiedNote(feedback.copied == ip, Modifier.testTag("tailscale-address-$id-copied"))
-                Box(
-                    Modifier.testTag("tailscale-address-$id-copy").size(touch).clip(rounded(touch / 2))
-                        .clickable(role = Role.Button, onClickLabel = "Copy $ip") { clipboard.setText(AnnotatedString(ip)); feedback.done(ip) },
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Default.ContentCopy, "Copy $ip", Modifier.size(VeloTheme.medium(18.dp)), tint = VeloTheme.colors.textOnRaised) }
+                // The note's gap to the button only while it speaks: an empty note takes none of the row's spacing.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CopiedNote(feedback.copied == ip, Modifier.padding(end = if (feedback.copied == ip) VeloTheme.space.s8 else 0.dp).testTag("tailscale-address-$id-copied"))
+                    Box(
+                        Modifier.testTag("tailscale-address-$id-copy").size(touch).clip(rounded(touch / 2))
+                            .clickable(role = Role.Button, onClickLabel = "Copy $ip") { clipboard.setText(AnnotatedString(ip)); feedback.done(ip) },
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Default.ContentCopy, "Copy $ip", Modifier.size(VeloTheme.medium(18.dp)), tint = VeloTheme.colors.textOnRaised) }
+                }
             }
         }
     }

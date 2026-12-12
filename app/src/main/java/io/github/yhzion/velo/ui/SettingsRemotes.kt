@@ -139,8 +139,6 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
     var iconId by rememberSaveable { mutableStateOf<String?>(null) }
     // The forwarded port waiting for the answer to its question: its remote's id and its block.
     var stopping by remember { mutableStateOf<Pair<String, String>?>(null) }
-    // The address of the ssh remote just added, whose details Settings offer next (D4).
-    var added by remember { mutableStateOf<String?>(null) }
     val c = VeloTheme.surface
     val state = host.tailnetState
     // Reading the phone key is Keystore work: off the main thread, as the key page reads it.
@@ -209,8 +207,9 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
                 }
             }
             // A remote just added over ssh: its jump hosts and proxy are set in its details, found by its address as the list now is.
-            added?.let { url -> remoteWithUrl(host.saved, url) }?.takeIf { session != null }?.let { remote ->
-                ActionRow(addedRemoteCommand(remote), Icons.Default.Settings, { added = null; session?.openRemote(remote.id) }, tag = "remotes-added-details")
+            // The host keeps the address (not this page): the connection screen of the remote took the settings' place meanwhile.
+            host.addedOffer?.let { url -> remoteWithUrl(host.saved, url) }?.takeIf { session != null }?.let { remote ->
+                ActionRow(addedRemoteCommand(remote), Icons.Default.Settings, { host.clearAddedOffer(); session?.openRemote(remote.id) }, tag = "remotes-added-details")
                 GroupDivider()
             }
             ActionRow(AddRemoteCommand, Icons.Default.Add, { draft.open = true }, tag = "remotes-add-remote-row")
@@ -232,9 +231,7 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
             style = VeloTheme.type.caption, color = c.secondary)
     }
     if (draft.open) {
-        AddRemoteDialog(add = { label, url, route ->
-            host.addRemote(label, url, route).also { taken -> if (taken == null && isSshLocator(url)) added = url }
-        }, onDismiss = { draft.open = false }, saved = host.saved, tailnetState = state, draft = draft)
+        AddRemoteDialog(add = host::addRemote, onDismiss = { draft.open = false }, saved = host.saved, tailnetState = state, draft = draft)
     }
     stopping?.let { (id, block) ->
         val remote = host.saved.firstOrNull { it.id == id }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -196,6 +197,27 @@ internal fun parseRemembered(json: String?): RememberedSocket? {
  * whether the pool runs ([poolRuns]): it alone forgets a server socket, since it keeps their file.
  */
 internal data class SshKept(val hostPort: String?, val hostKey: String?, val remembered: String?, val password: Boolean, val poolRuns: Boolean = true)
+
+/** What [SshKept] was read for: the Host key row shows [kept]'s key, the key of the login [host] (a jump host's while its key is the changed one, #887). */
+internal class KeptRead(val host: String, val kept: SshKept?)
+
+/**
+ * What the host key's Forget question was asked about: the remote ([remoteId], [remoteUrl]) and the host whose key it
+ * forgets, with the words it showed of it ([shown]). The question forgets that host and no other, and it stands only while the
+ * row it was asked on is still of that remote ([stands]) and that host.
+ */
+internal class HostKeyAsk(val remoteId: String, val remoteUrl: String, val host: String, val shown: String?) {
+    /** Still about [remote] and about the host [keyHost], the one whose key the row forgets now. */
+    fun stands(remote: Remote, keyHost: String) = remoteId == remote.id && remoteUrl == remote.url && host == keyHost
+}
+
+/**
+ * The question for the Forget of the Host key row of [remote], about [keyHost]'s key; null while [read] is the rows of another
+ * host (the changed key just moved to or from a jump host, and the rows are read again): its words would name a key that is not
+ * the one forgotten.
+ */
+internal fun askAboutHostKey(remote: Remote, keyHost: String, read: KeptRead?): HostKeyAsk? =
+    read?.takeIf { it.host == keyHost }?.let { HostKeyAsk(remote.id, remote.url, keyHost, it.kept?.hostPort) }
 
 /**
  * What the phone keeps for the login [url], from [secrets] (plain prefs: nothing is opened) and
@@ -570,7 +592,8 @@ private fun ServerDetail(label: String, value: List<String>, said: String? = nul
 
 /**
  * "SSH details" of the ssh remote [remote], from its menu in the sidebar or in Settings: what the
- * phone remembers for its login ([sshDetailRows]), each with a Forget that asks nothing. What
+ * phone remembers for its login ([sshDetailRows]), each with a Forget: the host key's asks first
+ * ([hostKeyForgetQuestion], bound to the remote and the host it was asked about, [HostKeyAsk]). What
  * touches the pool or the prefs runs off the main thread; the password goes through
  * [io.github.yhzion.velo.SshQuestions], which lives on the main thread and only edits the prefs there
  * (their write to disk is Android's own, off the main thread).
@@ -599,44 +622,49 @@ private fun SshDetails(app: AppController, remote: Remote) {
     val scope = rememberCoroutineScope()
     val c = VeloTheme.surface
     // Of this remote: a panel given another remote starts from nothing, not from the last one's rows.
-    var kept by remember(remote.url) { mutableStateOf<SshKept?>(null) }
+    var read by remember(remote.id, remote.url) { mutableStateOf<KeptRead?>(null) }
+    val kept = read?.kept
 
     /** The host whose key the **Host key** row shows and forgets: a jump host's while the remote's last reported failure was its changed key (#887), else the remote's own. */
     val keyHost = ConnectionEnds.changedKeyHost(remote.url) ?: remote.url
 
-    /** What the phone keeps now, read off the main thread; [before] when it cannot be read (the rows stay as they were). The host key is [keyHost]'s; the rest the remote's own. */
-    suspend fun readKept(before: SshKept?): SshKept? = withContext(Dispatchers.IO) {
+    /** What the phone keeps now, read off the main thread; null when it cannot be read (the rows stay as they were). The host key is [host]'s; the rest the remote's own. */
+    suspend fun readKept(host: String): KeptRead? = withContext(Dispatchers.IO) {
         try {
             val own = app.sshKept(remote.url)
-            val key = if (keyHost == remote.url) own else app.sshKept(keyHost)
-            if (key === own) own else own?.copy(hostPort = key?.hostPort, hostKey = key?.hostKey)
+            val key = if (host == remote.url) own else app.sshKept(host)
+            KeptRead(host, if (key === own) own else own?.copy(hostPort = key?.hostPort, hostKey = key?.hostKey))
         } catch (_: Exception) {
-            before
+            null
         } catch (_: LinkageError) {
-            before
+            null
         }
     }
-    var loaded by remember(remote.url) { mutableStateOf(false) }
+    var loaded by remember(remote.id, remote.url) { mutableStateOf(false) }
     // Read again once the pool runs (#292): the panel may open before it does, and until then
     // the server socket has no Forget ([SshKept.poolRuns]).
     val poolReady = app.sshPoolReady
-    LaunchedEffect(remote.url, poolReady, keyHost) {
-        kept = readKept(kept)
+    LaunchedEffect(remote.id, remote.url, poolReady, keyHost) {
+        readKept(keyHost)?.let { read = it }
         loaded = true
     }
-    var forgetting by remember { mutableStateOf(false) }
-    // The host key's Forget, waiting for its question's answer ([hostKeyForgetQuestion]).
-    var asking by remember { mutableStateOf(false) }
+    var forgetting by remember(remote.id, remote.url) { mutableStateOf(false) }
+    // The host key's Forget, waiting for its question's answer ([hostKeyForgetQuestion]): of the remote and the host it was asked about.
+    var asking by remember(remote.id, remote.url) { mutableStateOf<HostKeyAsk?>(null) }
+    // The question stands only while it is about what the row forgets now: another remote or host (the changed key moved to or from a jump host) closes it.
+    val question = asking?.takeIf { it.stands(remote, keyHost) }
+    if (asking != null && question == null) SideEffect { asking = null }
     // The last notice, numbered, so each one gets its own time on screen; null: the notice is empty.
-    var notice by remember { mutableStateOf<Pair<Int, String>?>(null) }
-    var notices by remember { mutableIntStateOf(0) }
+    var notice by remember(remote.id, remote.url) { mutableStateOf<Pair<Int, String>?>(null) }
+    var notices by remember(remote.id, remote.url) { mutableIntStateOf(0) }
     val rowFocus = remember { SshDetail.entries.associateWith { FocusRequester() } }
     // The row of the last Forget, which alone can take the focus until the focus leaves it.
-    var focusRow by remember { mutableStateOf<SshDetail?>(null) }
+    var focusRow by remember(remote.id, remote.url) { mutableStateOf<SshDetail?>(null) }
     // The row that has the focus now; read by the Forget's steps only, so it recomposes nothing.
     val focused = remember { arrayOfNulls<SshDetail>(1) }
 
-    fun forget(detail: SshDetail) {
+    /** Forget [detail]; the host key's is [host]'s, the one its question named. */
+    fun forget(detail: SshDetail, host: String) {
         if (forgetting) return
         forgetting = true
         notice = null
@@ -644,13 +672,13 @@ private fun SshDetails(app: AppController, remote: Remote) {
         scope.launch {
             forgetAndSay(detail, forget = {
                 when (detail) {
-                    SshDetail.HostKey -> withContext(Dispatchers.IO) { app.forgetHostKey(keyHost) }.let { 0 }
+                    SshDetail.HostKey -> withContext(Dispatchers.IO) { app.forgetHostKey(host) }.let { 0 }
                     SshDetail.ServerSocket -> withContext(Dispatchers.IO) { app.forgetServerSocket(remote.url) }
                     SshDetail.Password -> app.forgetPassword(remote.url).let { 0 }
                 }
             }, say = { words ->
-                val now = readKept(kept)
-                kept = now
+                val now = readKept(host)
+                if (now != null) read = now
                 // Set a step before the move: the row can take the focus once it is composed so.
                 focusRow = detail
                 delay(NOTICE_STEP_MS)
@@ -682,17 +710,23 @@ private fun SshDetails(app: AppController, remote: Remote) {
     sshDetailsUnread(loaded, kept)?.let { Text(it, style = VeloTheme.type.body, color = c.text) }
     for (row in rows.orEmpty()) {
         GroupDivider()
+        // The host key's Forget waits until the row is of the host it would forget: after the changed key moves to or from a jump host, the rows are read again first.
+        val forgettable = !forgetting && (row.detail != SshDetail.HostKey || askAboutHostKey(remote, keyHost, read) != null)
         DetailRow(row, rowFocus.getValue(row.detail), takesFocus = focusRow == row.detail,
             onFocus = { has ->
                 if (has) focused[0] = row.detail else if (focused[0] == row.detail) focused[0] = null
                 if (!has && focusRow == row.detail) focusRow = null
-            }, forgetEnabled = !forgetting) { if (row.detail == SshDetail.HostKey) asking = true else forget(row.detail) }
+            }, forgetEnabled = forgettable) {
+            if (row.detail == SshDetail.HostKey) asking = askAboutHostKey(remote, keyHost, read) else forget(row.detail, keyHost)
+        }
     }
-    if (asking) VeloDialog(HOST_KEY_FORGET_TITLE, onDismissRequest = { asking = false }, text = hostKeyForgetQuestion(kept?.hostPort),
-        confirmText = FORGET, destructive = true, tagPrefix = "forget-host-key", onConfirm = {
-            asking = false
-            forget(SshDetail.HostKey)
-        })
+    question?.let { ask ->
+        VeloDialog(HOST_KEY_FORGET_TITLE, onDismissRequest = { asking = null }, text = hostKeyForgetQuestion(ask.shown),
+            confirmText = FORGET, destructive = true, tagPrefix = "forget-host-key", onConfirm = {
+                asking = null
+                forget(SshDetail.HostKey, ask.host)
+            })
+    }
     // Always there, a line high, so the Done button does not move when a notice comes. A screen
     // reader hears its content description: Compose reports a change of it with the words
     // (CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION), and a change of a Text's text without them.

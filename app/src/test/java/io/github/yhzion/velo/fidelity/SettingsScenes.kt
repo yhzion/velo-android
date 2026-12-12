@@ -41,7 +41,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -120,6 +123,8 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
     override fun forwards(remote: Remote) = emptyList<ForwardInfo>()
     override fun stopForward(remote: Remote, block: String) {}
     override fun addRemote(label: String, url: String, route: SshRouteDraft): String? = null
+    override var addedOffer: String? by mutableStateOf(null)
+    override fun clearAddedOffer() { addedOffer = null }
     override fun renameRemote(id: String, label: String) {}
     override fun removeRemote(id: String) {}
     override fun moveRemote(id: String, before: String?) {}

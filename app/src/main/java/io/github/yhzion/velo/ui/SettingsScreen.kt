@@ -177,6 +177,17 @@ internal data class SettingsRoute(
 )
 
 /**
+ * Where the settings open: at the Remotes page while the details of the ssh remote just added are [offering], since the
+ * connection screen of that remote took the place of the settings and they are made again where it was added; else at the
+ * page of the settings [link] ([rexSettingsRoute]), or at the categories.
+ */
+internal fun settingsStart(link: String?, offering: Boolean): SettingsRoute = when {
+    offering -> SettingsRoute(category = SettingsCategory.Remotes)
+    link != null -> rexSettingsRoute(settingsLinkPath(link))
+    else -> SettingsRoute()
+}
+
+/**
  * What a page opens with besides its place: the key bar's layout the Keyboard page edits (null: the one this window
  * uses), the Add Remote dialog, a saved remote's menu (its id), the Switch action menu. The app opens every page
  * closed; a test draws them open.

@@ -112,8 +112,8 @@ private fun Caption(text: String, modifier: Modifier = Modifier) {
 
 /**
  * The Advanced rows of an ssh login (#886): the [Advanced row][ADVANCED_ROW], which [onToggle] opens and closes ([expanded]), and
- * while it is open the jump hosts and the proxy of [draft]. The rows keep nothing: every change is [onChange]'s, so "Add Remote…"
- * holds the draft until its confirm, and a remote's details keep each change as it is made ([SshRouteSetting]). A hop is typed as
+ * while it is open the jump hosts and the proxy of [draft]. The rows keep nothing: every change is [onChange]'s, and a remote's
+ * details keep each change as it is made ([SshRouteSetting]); Add Remote… has no such rows and sends no route. A hop is typed as
  * `user@host` and added with Add jump host, or picked from the [saved] ssh remotes, for the login [target] (which is not offered as
  * its own jump host); each can be moved up or down and removed. The hop being typed is refused under its field while it is no login,
  * already there or the login itself, and so is the proxy while its host, port or username is refused ([SshRouteDraft.problem]); a hop

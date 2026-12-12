@@ -235,7 +235,7 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
     SettingEntry("Control server", "제어 서버", Remotes, SettingsLevel.Device, CONTROL_SERVER,
         words = "tailscale, headscale, login server, 로그인 서버", needs = ::controlServerNeeds, notes = listOf(ControlServerHelp)),
     SettingEntry("Send logs to Tailscale", "Tailscale에 로그 보내기", Remotes, SettingsLevel.Device, "tailscale-send-logs",
-        subtitle = SendLogsExplanation, words = "tailscale, logs, flow logs, telemetry, 로그, 테일스케일", notes = listOf(SEND_LOGS_RESTART_NOTE)),
+        subtitle = SendLogsExplanation, words = "tailscale, logs, flow logs, telemetry, 로그, 테일스케일", notes = listOf(SEND_LOGS_RESTART_NOTE, SEND_LOGS_NODE_OFF_NOTE, SEND_LOGS_SAVED_NOTE)),
     SettingEntry("Node name", "노드 이름", Remotes, SettingsLevel.Device, "tailscale-name",
         words = "rename, this node, device name, machine name, magicdns, 이름 바꾸기, 기기 이름"),
     SettingEntry("Sidebar icon", "사이드바 아이콘", Remotes, SettingsLevel.Device, "tailscale-icon",

@@ -1134,6 +1134,18 @@ class AppController(
         tailnetLogin.cancel()
     }
 
+    /**
+     * The address of the ssh remote Add Remote in Settings just saved: Settings offer its details (jump hosts, proxy) next. It is
+     * kept here, in memory, and not in the settings' page: saving the remote opens its first connection, whose screen takes the
+     * place of the settings until it ends, and the settings are made again after it.
+     */
+    var addedRemoteOffer by mutableStateOf<String?>(null)
+        private set
+
+    fun offerAddedRemote(url: String) { addedRemoteOffer = url }
+
+    fun clearAddedRemoteOffer() { addedRemoteOffer = null }
+
     /** Rename the saved remote [id] on this phone; a blank [label] changes nothing. No server is told. */
     fun renameRemote(id: String, label: String) = remotes.rename(id, label)
 
@@ -1149,6 +1161,7 @@ class AppController(
     fun removeRemote(id: String) {
         if (pairingRemoteId == id) finishPairing()
         val url = saved.firstOrNull { it.id == id }?.url
+        if (url != null && url == addedRemoteOffer) clearAddedRemoteOffer()
         // Read before the remote goes, as its record goes with it (#886).
         val hops = if (url != null && isSshLocator(url)) sshHops(url) else emptyList()
         remotes.remove(id)

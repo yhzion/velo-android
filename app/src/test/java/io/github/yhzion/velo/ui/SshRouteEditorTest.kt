@@ -91,11 +91,20 @@ class SshRouteEditorTest {
         app = AppController(context, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore())
     }
 
-    /** The grey a neutral value is drawn in, read where the details are drawn. */
+    /** The colours the details are drawn with, read from the surface of the popover they are drawn on: the grey of a neutral value, the warning colour and the red of a refusal. */
     private var secondary = Color.Unspecified
+    private var warning = Color.Unspecified
+    private var danger = Color.Unspecified
 
     private fun showDetailsOf(remote: Remote) {
-        compose.setContent { VeloTheme(UiSize.Medium) { secondary = VeloTheme.surface.secondary; RemoteDetailsPanel(app, remote) {} } }
+        compose.setContent {
+            VeloTheme(UiSize.Medium) {
+                secondary = VeloTheme.colors.overlay.secondary
+                warning = VeloTheme.colors.overlay.warning
+                danger = VeloTheme.colors.overlay.dangerText
+                RemoteDetailsPanel(app, remote) {}
+            }
+        }
     }
 
     /** The details of the saved ssh remote [lab], beside the saved ssh remote [edge] and an https one, with the Advanced rows [expand]ed. */
@@ -248,9 +257,12 @@ class SshRouteEditorTest {
         field("Proxy host").performTextInput("-proxy")
         compose.onNodeWithTag("remote-details-proxy-host-error").assertExists()
         val refused = colorOf("remote-details-advanced-value")
-        assertNotEquals(waiting, refused)
-        assertNotEquals(secondary, waiting)
-        assertNotEquals(secondary, refused)
+        // Each is its own colour: swapping the two, or drawing either in the neutral grey, fails.
+        assertEquals(warning, waiting)
+        assertEquals(danger, refused)
+        assertNotEquals(warning, danger)
+        assertNotEquals(secondary, warning)
+        assertNotEquals(secondary, danger)
     }
 
     @Test fun aProxyFieldsProblemSitsUnderItsOwnFieldAndAnIpv6HostIsTakenWithoutBrackets() {

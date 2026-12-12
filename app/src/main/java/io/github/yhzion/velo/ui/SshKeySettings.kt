@@ -90,6 +90,7 @@ import io.github.yhzion.velo.ui.theme.VeloButton
 import io.github.yhzion.velo.ui.theme.VeloDialog
 import io.github.yhzion.velo.ui.theme.VeloTextField
 import io.github.yhzion.velo.ui.theme.VeloTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -343,8 +344,9 @@ private fun readKeyFile(context: Context, uri: Uri): String? = try {
 
 /**
  * What the SSH key page keeps in the settings' session ([SettingsSession.slot]): a change of the keys under way ([busy]), why the
- * last one failed, the questions waiting for an answer, and the key file waiting for its passphrase ([locked], the file's text:
- * memory only, never saved with the screen's state, and gone with the settings or the dialog).
+ * last one failed, the questions waiting for an answer, the key file waiting for its passphrase ([locked], the file's text:
+ * memory only, never saved with the screen's state, and gone with the settings or the dialog) and the count of reads of the
+ * keys ([reads]): a change that finishes after the page was left and shown again reads the list of that page too.
  */
 @Stable
 internal class KeyForm {
@@ -354,6 +356,7 @@ internal class KeyForm {
     var removing by mutableStateOf<KeyRow?>(null)
     var locked by mutableStateOf<String?>(null)
     var passphraseError by mutableStateOf<String?>(null)
+    var reads by mutableIntStateOf(0)
 }
 
 internal val KeyFormSlot = SettingsSlot<KeyForm>("ssh-key")
@@ -397,13 +400,12 @@ internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatch
     val feedback = rememberCopyFeedback()
     val c = VeloTheme.surface
     // Each change of the keys reads them again.
-    var reads by remember { mutableIntStateOf(0) }
-    val list by produceState<KeyList>(KeyList.Loading, reads) {
+    val list by produceState<KeyList>(KeyList.Loading, form.reads) {
         value = withContext(io) { readKeys(secrets::keys) }
     }
     // Back on screen: keys the Keystore could not open are tried again.
     LifecycleResumeEffect(Unit) {
-        if (list == KeyList.Unavailable) reads++
+        if (list == KeyList.Unavailable) form.reads++
         onPauseOrDispose {}
     }
     var busy by form::busy
@@ -417,74 +419,83 @@ internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatch
     var locked by form::locked
     var passphraseError by form::passphraseError
 
-    fun import(pem: String, passphrase: String?) {
+    /**
+     * Run [work] as the one change of the keys under way: [busy] and [problem] are set before it starts and [busy] is cleared however
+     * it ends. When the settings' scope is cancelled meanwhile (the settings were closed, not the page left), the key text waiting
+     * for its passphrase goes too.
+     */
+    fun working(work: suspend () -> Unit) {
         busy = true
         problem = null
         scope.launch {
-            // The bcrypt KDF of an OpenSSH key can take seconds, and holds the secrets' lock.
-            val result = withContext(io) {
-                try {
-                    secrets.importKey(pem, passphrase)
-                } catch (e: Exception) {
-                    // The Keystore cannot open the phone key now, or cannot seal: nothing was kept.
-                    Result.failure(e)
-                } catch (e: LinkageError) {
-                    Result.failure(e)
-                }
-            }
-            busy = false
-            when (val step = importStep(result)) {
-                ImportStep.Done -> {
-                    locked = null
-                    reads++
-                }
-                // A passphrase dialog closed while its try ran stays closed.
-                is ImportStep.AskPassphrase -> if (passphrase == null || locked != null) {
-                    locked = pem
-                    passphraseError = step.error
-                }
-                is ImportStep.Failed -> {
-                    locked = null
-                    problem = KeyPageProblem(step.message, KeyChange.Import)
-                }
+            try {
+                work()
+            } catch (e: CancellationException) {
+                locked = null
+                throw e
+            } finally {
+                busy = false
             }
         }
     }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            busy = true
-            problem = null
-            scope.launch {
-                val pem = withContext(io) { readKeyFile(context, uri) }
-                if (pem == null) {
-                    busy = false
-                    problem = KeyPageProblem(SshSecrets.NOT_A_KEY, KeyChange.Import)
-                } else import(pem, null)
+    /** Open the key file [pem] ([passphrase] when it was asked for); what happens next is [importStep]'s. */
+    suspend fun importKey(pem: String, passphrase: String?) {
+        // The bcrypt KDF of an OpenSSH key can take seconds, and holds the secrets' lock.
+        val result = withContext(io) {
+            try {
+                secrets.importKey(pem, passphrase)
+            } catch (e: Exception) {
+                // The Keystore cannot open the phone key now, or cannot seal: nothing was kept.
+                Result.failure(e)
+            } catch (e: LinkageError) {
+                Result.failure(e)
             }
+        }
+        busy = false
+        when (val step = importStep(result)) {
+            ImportStep.Done -> {
+                locked = null
+                form.reads++
+            }
+            // A passphrase dialog closed while its try ran stays closed.
+            is ImportStep.AskPassphrase -> if (passphrase == null || locked != null) {
+                locked = pem
+                passphraseError = step.error
+            }
+            is ImportStep.Failed -> {
+                locked = null
+                problem = KeyPageProblem(step.message, KeyChange.Import)
+            }
+        }
+    }
+
+    fun import(pem: String, passphrase: String?) = working { importKey(pem, passphrase) }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        // Reading the file and opening the key are one change: the page is busy from the pick to the last step.
+        if (uri != null) working {
+            val pem = withContext(io) { readKeyFile(context, uri) }
+            if (pem == null) problem = KeyPageProblem(SshSecrets.NOT_A_KEY, KeyChange.Import) else importKey(pem, null)
         }
     }
 
     /** Run [change] ([work], off the main thread), then read the keys again; a failure is said under its button. */
-    fun changeKeys(change: KeyChange, work: () -> Unit) {
-        busy = true
-        problem = null
-        scope.launch {
-            val failure = withContext(io) {
-                try {
-                    work()
-                    null
-                } catch (e: Exception) {
-                    // The file did not take it (nothing changed), or the Keystore failed.
-                    e
-                } catch (e: LinkageError) {
-                    e
-                }
+    fun changeKeys(change: KeyChange, work: () -> Unit) = working {
+        val failure = withContext(io) {
+            try {
+                work()
+                null
+            } catch (e: Exception) {
+                // The file did not take it (nothing changed), or the Keystore failed.
+                e
+            } catch (e: LinkageError) {
+                e
             }
-            busy = false
-            if (failure != null) problem = keyChangeProblem(change, failure)
-            reads++
         }
+        busy = false
+        if (failure != null) problem = keyChangeProblem(change, failure)
+        form.reads++
     }
 
     fun replaceKey() = changeKeys(KeyChange.Replace) { secrets.replaceKey() }
@@ -629,13 +640,15 @@ private fun PhoneKeyCard(row: KeyRow, copied: Boolean, onAction: (KeyRow, KeyAct
         )
         VeloButton(KeyAction.CopyInstallCommand.label, { onAction(row, KeyAction.CopyInstallCommand) }, Modifier.fillMaxWidth(),
             kind = ButtonKind.Primary, tag = "ssh-copy-install-command", contentDescription = keyActionDescription(KeyAction.CopyInstallCommand, row))
-        Row(horizontalArrangement = Arrangement.spacedBy(space.s8)) {
-            VeloButton(KeyAction.Copy.label, { onAction(row, KeyAction.Copy) }, Modifier.weight(1f), row = true, tag = "ssh-copy-key",
-                contentDescription = keyActionDescription(KeyAction.Copy, row))
-            VeloButton(KeyAction.Share.label, { onAction(row, KeyAction.Share) }, Modifier.weight(1f), row = true, tag = "ssh-share-key",
-                contentDescription = keyActionDescription(KeyAction.Share, row))
+        // Under the Copy and Share buttons in one child of the card, so the card's spacing is not added while the note says nothing.
+        WithCopiedNote(copied, VeloTheme.medium(14.dp), Modifier.fillMaxWidth().testTag("ssh-phone-key-copied"), Modifier.fillMaxWidth()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(space.s8)) {
+                VeloButton(KeyAction.Copy.label, { onAction(row, KeyAction.Copy) }, Modifier.weight(1f), row = true, tag = "ssh-copy-key",
+                    contentDescription = keyActionDescription(KeyAction.Copy, row))
+                VeloButton(KeyAction.Share.label, { onAction(row, KeyAction.Share) }, Modifier.weight(1f), row = true, tag = "ssh-share-key",
+                    contentDescription = keyActionDescription(KeyAction.Share, row))
+            }
         }
-        CopiedNote(copied, Modifier.fillMaxWidth().testTag("ssh-phone-key-copied"))
     }
 }
 
@@ -661,9 +674,10 @@ private fun ImportedKeyRow(row: KeyRow, place: String, busy: Boolean, copied: Bo
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(2.dp))) {
                     Text(row.name, Modifier.fillMaxWidth().testTag("ssh-imported-key-name-$place").semantics { heading() }, style = VeloTheme.type.body, color = c.text,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(keySummary(row.key), Modifier.fillMaxWidth().testTag("ssh-imported-key-fingerprint-$place"), style = monoAt(12.5f), color = c.secondary,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    CopiedNote(copied, Modifier.fillMaxWidth().testTag("ssh-imported-key-copied-$place"))
+                    WithCopiedNote(copied, VeloTheme.medium(2.dp), Modifier.fillMaxWidth().testTag("ssh-imported-key-copied-$place"), Modifier.fillMaxWidth()) {
+                        Text(keySummary(row.key), Modifier.fillMaxWidth().testTag("ssh-imported-key-fingerprint-$place"), style = monoAt(12.5f), color = c.secondary,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
                 // The key opens a menu: the arrow says so, as a menu button's does.
                 Icon(Icons.Default.ArrowDropDown, null, Modifier.testTag("ssh-imported-key-menu-cue-$place").size(VeloTheme.medium(24.dp)), tint = c.secondary)

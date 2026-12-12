@@ -41,6 +41,20 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
+import android.content.Context
+import androidx.compose.ui.unit.Dp
+import androidx.test.core.app.ApplicationProvider
+import io.github.yhzion.velo.FakeKeys
+import io.github.yhzion.velo.FakeSealer
+import io.github.yhzion.velo.SshKeyTool
+import io.github.yhzion.velo.SshSecrets
+import io.github.yhzion.velo.keyFile
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import io.github.yhzion.velo.core.isSshLocator
 import io.github.yhzion.velo.TailnetState
 import io.github.yhzion.velo.core.ForwardInfo
 import io.github.yhzion.velo.core.Remote
@@ -80,6 +94,8 @@ private class RemotesHost(val fake: FakeSettingsHost, initial: List<Remote>) : S
         remoteWithUrl(list.value, url)?.let { return it.label }
         sent += Triple(label, url, route)
         list.value += Remote("new-${list.value.size}", label.ifEmpty { remoteLabel(url) }, url)
+        // As the app's host does: the offer is the host's, not the page's.
+        if (isSshLocator(url)) fake.addedOffer = url
         return null
     }
 
@@ -350,13 +366,25 @@ class RemotesPageTest {
         assertEquals(null, says("tailscale-address-ipv4-copied"))
     }
 
-    @Test fun sendLogsSaysThatChangingItRestartsTheNode() {
+    @Test fun sendLogsSaysWhatChangingItDoesToTheNodeAsItIsNow() {
+        val fake = FakeSettingsHost(ApplicationProvider.getApplicationContext())
         compose.setContent {
             CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
-                VeloTheme(UiSize.Medium) { Column(Modifier.verticalScroll(rememberScrollState())) { DeviceSettings(FakeSettingsHost(LocalContext.current)) } }
+                VeloTheme(UiSize.Medium) { Column(Modifier.verticalScroll(rememberScrollState())) { DeviceSettings(fake) } }
             }
         }
-        compose.onNodeWithTag("tailscale-send-logs-note").performScrollTo().assertTextEquals(SEND_LOGS_RESTART_NOTE)
+        fun note() = compose.onNodeWithTag("tailscale-send-logs-note").performScrollTo()
+        // The node is off and the switch off: turning the switch on also switches the node on.
+        compose.runOnIdle { fake.settings.saveTailnet(false); fake.settings.saveTailnetSendLogs(false) }
+        note().assertTextEquals(SEND_LOGS_NODE_OFF_NOTE)
+        // The node is off and the switch on: turning it off only saves it for the node's next start.
+        compose.runOnIdle { fake.settings.saveTailnetSendLogs(true) }
+        note().assertTextEquals(SEND_LOGS_SAVED_NOTE)
+        // The node runs: either way the node starts again and every remote reconnects.
+        compose.runOnIdle { fake.settings.saveTailnet(true) }
+        note().assertTextEquals(SEND_LOGS_RESTART_NOTE)
+        compose.runOnIdle { fake.settings.saveTailnetSendLogs(false) }
+        note().assertTextEquals(SEND_LOGS_RESTART_NOTE)
     }
 
     @Test fun renamingStartsWithTheOldNameSelectedSoTypingReplacesIt() {
@@ -422,5 +450,226 @@ class RemotesPageTest {
         compose.onNodeWithTag("tab-start-value-error").assertDoesNotExist()
         compose.onNodeWithTag("tab-start-add").assertIsEnabled().performClick()
         assertEquals(listOf("fish"), store.tabStarts(remote.id).map { it.name })
+    }
+
+    @Test fun theOfferOfAnAddedRemotesDetailsSurvivesTheConnectionScreenThatTakesTheSettingsPlace() {
+        var connecting by mutableStateOf(false)
+        var restarted by mutableStateOf(false)
+        compose.setContent {
+            val context = LocalContext.current
+            val fake = remember { FakeSettingsHost(context) }
+            host = remember { RemotesHost(fake, listOf(alpha)) }
+            if (connecting) Text("connecting", Modifier.testTag("connection-screen"))
+            else {
+                // As the app draws them: made again at the start it gives them, in a session of their own.
+                val start = if (restarted) settingsStart(null, host.addedOffer != null) else SettingsRoute(SettingsCategory.Remotes)
+                session = rememberSettingsSession(start)
+                SettingsShellFrame(host, fake, FoldedWidth, session, start = start)
+            }
+        }
+        compose.waitForIdle()
+        addRemote()
+        field("add-remote-label").performTextInput("Lab")
+        field("add-remote-address").performTextInput("ssh://me@lab.example")
+        compose.onNodeWithTag("add-remote-confirm").performClick()
+        compose.waitForIdle()
+        // The first connection takes the screen; the settings and what their page held are gone with it.
+        compose.runOnIdle { connecting = true }
+        compose.waitForIdle()
+        compose.onNodeWithTag("remotes-added-details", useUnmergedTree = true).assertDoesNotExist()
+        compose.runOnIdle { connecting = false; restarted = true }
+        compose.waitForIdle()
+        title().assertTextEquals("Remotes")
+        compose.onNodeWithTag("remotes-added-details-label", useUnmergedTree = true).assertTextEquals(addedRemoteCommand(host.saved.last()))
+        compose.onNodeWithTag("remotes-added-details", useUnmergedTree = true).performScrollTo().performClick()
+        compose.waitForIdle()
+        title().assertTextEquals("Lab")
+        compose.onNodeWithTag("probe-id").assertTextEquals(host.saved.last().id)
+        // Taken: the offer is gone from the host, and the page does not offer it again.
+        assertNull(host.addedOffer)
+    }
+
+    @Test fun theSettingsStartAtRemotesOnlyWhileAnAddedRemoteIsOffered() {
+        assertEquals(SettingsRoute(SettingsCategory.Remotes), settingsStart(null, true))
+        assertEquals(SettingsRoute(SettingsCategory.Remotes), settingsStart("rex://settings/appearance", true))
+        assertEquals(SettingsRoute(), settingsStart(null, false))
+        assertEquals(rexSettingsRoute(settingsLinkPath("appearance")), settingsStart("appearance", false))
+    }
+
+    private fun keySecrets(tool: SshKeyTool = FakeKeys()) = SshSecrets(
+        ApplicationProvider.getApplicationContext<Application>().getSharedPreferences("page-keys", Context.MODE_PRIVATE), FakeSealer(), tool,
+    )
+
+    /** A key tool whose opening of a key file waits at [gate]. */
+    private fun slowKeys(gate: CountDownLatch): SshKeyTool {
+        val keys = FakeKeys()
+        return object : SshKeyTool by keys {
+            override fun decrypt(pem: String, passphrase: String?, pemOut: Array<String?>): Int {
+                gate.await(10, TimeUnit.SECONDS)
+                return keys.decrypt(pem, passphrase, pemOut)
+            }
+        }
+    }
+
+    /** The passphrase question of [form] answered, which starts opening its key. */
+    private fun answerPassphrase(form: KeyForm) {
+        compose.runOnIdle { form.locked = keyFile(1) }
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).performTextInput("pw")
+        compose.onNodeWithText("Import").performClick()
+        compose.runOnIdle { assertTrue(form.busy) }
+    }
+
+    @Test fun aKeyThatIsOpenedAfterThePageWasLeftIsListedOnThePageShownAgain() {
+        val gate = CountDownLatch(1)
+        val secrets = keySecrets(slowKeys(gate))
+        var page by mutableStateOf(true)
+        lateinit var form: KeyForm
+        compose.setContent {
+            VeloTheme(UiSize.Medium) {
+                val own = rememberSettingsSession()
+                form = own.slot(KeyFormSlot) { KeyForm() }
+                CompositionLocalProvider(LocalSettingsSession provides own) {
+                    if (page) Column(Modifier.verticalScroll(rememberScrollState())) { SshKeySettings(secrets) }
+                }
+            }
+        }
+        compose.waitForIdle()
+        answerPassphrase(form)
+        // The page is left while the key is opened, and shown again: it lists the keys as they are now, without the new one.
+        compose.runOnIdle { page = false }
+        compose.waitForIdle()
+        compose.runOnIdle { page = true }
+        compose.waitForIdle()
+        compose.onNodeWithTag("ssh-imported-key-row-2", useUnmergedTree = true).assertDoesNotExist()
+        gate.countDown()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("ssh-imported-key-row-2", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        assertFalse(form.busy)
+    }
+
+    @Test fun aKeyThatIsOpenedWhileThePageStaysIsListedWhenItIsDone() {
+        val gate = CountDownLatch(1)
+        val secrets = keySecrets(slowKeys(gate))
+        lateinit var form: KeyForm
+        compose.setContent {
+            VeloTheme(UiSize.Medium) {
+                val own = rememberSettingsSession()
+                form = own.slot(KeyFormSlot) { KeyForm() }
+                CompositionLocalProvider(LocalSettingsSession provides own) { Column(Modifier.verticalScroll(rememberScrollState())) { SshKeySettings(secrets) } }
+            }
+        }
+        compose.waitForIdle()
+        answerPassphrase(form)
+        gate.countDown()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("ssh-imported-key-row-2", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        assertFalse(form.busy)
+    }
+
+    @Test fun theKeyListIsReadAgainWhenTheSessionsCountOfReadsChanges() {
+        // What a change of the keys does when it ends, whichever page it was started from: the count is the session's.
+        val secrets = keySecrets()
+        lateinit var form: KeyForm
+        compose.setContent {
+            VeloTheme(UiSize.Medium) {
+                val own = rememberSettingsSession()
+                form = own.slot(KeyFormSlot) { KeyForm() }
+                CompositionLocalProvider(LocalSettingsSession provides own) { Column(Modifier.verticalScroll(rememberScrollState())) { SshKeySettings(secrets) } }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("ssh-imported-key-row-2", useUnmergedTree = true).assertDoesNotExist()
+        assertTrue(secrets.importKey(keyFile(1), null).isSuccess)
+        compose.runOnIdle { form.reads++ }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("ssh-imported-key-row-2", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun closingTheSettingsWhileAKeyIsOpenedClearsTheBusyFlagAndForgetsTheKeyText() {
+        val gate = CountDownLatch(1)
+        val secrets = keySecrets(slowKeys(gate))
+        var shown by mutableStateOf(true)
+        lateinit var form: KeyForm
+        compose.setContent {
+            VeloTheme(UiSize.Medium) {
+                if (shown) {
+                    val own = rememberSettingsSession()
+                    form = own.slot(KeyFormSlot) { KeyForm() }
+                    CompositionLocalProvider(LocalSettingsSession provides own) {
+                        Column(Modifier.verticalScroll(rememberScrollState())) { SshKeySettings(secrets) }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        answerPassphrase(form)
+        // The settings close (their scope is cancelled), and the opening ends afterwards: nothing is left busy or held.
+        compose.runOnIdle { shown = false }
+        compose.waitForIdle()
+        gate.countDown()
+        compose.waitUntil(10_000) { !form.busy }
+        compose.runOnIdle { assertNull(form.locked) }
+    }
+
+    @Test fun anImportThatCannotReadItsFileLeavesNothingBusy() {
+        // The file read and the opening of the key are one change: its end, however it came, ends the busy state.
+        val secrets = keySecrets()
+        lateinit var form: KeyForm
+        compose.setContent {
+            VeloTheme(UiSize.Medium) {
+                val own = rememberSettingsSession()
+                form = own.slot(KeyFormSlot) { KeyForm() }
+                CompositionLocalProvider(LocalSettingsSession provides own) { Column(Modifier.verticalScroll(rememberScrollState())) { SshKeySettings(secrets) } }
+            }
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { form.locked = "not a key" }
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).performTextInput("pw")
+        compose.onNodeWithText("Import").performClick()
+        compose.waitUntil(10_000) { !form.busy }
+        compose.runOnIdle { assertNull(form.locked) }
+    }
+
+    /** The bounds of the node [tag] in the unmerged tree. */
+    private fun bounds(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot()
+
+    private fun assertNear(message: String, expected: Dp, actual: Dp) = assertTrue("$message: $expected expected, $actual found", abs(expected.value - actual.value) < 0.6f)
+
+    @Test fun anEmptyCopyNoteAddsNoSpaceUnderThePhoneKeysButtonsOrBesideAnAddress() {
+        val secrets = keySecrets().apply { importKey(keyFile(1), null) }
+        var gap = Dp.Unspecified
+        compose.setContent {
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
+                VeloTheme(UiSize.Medium) {
+                    gap = VeloTheme.space.s8
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        SshKeySettings(secrets)
+                        TailnetLockBlock("nodekey:abc", "rotkey:def")
+                        val fake = remember { FakeSettingsHost(ApplicationProvider.getApplicationContext()).apply { tailnetState = TailnetState.Running("phone", listOf("100.64.0.7")) } }
+                        DeviceSettings(fake)
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        // Under the phone key's Copy and Share buttons the card's own spacing is not added for a note that says nothing.
+        compose.onNodeWithTag("ssh-share-key", useUnmergedTree = true).performScrollTo()
+        assertNear("phone key note", bounds("ssh-share-key").bottom, bounds("ssh-phone-key-copied").top)
+        // Nor under the imported key's fingerprint, nor under the lock command's button.
+        assertNear("imported key note", bounds("ssh-imported-key-fingerprint-2").bottom, bounds("ssh-imported-key-copied-2").top)
+        assertNear("lock command note", bounds("tailscale-locked-out-copy").bottom, bounds("tailscale-locked-out-copied").top)
+        // Beside the address: one gap between its text and the button, not two.
+        compose.onNodeWithTag("tailscale-address-ipv4-copy").performScrollTo()
+        assertNear("address gap", gap, bounds("tailscale-address-ipv4-copy").left - bounds("tailscale-address-ipv4-value").right)
+
+        // The note speaks: the spacing comes back, for that note only.
+        compose.onNodeWithTag("ssh-copy-key", useUnmergedTree = true).performScrollTo().performClick()
+        compose.waitForIdle()
+        assertTrue(bounds("ssh-phone-key-copied").top > bounds("ssh-share-key").bottom + 1.dp)
+        compose.onNodeWithTag("tailscale-locked-out-copy").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertNear("lock command note shown", gap, bounds("tailscale-locked-out-copied").top - bounds("tailscale-locked-out-copy").bottom)
+        compose.onNodeWithTag("tailscale-address-ipv4-copy").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertNear("address gap shown", gap, bounds("tailscale-address-ipv4-copy").left - bounds("tailscale-address-ipv4-copied").right)
     }
 }
