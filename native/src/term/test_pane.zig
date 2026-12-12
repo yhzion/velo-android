@@ -1650,7 +1650,7 @@ test "encodeKey" {
     try std.testing.expectEqualStrings("\x1bOA", p.encodeKey(&out, Keys.KEYCODE_DPAD_UP, 0, 0, 0));
 }
 
-test "encodeKey: mode 9001 encodes the five Rex keys as win32 records, and off keeps legacy and Kitty bytes" {
+test "encodeKey: mode 9001 encodes the five Rex keys as win32 records, and off uses legacy or Kitty" {
     const p = try newPane();
     defer p.destroy();
     var out: [64]u8 = undefined;
@@ -1660,17 +1660,21 @@ test "encodeKey: mode 9001 encodes the five Rex keys as win32 records, and off k
     try std.testing.expectEqualStrings("\x1b[27;5;13~", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_CTRL_ON, 0, 0));
     try std.testing.expectEqualStrings("\x1b[27;2;13~", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_SHIFT_ON, 0, 0));
     try std.testing.expectEqualStrings("\x1b[27;5;9~", p.encodeKey(&out, Keys.KEYCODE_TAB, Keys.META_CTRL_ON, 0, 0));
+    try std.testing.expectEqualStrings("", p.encodeKey(&out, Keys.KEYCODE_BREAK, 0, 0, 0));
     try std.testing.expectEqualStrings("", p.encodeKey(&out, Keys.KEYCODE_BREAK, Keys.META_CTRL_ON, 0, 0));
     try std.testing.expectEqualStrings("", p.encodeKey(&out, Keys.KEYCODE_A, ctrl_shift, 0, 0));
     try std.testing.expectEqualStrings("\x1b[97;6u", p.encodeKey(&out, Keys.KEYCODE_A, ctrl_shift, 'A', 0));
     try std.testing.expectEqualStrings("", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_CTRL_ON, 0, 1));
 
-    // Kitty keyboard mode with mode 9001 off stays unchanged.
+    // Kitty keyboard mode with mode 9001 off: Enter, Tab and letters stay as before,
+    // while mapping KEYCODE_BREAK to Pause (#901) also emits Kitty 57362u records.
     p.write("\x1b[>1u");
     try std.testing.expectEqualStrings("\x1b[13;5u", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_CTRL_ON, 0, 0));
     try std.testing.expectEqualStrings("\x1b[13;2u", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_SHIFT_ON, 0, 0));
     try std.testing.expectEqualStrings("\x1b[9;5u", p.encodeKey(&out, Keys.KEYCODE_TAB, Keys.META_CTRL_ON, 0, 0));
     try std.testing.expectEqualStrings("\x1b[97;6u", p.encodeKey(&out, Keys.KEYCODE_A, ctrl_shift, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[57362u", p.encodeKey(&out, Keys.KEYCODE_BREAK, 0, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[57362;5u", p.encodeKey(&out, Keys.KEYCODE_BREAK, Keys.META_CTRL_ON, 0, 0));
     p.write("\x1b[<u");
 
     // Mode 9001 on: each of the five Rex keys encodes as a win32 key record
@@ -1722,6 +1726,24 @@ test "encodeKey: mode 9001 encodes the five Rex keys as win32 records, and off k
     try std.testing.expectEqualStrings("", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_CTRL_ON, 0, 1));
     p.write("\x1b[>1u");
     try std.testing.expectEqualStrings("\x1b[13;5u", p.encodeKey(&out, Keys.KEYCODE_ENTER, Keys.META_CTRL_ON, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[57362u", p.encodeKey(&out, Keys.KEYCODE_BREAK, 0, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[57362;5u", p.encodeKey(&out, Keys.KEYCODE_BREAK, Keys.META_CTRL_ON, 0, 0));
+}
+
+test "encodeKey: Kitty mode with mode 9001 off encodes Pause as 57362u" {
+    const p = try newPane();
+    defer p.destroy();
+    var out: [64]u8 = undefined;
+    p.write("\x1b[>1u");
+    try std.testing.expectEqualStrings("\x1b[57362u", p.encodeKey(&out, Keys.KEYCODE_BREAK, 0, 0, 0));
+}
+
+test "encodeKey: Kitty mode with mode 9001 off encodes Ctrl+Break as 57362;5u" {
+    const p = try newPane();
+    defer p.destroy();
+    var out: [64]u8 = undefined;
+    p.write("\x1b[>1u");
+    try std.testing.expectEqualStrings("\x1b[57362;5u", p.encodeKey(&out, Keys.KEYCODE_BREAK, Keys.META_CTRL_ON, 0, 0));
 }
 
 test "encodeKey: win32 modifier bits follow libghostty-vt's ControlKeyState table" {

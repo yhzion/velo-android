@@ -2509,8 +2509,7 @@ pub const Pane = struct {
         // `set_from_terminal` resets win32-input-mode to false even when the
         // terminal has mode 9001 set; enable it here when the program asked for
         // it (#901). Kitty keyboard flags still take precedence inside the encoder.
-        var win32: c.GhosttyTerminalModeConfig = .{ .mode = c.GHOSTTY_MODE_WIN32_INPUT, .value = false };
-        if (c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_MODE, &win32) == c.GHOSTTY_SUCCESS and win32.value) {
+        if (self.modeEnabled(9001)) {
             const on = true;
             _ = c.ghostty_key_encoder_set(self.encoder, c.GHOSTTY_KEY_ENCODER_OPT_WIN32_INPUT, &on);
         }

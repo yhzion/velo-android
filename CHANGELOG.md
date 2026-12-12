@@ -6,7 +6,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Added
 
-- Terminal: on a Windows Rex server, Shift+Enter, Ctrl+Enter, Ctrl+Tab, Ctrl+Break and Ctrl+Shift+letter now reach console programs such as PowerShell and cmd.
+- Terminal: on a Windows Rex server, Shift+Enter, Ctrl+Enter, Ctrl+Tab and Ctrl+Break now reach console programs such as PowerShell and cmd.
 
 ### Changed
 
