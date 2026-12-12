@@ -328,6 +328,8 @@ internal val SettingsScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
         }
     },
     "settings-notif" to { SettingsScene(SettingsRoute(SettingsCategory.Notifications)) { boardNotifications() } },
+    // The kinds of alert on their own page (#921), in the board's state: nothing holds a switch back, so no line says why one would.
+    "settings-alerts" to { SettingsScene(SettingsRoute(SettingsCategory.Notifications, SettingsLevel.AlertTypes)) { boardNotifications() } },
     "settings-remotes" to {
         // Only the unfolded board draws studio-mac's menu open; MenuSpeechTest opens it itself.
         val wide = LocalConfiguration.current.screenWidthDp >= 600 && !LocalMenusShut.current

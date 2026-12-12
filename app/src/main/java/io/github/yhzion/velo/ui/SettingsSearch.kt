@@ -214,9 +214,10 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
 
     SettingEntry("Show background notifications", "백그라운드 알림 표시", Notifications, tag = "notifications-background",
         words = "notifications, alerts, permission, 알림, 권한"),
-    SettingEntry("Play activity sounds", "활동 소리 재생", Notifications, tag = "notifications-sounds", words = "sound, chime, 소리"),
+    SettingEntry("Play activity sounds", "활동 소리 재생", Notifications, tag = "notifications-sounds", words = "sound, chime, 소리",
+        notes = activitySilenceNotes("notifications-sounds")),
     SettingEntry("Sound volume", "알림 소리 음량", Notifications, tag = "notifications-volume", words = "activity volume, 볼륨",
-        needs = until(soundsOn) { it.activitySounds }),
+        notes = activitySilenceNotes("notifications-volume"), needs = until(soundsOn) { it.activitySounds }),
     SettingEntry("Alert types", "알림 종류", Notifications, SettingsLevel.AlertTypes, words = "alerts, kinds, 알림"),
     *alertKind(PaneAlertKind.Blocked, "응답 필요").toTypedArray(),
     *alertKind(PaneAlertKind.Done, "작업 완료").toTypedArray(),

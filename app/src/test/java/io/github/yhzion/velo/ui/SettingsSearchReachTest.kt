@@ -308,6 +308,9 @@ class SettingsSearchReachTest {
         "about-app-name" to "the app's name over its version",
         "tailscale-advanced-label" to "a row that shows the control server's field, found as Control server",
         "remote-details-advanced-label" to "a row that shows the jump hosts and proxy, found as those",
+        "notifications-permission-note" to "a status: what Android holds back from Velo's alerts (#921)",
+        "alert-types-notices-note" to "a status: why the alert kinds' notifications cannot be changed, found by the switch it names (#921)",
+        "alert-types-sounds-note" to "a status: why the alert kinds' sounds cannot be changed, found by the switch it names (#921)",
     )
 
     /**

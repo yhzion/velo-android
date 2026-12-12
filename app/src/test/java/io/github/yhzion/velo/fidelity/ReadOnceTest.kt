@@ -189,7 +189,7 @@ class ReadOnceTest {
     }
 
     @Test fun anAlertsSoundMenuSaysItsDescriptionOnce() {
-        scene("settings-notif")
+        scene("settings-alerts")
         assertEquals(listOf("Sound: Attention"), said("alert-needs-response-sound-menu"))
         assertEquals(listOf("Sound: Success"), said("alert-work-completed-sound-menu"))
     }
@@ -421,7 +421,7 @@ class ReadOnceTest {
     // #149: the rows.
 
     @Test fun anAlertRowSaysItsDescriptionOnce() {
-        scene("settings-notif")
+        scene("settings-alerts")
         // Speech.saidAt lists the row's own state first, then the words of its children (#167).
         assertEquals(listOf("On", "Background notification, Needs your response"), said("alert-needs-response-notification-row"))
         // The sound menu in the row is a control of its own, said apart.

@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import android.Manifest
 import android.app.Application
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
@@ -92,6 +93,8 @@ class SettingsNotificationsTest {
         .getSystemService(AccessibilityManager::class.java)
 
     private lateinit var host: FakeSettingsHost
+    /** The settings' session, as the product's gives the page its place: the Alert types page or the Notifications page. */
+    private lateinit var session: SettingsSession
     private lateinit var focus: FocusManager
     private lateinit var inputMode: InputModeManager
     private lateinit var view: View
@@ -122,8 +125,11 @@ class SettingsNotificationsTest {
             "notifications-android-settings" to "Open Android settings",
             "notifications-sounds-row" to "Play activity sounds",
             "notifications-volume-slider" to "Activity sound volume",
+            "notifications-alert-types-nav-row" to "Alert types",
             "notifications-stay-connected-row" to "Stay connected in the background",
             "notifications-battery-row" to "Allow background running",
+            // Android holds the alerts back in that layout: the page's line and its Change link are stops too (#921).
+            "alert-types-notices-change" to "Change Show background notifications",
         )
         for (kind in PaneAlertKind.entries) {
             val id = alertTagId(kind)
@@ -134,16 +140,22 @@ class SettingsNotificationsTest {
         return names
     }
 
-    /** The page under a 320 dp-high scroll, the line beside the scroll as SettingsScreen hosts it, keyboard-driven. */
-    private fun show() {
+    /**
+     * The page under a 320 dp-high scroll, the line beside the scroll as SettingsScreen hosts it, keyboard-driven:
+     * Alert types, where the alert kinds' rows are since #921 gave them a page, or the Notifications page ([at] null).
+     */
+    private fun show(at: SettingsLevel? = SettingsLevel.AlertTypes) {
         InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        // Android lets the notifications through, so every switch of a kind can be changed and takes the focus.
+        shadowOf(ApplicationProvider.getApplicationContext<Application>()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         compose.setContent {
             host = remember { FakeSettingsHost(InstrumentationRegistry.getInstrumentation().targetContext) }
+            session = remember { SettingsSession(SettingsRoute(SettingsCategory.Notifications, at), 0) }
             focus = LocalFocusManager.current
             inputMode = LocalInputModeManager.current
             view = live.attach(LocalView.current)
             VeloTheme(UiSize.Medium) {
-                CompositionLocalProvider(LocalPageSaying provides remember { PageSaying() }) {
+                CompositionLocalProvider(LocalPageSaying provides remember { PageSaying() }, LocalSettingsSession provides session) {
                     Box(Modifier.fillMaxWidth().height(320.dp)) {
                         // The harness's stand-in for the product's header and category list: a stop outside the
                         // page's subtree that keeps the focus while the page is replaced, as the product's does.
@@ -161,12 +173,13 @@ class SettingsNotificationsTest {
         compose.runOnIdle { inputMode.requestInputMode(InputMode.Keyboard) }
         // The setting focus (a RequestFocus action): whatever is heard for it is pinned, and its while is waited
         // out, so every move of a walk starts with no line out (#220 review).
+        val first = if (at == SettingsLevel.AlertTypes) "alert-needs-response-notification-row" else "notifications-background-row"
         val settingFocus = live.mark()
-        compose.onNodeWithTag("notifications-background-row").performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNodeWithTag(first).performSemanticsAction(SemanticsActions.RequestFocus)
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(1_000)
         compose.waitForIdle()
-        assertEquals("the first row has the focus", "notifications-background-row", focusedTag())
+        assertEquals("the first row has the focus", first, focusedTag())
         // Measured: the row is in view with a copy from the composition's check, so a setting focus is Compose's
         // own event and the page says nothing for it (#220 review).
         assertEquals("a setting focus gets compose's own focus event", 1, focusEvents(settingFocus))
@@ -271,15 +284,58 @@ class SettingsNotificationsTest {
         assertTrue("moves onto a stop off the page: $scrolled", scrolled >= 3)
     }
 
+    /**
+     * Moves on with [direction] until the stop [tag] has the focus, a step on the speech's clock apart, and returns the
+     * move that landed on it; it fails where no move among twenty reached it.
+     */
+    private fun walkTo(tag: String, direction: FocusDirection = FocusDirection.Next): Move {
+        var step = move(direction)
+        var moves = 1
+        while (step.tag != tag) {
+            assertTrue("no move among $moves reached $tag; the last landed on ${step.tag}", moves < 20)
+            step = move(direction)
+            moves++
+        }
+        return step
+    }
+
+    @Test fun `the notifications page says a scrolled move once, and leaves the rest to compose`() {
+        show(at = null)
+        // The page keeps its two groups (#921), taller than the page's view: the walk onto the rows under Background
+        // scrolls them in, and the page says those moves; the rows of Program activity, in view, are Compose's to say.
+        val expected = names()
+        var scrolled = 0
+        for (index in 1..5) {
+            val step = move(FocusDirection.Next)
+            val name = checkNotNull(expected[step.tag]) { "move $index focused an unknown stop ${step.tag}" }
+            if (step.wasOff) {
+                scrolled++
+                assertEquals("compose sends move $index no focus event itself", 0, step.focusEvents)
+                assertEquals("move $index says the stop it scrolled in, once", listOf(listOf(name)), step.said)
+                assertNotNull("move $index's saying has a line to carry it", speechLine())
+            } else {
+                assertEquals("move $index is left to Compose, which says it", emptyList<List<String>>(), step.said)
+                assertEquals("move $index gets Compose's own focus event", 1, step.focusEvents)
+                assertNoLine("after move $index, which Compose said itself")
+            }
+            compose.mainClock.advanceTimeBy(MOVED_NOTE_MS)
+            compose.waitForIdle()
+            assertNoLine("after move $index's announcement has had its while")
+        }
+        assertTrue("moves onto a stop off the page: $scrolled", scrolled >= 1)
+    }
+
     @Test fun `a stop the last scroll revealed is compose's to say once its check has run`() {
         show()
-        // Moves 1 to 8 walk onto the needs-response sound row; the last one scrolls it in and reveals the sound menu
-        // inside it, and the page says that move itself. The saying's line lets Compose's check run, so by the next
-        // move, however fast, Compose keeps a copy of the menu and speaks the move onto it itself: the page says
-        // nothing, so the move is not said twice (#220 review).
-        for (index in 1..8) move(FocusDirection.Next)
+        // The walk onto the work-failed sound row scrolls it in and reveals the sound menu inside it, wholly off the
+        // page's view until then, and the page says that move itself. The saying's line lets Compose's check run, so
+        // by the next move, however fast, Compose keeps a copy of the menu and speaks the move onto it itself: the
+        // page says nothing, so the move is not said twice (#220 review).
+        val onto = walkTo("alert-work-failed-sound-row")
+        assertTrue("the walk onto the sound row scrolled it in", onto.scrolled)
+        assertEquals("the page says that move itself", listOf(listOf("Activity sound, Work failed")), onto.said)
         val step = move(FocusDirection.Next, ms = FastMs)
-        assertEquals("the fast move lands on the revealed stop", "alert-needs-response-sound-menu", step.tag)
+        assertEquals("the fast move lands on the revealed stop", "alert-work-failed-sound-menu", step.tag)
         assertTrue("the revealed stop is already in view, so the move does not scroll", !step.scrolled)
         assertEquals("compose speaks the move itself, the menu's copy kept by the check", 1, step.focusEvents)
         assertEquals("the page says nothing, so the move is not said twice", emptyList<List<String>>(), step.said)
@@ -287,14 +343,14 @@ class SettingsNotificationsTest {
 
     @Test fun `a stop whose copy a pause let compose keep is compose's to say`() {
         show()
-        // Moves 1 to 8 walk onto the needs-response sound row and reveal the sound menu inside it. The user then
+        // The walk onto the work-failed sound row scrolls it in and reveals the sound menu inside it. The user then
         // pauses: Compose's checks run while the menu is in view and keep a copy of it, so the move onto it comes
         // with the copy there and Compose speaks it itself, whatever the pause before it was (#220 review).
-        for (index in 1..8) move(FocusDirection.Next)
+        walkTo("alert-work-failed-sound-row")
         compose.mainClock.advanceTimeBy(1_100)
         compose.waitForIdle()
         val step = move(FocusDirection.Next, ms = FastMs)
-        assertEquals("the fast move lands on the revealed stop", "alert-needs-response-sound-menu", step.tag)
+        assertEquals("the fast move lands on the revealed stop", "alert-work-failed-sound-menu", step.tag)
         assertTrue("the revealed stop is already in view, so the move does not scroll", !step.scrolled)
         assertEquals("compose speaks the move itself, its copy kept through the pause", 1, step.focusEvents)
         assertEquals("the page says nothing, so the move is not said twice", emptyList<List<String>>(), step.said)
@@ -302,17 +358,15 @@ class SettingsNotificationsTest {
 
     @Test fun `a stop pushed off and focused again within a check is said by the page when compose stays silent`() {
         show()
-        // Moves 1 to 14 walk onto the work-failed sound row; the last one scrolls it in and pushes the needs-response
-        // sound menu, in view until then, fully off the page's top. The menu is focused again by five Shift+Tabs
-        // inside a check; Compose has no copy of it by then (the walk's steps let its checks run), so it sends
-        // nothing, and the page says the menu once, where round two's judgment said nothing at all (#220 review).
-        for (index in 1..13) move(FocusDirection.Next)
-        val pushedOff = move(FocusDirection.Next)
-        assertEquals("the push-off move lands on the work-failed sound row", "alert-work-failed-sound-row", pushedOff.tag)
+        // The walk onto the work-failed sound row scrolls it in and pushes the needs-response sound menu, in view
+        // until then, fully off the page's top. The menu is focused again by five Shift+Tabs inside a check; Compose
+        // has no copy of it by then (the walk's steps let its checks run), so it sends nothing, and the page says the
+        // menu once, where round two's judgment said nothing at all (#220 review).
+        val pushedOff = walkTo("alert-work-failed-sound-row")
         assertTrue("the push-off move scrolled the page", pushedOff.scrolled)
         compose.mainClock.advanceTimeBy(MOVED_NOTE_MS)
         compose.waitForIdle()
-        assertNoLine("after move 14's announcement has had its while")
+        assertNoLine("after the push-off move's announcement has had its while")
         var back = move(FocusDirection.Previous, ms = FastMs)
         for (index in 1..4) back = move(FocusDirection.Previous, ms = 14L)
         assertEquals("the walk lands back on the pushed-off menu", "alert-needs-response-sound-menu", back.tag)
@@ -326,7 +380,7 @@ class SettingsNotificationsTest {
         // The review's scene B with the pause it describes: the menu is in view, the user waits, then Tab pushes it
         // fully off the page's top and Shift+Tabs come back inside a check. Whoever speaks, speaks once: the page
         // says the menu where Compose stayed silent, and the fast Shift+Tabs supersede the push-off move's own saying.
-        for (index in 1..13) move(FocusDirection.Next)
+        walkTo("alert-work-failed-notification-row")
         compose.mainClock.advanceTimeBy(1_100)
         compose.waitForIdle()
         val pushedOff = move(FocusDirection.Next)
@@ -405,10 +459,10 @@ class SettingsNotificationsTest {
         compose.mainClock.advanceTimeBy(1_000)
         compose.waitForIdle()
         val step = move(FocusDirection.Next)
-        assertEquals("the first tab lands on the page's first stop", "notifications-background-row", step.tag)
+        assertEquals("the first tab lands on the page's first stop", "alert-needs-response-notification-row", step.tag)
         assertTrue("the stop was wholly off the page's view", step.wasOff)
         assertEquals("compose sends the move no focus event itself", 0, step.focusEvents)
-        assertEquals("the page says the stop, once", listOf(listOf("Show background notifications")), step.said)
+        assertEquals("the page says the stop, once", listOf(listOf("Background notification, Needs your response")), step.said)
     }
 
     @Test fun `a second saying of the same words within the while is a new node and is heard`() {
@@ -476,6 +530,8 @@ class SettingsNotificationsTest {
     private fun productLayout(width: ScanWidth) {
         width.apply()
         InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        // Android has not been allowed to show the notifications here: the Alert types page carries its line with the
+        // Change link, and the kinds' sound rows with their menus.
         compose.setContent {
             host = remember { FakeSettingsHost(InstrumentationRegistry.getInstrumentation().targetContext) }
             focus = LocalFocusManager.current
@@ -487,7 +543,7 @@ class SettingsNotificationsTest {
                     LocalTypingFeelRules provides FakeTypingFeelRules(), LocalKeyLayoutRules provides host.keyLayoutRules,
                     LocalReorderRules provides FakeReorderRules(),
                 ) {
-                    SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Notifications))
+                    SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Notifications, SettingsLevel.AlertTypes))
                 }
             }
         }
@@ -499,7 +555,24 @@ class SettingsNotificationsTest {
 
     @Test fun `the product's own layout says a scrolled move once, at the phone width`() = productSaysOnce(ScanWidth.Phone)
 
-    @Test fun `the product's own layout says a scrolled move once, at the unfolded width`() = productSaysOnce(ScanWidth.Unfolded)
+    @Test fun `the product's own layout leaves every move of the page to compose at the unfolded width, where the page fits its view`() {
+        productLayout(ScanWidth.Unfolded)
+        // Unfolded, the page is no taller than its view (#921 gave the kinds a page of their own): no stop is off the
+        // view, so Compose says each move onto one itself, and the page says nothing and keeps no line.
+        val moves = mutableListOf<ProductMove>()
+        while (moves.lastOrNull()?.tag != "alert-terminal-sound-row" && moves.size < 40) moves += productMove()
+        val page = moves.filter { it.tag.startsWith("alert-") }
+        assertEquals(
+            listOf("alert-types-notices-change") + PaneAlertKind.entries.flatMap { kind ->
+                listOfNotNull("alert-${alertTagId(kind)}-sound-row", "alert-${alertTagId(kind)}-sound-menu".takeIf { host.settings.plays(kind) })
+            }, page.map { it.tag })
+        for (move in page) {
+            assertTrue("no move of ${move.tag} has to scroll", !move.scrolled)
+            assertEquals("compose says the move onto ${move.tag} itself", 1, move.focusEvents)
+            assertEquals("the page says nothing for ${move.tag}", emptyList<List<String>>(), move.said)
+            assertNoLine("after the move onto ${move.tag}, which Compose said itself")
+        }
+    }
 
     private fun productSaysOnce(width: ScanWidth) {
         productLayout(width)
