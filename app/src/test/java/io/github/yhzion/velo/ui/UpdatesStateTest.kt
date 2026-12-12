@@ -60,9 +60,10 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.junit.After
@@ -378,11 +379,22 @@ private fun show(
         val stable = CountDownLatch(1)
         val edgeBegun = CountDownLatch(1)
         val edgeGiven = CountDownLatch(1)
+        // Stable's answer leaves GitHub's thread for the page's once this opens.
+        val stableBack = CountDownLatch(1)
+        val answers = AtomicInteger()
+        val io = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                thread {
+                    block.run()
+                    if (answers.incrementAndGet() == 1) stableBack.countDown()
+                }
+            }
+        }
         // Each answer waits on its own thread for the test to let it go: Stable's first, Edge's last.
         answer = {
             if (checks.get() == 1) { stable.await(); stableGiven.countDown() } else { edgeBegun.countDown(); edgeGiven.await() }
         }
-        show(listOf(older), io = Dispatchers.IO)
+        show(listOf(older), io = io)
         compose.waitForIdle()
         compose.onNodeWithTag("updates-last-checked").assertTextEquals("Checking GitHub Releases…")
 
@@ -395,6 +407,7 @@ private fun show(
         // Stable's answer arrives now, after its channel was left: it is not shown, and Edge's check is still on.
         stable.countDown()
         assertTrue("Stable's answer was given", stableGiven.await(10, TimeUnit.SECONDS))
+        assertTrue("and is back on the page's thread", stableBack.await(10, TimeUnit.SECONDS))
         compose.waitForIdle()
         compose.onNodeWithTag("updates-last-checked").assertTextEquals("Checking GitHub Releases…")
         compose.onNodeWithTag("updates-downgrade-note").assertDoesNotExist()
