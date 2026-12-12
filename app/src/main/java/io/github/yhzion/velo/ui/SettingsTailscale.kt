@@ -69,6 +69,7 @@ import io.github.yhzion.velo.ControlUrlError
 import io.github.yhzion.velo.controlHost
 import io.github.yhzion.velo.controlOrigin
 import io.github.yhzion.velo.ui.theme.ButtonKind
+import io.github.yhzion.velo.ui.theme.shownSetting
 import io.github.yhzion.velo.ui.theme.GroupCard
 import io.github.yhzion.velo.ui.theme.GroupDivider
 import io.github.yhzion.velo.ui.theme.GroupHeader
@@ -276,7 +277,8 @@ internal fun DeviceSettings(host: SettingsHost) {
             else if (controlHost != null) Text(controlHost, Modifier.padding(vertical = space.s12), style = VeloTheme.type.body, color = c.text)
         }
         if (s.tailnetControlLocked) Column(Modifier.padding(top = space.s24), verticalArrangement = Arrangement.spacedBy(space.s8)) {
-            VeloButton("Log out", { asking = TailnetAction.LogOut to name }, Modifier.fillMaxWidth(), kind = ButtonKind.Destructive, tag = "tailscale-log-out-button")
+            VeloButton("Log out", { asking = TailnetAction.LogOut to name }, Modifier.shownSetting("tailscale-log-out").fillMaxWidth(),
+                kind = ButtonKind.Destructive, tag = "tailscale-log-out-button")
             Text(tailnetQuestion(TailnetAction.LogOut, name).text, Modifier.fillMaxWidth().testTag("tailscale-log-out-caption").padding(horizontal = space.s8),
                 style = VeloTheme.type.caption.paragraph(1.45.em), color = c.secondary, textAlign = TextAlign.Center)
         }
@@ -356,12 +358,15 @@ private fun NodeSwitch(on: Boolean, onChange: (Boolean) -> Unit, caption: String
 private fun LogsSwitch(on: Boolean, onChange: (Boolean) -> Unit) =
     CardSwitch(on, onChange, "Send logs to Tailscale", SendLogsExplanation, "tailscale-send-logs")
 
-/** A switch of the node's card ([tag] names its parts): the whole row takes the tap; the line under its words says what it does. */
+/**
+ * A switch of the node's card ([tag] names its parts): the whole row takes the tap; the line under its words says what
+ * it does. A page opened at it ([shownSetting]) brings it into view and marks it.
+ */
 @Composable
 private fun CardSwitch(on: Boolean, onChange: (Boolean) -> Unit, label: String, caption: String, tag: String) {
     val c = VeloTheme.surface
     Row(
-        Modifier.fillMaxWidth().testTag("$tag-row").toggleable(on, role = Role.Switch, onValueChange = onChange),
+        Modifier.shownSetting(tag).fillMaxWidth().testTag("$tag-row").toggleable(on, role = Role.Switch, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.medium(14.dp)),
     ) {
         // The words are as wide as the wider of them, as the board sets them.

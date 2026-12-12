@@ -9,6 +9,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.LaunchedEffect
 import io.github.yhzion.velo.ui.theme.ShownSetting
 import kotlinx.coroutines.CoroutineScope
 
@@ -41,9 +42,17 @@ internal class SettingsSession(start: SettingsRoute, generation: Int) {
     var query by mutableStateOf("")
     /**
      * The setting the page opens at, until its row has shown it ([Modifier.shownSetting]). Each jump arms a new one, so
-     * the same setting asked for twice is shown twice; moving by hand arms none.
+     * the same setting asked for twice is shown twice, the second time even while the first is still being shown;
+     * moving by hand arms none.
      */
     var shown by mutableStateOf(ShownSetting(null))
+        private set
+
+    /**
+     * A jump's ask that the page it opened show its top: a search result or a link that names a page and no setting on
+     * it. The page that scrolls takes it ([PageTopEffect]); Back, folding and moving by hand keep where a page was.
+     */
+    var top by mutableStateOf<Any?>(null)
         private set
 
     /** The generation of the route the session last went to ([SettingsPanel]'s `startGeneration`). */
@@ -62,7 +71,7 @@ internal class SettingsSession(start: SettingsRoute, generation: Int) {
 
     private val slots = HashMap<SettingsSlot<*>, Any>()
 
-    init { go(start) }
+    init { place(start) }
 
     /** What the page keeps under [key]: made by [create] the first time it is asked for, then the same until the settings close. */
     fun <T : Any> slot(key: SettingsSlot<T>, create: () -> T): T {
@@ -71,17 +80,28 @@ internal class SettingsSession(start: SettingsRoute, generation: Int) {
     }
 
     /**
-     * Goes to [route], as a link or a search result asks: its page, and the setting it names ([resolved]). The same
-     * setting asked for while its row is still being shown keeps that showing, which ends with the row in view.
+     * Goes to [route], as a link or a search result asks: its page, and the setting it names ([resolved]), or the top of
+     * the page when it names none. Each call is a new ask, so the same setting asked for again is shown again.
      */
     fun go(route: SettingsRoute) {
+        val to = place(route)
+        if (to.setting == null) top = Any()
+    }
+
+    /** The page took the ask to show its top ([top]). */
+    fun tookTop(ask: Any) {
+        if (top === ask) top = null
+    }
+
+    private fun place(route: SettingsRoute): SettingsRoute {
         val to = route.resolved()
         category = to.category
         level = to.level
         license = to.license
         remoteId = to.remoteId
-        val tag = to.setting?.let(::rowTagToday)
-        if (tag == null || tag != shown.tag) shown = ShownSetting(tag)
+        top = null
+        shown = ShownSetting(to.setting?.let(::rowTagToday))
+        return to
     }
 
     /** Opens [category] at its top. */
@@ -123,6 +143,7 @@ internal class SettingsSession(start: SettingsRoute, generation: Int) {
         this.level = level
         license = null
         remoteId = null
+        top = null
         if (shown.tag != null) shown = ShownSetting(null)
     }
 
@@ -155,3 +176,17 @@ internal fun rememberSettingsSession(start: SettingsRoute = SettingsRoute(), gen
 
 /** The open settings' session, for a page that keeps state in it or moves to another page; null outside the settings. */
 internal val LocalSettingsSession = staticCompositionLocalOf<SettingsSession?> { null }
+
+/**
+ * Shows the page from its top when a jump asks it to ([SettingsSession.top]): [toTop] scrolls the page this is called
+ * on. Every page that scrolls itself calls it; [ScrollPage] does for the others.
+ */
+@Composable
+internal fun PageTopEffect(toTop: suspend () -> Unit) {
+    val session = LocalSettingsSession.current ?: return
+    val ask = session.top ?: return
+    LaunchedEffect(ask) {
+        toTop()
+        session.tookTop(ask)
+    }
+}

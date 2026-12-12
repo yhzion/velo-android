@@ -3,6 +3,7 @@ package io.github.yhzion.velo.ui
 import io.github.yhzion.velo.ui.theme.textAt
 import io.github.yhzion.velo.ui.theme.lineBox
 import io.github.yhzion.velo.ui.theme.lineBoxOrTaller
+import io.github.yhzion.velo.ui.theme.shownSetting
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -123,12 +124,12 @@ internal fun AboutSettings(host: SettingsHost, openUpdates: () -> Unit, openLice
             GroupDivider()
             NavigationRow("Copy version info", {
                 copy(versionInfo(info.versionName, info.longVersionCode, host.reportRemotes()), "Version info copied")
-            }, Modifier.testTag("about-copy-version"), icon = Icons.Default.ContentCopy)
+            }, Modifier.testTag("about-copy-version").shownSetting("about-copy-version"), icon = Icons.Default.ContentCopy)
             GroupDivider()
             NavigationRow("Copy debug info", {
                 val device = ReportDevice(Build.MODEL, Build.VERSION.RELEASE, Build.VERSION.SDK_INT)
                 copy(debugInfo(info.versionName, info.longVersionCode, host.reportRemotes(), device), "Debug info copied")
-            }, Modifier.testTag("about-copy-debug"), icon = Icons.Default.ContentCopy)
+            }, Modifier.testTag("about-copy-debug").shownSetting("about-copy-debug"), icon = Icons.Default.ContentCopy)
         }
         // No browser took the page: its address, to open elsewhere.
         if (unopened) SelectionContainer { Text("Open in a browser: $SOURCE_URL", style = type.caption, color = c.secondary) }

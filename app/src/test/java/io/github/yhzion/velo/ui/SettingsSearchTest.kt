@@ -84,6 +84,41 @@ class SettingsSearchTest {
         }
     }
 
+    @Test fun theControlServerGoesWhereItCanBeSeenOrChanged() {
+        val device = SettingsLevel.Device
+        val unset = first("headscale")
+        assertEquals("Control server", unset.title)
+        assertEquals("Under Advanced, before you log in", unset.hint)
+        assertEquals(SettingsRoute(SettingsCategory.Remotes, device, setting = "tailscale-advanced"), unset.route)
+
+        settings.tailnetControl.signedIn()
+        val ownServer = first("headscale")
+        assertEquals("Tailscale's own server: log out to change it", ownServer.hint)
+        assertEquals(SettingsRoute(SettingsCategory.Remotes, device, setting = "tailscale-log-out"), ownServer.route)
+    }
+
+    @Test fun aControlServerOfYourOwnIsItsRow() {
+        settings.tailnetControl.select("https://hs.example")
+        settings.tailnetControl.signedIn()
+        val hit = first("headscale")
+        assertNull(hit.hint)
+        assertEquals(SettingsRoute(SettingsCategory.Remotes, SettingsLevel.Device, setting = "tailscale-control-server"), hit.route)
+    }
+
+    @Test fun aSwitchIsFoundByTheLineUnderItsName() {
+        assertEquals("tailscale-send-logs", first("send logs").route.setting)
+        assertEquals("tailscale-send-logs", first("network flow logs").route.setting)
+        assertEquals("updates-auto-check", first("12 hours").route.setting)
+        assertEquals("remotes-program-copy", first("tmux").route.setting)
+    }
+
+    @Test fun eachCopyCommandGoesToItsOwnRow() {
+        assertEquals("about-copy-version", first("copy version").route.setting)
+        assertEquals("about-copy-debug", first("copy debug").route.setting)
+        // Nothing the search finds names no row while its page has rows to name: only pages open at their top.
+        for (entry in SettingsCatalog) if (entry.tag == null) assertTrue(entry.title, entry.level != null)
+    }
+
     @Test fun aRowNamedByTheTagItHadBeforeItMovedGoesToWorkspace() {
         assertEquals(SettingsRoute(SettingsCategory.Workspace, setting = "workspace-minimized"),
             SettingsRoute(SettingsCategory.Appearance, setting = "appearance-capsule-corner").resolved())

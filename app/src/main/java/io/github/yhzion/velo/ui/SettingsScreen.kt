@@ -35,6 +35,10 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.ui.theme.LocalOverlayLayer
+import io.github.yhzion.velo.ui.theme.LocalOverlayCount
+import io.github.yhzion.velo.ui.theme.OverlayCount
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import io.github.yhzion.velo.ui.theme.hairline
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Alignment
@@ -211,7 +215,9 @@ internal fun SettingsSheet(host: SettingsHost, onClose: () -> Unit, start: Setti
  *
  * Where they are is the [session]'s (#918): one page is composed for both layouts and moved between them, so folding
  * or unfolding the screen keeps everything on it. A [startGeneration] other than the session's goes to [start]: a
- * `rex://settings/…` link that comes while the settings are open, the same link again too.
+ * `rex://settings/…` link that comes while the settings are open, the same link again too. While a dialog or a menu
+ * is open over the settings the link waits for it to close: going at once would take away the page it was opened
+ * from, and what was being written in it.
  *
  * Hardware Escape steps down one layer at a time (H9): a dialog over the settings closes itself first (in the app it
  * is a window of its own, which the key reaches first); then the search's words are cleared, a page goes back to its
@@ -222,11 +228,13 @@ internal fun SettingsPanel(
     host: SettingsHost, onClose: () -> Unit, start: SettingsRoute = SettingsRoute(), startGeneration: Int = 0,
     session: SettingsSession = rememberSettingsSession(start, startGeneration),
 ) {
+    // The dialogs and menus open over the settings, opened by their pages ([OverlayHost]).
+    val overlays = remember { OverlayCount() }
     LaunchedEffect(session, startGeneration) {
-        if (session.generation != startGeneration) {
-            session.generation = startGeneration
-            session.go(start)
-        }
+        if (session.generation == startGeneration) return@LaunchedEffect
+        snapshotFlow { overlays.open }.first { it == 0 }
+        session.generation = startGeneration
+        session.go(start)
     }
     // The licenses the list shows: a page, its parent and Back's label are found among them.
     val catalog = host.licenses
@@ -281,9 +289,8 @@ internal fun SettingsPanel(
     val hits = if (searching && session.query.isNotBlank()) searchSettings(session.query, host.settings, host.saved) else null
     val root = remember { RootFocus() }
     // A dialog the tests draw over the same window ([LocalOverlayLayer]) keeps Escape for itself, as its own window does.
-    val layer = LocalOverlayLayer.current
-    val before = remember(layer) { layer?.open?.toList().orEmpty() }
-    val escapes = escapeSteps(root, overlaid = { layer != null && layer.open.any { it !in before } }) {
+    val layered = LocalOverlayLayer.current != null
+    val escapes = escapeSteps(root, overlaid = { layered && overlays.open > 0 }) {
         if (searching && session.query.isNotEmpty()) session.query = "" else if (back != null) back() else onClose()
     }
     val open = OpenPage(
@@ -298,6 +305,7 @@ internal fun SettingsPanel(
     BackHandler(enabled = back != null) { back?.invoke() }
     CompositionLocalProvider(
         LocalSettingsOpen provides start.open, LocalShownSetting provides session.shown, LocalSettingsSession provides session,
+        LocalOverlayCount provides overlays,
     ) {
         SettingsLayout(
             onClose, nav, expanded, home, title, back, scrollStates, escapes,
@@ -470,6 +478,7 @@ private fun SettingsDetail(host: SettingsHost, session: SettingsSession, scrollS
 @Composable
 private fun ScrollPage(expanded: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
     val scroll = rememberPageScroll()
+    PageTopEffect { scroll.state.scrollTo(0) }
     Box(if (expanded) modifier else Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().then(if (expanded) Modifier.testTag("settings-detail") else Modifier).pageScroll(scroll)) {
             Column(if (expanded) Modifier else modifier) { CompositionLocalProvider(LocalPageScroll provides scroll) { content() } }
@@ -591,8 +600,8 @@ private class NavState(val selected: SettingsCategory?, val about: String, val d
  * The categories. On the folded screen ([chevrons]) each is a bordered card with what it holds
  * under its name and a chevron; beside the page on the unfolded screen, a one-line row whose pill marks
  * the open one with the selected edge and a bar of the accent at its start: the pill's fill alone is 1.1 against the
- * sidebar, and the bar is 6.6 against the pill (SC 1.4.11, G3). About has the update dot while a release has not
- * been seen (canvas SetNav block).
+ * sidebar, and the bar is 6.4 against the pill's fill, the sheet's selected `#1D1E23` (SC 1.4.11, G3). About has the
+ * update dot while a release has not been seen (canvas SetNav block).
  */
 @Composable
 private fun CategoryList(nav: NavState, chevrons: Boolean, modifier: Modifier) {

@@ -33,6 +33,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import io.github.yhzion.velo.core.Remote
 import androidx.compose.ui.test.onChildAt
 import io.github.yhzion.velo.fidelity.FakeSettingsHost
@@ -82,17 +86,31 @@ class SettingsShellTest {
         }
     }
 
-    private fun show(at: Int, route: SettingsRoute) {
+    private fun show(at: Int, route: SettingsRoute, remotes: List<Remote> = listOf(lab)) {
         width = at
         start = route
         compose.setContent {
             val context = LocalContext.current
-            val fake = remember { FakeSettingsHost(context).apply { saved = listOf(lab) } }
+            val fake = remember { FakeSettingsHost(context).apply { saved = remotes } }
             val host = remember { probing(fake) }
             session = rememberSettingsSession(start, generation)
             SettingsShellFrame(host, fake, width, session, start = start, generation = generation)
         }
         compose.waitForIdle()
+    }
+
+    /** The text field of a dialog's part named [prefix] (`<prefix>-field`). */
+    private fun field(prefix: String) = compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("$prefix-field")))
+
+    /** The scroll of the open page that holds the row [tag]. */
+    private fun scrollOf(tag: String) = compose.onNode(
+        SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyDescendant(hasTestTag(tag)),
+    )
+
+    /** The colour at the top of the node [tag], three quarters across: its backdrop, which a row's mark fills. */
+    private fun backdrop(tag: String): Color {
+        val image = compose.onNodeWithTag(tag, useUnmergedTree = true).captureToImage().toPixelMap()
+        return image[image.width * 3 / 4, 2]
     }
 
     private fun title() = compose.onNodeWithTag("settings-page-title")
@@ -218,7 +236,7 @@ class SettingsShellTest {
     }
 
     /** Searches [word] on the folded categories, picks the first find, and proves its row was brought into view and marked. */
-    private fun jump(word: String, page: String, row: String) {
+    private fun jump(word: String, page: String, row: String, setting: String = row.removeSuffix("-row")) {
         compose.runOnIdle {
             session.toCategories()
             session.query = ""
@@ -228,7 +246,7 @@ class SettingsShellTest {
         compose.onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag("settings-search-results")))[0].performClick()
         // Before the row's mark has faded: the page is open and the setting is still being shown.
         title().assertTextEquals(page)
-        assertEquals(word, row.removeSuffix("-row"), session.shown.tag)
+        assertEquals(word, setting, session.shown.tag)
         compose.mainClock.autoAdvance = false
         compose.mainClock.advanceTimeBy(3_500)
         compose.onNodeWithTag(row, useUnmergedTree = true).assertIsDisplayed()
@@ -244,7 +262,138 @@ class SettingsShellTest {
         jump("clipboard", "Remotes", "remotes-program-copy-row")
         jump("cursor", "Cursor", "appearance-cursor-style-row")
         jump("proxy", "Lab", "remote-details-advanced-row")
+        jump("send logs", "Tailscale", "tailscale-send-logs-row")
+        // Before the node logs in, the control server is a field under Advanced.
+        jump("headscale", "Tailscale", "tailscale-advanced-row")
         // The same setting found again is shown again.
         jump("undo", "Workspace", "appearance-undo-close-row")
+    }
+
+    @Test fun aRemotesSettingWithNoSshRemoteGoesToAddRemoteBelowALongList() {
+        show(FoldedWidth, SettingsRoute(SettingsCategory.Remotes), remotes = (1..30).map { Remote("w$it", "Web $it", "https://web$it.example") })
+        // The list is long enough that Add Remote is below what the page shows from its top.
+        compose.onNodeWithTag("remotes-add-remote-row", useUnmergedTree = true).assertIsNotDisplayed()
+        jump("proxy", "Remotes", "remotes-add-remote-row", setting = "remotes-add-remote-row")
+    }
+
+    @Test fun aCopyCommandFoundMarksItsOwnRowAndAboutOpenedAtItsTopMarksNone() {
+        show(FoldedWidth, SettingsRoute(SettingsCategory.About))
+        val plain = backdrop("about-source-row")
+        assertEquals(plain, backdrop("about-copy-version"))
+        assertEquals(plain, backdrop("about-copy-debug"))
+
+        compose.runOnIdle { session.toCategories() }
+        compose.searchInput().performTextInput("copy debug")
+        compose.waitForIdle()
+        compose.onNodeWithTag("settings-search-hit-copy-debug-info").performClick()
+        title().assertTextEquals("About")
+        // While the mark is full: the debug row has it, the version row not.
+        assertNotEquals(plain, backdrop("about-copy-debug"))
+        assertEquals(plain, backdrop("about-copy-version"))
+        compose.mainClock.autoAdvance = false
+        compose.mainClock.advanceTimeBy(3_500)
+        assertEquals(plain, backdrop("about-copy-debug"))
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test fun theSameFindPickedAgainWhileItsRowIsStillMarkedBringsItBackIntoView() {
+        show(UnfoldedWidth, SettingsRoute())
+        compose.searchInput().performTextInput("joystick")
+        compose.waitForIdle()
+        val row = compose.onNodeWithTag("keyboard-joystick-delay-row", useUnmergedTree = true)
+        compose.onNodeWithTag("settings-search-hit-joystick").performClick()
+        title().assertTextEquals("Key bar")
+        compose.mainClock.autoAdvance = false
+        compose.mainClock.advanceTimeBy(1_500)
+        compose.mainClock.autoAdvance = true
+        // Scrolled away by hand while the row is still marked.
+        scrollOf("keyboard-joystick-delay-row").performScrollToNode(hasTestTag("keyboard-layout-row"))
+        row.assertIsNotDisplayed()
+        val first = session.shown
+
+        compose.onNodeWithTag("settings-search-hit-joystick").performClick()
+        assertTrue("a new ask", first !== session.shown)
+        compose.mainClock.autoAdvance = false
+        // Past the moment the first ask would have ended: the second is still showing the row, in view again.
+        compose.mainClock.advanceTimeBy(1_700)
+        row.assertIsDisplayed()
+        assertEquals("keyboard-joystick-delay", session.shown.tag)
+        compose.mainClock.advanceTimeBy(2_000)
+        assertNull(session.shown.tag)
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test fun aPageFoundBySearchOpensAtItsTopWhileMovingByHandKeepsWhereItWas() {
+        show(UnfoldedWidth, SettingsRoute())
+        compose.searchInput().performTextInput("highlight")
+        compose.waitForIdle()
+        val hit = compose.onNodeWithTag("settings-search-hit-highlight-color")
+        hit.performClick()
+        title().assertTextEquals("Highlight color")
+        pageScroll().performScrollToNode(hasTestTag("appearance-cursor-smooth-row"))
+        compose.waitForIdle()
+        val down = scrolled()
+        assertTrue(down > 0f)
+
+        compose.runOnIdle { session.select(SettingsCategory.Keyboard) }
+        compose.runOnIdle { session.openLevel(SettingsLevel.Highlight) }
+        compose.waitForIdle()
+        assertEquals("opened by hand: where it was", down, scrolled(), 1f)
+        hit.performClick()
+        compose.waitForIdle()
+        assertEquals("found again while open: its top", 0f, scrolled(), 0.5f)
+
+        pageScroll().performScrollToNode(hasTestTag("appearance-cursor-smooth-row"))
+        compose.runOnIdle { session.select(SettingsCategory.Keyboard) }
+        hit.performClick()
+        compose.waitForIdle()
+        assertEquals("found from another page: its top", 0f, scrolled(), 0.5f)
+    }
+
+    @Test fun aSavedRemoteFoundAgainWhileItIsOpenKeepsWhatItsPageHolds() {
+        show(UnfoldedWidth, SettingsRoute(SettingsCategory.Remotes, SettingsLevel.RemoteDetails, remoteId = "r1"))
+        repeat(3) { compose.onNodeWithTag("probe").performClick() }
+        compose.searchInput().performTextInput("lab")
+        compose.waitForIdle()
+        compose.onNodeWithTag("settings-search-hit-remote@r1").performClick()
+        compose.waitForIdle()
+        assertNull("the top was shown", session.top)
+        compose.onNodeWithTag("probe").assertTextEquals("taps 3")
+        assertEquals("made once, never disposed", 1 to 0, made to gone)
+    }
+
+    @Test fun aLinkWaitsWhileADialogIsOpenAndLeavesWhatIsWrittenInIt() {
+        show(FoldedWidth, SettingsRoute(SettingsCategory.Remotes))
+        compose.onNodeWithTag("remotes-add-remote-row").performScrollTo().performClick()
+        field("add-remote-label").performTextInput("Studio")
+        field("add-remote-address").performTextInput("https://studio.example")
+
+        start = rexSettingsRoute(RexLink.Settings(listOf("keyboard", "key-bar")))
+        generation = 1
+        compose.waitForIdle()
+        title().assertTextEquals("Remotes")
+        field("add-remote-label").assert(hasText("Studio"))
+        field("add-remote-address").assert(hasText("https://studio.example"))
+
+        compose.onNodeWithTag("add-remote-cancel").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("add-remote-dialog").assertDoesNotExist()
+        title().assertTextEquals("Key bar")
+    }
+
+    @Test fun aLinkThatWaitedForADialogGoesOnceWhatWasWrittenIsAdded() {
+        show(FoldedWidth, SettingsRoute(SettingsCategory.Remotes))
+        compose.onNodeWithTag("remotes-add-remote-row").performScrollTo().performClick()
+        field("add-remote-address").performTextInput("https://studio.example")
+        start = rexSettingsRoute(RexLink.Settings(listOf("keyboard", "key-bar")))
+        generation = 1
+        compose.waitForIdle()
+        title().assertTextEquals("Remotes")
+
+        compose.onNodeWithTag("add-remote-confirm").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("add-remote-dialog").assertDoesNotExist()
+        title().assertTextEquals("Key bar")
+        assertEquals(1, session.generation)
     }
 }

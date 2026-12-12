@@ -223,7 +223,10 @@ internal fun hairline(): Dp {
 /** The test tag `<tag>-<part>` of a row's part, as the redesign's boards name them: `-row`, `-label`, `-switch`. */
 internal fun tagged(tag: String?, part: String): Modifier = if (tag != null) Modifier.testTag("$tag-$part") else Modifier
 
-/** The setting a settings page was opened at ([SettingsRoute.setting]): the tag of its row, until the row showed it. */
+/**
+ * One ask to show a setting on its page ([SettingsRoute.setting]): the tag of its row, until the row showed it. Each
+ * jump is a new ask, so the same row asked for again is brought into view and marked again, even while it still is.
+ */
 @Stable
 internal class ShownSetting(initial: String?) {
     var tag by mutableStateOf(initial)
@@ -239,16 +242,18 @@ internal val LocalShownSetting = staticCompositionLocalOf<ShownSetting?> { null 
 /**
  * The row [tag] names on a page opened at that setting ([SettingsRoute.setting]: a `rex://settings/…` link named a
  * setting Velo has): as the page is drawn it scrolls the row into view, and the row is marked for a moment, as a
- * search result's is. Any other row, and every row of a page opened elsewhere, keeps the modifier it was given.
+ * search result's is. A new ask for the same row starts both again. Any other row, a row without a tag, and every
+ * row of a page opened elsewhere keep the modifier they were given.
  */
 @Composable
 internal fun Modifier.shownSetting(tag: String?): Modifier {
+    if (tag == null) return this
     val shown = LocalShownSetting.current?.takeIf { it.tag == tag } ?: return this
     val requester = remember { BringIntoViewRequester() }
-    val mark = remember { Animatable(1f) }
+    val mark = remember(shown) { Animatable(1f) }
     // Asked once the row has its place: a request before the first layout has no rectangle to bring into view.
     var placed by remember { mutableStateOf(false) }
-    LaunchedEffect(placed) {
+    LaunchedEffect(shown, placed) {
         if (!placed) return@LaunchedEffect
         requester.bringIntoView()
         delay(2_000)
@@ -387,7 +392,10 @@ fun NavigationRow(
     }
 }
 
-/** A row that does something rather than open a page: an icon and words in the accent (Controls board, sample-row-action: Add Remote…). */
+/**
+ * A row that does something rather than open a page: an icon and words in the accent (Controls board, sample-row-action: Add Remote…).
+ * A page opened at it ([Modifier.shownSetting]) brings it into view and marks it, as it does a setting's row.
+ */
 @Composable
 fun ActionRow(
     text: String, icon: ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
@@ -397,7 +405,7 @@ fun ActionRow(
     val c = VeloTheme.surface
     val color = if (enabled) c.accent else c.disabled
     Row(
-        modifier.groupBleed().then(if (tag != null) Modifier.testTag(tag) else Modifier).fillMaxWidth()
+        modifier.groupBleed().shownSetting(tag).then(if (tag != null) Modifier.testTag(tag) else Modifier).fillMaxWidth()
             .heightIn(min = VeloTheme.medium(56.dp).coerceAtLeast(MinTouch)).clickable(enabled = enabled, role = Role.Button, onClick = onClick).groupInset(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(VeloTheme.medium(14.dp)),

@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
@@ -157,7 +158,10 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
     // The title stays over the list; the list is as tall as its fonts, at most the rest of the page.
     Column(modifier.windowInsetsPadding(WindowInsets.screenIme)) {
     top()
-    LazyColumn(Modifier.weight(1f, fill = false).testTag("font-picker-content"), contentPadding = PaddingValues(bottom = space.s24)) {
+    // A search for the Font page shows it from its top ([PageTopEffect]).
+    val list = rememberLazyListState()
+    PageTopEffect { list.scrollToItem(0) }
+    LazyColumn(Modifier.weight(1f, fill = false).testTag("font-picker-content"), state = list, contentPadding = PaddingValues(bottom = space.s24)) {
         item {
             Column(Modifier.fillMaxWidth().padding(top = space.s8), verticalArrangement = Arrangement.spacedBy(space.s12)) {
                 Box {

@@ -10,13 +10,13 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Terminal: Appearance has the cursor's thickness, rounded corners and smooth movement.
 - Terminal: bold text can use the theme's bright colors — always, or only in light or dark themes — chosen in Appearance.
 - Terminal: a Line height setting in Appearance adds or removes space between the terminal's lines, as a factor of the font's own height.
-- Settings: a search over the categories finds any setting by its English or Korean name and opens its page at that setting; Escape on a hardware keyboard steps back one level at a time.
+- Settings: a search over the categories finds settings by their English or Korean name, the words people use for them, or the line under a switch, and opens the page at that setting; Escape on a hardware keyboard steps back one level at a time.
 
 ### Changed
 
 - Settings: a group's border and the selected option in a row of choices (in popovers too) now stand out clearly; a keyboard-focused slider shows a blue ring; long options wrap at a large text size.
 - Terminal: pane search now highlights every match in theme colors, floats its bar over the pane without shrinking it, updates counts without flicker, and keeps your query across panes.
-- Settings: window, tab and screen behaviour have a Workspace category; folding or unfolding keeps the open page, its scroll and what was typed; a rex://settings link reaches open Settings.
+- Settings: window, tab and screen behaviour have a Workspace category; folding or unfolding keeps the open page, its scroll and what was typed; a rex://settings link reaches open Settings, after any dialog open in them is closed.
 
 ### Fixed
 
