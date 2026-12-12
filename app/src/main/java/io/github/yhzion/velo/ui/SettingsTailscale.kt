@@ -210,7 +210,7 @@ internal fun rememberCopyFeedback(): CopyFeedback {
  * The [COPIED] words of the copy [shown]: a polite live region that is always there and no height while it says nothing,
  * so a screen reader is told when its words change (as [LiveText] on the SSH key page is) and nothing moves. A parent that
  * spaces its children ([Arrangement.spacedBy]) spaces an empty note too: put it in the same child as what it follows
- * ([WithCopiedNote]), or give it the gap only while it speaks ([gap] at [start] or at the top).
+ * ([WithCopiedNote]), or give it its own spacing only while it speaks, as the address row does (padding in its [modifier]).
  */
 @Composable
 internal fun CopiedNote(shown: Boolean, modifier: Modifier = Modifier) {

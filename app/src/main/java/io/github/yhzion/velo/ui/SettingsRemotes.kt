@@ -46,7 +46,6 @@ import io.github.yhzion.velo.SshKey
 import io.github.yhzion.velo.TailnetState
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.isSshLocator
-import io.github.yhzion.velo.core.remoteWithUrl
 import io.github.yhzion.velo.ui.theme.ActionRow
 import io.github.yhzion.velo.ui.theme.Capsule
 import io.github.yhzion.velo.ui.theme.GroupCard
@@ -206,9 +205,9 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
                     }
                 }
             }
-            // A remote just added over ssh: its jump hosts and proxy are set in its details, found by its address as the list now is.
-            // The host keeps the address (not this page): the connection screen of the remote took the settings' place meanwhile.
-            host.addedOffer?.let { url -> remoteWithUrl(host.saved, url) }?.takeIf { session != null }?.let { remote ->
+            // A remote just added over ssh: its jump hosts and proxy are set in its details, found by its id as the list now is.
+            // The host keeps the offer (not this page): the connection screen of the remote took the settings' place meanwhile.
+            host.addedOffer?.let { offer -> host.saved.firstOrNull { it.id == offer.remoteId } }?.takeIf { session != null }?.let { remote ->
                 ActionRow(addedRemoteCommand(remote), Icons.Default.Settings, { host.clearAddedOffer(); session?.openRemote(remote.id) }, tag = "remotes-added-details")
                 GroupDivider()
             }
@@ -231,7 +230,7 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
             style = VeloTheme.type.caption, color = c.secondary)
     }
     if (draft.open) {
-        AddRemoteDialog(add = host::addRemote, onDismiss = { draft.open = false }, saved = host.saved, tailnetState = state, draft = draft)
+        AddRemoteDialog(add = { label, url, route -> host.addRemote(label, url, route, session?.generation ?: 0) }, onDismiss = { draft.open = false }, saved = host.saved, tailnetState = state, draft = draft)
     }
     stopping?.let { (id, block) ->
         val remote = host.saved.firstOrNull { it.id == id }

@@ -1,6 +1,14 @@
 package io.github.yhzion.velo.ui
 
 import android.app.Application
+import android.net.Uri
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.core.app.ActivityOptionsCompat
+import androidx.compose.ui.semantics.SemanticsActions
+import java.util.concurrent.atomic.AtomicInteger
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -44,6 +52,7 @@ import androidx.compose.ui.unit.width
 import android.content.Context
 import androidx.compose.ui.unit.Dp
 import androidx.test.core.app.ApplicationProvider
+import io.github.yhzion.velo.AddedRemoteOffer
 import io.github.yhzion.velo.FakeKeys
 import io.github.yhzion.velo.FakeSealer
 import io.github.yhzion.velo.SshKeyTool
@@ -90,12 +99,13 @@ private class RemotesHost(val fake: FakeSettingsHost, initial: List<Remote>) : S
     override fun forwards(remote: Remote) = forwardList[remote.id].orEmpty()
     override fun stopForward(remote: Remote, block: String) { stopped += remote.id to block }
     override fun disconnectRemote(id: String) { disconnected += id }
-    override fun addRemote(label: String, url: String, route: SshRouteDraft): String? {
+    override fun addRemote(label: String, url: String, route: SshRouteDraft, opening: Int): String? {
         remoteWithUrl(list.value, url)?.let { return it.label }
         sent += Triple(label, url, route)
-        list.value += Remote("new-${list.value.size}", label.ifEmpty { remoteLabel(url) }, url)
+        val added = Remote("new-${list.value.size}", label.ifEmpty { remoteLabel(url) }, url)
+        list.value += added
         // As the app's host does: the offer is the host's, not the page's.
-        if (isSshLocator(url)) fake.addedOffer = url
+        if (isSshLocator(url)) fake.addedOffer = AddedRemoteOffer(added.id, opening)
         return null
     }
 
@@ -116,6 +126,8 @@ private class RemotesHost(val fake: FakeSettingsHost, initial: List<Remote>) : S
 class RemotesPageTest {
     private val compose = createComposeRule()
     @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
+
+    private companion object { const val OPENING = 4 }
 
     private val alpha = Remote("a", "Alpha", "https://alpha.example")
     private val beta = Remote("b", "Beta", "ssh://me@beta.example")
@@ -462,9 +474,9 @@ class RemotesPageTest {
             if (connecting) Text("connecting", Modifier.testTag("connection-screen"))
             else {
                 // As the app draws them: made again at the start it gives them, in a session of their own.
-                val start = if (restarted) settingsStart(null, host.addedOffer != null) else SettingsRoute(SettingsCategory.Remotes)
-                session = rememberSettingsSession(start)
-                SettingsShellFrame(host, fake, FoldedWidth, session, start = start)
+                val start = if (restarted) settingsStart(null, host.addedOffer, OPENING) else SettingsRoute(SettingsCategory.Remotes)
+                session = rememberSettingsSession(start, OPENING)
+                SettingsShellFrame(host, fake, FoldedWidth, session, start = start, generation = OPENING)
             }
         }
         compose.waitForIdle()
@@ -473,6 +485,9 @@ class RemotesPageTest {
         field("add-remote-address").performTextInput("ssh://me@lab.example")
         compose.onNodeWithTag("add-remote-confirm").performClick()
         compose.waitForIdle()
+        // The offer is of the opening the settings were in when the remote was added.
+        assertEquals(OPENING, host.addedOffer?.opening)
+        assertEquals(host.saved.last().id, host.addedOffer?.remoteId)
         // The first connection takes the screen; the settings and what their page held are gone with it.
         compose.runOnIdle { connecting = true }
         compose.waitForIdle()
@@ -490,10 +505,15 @@ class RemotesPageTest {
     }
 
     @Test fun theSettingsStartAtRemotesOnlyWhileAnAddedRemoteIsOffered() {
-        assertEquals(SettingsRoute(SettingsCategory.Remotes), settingsStart(null, true))
-        assertEquals(SettingsRoute(SettingsCategory.Remotes), settingsStart("rex://settings/appearance", true))
-        assertEquals(SettingsRoute(), settingsStart(null, false))
-        assertEquals(rexSettingsRoute(settingsLinkPath("appearance")), settingsStart("appearance", false))
+        val offer = AddedRemoteOffer("lab", opening = 3)
+        // The opening the remote was added in: its settings are made again at Remotes, whatever link opened them.
+        assertEquals(SettingsRoute(SettingsCategory.Remotes), settingsStart(null, offer, 3))
+        assertEquals(SettingsRoute(SettingsCategory.Remotes), settingsStart("appearance", offer, 3))
+        assertEquals(SettingsRoute(), settingsStart(null, null, 3))
+        assertEquals(rexSettingsRoute(settingsLinkPath("appearance")), settingsStart("appearance", null, 3))
+        // A link that came after the remote was added (while its connection screen was up) is a newer opening: it is not overridden.
+        assertEquals(rexSettingsRoute(settingsLinkPath("keyboard/key-bar")), settingsStart("keyboard/key-bar", offer, 4))
+        assertEquals(SettingsRoute(), settingsStart(null, offer, 4))
     }
 
     private fun keySecrets(tool: SshKeyTool = FakeKeys()) = SshSecrets(
@@ -609,8 +629,8 @@ class RemotesPageTest {
         compose.runOnIdle { assertNull(form.locked) }
     }
 
-    @Test fun anImportThatCannotReadItsFileLeavesNothingBusy() {
-        // The file read and the opening of the key are one change: its end, however it came, ends the busy state.
+    @Test fun anImportOfATextThatIsNoKeyLeavesNothingBusy() {
+        // The opening of the key is what ends: its end, however it came, ends the busy state.
         val secrets = keySecrets()
         lateinit var form: KeyForm
         compose.setContent {
@@ -627,6 +647,81 @@ class RemotesPageTest {
         compose.onNodeWithText("Import").performClick()
         compose.waitUntil(10_000) { !form.busy }
         compose.runOnIdle { assertNull(form.locked) }
+    }
+
+    @Test fun aKeyFileThatCannotBeReadSaysSoAndLeavesNothingBusy() {
+        // Reading the file and opening the key are one change: when the file cannot be read there is no key to open, and the page is not left busy.
+        val opened = AtomicInteger()
+        val keys = FakeKeys()
+        val secrets = keySecrets(object : SshKeyTool by keys {
+            override fun decrypt(pem: String, passphrase: String?, pemOut: Array<String?>): Int {
+                opened.incrementAndGet()
+                return keys.decrypt(pem, passphrase, pemOut)
+            }
+        })
+        val registry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
+                dispatchResult(requestCode, Uri.parse("content://no.such.provider/key"))
+            }
+        }
+        val owner = object : ActivityResultRegistryOwner { override val activityResultRegistry = registry }
+        lateinit var form: KeyForm
+        compose.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                VeloTheme(UiSize.Medium) {
+                    val own = rememberSettingsSession()
+                    form = own.slot(KeyFormSlot) { KeyForm() }
+                    CompositionLocalProvider(LocalSettingsSession provides own) { Column(Modifier.verticalScroll(rememberScrollState())) { SshKeySettings(secrets) } }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("ssh-import-key-button").performScrollTo().performClick()
+        compose.waitUntil(10_000) { form.problem != null }
+        compose.waitUntil(10_000) { !form.busy }
+        compose.runOnIdle {
+            assertEquals(SshSecrets.NOT_A_KEY, form.problem?.text)
+            assertNull(form.locked)
+            assertEquals(0, opened.get())
+        }
+    }
+
+    @Test fun aSecondChangeAskedBeforeThePageIsDrawnBusyIsNotRun() {
+        // The passphrase dialog's Import button and the keyboard's Done reach the same callback before the page is drawn again.
+        val gate = CountDownLatch(1)
+        val opened = AtomicInteger()
+        val keys = FakeKeys()
+        val secrets = keySecrets(object : SshKeyTool by keys {
+            override fun decrypt(pem: String, passphrase: String?, pemOut: Array<String?>): Int {
+                opened.incrementAndGet()
+                gate.await(10, TimeUnit.SECONDS)
+                return keys.decrypt(pem, passphrase, pemOut)
+            }
+        })
+        lateinit var form: KeyForm
+        compose.setContent {
+            VeloTheme(UiSize.Medium) {
+                val own = rememberSettingsSession()
+                form = own.slot(KeyFormSlot) { KeyForm() }
+                CompositionLocalProvider(LocalSettingsSession provides own) { Column(Modifier.verticalScroll(rememberScrollState())) { SshKeySettings(secrets) } }
+            }
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { form.locked = keyFile(1) }
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).performTextInput("pw")
+        val field = compose.onNode(hasSetTextAction()).fetchSemanticsNode()
+        val button = compose.onNodeWithText("Import").fetchSemanticsNode()
+        compose.runOnUiThread {
+            field.config[SemanticsActions.OnImeAction].action?.invoke()
+            button.config[SemanticsActions.OnClick].action?.invoke()
+        }
+        gate.countDown()
+        compose.waitUntil(10_000) { !form.busy }
+        Thread.sleep(500)
+        compose.waitForIdle()
+        assertEquals(1, opened.get())
+        assertFalse(form.busy)
     }
 
     /** The bounds of the node [tag] in the unmerged tree. */

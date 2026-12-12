@@ -21,7 +21,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -210,6 +212,18 @@ internal class HostKeyAsk(val remoteId: String, val remoteUrl: String, val host:
     /** Still about [remote] and about the host [keyHost], the one whose key the row forgets now. */
     fun stands(remote: Remote, keyHost: String) = remoteId == remote.id && remoteUrl == remote.url && host == keyHost
 }
+
+/**
+ * What the panel reads the phone keeps for a login: [AppController.sshKept] unless a test gives another reader.
+ */
+internal val LocalSshKeptReader = staticCompositionLocalOf<((String) -> SshKept?)?> { null }
+
+/**
+ * [read] as the Host key row may show it now: only the rows of [keyHost], the host whose key the row shows and forgets now. A read
+ * that was started for another host (a Forget's, while the changed key moved to or from a jump host) ends after the rows of the
+ * current host and must not take their place.
+ */
+internal fun currentKeptRead(keyHost: String, read: KeptRead?): KeptRead? = read?.takeIf { it.host == keyHost }
 
 /**
  * The question for the Forget of the Host key row of [remote], about [keyHost]'s key; null while [read] is the rows of another
@@ -629,10 +643,11 @@ private fun SshDetails(app: AppController, remote: Remote) {
     val keyHost = ConnectionEnds.changedKeyHost(remote.url) ?: remote.url
 
     /** What the phone keeps now, read off the main thread; null when it cannot be read (the rows stay as they were). The host key is [host]'s; the rest the remote's own. */
+    val keptOf = LocalSshKeptReader.current ?: app::sshKept
     suspend fun readKept(host: String): KeptRead? = withContext(Dispatchers.IO) {
         try {
-            val own = app.sshKept(remote.url)
-            val key = if (host == remote.url) own else app.sshKept(host)
+            val own = keptOf(remote.url)
+            val key = if (host == remote.url) own else keptOf(host)
             KeptRead(host, if (key === own) own else own?.copy(hostPort = key?.hostPort, hostKey = key?.hostKey))
         } catch (_: Exception) {
             null
@@ -641,11 +656,19 @@ private fun SshDetails(app: AppController, remote: Remote) {
         }
     }
     var loaded by remember(remote.id, remote.url) { mutableStateOf(false) }
+    // The host the row shows now, for a read that ends later: it is kept only if it is of that host.
+    val currentKeyHost by rememberUpdatedState(keyHost)
+    // The rows as the last read of the current host gives them; a read of another host leaves them as they are.
+    fun show(now: KeptRead?): Boolean {
+        val current = currentKeptRead(currentKeyHost, now) ?: return false
+        read = current
+        return true
+    }
     // Read again once the pool runs (#292): the panel may open before it does, and until then
     // the server socket has no Forget ([SshKept.poolRuns]).
     val poolReady = app.sshPoolReady
     LaunchedEffect(remote.id, remote.url, poolReady, keyHost) {
-        readKept(keyHost)?.let { read = it }
+        show(readKept(keyHost))
         loaded = true
     }
     var forgetting by remember(remote.id, remote.url) { mutableStateOf(false) }
@@ -677,12 +700,12 @@ private fun SshDetails(app: AppController, remote: Remote) {
                     SshDetail.Password -> app.forgetPassword(remote.url).let { 0 }
                 }
             }, say = { words ->
-                val now = readKept(host)
-                if (now != null) read = now
+                // The rows of the host the row shows by now, which is not [host] when the changed key moved meanwhile.
+                val shown = show(readKept(currentKeyHost))
                 // Set a step before the move: the row can take the focus once it is composed so.
                 focusRow = detail
                 delay(NOTICE_STEP_MS)
-                if (now != null) try {
+                if (shown) try {
                     rowFocus.getValue(detail).requestFocus()
                 } catch (_: IllegalStateException) {
                     // The row is not on screen (the panel is closing): there is no focus to move.

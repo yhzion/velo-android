@@ -65,6 +65,11 @@ internal class AddRemoteDraft(label: String = "", address: String = "") {
     /** Something was typed or scanned beyond what the dialog opened with: closing it now would lose that. */
     val dirty get() = name != startName || typed.text != startAddress
 
+    /** The dialog was closed with nothing typed beyond what it opened with: only a scan's refusal, which it left, is forgotten. */
+    fun closed() {
+        typed = typed.withoutRefusal()
+    }
+
     /** Forgets what was typed: the dialog was left on purpose, or its remote was added. */
     fun clear() {
         startName = ""
@@ -107,7 +112,7 @@ internal fun AddRemoteDialog(
     var showLockout by remember(lockedOut != null) { mutableStateOf(false) }
 
     // Back, Escape, a tap beside the dialog and Cancel: ask first while something is typed.
-    fun leave() { if (draft.dirty) discarding = true else onDismiss() }
+    fun leave() { if (draft.dirty) discarding = true else { draft.closed(); onDismiss() } }
 
     VeloDialog("Add Remote", ::leave, confirmText = "Add", modifier = Modifier.testTag("add-remote-dialog"), confirmEnabled = ready,
         fieldFocus = fieldFocus, tagPrefix = "add-remote", scrimTag = "dialog-scrim", onConfirm = {

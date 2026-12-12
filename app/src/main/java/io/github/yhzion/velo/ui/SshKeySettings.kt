@@ -420,11 +420,13 @@ internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatch
     var passphraseError by form::passphraseError
 
     /**
-     * Run [work] as the one change of the keys under way: [busy] and [problem] are set before it starts and [busy] is cleared however
-     * it ends. When the settings' scope is cancelled meanwhile (the settings were closed, not the page left), the key text waiting
+     * Run [work] as the one change of the keys under way (one asked while another is, is not run): [busy] and [problem] are set before
+     * it starts and [busy] is cleared however it ends. When the settings' scope is cancelled meanwhile (the settings were closed, not the page left), the key text waiting
      * for its passphrase goes too.
      */
     fun working(work: suspend () -> Unit) {
+        // One change at a time: the Import button and the keyboard's Done, or a second pick, can both come before the page is drawn busy.
+        if (busy) return
         busy = true
         problem = null
         scope.launch {

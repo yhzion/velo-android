@@ -154,7 +154,7 @@ internal fun SshRouteRows(
         Text(ROUTE_NOTE, Modifier.testTag("$tagPrefix-note"), style = VeloTheme.type.caption, color = c.secondary)
         draft.jumps.forEachIndexed { index, jump ->
             val row = jumpRow(jump, saved)
-            // A hop that became the login's own address, as when the dialog's address is changed after it was added, says so where it is.
+            // A hop that is the login's own address says so where it is.
             val own = ownHopSentence(jump, target)
             Row(Modifier.fillMaxWidth().heightIn(min = s.row).testTag("$tagPrefix-jump-$index"), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(s.cellInset)) {

@@ -11,7 +11,9 @@ import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,8 +23,9 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * The offer of an added ssh remote's details (#922) is the app's, kept while the connection screen of that remote takes the
- * settings' place: Add Remote in Settings makes it, an address already saved or one that is no ssh login does not, and it is
- * gone when the settings close, when it is taken or when its remote is removed.
+ * settings' place. It is of one remote, by its id, and of the opening of the settings that added it. Add Remote in Settings
+ * makes it: every remote saved there replaces it (an ssh login with its own, any other address with none), an address already
+ * saved leaves it, and it is gone when it is taken or when its remote is removed.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -44,38 +47,63 @@ class AddedRemoteOfferTest {
         return AppSettingsHost(app, context)
     }
 
-    @Test fun addingAnSshRemoteInSettingsOffersItAndOtherAddressesDoNot() {
+    private fun offerOf(url: String) = app.addedRemoteOffer?.let { offer -> app.saved.first { it.id == offer.remoteId }.url == url }
+
+    @Test fun addingAnSshRemoteInSettingsOffersItByItsIdAndTheOpeningItWasAddedIn() {
         val settings = settingsHost()
-        assertNull(settings.addRemote("Web", "https://web.example", SshRouteDraft()))
-        assertNull(settings.addedOffer)
-
-        assertNull(settings.addRemote("Lab", "ssh://me@lab.example", SshRouteDraft()))
-        assertEquals("ssh://me@lab.example", settings.addedOffer)
+        assertNull(settings.addRemote("Lab", "ssh://me@lab.example", SshRouteDraft(), opening = 7))
+        val lab = app.saved.first { it.url == "ssh://me@lab.example" }
+        assertEquals(lab.id, settings.addedOffer?.remoteId)
+        assertEquals(7, settings.addedOffer?.opening)
         // The app keeps it: the same value is there for settings that are made again after the connection screen.
-        assertEquals("ssh://me@lab.example", app.addedRemoteOffer)
+        assertSame(settings.addedOffer, app.addedRemoteOffer)
 
-        // An address already saved adds nothing and offers nothing new.
-        assertEquals("Lab", settings.addRemote("Again", "ssh://me@lab.example", SshRouteDraft()))
-        assertEquals("ssh://me@lab.example", settings.addedOffer)
+        // An address already saved adds nothing and leaves the offer as it is.
+        assertEquals("Lab", settings.addRemote("Again", "ssh://me@lab.example", SshRouteDraft(), opening = 9))
+        assertEquals(lab.id, settings.addedOffer?.remoteId)
+        assertEquals(7, settings.addedOffer?.opening)
 
         // The latest one is offered.
-        assertNull(settings.addRemote("Edge", "ssh://me@edge.example", SshRouteDraft()))
-        assertEquals("ssh://me@edge.example", settings.addedOffer)
+        assertNull(settings.addRemote("Edge", "ssh://me@edge.example", SshRouteDraft(), opening = 9))
+        assertEquals(true, offerOf("ssh://me@edge.example"))
+        assertEquals(9, settings.addedOffer?.opening)
+    }
+
+    @Test fun aRemoteThatIsNoSshLoginAddedAfterAnSshOneTakesTheOldOfferAway() {
+        val settings = settingsHost()
+        assertNull(settings.addRemote("Web", "https://web.example", SshRouteDraft(), opening = 1))
+        assertNull(settings.addedOffer)
+
+        assertNull(settings.addRemote("Lab", "ssh://me@lab.example", SshRouteDraft(), opening = 1))
+        assertNotNull(settings.addedOffer)
+        // The offer was never taken: the next remote added is the one the connection screen is about, and Lab's details are not offered after it.
+        assertNull(settings.addRemote("Other", "https://other.example", SshRouteDraft(), opening = 1))
+        assertNull(settings.addedOffer)
     }
 
     @Test fun theOfferIsTakenOrGoesWithItsRemote() {
         val settings = settingsHost()
-        settings.addRemote("Lab", "ssh://me@lab.example", SshRouteDraft())
+        settings.addRemote("Lab", "ssh://me@lab.example", SshRouteDraft(), opening = 1)
         settings.clearAddedOffer()
         assertNull(settings.addedOffer)
 
-        settings.addRemote("Lab2", "ssh://me@lab2.example", SshRouteDraft())
+        settings.addRemote("Lab2", "ssh://me@lab2.example", SshRouteDraft(), opening = 1)
         val other = app.saved.first { it.url == "ssh://me@lab2.example" }
         // Another remote's removal leaves it.
-        settings.addRemote("Edge", "ssh://me@edge.example", SshRouteDraft())
+        settings.addRemote("Edge", "ssh://me@edge.example", SshRouteDraft(), opening = 1)
         app.removeRemote(other.id)
-        assertEquals("ssh://me@edge.example", settings.addedOffer)
+        assertEquals(true, offerOf("ssh://me@edge.example"))
         app.removeRemote(app.saved.first { it.url == "ssh://me@edge.example" }.id)
+        assertNull(settings.addedOffer)
+    }
+
+    @Test fun theOfferFollowsItsRemotesIdAndNotAnAddressAddedAgainAfterItWasRemoved() {
+        val settings = settingsHost()
+        settings.addRemote("Lab", "ssh://me@lab.example", SshRouteDraft(), opening = 1)
+        val first = app.saved.first { it.url == "ssh://me@lab.example" }
+        app.removeRemote(first.id)
+        // Saved again from the start screen, not through Settings: the old offer is gone and does not find the new remote by its address.
+        app.addRemote("Lab", "ssh://me@lab.example")
         assertNull(settings.addedOffer)
     }
 }

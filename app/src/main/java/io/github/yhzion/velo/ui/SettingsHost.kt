@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.unit.IntSize
+import io.github.yhzion.velo.AddedRemoteOffer
 import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.BackgroundConnection
 import io.github.yhzion.velo.GlyphRasterizer
@@ -24,7 +25,6 @@ import io.github.yhzion.velo.core.ConnectionEnds
 import io.github.yhzion.velo.core.ReportRemote
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.SshRouteDraft
-import io.github.yhzion.velo.core.isSshLocator
 import io.github.yhzion.velo.readNotice
 import io.github.yhzion.velo.updates.AppRelease
 import io.github.yhzion.velo.updates.UpdateChannel
@@ -84,14 +84,17 @@ internal interface SettingsHost {
     /** The ports of [remote] forwarded to the phone. */
     fun forwards(remote: Remote): List<ForwardInfo>
     fun stopForward(remote: Remote, block: String)
-    /** Saves a remote, with what its Advanced rows hold for an ssh login ([route], #886); returns the label of the saved remote that already has [url], else null. */
-    fun addRemote(label: String, url: String, route: SshRouteDraft): String?
     /**
-     * The address of the ssh remote [addRemote] just saved, whose details Settings offer next (D4); null for none. It lives with
-     * the host and not with the page: adding the remote opens its first connection, which takes the screen from the settings for
-     * a while, and the offer is there when they are shown again.
+     * Saves a remote, with what its Advanced rows hold for an ssh login ([route], #886), in the settings opened as the [opening]th;
+     * returns the label of the saved remote that already has [url], else null. A remote saved replaces [addedOffer].
      */
-    val addedOffer: String?
+    fun addRemote(label: String, url: String, route: SshRouteDraft, opening: Int): String?
+    /**
+     * The ssh remote [addRemote] just saved, whose details Settings offer next (D4); null for none. It lives with the host and not
+     * with the page: adding the remote opens its first connection, which takes the screen from the settings for a while, and the
+     * offer is there when they are shown again.
+     */
+    val addedOffer: AddedRemoteOffer?
     /** The offer is taken or gone. */
     fun clearAddedOffer()
     fun renameRemote(id: String, label: String)
@@ -198,8 +201,7 @@ internal class AppSettingsHost(private val app: AppController, context: Context)
     override val saved get() = app.saved
     override fun forwards(remote: Remote) = app.connectionOf(remote)?.state?.forwards.orEmpty()
     override fun stopForward(remote: Remote, block: String) { app.connectionOf(remote)?.closeForward(block) }
-    override fun addRemote(label: String, url: String, route: SshRouteDraft): String? =
-        app.pairRemote(label, url, route).also { taken -> if (taken == null && isSshLocator(url)) app.offerAddedRemote(url) }
+    override fun addRemote(label: String, url: String, route: SshRouteDraft, opening: Int): String? = app.addRemoteInSettings(label, url, route, opening)
     override val addedOffer get() = app.addedRemoteOffer
     override fun clearAddedOffer() = app.clearAddedRemoteOffer()
     override fun renameRemote(id: String, label: String) = app.renameRemote(id, label)

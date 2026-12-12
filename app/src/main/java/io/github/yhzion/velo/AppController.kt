@@ -1135,14 +1135,27 @@ class AppController(
     }
 
     /**
-     * The address of the ssh remote Add Remote in Settings just saved: Settings offer its details (jump hosts, proxy) next. It is
-     * kept here, in memory, and not in the settings' page: saving the remote opens its first connection, whose screen takes the
-     * place of the settings until it ends, and the settings are made again after it.
+     * The ssh remote Add Remote in Settings just saved, whose details (jump hosts, proxy) Settings offer next. It is kept here, in
+     * memory, and not in the settings' page: saving the remote opens its first connection, whose screen takes the place of the
+     * settings until it ends, and the settings are made again after it. It is of one remote, by its id, and of the opening of the
+     * settings that added it ([AddedRemoteOffer.opening]).
      */
-    var addedRemoteOffer by mutableStateOf<String?>(null)
+    var addedRemoteOffer by mutableStateOf<AddedRemoteOffer?>(null)
         private set
 
-    fun offerAddedRemote(url: String) { addedRemoteOffer = url }
+    /**
+     * Add Remote in the settings opened as the [opening]th ([SettingsSession.generation]): saves the remote as [pairRemote] does and
+     * makes the offer of its details when it is an ssh login. Every remote saved this way replaces the offer, an ssh login with its own
+     * and any other address with none; an address that was saved already leaves it as it is. Gives the label of the remote that has the
+     * address, else null.
+     */
+    fun addRemoteInSettings(label: String, url: String, route: SshRouteDraft, opening: Int): String? {
+        val taken = pairRemote(label, url, route)
+        if (taken == null) {
+            addedRemoteOffer = if (isSshLocator(url)) remoteWithUrl(saved, url)?.let { AddedRemoteOffer(it.id, opening) } else null
+        }
+        return taken
+    }
 
     fun clearAddedRemoteOffer() { addedRemoteOffer = null }
 
@@ -1161,7 +1174,7 @@ class AppController(
     fun removeRemote(id: String) {
         if (pairingRemoteId == id) finishPairing()
         val url = saved.firstOrNull { it.id == id }?.url
-        if (url != null && url == addedRemoteOffer) clearAddedRemoteOffer()
+        if (id == addedRemoteOffer?.remoteId) clearAddedRemoteOffer()
         // Read before the remote goes, as its record goes with it (#886).
         val hops = if (url != null && isSshLocator(url)) sshHops(url) else emptyList()
         remotes.remove(id)
@@ -1920,3 +1933,10 @@ internal class PaneAlertTargets(private val remoteId: String, private val store:
         return listOf(remote, session.label.ifBlank { name.session }, name.title).filter { it.isNotBlank() }.joinToString(" · ")
     }
 }
+
+/**
+ * The details of the ssh remote [remoteId] that Add Remote in the settings opened as the [opening]th ([SettingsSession.generation]) just
+ * saved, which Settings offer where it was added ([AppController.addedRemoteOffer]). Only the settings of that opening are made again at
+ * it: a link that came after it is the newer request.
+ */
+class AddedRemoteOffer(val remoteId: String, val opening: Int)

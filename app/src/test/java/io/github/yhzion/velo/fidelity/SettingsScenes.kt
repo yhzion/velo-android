@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.unit.dp
+import io.github.yhzion.velo.AddedRemoteOffer
 import io.github.yhzion.velo.FakeReplyRules
 import io.github.yhzion.velo.ui.FakeTypingFeelRules
 import io.github.yhzion.velo.ui.SilenceNote
@@ -122,8 +123,8 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
     override var saved: List<Remote> = emptyList()
     override fun forwards(remote: Remote) = emptyList<ForwardInfo>()
     override fun stopForward(remote: Remote, block: String) {}
-    override fun addRemote(label: String, url: String, route: SshRouteDraft): String? = null
-    override var addedOffer: String? by mutableStateOf(null)
+    override fun addRemote(label: String, url: String, route: SshRouteDraft, opening: Int): String? = null
+    override var addedOffer: AddedRemoteOffer? by mutableStateOf(null)
     override fun clearAddedOffer() { addedOffer = null }
     override fun renameRemote(id: String, label: String) {}
     override fun removeRemote(id: String) {}

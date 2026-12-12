@@ -37,6 +37,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -47,6 +48,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val STUDIO = "ssh://alice@studio.example:2222"
 private const val OTHER = "ssh://bob@other.example"
@@ -73,6 +77,7 @@ class HostKeyForgetQuestionTest {
         ShadowVeloCore.onConnect = null
         ConnectionEnds.forget(STUDIO)
         ConnectionEnds.forget(OTHER)
+        reader = null
         if (::app.isInitialized) app.destroy()
     }
 
@@ -90,15 +95,18 @@ class HostKeyForgetQuestionTest {
     private fun remote(url: String) = if (url == OTHER) Remote("other-id", "Other", OTHER) else app.saved.first { it.url == url }
 
     /** The remote's details as the sidebar's popover shows them ([inSettings] false) or as the settings' page. */
+    /** What the panel reads the phone keeps ([LocalSshKeptReader]); null: the app's own reader. */
+    private var reader: ((String) -> SshKept?)? = null
+
     private fun show(inSettings: Boolean) = compose.setContent {
-        VeloTheme(UiSize.Medium) {
+        CompositionLocalProvider(LocalSshKeptReader provides reader) { VeloTheme(UiSize.Medium) {
             if (inSettings) {
                 val session = rememberSettingsSession()
                 CompositionLocalProvider(LocalSettingsSession provides session) {
                     Column(Modifier.verticalScroll(rememberScrollState())) { RemoteDetailsPanel(app, current) {} }
                 }
             } else RemoteDetailsPanel(app, current) {}
-        }
+        } }
     }
 
     private fun settle(until: () -> Boolean) {
@@ -183,6 +191,60 @@ class HostKeyForgetQuestionTest {
     @Test fun inTheSidebarPopoverAnotherRemoteDoesNotInheritTheQuestion() = anotherRemoteDoesNotInheritTheQuestion(inSettings = false)
 
     @Test fun inTheSettingsPageAnotherRemoteDoesNotInheritTheQuestion() = anotherRemoteDoesNotInheritTheQuestion(inSettings = true)
+
+    private fun aReadThatEndsAfterTheHostChangedDoesNotTakeTheRowsPlace(inSettings: Boolean) {
+        start()
+        val hop = "ssh://$JUMP"
+        ConnectionEnds.recordError(STUDIO, FailureReason.KeyChanged, hop)
+        // The reads that start once the jump host's key is being forgotten wait for the test: they are the Forget's own re-read.
+        val holding = AtomicBoolean(false)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        reader = { url ->
+            if (url == hop && holding.get()) {
+                entered.countDown()
+                release.await(10, TimeUnit.SECONDS)
+            }
+            app.sshKept(url)
+        }
+        show(inSettings)
+        settle { shows("bastion.example:22 · ED25519") }
+        forgetHostKey()
+        compose.onNodeWithText(hostKeyForgetQuestion("bastion.example:22")).assertExists()
+        holding.set(true)
+        compose.onNodeWithTag("forget-host-key-confirm").performClick()
+        settle { app.sshSecrets.hostKey(sshHostPort(hop)!!) == null }
+        assertTrue("the Forget's re-read did not start", entered.await(5, TimeUnit.SECONDS))
+
+        // While it waits the connection recovers and the row is the remote's own again, read for it.
+        compose.runOnUiThread { ConnectionEnds.recordError(STUDIO, FailureReason.Unreachable, hop) }
+        settle { shows("studio.example:2222 · ED25519") }
+
+        // The Forget's re-read of the jump host ends now, late: the row stays the remote's own.
+        release.countDown()
+        val until = System.currentTimeMillis() + 1_000
+        while (System.currentTimeMillis() < until) {
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.waitForIdle()
+            Thread.sleep(20)
+        }
+        assertTrue(shows("studio.example:2222 · ED25519"))
+        assertTrue(!shows("bastion.example"))
+        assertEquals(TRUSTED, app.sshSecrets.hostKey(sshHostPort(STUDIO)!!))
+    }
+
+    @Test fun inTheSidebarPopoverAReadThatEndsAfterTheHostChangedDoesNotTakeTheRowsPlace() = aReadThatEndsAfterTheHostChangedDoesNotTakeTheRowsPlace(inSettings = false)
+
+    @Test fun inTheSettingsPageAReadThatEndsAfterTheHostChangedDoesNotTakeTheRowsPlace() = aReadThatEndsAfterTheHostChangedDoesNotTakeTheRowsPlace(inSettings = true)
+
+    @Test fun aReadIsTheRowsOnlyWhileItIsOfTheHostTheRowShows() {
+        val readOfJump = KeptRead("ssh://$JUMP", SshKept("bastion.example:22", TRUSTED, null, false))
+        val readOfStudio = KeptRead(STUDIO, SshKept("studio.example:2222", TRUSTED, null, false))
+        assertSame(readOfStudio, currentKeptRead(STUDIO, readOfStudio))
+        assertNull(currentKeptRead(STUDIO, readOfJump))
+        assertNull(currentKeptRead("ssh://$JUMP", readOfStudio))
+        assertNull(currentKeptRead(STUDIO, null))
+    }
 
     @Test fun aQuestionIsAskedOnlyOfRowsThatAreOfTheHostItForgets() {
         val studio = Remote("a", "Studio", STUDIO)
