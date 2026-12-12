@@ -7,17 +7,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.clickable
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.IconButton
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.yhzion.velo.ui.theme.ButtonKind
+import io.github.yhzion.velo.ui.theme.SelectMenuItem
+import io.github.yhzion.velo.ui.theme.VeloSegmented
+import io.github.yhzion.velo.ui.theme.VeloTextField
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,6 +28,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -42,7 +46,6 @@ import io.github.yhzion.velo.ui.theme.ActionRow
 import io.github.yhzion.velo.ui.theme.GroupCard
 import io.github.yhzion.velo.ui.theme.NavigationRow
 import io.github.yhzion.velo.ui.theme.GroupDivider
-import io.github.yhzion.velo.ui.theme.GroupHeader
 import io.github.yhzion.velo.ui.theme.VeloButton
 import io.github.yhzion.velo.ui.theme.VeloDialog
 import io.github.yhzion.velo.ui.theme.VeloTheme
@@ -54,8 +57,8 @@ internal val MacrosLimitNote = "You can save up to $MAX_MACROS macros."
 internal fun MacroSettings(s: Settings) {
     var creating by rememberSaveable { mutableStateOf(false) }
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
-    var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
-    GroupHeader("Macros", Modifier.testTag("keyboard-macros-header"))
+    var placementFailed by rememberSaveable { mutableStateOf(false) }
+    val rules = LocalKeyLayoutRules.current
     // Rows, as every other group: a saved macro opens its editor (Appearance's Font), Create macro adds one (Remotes'
     // Add Remote…). The rows bring their height and padding; a button placed straight in the group had none (#443).
     val full = s.macros.size >= MAX_MACROS
@@ -73,18 +76,61 @@ internal fun MacroSettings(s: Settings) {
         style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
     val selected = s.macros.firstOrNull { it.id == editId }
     if (creating || selected != null) MacroEditor(selected,
-        save = { name, steps -> s.saveMacro(selected?.id, name, steps) },
+        save = { name, steps, add ->
+            val saved = s.saveMacro(selected?.id, name, steps)
+            if (saved) placementFailed = add && !addNewMacro(s, rules, s.macros.last().id)
+            saved
+        },
         close = { creating = false; editId = null },
-        delete = { deleteId = selected?.id; editId = null })
-    s.macros.firstOrNull { it.id == deleteId }?.let { macro ->
-        ConfirmDialog("Delete ${macro.label} from your macros and key bars?", "Delete", { s.deleteMacro(macro.id) }, { deleteId = null })
+        delete = { selected?.let { s.deleteMacro(it.id) }; editId = null })
+    if (placementFailed) VeloDialog("Macro saved", { placementFailed = false }, "OK", { placementFailed = false },
+        text = "The macro wasn’t added to the key bar. You can add it in Key bar.", tagPrefix = "macro-full")
+}
+
+/** Creating appends a fresh id. Ask for both edits before saving either; an unsaved grid follows the row. */
+private fun addNewMacro(s: Settings, rules: KeyLayoutRules, id: String): Boolean {
+    val row = rules.rowToggle(s.keyBar, id) ?: return false
+    val grid = s.keyBarGrid?.let { rules.gridToggle(it, s.keyBar, id) ?: return false }
+    s.saveKeyBar(row)
+    if (grid != null) s.saveKeyBarGrid(grid)
+    return true
+}
+
+/** Cancel, Back, Escape and the scrim all use the same dismissal request. */
+@Composable
+private fun guardedDismiss(dirty: Boolean, close: () -> Unit): (() -> Unit)? {
+    var asking by rememberSaveable { mutableStateOf(false) }
+    if (asking) {
+        VeloDialog("Discard unsaved changes?", { asking = false }, "Discard", close,
+            cancelText = "Keep editing", destructive = true, tagPrefix = "macro-discard")
+        return null
     }
+    val changed by rememberUpdatedState(dirty)
+    return { if (changed) asking = true else close() }
 }
 
 @Composable
-private fun MacroEditor(macro: KeyMacro?, save: (String, String) -> Boolean, close: () -> Unit, delete: () -> Unit) {
+private fun MacroError(message: String) {
+    Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        style = VeloTheme.type.caption, color = VeloTheme.surface.dangerText)
+}
+
+@Composable
+private fun StepAction(symbol: String, description: String, enabled: Boolean = true, action: () -> Unit) {
+    VeloButton(symbol, action, Modifier.size(48.dp), kind = ButtonKind.Text, enabled = enabled, contentDescription = description)
+}
+
+@Composable
+private fun MacroEditor(macro: KeyMacro?, save: (String, String, Boolean) -> Boolean, close: () -> Unit, delete: () -> Unit) {
+    var deleting by rememberSaveable { mutableStateOf(false) }
+    var add by rememberSaveable { mutableStateOf(false) }
     var name by rememberSaveable(macro?.id) { mutableStateOf(macro?.label.orEmpty()) }
     var source by rememberSaveable(macro?.id) { mutableStateOf(macro?.source.orEmpty()) }
+    if (deleting && macro != null) {
+        VeloDialog("Delete ${macro.label} from your macros and key bars?", { deleting = false }, "Delete", delete,
+            text = "Unsaved changes will also be lost.", destructive = true, tagPrefix = "macro-delete")
+        return
+    }
     val lines = remember(source) { if (source.isEmpty()) emptyList() else source.lines() }
     var editing by rememberSaveable { mutableStateOf<Int?>(null) }
     var textStep by rememberSaveable { mutableStateOf(false) }
@@ -100,21 +146,26 @@ private fun MacroEditor(macro: KeyMacro?, save: (String, String) -> Boolean, clo
     val nameOk = validMacroLabel(name)
     val stepsOk = remember(source) { parseMacro(source) != null }
     val focus = remember { FocusRequester() }
-    VeloDialog(if (macro == null) "Create macro" else "Edit macro", close, "Save", {
-        if (save(name, source)) close() else rejected = true
-    }, Modifier.imePadding(), confirmEnabled = nameOk && stepsOk, fieldFocus = focus, tagPrefix = "macro-editor") {
-        OutlinedTextField(name, { name = it; rejected = false }, Modifier.fillMaxWidth().focusRequester(focus).testTag("macro-name"),
-            singleLine = true, label = { Text("Keycap label") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            isError = name.isNotEmpty() && !nameOk, supportingText = { Text("Shown on the key bar, not sent as input (1–$MAX_MACRO_LABEL_LENGTH characters).") })
-        Text("Sequence · ${lines.size}/$MAX_MACRO_STEPS", style = VeloTheme.type.caption)
+    val dismiss = guardedDismiss(name != macro?.label.orEmpty() || source != macro?.source.orEmpty() || add, close) ?: return
+    VeloDialog(if (macro == null) "Create macro" else "Edit macro", dismiss, "Save", {
+        if (save(name, source, add)) close() else rejected = true
+    }, Modifier.imePadding(), confirmEnabled = nameOk && stepsOk, fieldFocus = focus, tagPrefix = "macro-editor", scrimTag = "macro-editor-scrim") {
+        VeloTextField(name, { name = it; rejected = false }, Modifier.fillMaxWidth().focusRequester(focus),
+            label = "Keycap label", keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), tagPrefix = "macro-name",
+            error = if (name.isNotEmpty() && !nameOk) "Use 1–$MAX_MACRO_LABEL_LENGTH printable characters, not just spaces." else null,
+            help = "Shown on the key bar, not sent as input (1–$MAX_MACRO_LABEL_LENGTH characters).")
+        if (macro == null) SelectMenuItem("Add to key bar", add, { add = !add }, checkbox = true)
+        Text("Sequence · ${lines.size}/$MAX_MACRO_STEPS", style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
         lines.forEachIndexed { i, line ->
             val literal = line.startsWith("text ")
             val value = line.substringAfter(' ')
             val summary = if (literal) "Text: “$value”" else macroKeyLabel(value)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${i + 1}. $summary", Modifier.weight(1f).clickable(onClickLabel = "Edit step") {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).testTag("macro-edit-$i").heightIn(min = 48.dp).clickable(onClickLabel = "Edit step") {
                     textStep = literal; editing = i
-                }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }, contentAlignment = Alignment.CenterStart) {
+                    Text("${i + 1}. $summary", maxLines = 1, overflow = TextOverflow.Ellipsis, color = VeloTheme.surface.text)
+                }
                 StepAction("↑", "Move step ${i + 1} up", i > 0) { update(lines.toMutableList().apply { add(i - 1, removeAt(i)) }) }
                 StepAction("↓", "Move step ${i + 1} down", i < lines.lastIndex) { update(lines.toMutableList().apply { add(i + 1, removeAt(i)) }) }
                 StepAction("×", "Remove step ${i + 1}") { update(lines.toMutableList().apply { removeAt(i) }) }
@@ -122,15 +173,10 @@ private fun MacroEditor(macro: KeyMacro?, save: (String, String) -> Boolean, clo
         }
         VeloButton("Add key combination", { textStep = false; editing = lines.size }, enabled = lines.size < MAX_MACRO_STEPS)
         VeloButton("Add text", { textStep = true; editing = lines.size }, enabled = lines.size < MAX_MACRO_STEPS)
-        if (lines.isNotEmpty() && !stepsOk) Text("Sequence is too long. Shorten a text step.")
-        if (rejected) Text("This macro couldn’t be saved.")
-        if (macro != null) VeloButton("Delete macro", delete)
+        if (lines.isNotEmpty() && !stepsOk) MacroError("Sequence is too long. Shorten a text step.")
+        if (rejected) MacroError("This macro couldn’t be saved.")
+        if (macro != null) VeloButton("Delete macro", { deleting = true }, kind = ButtonKind.Destructive)
     }
-}
-
-@Composable
-private fun StepAction(symbol: String, description: String, enabled: Boolean = true, action: () -> Unit) {
-    IconButton(onClick = action, enabled = enabled, modifier = Modifier.semantics { contentDescription = description }) { Text(symbol) }
 }
 
 private val controlKeys = MacroStep.Control.entries.map { it.name }
@@ -147,35 +193,62 @@ private fun StepEditor(index: Int, literal: Boolean, initial: String?, cancel: (
     val parts = remember(initial) { initial?.removePrefix("key ")?.split('+').orEmpty() }
     var text by rememberSaveable { mutableStateOf(initial?.removePrefix("text ").orEmpty()) }
     var base by rememberSaveable { mutableStateOf(parts.lastOrNull().orEmpty()) }
-    var mask by rememberSaveable { mutableStateOf(modifiers.indices.fold(0) { bits, i ->
-        if (parts.dropLast(1).any { it.equals(modifiers[i], true) }) bits or (1 shl i) else bits
-    }) }
-    var expanded by remember { mutableStateOf(false) }
+    val initialMask = remember(parts) {
+        modifiers.indices.fold(0) { bits, i ->
+            if (parts.dropLast(1).any { it.equals(modifiers[i], true) }) bits or (1 shl i) else bits
+        }
+    }
+    var mask by rememberSaveable { mutableStateOf(initialMask) }
+    var picking by rememberSaveable { mutableStateOf(false) }
+    if (picking) {
+        KeyPicker(base, { picking = false }) {
+            base = it
+            if (it in controlKeys) mask = 0
+            picking = false
+        }
+        return
+    }
     val line = if (literal) "text $text" else "key " + buildList {
         modifiers.forEachIndexed { i, mod -> if ((mask and (1 shl i)) != 0) add(mod) }; add(base)
     }.joinToString("+")
     val valid = '\n' !in line && parseMacro(line) != null
-    VeloDialog("Step ${index + 1} · " + if (literal) "Text" else "Key combination", cancel, "Apply step", { apply(line) },
-        Modifier.imePadding(), confirmEnabled = valid, tagPrefix = "macro-step") {
+    val dirty = if (literal) text != initial?.removePrefix("text ").orEmpty()
+        else base != parts.lastOrNull().orEmpty() || mask != initialMask
+    val dismiss = guardedDismiss(dirty, cancel) ?: return
+    VeloDialog("Step ${index + 1} · " + if (literal) "Text" else "Key combination", dismiss, "Apply step", { apply(line) },
+        Modifier.imePadding(), confirmEnabled = valid, tagPrefix = "macro-step", scrimTag = "macro-step-scrim") {
         if (literal) {
-            OutlinedTextField(text, { if ('\n' !in it && '\r' !in it && it.length <= io.github.yhzion.velo.MAX_MACRO_SOURCE_LENGTH) text = it },
-                Modifier.fillMaxWidth().testTag("macro-text"), singleLine = true, label = { Text("Literal text") },
-                supportingText = { Text("Spaces are preserved. Enter is never added.") })
+            VeloTextField(text, { if ('\n' !in it && '\r' !in it && it.length <= io.github.yhzion.velo.MAX_MACRO_SOURCE_LENGTH) text = it },
+                label = "Literal text", tagPrefix = "macro-text", help = "Spaces are preserved. Enter is never added.",
+                error = if (text.isNotEmpty() && !valid) "Shorten the text or remove control characters." else null)
         } else {
-            Row { modifiers.forEachIndexed { i, mod ->
+            VeloButton(macroKeyLabel(base).ifEmpty { "Select key" }, { picking = true }, tag = "macro-base")
+            // Modifiers combine independently. LF and CR are literal bytes, not physical keys.
+            modifiers.forEachIndexed { i, mod ->
                 val bit = 1 shl i
-                FilterChip((mask and bit) != 0, { mask = mask xor bit }, enabled = base !in controlKeys, label = { Text(mod) })
-            } }
-            Box {
-                VeloButton(macroKeyLabel(base).ifEmpty { "Select key" }, { expanded = true })
-                DropdownMenu(expanded, { expanded = false }) { baseKeys.forEach { key ->
-                    DropdownMenuItem({ Text(macroKeyLabel(key)) }, {
-                        base = key
-                        if (key in controlKeys) mask = 0
-                        expanded = false
-                    })
-                } }
+                SelectMenuItem(mod, (mask and bit) != 0, { mask = mask xor bit }, enabled = base !in controlKeys, checkbox = true)
             }
         }
+    }
+}
+
+@Composable
+private fun KeyPicker(base: String, cancel: () -> Unit, pick: (String) -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var group by rememberSaveable { mutableStateOf("All") }
+    val matches = remember(query, group) {
+        baseKeys.filter { key ->
+            val named = key.length > 1
+            (group == "All" || named == (group == "Named")) &&
+                (macroKeyLabel(key).contains(query.trim(), true) || spokenKeyName(key).contains(query.trim(), true))
+        }
+    }
+    val focus = remember { FocusRequester() }
+    VeloDialog("Select key", cancel, "Use key", { matches.singleOrNull()?.let(pick) }, Modifier.imePadding(),
+        fieldFocus = focus, confirmEnabled = matches.size == 1, tagPrefix = "macro-picker") {
+        VeloTextField(query, { query = it }, Modifier.focusRequester(focus), placeholder = "Search keys", tagPrefix = "macro-search")
+        VeloSegmented(listOf("All", "A–Z, 0–9", "Named"), group, { it }, stretch = true) { group = it }
+        if (matches.isEmpty()) Text("No matching keys", color = VeloTheme.surface.secondary)
+        for (key in matches) SelectMenuItem(macroKeyLabel(key), key == base, { pick(key) }, Modifier.testTag("macro-pick-$key"))
     }
 }

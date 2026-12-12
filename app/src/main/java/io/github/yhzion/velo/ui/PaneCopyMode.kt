@@ -50,6 +50,9 @@ internal fun PaneCopyMode(
     val focus = remember { FocusRequester() }
     var localSearching by remember { mutableStateOf(false) }
     var localQuery by remember { mutableStateOf("") }
+    // The fallback bar (no workspace host) owns its options like the host does (#928).
+    var localOptions by remember { mutableIntStateOf(0) }
+    var localOptionsExpanded by remember { mutableStateOf(false) }
     val hosted = searching != null && onSearchingChange != null
     val isSearching = searching ?: localSearching
     fun setSearching(open: Boolean) {
@@ -74,6 +77,10 @@ internal fun PaneCopyMode(
                     onQueryChange = { localQuery = it },
                     onClose = { setSearching(false) },
                     modifier = Modifier.align(Alignment.TopCenter),
+                    options = localOptions,
+                    onOptionsChange = { localOptions = it },
+                    optionsExpanded = localOptionsExpanded,
+                    onOptionsExpandedChange = { localOptionsExpanded = it },
                 )
             }
         }

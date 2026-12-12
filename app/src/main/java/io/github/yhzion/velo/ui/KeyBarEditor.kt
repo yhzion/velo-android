@@ -887,8 +887,17 @@ internal fun OnBarBadge(modifier: Modifier = Modifier) {
     }
 }
 
-/** A key of the list is this much of itself while it is on the bar (the canvas's 42%). */
-internal const val OnBarAlpha = 0.42f
+/** The ring sits outside the cap so neither the legend nor the face changes colour (#920). */
+@Composable
+internal fun OnBarRing(modifier: Modifier) {
+    val corner = VeloTheme.medium(CapCorner)
+    val accent = VeloTheme.colors.sheet.accent
+    Box(modifier.drawBehind {
+        val out = 1.dp.toPx()
+        drawRoundRect(accent, Offset(-out, -out), Size(size.width + 2 * out, size.height + 2 * out),
+            CornerRadius(corner.toPx() + out), Stroke(2.dp.toPx()))
+    })
+}
 
 /** Where a key lifted from the list was: dashes of the accent around its place (board SetClosedKeyboardTwoChip). */
 @Composable
@@ -947,11 +956,13 @@ internal fun KeyMoveAnnouncement(speech: EditorSpeech) {
 /**
  * Whether the workspace's bar shows the two-row grid in this window, for the row [keys]: the core's rule
  * ([KeyLayoutRules.usesGrid]) for a window taller than wide and whether the one row fits a bar [barWidth] px wide,
- * judged as the bar judges it ([keyBarOneRowFits], with the legends measured as it measures them). [content] is
- * composed with the answer, in the same frame.
+ * judged as the bar judges it ([keyBarOneRowFits], with the legends measured as it measures them). [content] gets
+ * the layout with the sidebar closed and whether it varies at [besideWidth] with the sidebar beside the panes.
  */
 @Composable
-internal fun WithUsedLayout(keys: List<String>, barWidth: Int, modifier: Modifier = Modifier, content: @Composable (KeyBarLayout) -> Unit) {
+internal fun WithUsedLayout(keys: List<String>, barWidth: Int, besideWidth: Int = barWidth,
+    content: @Composable (KeyBarLayout, Boolean) -> Unit,
+) {
     val rules = LocalKeyLayoutRules.current
     val density = LocalDensity.current
     val window = LocalConfiguration.current
@@ -959,13 +970,15 @@ internal fun WithUsedLayout(keys: List<String>, barWidth: Int, modifier: Modifie
     val metrics = keyBarMetrics(VeloTheme.uiSize, density.density)
     val capHeight = with(density) { VeloTheme.sizes.keyCap.roundToPx() }
     val legendRoom = keyLegendPadding()
-    SubcomposeLayout(modifier) { constraints ->
+    SubcomposeLayout { constraints ->
         val legends = subcompose(EditorSlot.Legends) {
             for (key in keys) KeyLegend(key, Color.Unspecified, Modifier.padding(horizontal = legendRoom))
         }
-        val fits = keyBarOneRowFits(legends.map { it.maxIntrinsicWidth(capHeight) }, barWidth, metrics)
+        val widths = legends.map { it.maxIntrinsicWidth(capHeight) }
+        val fits = keyBarOneRowFits(widths, barWidth, metrics)
         val used = if (rules.usesGrid(upright, fits)) KeyBarLayout.TwoRows else KeyBarLayout.OneRow
-        val page = subcompose(EditorSlot.Keys) { content(used) }.map { it.measure(constraints) }
+        val varies = besideWidth != barWidth && rules.usesGrid(upright, keyBarOneRowFits(widths, besideWidth, metrics)) != (used == KeyBarLayout.TwoRows)
+        val page = subcompose(EditorSlot.Keys) { content(used, varies) }.map { it.measure(constraints) }
         layout(page.maxOfOrNull { it.width } ?: constraints.minWidth, page.maxOfOrNull { it.height } ?: constraints.minHeight) {
             for (part in page) part.place(0, 0)
         }

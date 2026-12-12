@@ -60,7 +60,7 @@ class JoystickSettingsTest {
                 LocalViewConfiguration provides FakeViewConfiguration(LocalViewConfiguration.current, longPressTimeoutMillis = 1_500),
             ) {
                 // The sheet's own scroll, as the page is drawn in Settings; the group sits below Typing.
-                VeloTheme(UiSize.Medium) { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings, host.typingSounds) } }
+                VeloTheme(UiSize.Medium) { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings, host.typingSounds, SettingsLevel.KeyBar) } }
             }
         }
         compose.waitForIdle()
