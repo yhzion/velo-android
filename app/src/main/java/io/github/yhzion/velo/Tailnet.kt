@@ -561,9 +561,9 @@ object Tailnet {
         if (gen != generation.get()) return
         val origin = controlOrigin(controlUrl)
         val failed = if (origin == null) ControlUrlError else try {
-            startPreparedNode(dir, hostname, origin, logoutOnly = false, sendLogs)?.let { "Could not start the node." }
+            startPreparedNode(dir, hostname, origin, logoutOnly = false, sendLogs)?.let { "Velo couldn't start the node." }
         } catch (_: IOException) {
-            "Could not prepare the node's state directory."
+            "Velo couldn't prepare the node's state directory."
         }
         if (failed != null) main.post { if (generation.get() == gen) publish(TailnetState.Error(failed)) }
         else {
@@ -718,7 +718,7 @@ fun parseTailnetStatus(text: String, loggedInBefore: Boolean = false, controlUrl
 internal fun readTailnetStatus(text: String, loggedInBefore: Boolean = false, controlUrl: String = ""): TailnetRead {
     val root = parseStatusObject(text) ?: return TailnetRead(TailnetState.Error("unreadable node status"), null)
     if (root.isEmpty()) return TailnetRead(TailnetState.Off, null)
-    val status = root["status"] as? JsonObject ?: return TailnetRead(TailnetState.Error("Could not read the node status."), null)
+    val status = root["status"] as? JsonObject ?: return TailnetRead(TailnetState.Error("Velo couldn't read the node status."), null)
     return TailnetRead(tailnetStateOf(status, loggedInBefore, controlUrl), parseTailnetConnection(status))
 }
 
@@ -996,8 +996,8 @@ fun isRexLlmsTxt(body: String): Boolean = body.contains("Rex")
 
 /** A logout failure stays visible even after its temporary node has closed. */
 internal enum class LogoutFailure(val caption: String) {
-    Control("Could not reach the control server. Check your connection and try again."),
-    Storage("Could not access the saved sign-in."),
+    Control("Velo couldn't reach the control server. Check your connection and try again."),
+    Storage("Velo couldn't access the saved sign-in."),
     Origin("The saved node belongs to a different control server."),
     Changed("The node changed."),
 }

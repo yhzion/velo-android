@@ -208,14 +208,14 @@ class TailnetStatusTest {
     )
 
     @Test fun anUnreadableStatusIsAnError() = assertEquals(
-        TailnetState.Error("Could not read the node status."),
+        TailnetState.Error("Velo couldn't read the node status."),
         parseTailnetStatus("""{"statusError":"register at https://hs.example/register/private","status":null}"""),
     )
 }
 
 class LogoutFailedStateTest {
     @Test fun theReasonSurvivesClosingTheTemporaryNode() = assertEquals(
-        TailnetState.Error("Logout failed. Could not reach the control server. Check your connection and try again."),
+        TailnetState.Error("Logout failed. Velo couldn't reach the control server. Check your connection and try again."),
         logoutFailedState(LogoutFailure.Control),
     )
 }

@@ -171,7 +171,7 @@ class TailnetControlPathTest {
             confirm()
             awaitNode { Tailnet.state is TailnetState.Error }
             compose.onNodeWithTag("tailscale-node-caption", useUnmergedTree = true)
-                .assertTextEquals("Error: Logout failed. Could not reach the control server. Check your connection and try again.")
+                .assertTextEquals("Error: Logout failed. Velo couldn't reach the control server. Check your connection and try again.")
             compose.onAllNodesWithText("/register/test-secret", substring = true, useUnmergedTree = true).assertCountEquals(0)
             assertTrue(Settings(prefs).tailnetControlLocked)
             assertFalse(app.settings.tailnet)
@@ -264,7 +264,7 @@ class TailnetControlPathTest {
             assertEquals("signed-in", dir.resolve("tailscaled.state").readText())
             assertFalse(dir.resolve("tailscaled.state.before-logout").exists())
             assertTrue(app.settings.tailnetControlLocked)
-            assertEquals(TailnetState.Error("Logout failed. Could not access the saved sign-in."), Tailnet.state)
+            assertEquals(TailnetState.Error("Logout failed. Velo couldn't access the saved sign-in."), Tailnet.state)
             assertTrue(blocker.delete())
             app.logoutTailnet()
             drainNodeWork()
@@ -280,7 +280,7 @@ class TailnetControlPathTest {
         try {
             app.logoutTailnet()
             awaitNode { Tailnet.state is TailnetState.Error }
-            assertEquals("Logout failed. Could not reach the control server. Check your connection and try again.", (Tailnet.state as TailnetState.Error).message)
+            assertEquals("Logout failed. Velo couldn't reach the control server. Check your connection and try again.", (Tailnet.state as TailnetState.Error).message)
             assertEquals(listOf("start", "stop"), RecordingNode.operations.toList())
             assertTrue(Settings(prefs).tailnetControlLocked)
             assertFalse(app.settings.tailnet)
@@ -360,7 +360,7 @@ class TailnetControlPathTest {
             assertEquals(listOf("start", "status", "stop"), RecordingNode.operations.toList())
             assertTrue(app.settings.tailnetControlLocked)
             compose.onNodeWithTag("tailscale-node-caption", useUnmergedTree = true)
-                .assertTextContains("Could not reach the control server", substring = true)
+                .assertTextContains("couldn't reach the control server", substring = true)
 
             RecordingNode.operations.clear()
             RecordingNode.statusOverride = stopped("The local log is misconfigured: tailnet requires logging to be enabled.")

@@ -372,7 +372,7 @@ class RemotesPageTest {
             .getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()
         assertEquals(null, says("tailscale-address-ipv4-copied"))
         compose.onNodeWithTag("tailscale-address-ipv4-copy").performScrollTo().performClick()
-        assertEquals("Copied", says("tailscale-address-ipv4-copied"))
+        assertEquals("Address copied.", says("tailscale-address-ipv4-copied"))
         assertEquals(null, says("tailscale-address-ipv6-copied"))
         compose.mainClock.advanceTimeBy(2_500)
         assertEquals(null, says("tailscale-address-ipv4-copied"))

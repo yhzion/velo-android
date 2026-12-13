@@ -19,7 +19,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -654,7 +656,10 @@ class UpdatesStateTest {
             val found = UpdateSettings.status(context)
             assertEquals(newer.versionCode, found.code)
             assertEquals("seen while another page is shown", 0L, found.seen)
-            compose.onNodeWithTag("about-updates-dot", useUnmergedTree = true).assertContentDescriptionEquals("Update available")
+            compose.onNodeWithTag("about-updates-dot", useUnmergedTree = true)
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ContentDescription))
+            compose.onNodeWithTag("about-updates-available", useUnmergedTree = true)
+                .assertTextEquals("${versionLabel(newer.tag)} available")
 
             // Updates draws its card: seen from then on.
             compose.onNodeWithTag("about-updates-row").performClick()
@@ -698,11 +703,14 @@ class UpdatesStateTest {
         compose.onNodeWithTag("whats-new-show-all").assertHeightIsAtLeast(48.dp)
     }
 
-    @Test fun aboutSaysTheDotAsHomeDoesAndConfirmsACopyOnce() {
+    @Test fun aboutSaysTheReleaseByItsTextAndConfirmsACopyOnce() {
         UpdateSettings.record(context, UpdateSettings.channel(context), System.currentTimeMillis(), newer)
         show(emptyList(), route = SettingsRoute(SettingsCategory.About), plant = false)
         compose.waitForIdle()
-        compose.onNodeWithTag("about-updates-row").assertContentDescriptionEquals("Update available")
+        compose.onNodeWithTag("about-updates-dot", useUnmergedTree = true)
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ContentDescription))
+        compose.onNodeWithTag("about-updates-available", useUnmergedTree = true)
+            .assertTextEquals("${versionLabel(newer.tag)} available")
 
         // Android 13 and later say what was copied themselves.
         compose.onNodeWithTag("about-copy-version").performClick()

@@ -103,12 +103,11 @@ internal fun AboutSettings(host: SettingsHost, openUpdates: () -> Unit, openLice
             }
         }
         GroupCard(Modifier.testTag("about-links-group")) {
-            // The release found is said by its text: no state says it again (#167).
+            // The release found is said by its text: neither a state nor the dot says it again (#167, #979).
             NavigationRow("Updates", openUpdates, tag = "about-updates", spacing = VeloTheme.space.s10) {
                 if (available != null) Text("$available available", Modifier.testTag("about-updates-available"),
                     style = textAt(14f, FontWeight.SemiBold), color = c.accent, maxLines = 1)
-                if (dot) Box(Modifier.testTag("about-updates-dot").size(VeloTheme.sizes.dot).clip(Capsule).background(c.accent)
-                    .semantics { contentDescription = "Update available" })
+                if (dot) Box(Modifier.testTag("about-updates-dot").size(VeloTheme.sizes.dot).clip(Capsule).background(c.accent))
             }
             GroupDivider()
             NavigationRow("Open source licenses", openLicenses, tag = "about-licenses", spacing = VeloTheme.space.s10) {

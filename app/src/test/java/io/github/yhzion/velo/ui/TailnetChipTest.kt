@@ -44,7 +44,7 @@ class TailnetChipTest {
         assertEquals("Error: No network.", nodeCaption(TailnetState.Error("no network"), paused = false))
         assertEquals("Error: The node is stopped.", nodeCaption(TailnetState.Error("the node is stopped"), paused = false))
         // A message that is a sentence already stays one, and an error the Connection part says is not said twice.
-        assertEquals("Error: Logout failed. Could not access the saved sign-in.", nodeCaption(TailnetState.Error("Logout failed. Could not access the saved sign-in."), paused = false))
+        assertEquals("Error: Logout failed. Velo couldn't access the saved sign-in.", nodeCaption(TailnetState.Error("Logout failed. Velo couldn't access the saved sign-in."), paused = false))
         assertEquals(NodeOffExplanation, nodeCaption(TailnetState.Error("no network"), paused = false, saidBelow = "No network."))
         assertEquals("Paused while Velo is in the background.", nodeCaption(TailnetState.Running("velo-phone", emptyList()), paused = true))
     }

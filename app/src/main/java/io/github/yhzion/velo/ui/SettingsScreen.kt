@@ -614,7 +614,8 @@ private class NavState(val selected: SettingsCategory?, val about: String, val d
  * under its name and a chevron; beside the page on the unfolded screen, a one-line row whose pill marks
  * the open one with the selected edge and a bar of the accent at its start: the pill's fill alone is 1.1 against the
  * sidebar, and the bar is 6.4 against the pill's fill, the sheet's selected `#1D1E23` (SC 1.4.11, G3). About has the
- * update dot while a release has not been seen (canvas SetNav block).
+ * update dot while a release has not been seen (canvas SetNav block); the folded card's summary says the release, so
+ * the dot speaks only beside the page, where no summary shows (#979).
  */
 @Composable
 private fun CategoryList(nav: NavState, chevrons: Boolean, modifier: Modifier) {
@@ -651,7 +652,9 @@ private fun CategoryList(nav: NavState, chevrons: Boolean, modifier: Modifier) {
                 }
                 if (category == SettingsCategory.About && nav.dot) Box(
                     Modifier.testTag("settings-nav-about-update-dot").size(sizes.dot).clip(Capsule).background(c.accent)
-                        .semantics { contentDescription = "Update available" },
+                        // The folded card's summary says the release (#167, #979); beside the page, where no summary
+                        // shows, the dot says it.
+                        .semantics { if (!chevrons) contentDescription = "Update available" },
                 )
                 if (chevrons) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(VeloTheme.space.s16), tint = c.secondary)
             }

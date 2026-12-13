@@ -108,6 +108,10 @@ internal const val AUTHORIZED_KEYS_TEXT = "On the SSH host, append this public k
 /** What the SSH key page says in the keys' place while the Keystore cannot open the phone key ([SshSecrets.keys] throws). */
 internal const val KEYS_UNAVAILABLE = "Velo can't read the keys right now. Logins ask for a password until it can."
 
+/** What a copy says on the SSH key page: the key's line ([KEY_COPIED]) or the command that installs it. */
+internal const val KEY_COPIED = "Key copied."
+internal const val INSTALL_COMMAND_COPIED = "Install command copied."
+
 /** The most keys a login offers, so a password still fits under OpenSSH's default `MaxAuthTries 6`. */
 internal const val MAX_OFFERED_KEYS = 5
 
@@ -525,7 +529,7 @@ internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatch
         when (action) {
             KeyAction.Copy, KeyAction.CopyInstallCommand -> keyActionText(action, row.key)?.let {
                 copyPlainText(context, it)
-                feedback.done(row.key.id)
+                feedback.done(row.key.id, if (action == KeyAction.Copy) KEY_COPIED else INSTALL_COMMAND_COPIED)
             }
             KeyAction.Share -> keyActionText(action, row.key)?.let { shareText(context, it) }
             KeyAction.Remove -> removing = row
@@ -539,7 +543,7 @@ internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatch
     Column(Modifier.fillMaxWidth().testTag("ssh-content").padding(bottom = space.s24)) {
         GroupHeader(PHONE_KEY_HEADER, Modifier.testTag("ssh-phone-key-header"), first = true)
         val phone = rows.firstOrNull { it.key.phone }
-        if (phone != null) PhoneKeyCard(phone, feedback.copied == phone.key.id, ::act)
+        if (phone != null) PhoneKeyCard(phone, feedback.note(phone.key.id), ::act)
         // One node while the keys load and after they could not be read: it says so by a change.
         else LiveText(if (shown == KeyList.Unavailable) KEYS_UNAVAILABLE else "", c.secondary)
         // While the passphrase question is open it says so itself, over the page.
@@ -553,7 +557,7 @@ internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatch
                     // Named by its place among the keys logins offer, the phone key being the first.
                     // Keyed by the key: an open menu stays with its key when a removal reloads the list.
                     if (!row.key.phone) key(row.key.id) {
-                        ImportedKeyRow(row, (index + 1).toString(), busy, feedback.copied == row.key.id, ::act)
+                        ImportedKeyRow(row, (index + 1).toString(), busy, feedback.note(row.key.id), ::act)
                         GroupDivider(full = true)
                     }
                 }
@@ -617,7 +621,7 @@ internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatch
  * (convenience B), and Copy and Share. Every button names the key for a screen reader.
  */
 @Composable
-private fun PhoneKeyCard(row: KeyRow, copied: Boolean, onAction: (KeyRow, KeyAction) -> Unit) {
+private fun PhoneKeyCard(row: KeyRow, copied: String?, onAction: (KeyRow, KeyAction) -> Unit) {
     val c = VeloTheme.surface
     val space = VeloTheme.space
     RaisedCard(Modifier.testTag("ssh-phone-key-card"), padding = space.s18 + VeloTheme.sizes.edge) {
@@ -660,7 +664,7 @@ private fun PhoneKeyCard(row: KeyRow, copied: Boolean, onAction: (KeyRow, KeyAct
  * that installs it. Remove waits while [busy]. [place] names the row's parts for tests.
  */
 @Composable
-private fun ImportedKeyRow(row: KeyRow, place: String, busy: Boolean, copied: Boolean, onAction: (KeyRow, KeyAction) -> Unit) {
+private fun ImportedKeyRow(row: KeyRow, place: String, busy: Boolean, copied: String?, onAction: (KeyRow, KeyAction) -> Unit) {
     val c = VeloTheme.surface
     var menu by remember { mutableStateOf(false) }
     Row(

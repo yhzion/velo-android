@@ -173,29 +173,36 @@ internal const val CONTROL_SERVER = "tailscale-control-server"
 /** What the control server's field says under itself; the search finds Control server by it too. */
 internal const val ControlServerHelp = "For Headscale or another control server you run. Log out before you change it."
 
-/** What a copy says once the text is on the clipboard. */
-internal const val COPIED = "Copied"
-
 /**
- * What a copy button remembers: which copy was made last ([copied], by the name its button gave), for two seconds. The
- * words [COPIED] show beside the button as a polite live region ([CopiedNote]), so a screen reader hears them, and Android
- * 13 and later, which show their own confirmation of a copy, are not told twice by a toast.
+ * What a copy button remembers: which copy was made last ([copied], by the name its button gave) and what it says
+ * ([words], "Address copied." and the like), for two seconds. The words show beside the button as a polite live
+ * region ([CopiedNote]), so a screen reader hears them, and Android 13 and later, which show their own confirmation
+ * of a copy, are not told twice by a toast.
  */
 @Stable
 internal class CopyFeedback(private val scope: CoroutineScope) {
+    /** Which copy was made last, by the name its button gave; null while no note shows. */
     var copied by mutableStateOf<String?>(null)
+        private set
+
+    /** What [copied] put on the clipboard, as its note says it; "" while no note shows. */
+    var words by mutableStateOf("")
         private set
     private var clear: Job? = null
 
-    /** The copy named [what] was made. */
-    fun done(what: String) {
+    /** The copy named [what] was made; [note] says what it copied. */
+    fun done(what: String, note: String) {
         clear?.cancel()
         copied = what
+        words = note
         clear = scope.launch {
             delay(COPIED_MS)
             copied = null
         }
     }
+
+    /** What the note beside the copy named [what] says; null while that copy is not the last one. */
+    fun note(what: String): String? = if (copied == what) words else null
 }
 
 private const val COPIED_MS = 2_000L
@@ -207,32 +214,34 @@ internal fun rememberCopyFeedback(): CopyFeedback {
 }
 
 /**
- * The [COPIED] words of the copy [shown]: a polite live region that is always there and no height while it says nothing,
- * so a screen reader is told when its words change (as [LiveText] on the SSH key page is) and nothing moves. A parent that
- * spaces its children ([Arrangement.spacedBy]) spaces an empty note too: put it in the same child as what it follows
- * ([WithCopiedNote]), or give it its own spacing only while it speaks, as the address row does (padding in its [modifier]).
+ * The note of the copy made, its [words] ("Address copied."): a polite live region that is always there and no
+ * height while it says nothing, so a screen reader is told when its words change (as [LiveText] on the SSH key page
+ * is) and nothing moves. A parent that spaces its children ([Arrangement.spacedBy]) spaces an empty note too: put it
+ * in the same child as what it follows ([WithCopiedNote]), or give it its own spacing only while it speaks, as the
+ * address row does (padding in its [modifier]).
  */
 @Composable
-internal fun CopiedNote(shown: Boolean, modifier: Modifier = Modifier) {
+internal fun CopiedNote(words: String?, modifier: Modifier = Modifier) {
     Text(
-        if (shown) COPIED else "",
-        modifier.then(if (shown) Modifier else Modifier.height(0.dp)).clearAndSetSemantics {
+        words ?: "",
+        modifier.then(if (words == null) Modifier.height(0.dp) else Modifier).clearAndSetSemantics {
             liveRegion = LiveRegionMode.Polite
-            if (shown) contentDescription = COPIED
+            if (words != null) contentDescription = words
         },
         style = VeloTheme.type.caption, color = VeloTheme.surface.secondary,
     )
 }
 
 /**
- * [content] with the [CopiedNote] under it, as one child of the parent that lays them out, so the parent's spacing is not added
- * for a note that says nothing: [gap] separates them only while the note speaks, the parent's spacing in its place.
+ * [content] with the copy [note] under it, as one child of the parent that lays them out, so the parent's spacing is
+ * not added for a note that says nothing: [gap] separates them only while the note speaks, the parent's spacing in
+ * its place.
  */
 @Composable
-internal fun WithCopiedNote(shown: Boolean, gap: Dp, noteModifier: Modifier = Modifier, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun WithCopiedNote(note: String?, gap: Dp, noteModifier: Modifier = Modifier, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Column(modifier) {
         content()
-        CopiedNote(shown, Modifier.padding(top = if (shown) gap else 0.dp).then(noteModifier))
+        CopiedNote(note, Modifier.padding(top = if (note != null) gap else 0.dp).then(noteModifier))
     }
 }
 
@@ -588,10 +597,10 @@ internal fun TailnetLockBlock(
         }
         if (command != null) {
             CodeBlock(command, textTag = "$tagPrefix-command")
-            WithCopiedNote(feedback.copied == "command", space.s8, Modifier.fillMaxWidth().testTag("$tagPrefix-copied"), Modifier.fillMaxWidth()) {
+            WithCopiedNote(feedback.note("command"), space.s8, Modifier.fillMaxWidth().testTag("$tagPrefix-copied"), Modifier.fillMaxWidth()) {
                 VeloButton(
                     COPY_COMMAND,
-                    { clipboard.setText(AnnotatedString(command)); feedback.done("command") },
+                    { clipboard.setText(AnnotatedString(command)); feedback.done("command", "Command copied.") },
                     Modifier.fillMaxWidth(),
                     kind = ButtonKind.Primary,
                     icon = rememberVectorPainter(Icons.Default.ContentCopy),
@@ -660,6 +669,7 @@ private fun Addresses(ips: List<String>) {
         Text("Addresses", Modifier.fillMaxWidth().testTag("tailscale-addresses-label"), style = VeloTheme.type.caption, color = c.secondary)
         for (ip in ips) {
             val id = if (':' in ip) "ipv6" else "ipv4"
+            val note = feedback.note(ip)
             Row(
                 Modifier.fillMaxWidth().testTag("tailscale-address-$id").heightIn(min = touch),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.space.s8),
@@ -667,10 +677,10 @@ private fun Addresses(ips: List<String>) {
                 Text(ip, Modifier.weight(1f).testTag("tailscale-address-$id-value"), style = monoAt(14f), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 // The note's gap to the button only while it speaks: an empty note takes none of the row's spacing.
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    CopiedNote(feedback.copied == ip, Modifier.padding(end = if (feedback.copied == ip) VeloTheme.space.s8 else 0.dp).testTag("tailscale-address-$id-copied"))
+                    CopiedNote(note, Modifier.padding(end = if (note != null) VeloTheme.space.s8 else 0.dp).testTag("tailscale-address-$id-copied"))
                     Box(
                         Modifier.testTag("tailscale-address-$id-copy").size(touch).clip(rounded(touch / 2))
-                            .clickable(role = Role.Button, onClickLabel = "Copy $ip") { clipboard.setText(AnnotatedString(ip)); feedback.done(ip) },
+                            .clickable(role = Role.Button, onClickLabel = "Copy $ip") { clipboard.setText(AnnotatedString(ip)); feedback.done(ip, "Address copied.") },
                         contentAlignment = Alignment.Center,
                     ) { Icon(Icons.Default.ContentCopy, "Copy $ip", Modifier.size(VeloTheme.sizes.keyIcon), tint = VeloTheme.colors.textOnRaised) }
                 }
