@@ -93,7 +93,7 @@ class LocalForwardsTest {
         assertEquals("Forward port 5173?", forwardQuestionTitle(link))
         assertEquals(
             "http://localhost:5173/app?x=1\n\nA program in the terminal printed this link. To open it, Velo forwards port 5173 of workstation to this phone. " +
-                "While the forward is open, apps on this phone can reach that port of workstation. It stays open until you stop it in Settings → Remotes.",
+                "While the forward is open, apps on this phone can reach that port of workstation. It stays open until you stop it in Settings › Remotes.",
             forwardQuestionText(link, "workstation"),
         )
         val long = loopbackLink("http://localhost:5173/" + "a".repeat(500))!!
@@ -123,7 +123,7 @@ class LocalForwardsTest {
         assertEquals("Forward port 5173?", question.title)
         assertEquals(
             "http://localhost:5173/\n\nRex on workstation asked Velo to open this link. To open it, Velo forwards port 5173 of workstation to this phone. " +
-                "While the forward is open, apps on this phone can reach that port of workstation. It stays open until you stop it in Settings → Remotes.",
+                "While the forward is open, apps on this phone can reach that port of workstation. It stays open until you stop it in Settings › Remotes.",
             question.text,
         )
         question.dismissed()
@@ -172,7 +172,7 @@ class LocalForwardsTest {
         assertEquals("Forward port 8765?", question.title)
         assertEquals(
             "http://localhost:8765\n\nA program in this pane listens on this port. To open it, Velo forwards port 8765 of workstation to this phone. " +
-                "While the forward is open, apps on this phone can reach that port of workstation. It stays open until you stop it in Settings → Remotes.",
+                "While the forward is open, apps on this phone can reach that port of workstation. It stays open until you stop it in Settings › Remotes.",
             question.text,
         )
         assertEquals("Forward", question.confirm)

@@ -409,7 +409,7 @@ internal fun DeviceSettings(host: SettingsHost) {
         val wanted = typed.filter { ch -> ch.isLetterOrDigit() || ch == '-' }
         if (renameAsksFirst(wanted, s.tailnetName)) asking = TailnetAction.Rename to wanted
     }, onDismiss = { renaming = false })
-    if (choosingIcon) RemoteIconDialog("This Device", s.deviceIcon, forDevice = true, onSave = host::setDeviceIcon,
+    if (choosingIcon) RemoteIconDialog("This device", s.deviceIcon, forDevice = true, onSave = host::setDeviceIcon,
         onDismiss = { choosingIcon = false })
     asking?.let { (action, asked) ->
         val q = tailnetQuestion(action, asked)

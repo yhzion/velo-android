@@ -12,7 +12,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Changed
 
 - Settings: the Workspace row Closing last tab is now Session on last tab closed, and its choices read Keep and Close.
-- Settings: wording matches across the pages — imported fonts are deleted, the control-server help says Log out, the remotes page names the Links and questions from Rex switch, the phone's sound states read alike, page, group and dialog titles use sentence case, and search finds settings by the words the pages use.
+- Settings: wording now matches across the pages — imported fonts are deleted, the control-server help says Log out, and the remotes page names Links and questions from Rex.
+- Settings: the phone's sound states read alike, page, group and dialog titles use sentence case, and search finds settings by the words the pages use.
 - Settings: the Tailscale page is titled Tailscale wherever it opens from, and the volume row and its slider share the name Activity sound volume.
 
 ### Fixed

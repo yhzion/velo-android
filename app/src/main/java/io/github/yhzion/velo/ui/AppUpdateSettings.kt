@@ -93,7 +93,7 @@ internal fun updateVersion(): String? = rememberUpdateStatus().available(remembe
 
 /** What the Updates page says when GitHub's limit is used up until [resetAt]. */
 internal fun rateLimitText(resetAt: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()) =
-    "GitHub’s hourly limit for update checks is reached. Try again after ${shortTime(Instant.ofEpochMilli(resetAt).atZone(zone), locale)}."
+    "GitHub's hourly limit for update checks is reached. Try again after ${shortTime(Instant.ofEpochMilli(resetAt).atZone(zone), locale)}."
 
 // Newer locale data puts a narrow no-break space before AM and PM.
 private fun shortTime(at: ZonedDateTime, locale: Locale) =
@@ -169,11 +169,11 @@ internal fun AppUpdateSettings(host: SettingsHost) {
             enabled = result == UpdateSchedule.On
             blocked = false
             notice = if (result == UpdateSchedule.Refused) UpdateNotice(SCHEDULE_REFUSED, failed = true) else null
-        } catch (_: Exception) { notice = UpdateNotice("Couldn’t change the background check schedule.", failed = true) }
+        } catch (_: Exception) { notice = UpdateNotice("Couldn't change the background check schedule.", failed = true) }
     }
     fun pick(next: UpdateChannel) {
         val result = try { controller.select(next) } catch (_: Exception) {
-            notice = UpdateNotice("Couldn’t change the background check schedule.", failed = true)
+            notice = UpdateNotice("Couldn't change the background check schedule.", failed = true)
             return
         }
         if (result == UpdateSchedule.Unchanged) return
@@ -218,11 +218,13 @@ internal fun AppUpdateSettings(host: SettingsHost) {
                 UpdateSettings.setAutomatic(ctx, on)
                 automatic = UpdateSettings.automatic(ctx)
             }, subtitle = AUTO_CHECK_LINE, tag = "updates-auto-check")
+            GroupDivider()
             SwitchRow("Notify me about updates", enabled, { on ->
                 if (on && Build.VERSION.SDK_INT >= 33 && !allowed()) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 else toggle(on)
             }, subtitle = NOTIFY_LINE, tag = "updates-notify")
             var choosing by remember { mutableStateOf(false) }
+            GroupDivider()
             SettingRow("Channel", tag = "updates-channel", labelFills = false, saidByControl = true) {
                 Box {
                     // The channel as the controller holds it, which is seen to change: the button and the menu say the one picked.
@@ -237,7 +239,7 @@ internal fun AppUpdateSettings(host: SettingsHost) {
             }
             // The refusal is Android's to take back, on its own screen for this app's notifications (#923).
             if (blocked) VeloButton("Open Android settings", {
-                if (!openNotificationSettings(ctx)) notice = UpdateNotice("Couldn’t open Android’s settings. Allow notifications for Velo there.", failed = true)
+                if (!openNotificationSettings(ctx)) notice = UpdateNotice("Couldn't open Android's settings. Allow notifications for Velo there.", failed = true)
             }, Modifier.heightIn(min = MinTouch), kind = ButtonKind.Text, icon = rememberVectorPainter(Icons.AutoMirrored.Filled.OpenInNew), iconAtEnd = true,
                 tag = "updates-open-notification-settings")
         }
@@ -256,10 +258,10 @@ private class ChannelReleases(val latest: AppRelease?, val newer: List<AppReleas
 private const val MEGABYTE = 1_048_576L
 
 /** Why the page could not offer the release's APK to install, in words that say what to do about it. */
-internal const val DOWNLOAD_FAILED = "Couldn’t download or verify this APK. Check your connection and use a build signed by the same publisher."
+internal const val DOWNLOAD_FAILED = "Couldn't download or verify this APK. Check your connection and use a build signed by the same publisher."
 
 /** What the page says when Android took no schedule for the background check, so the update notification stays off (#923). */
-internal const val SCHEDULE_REFUSED = "Android didn’t accept the background check schedule, so notifications stay off. Try again later."
+internal const val SCHEDULE_REFUSED = "Android didn't accept the background check schedule, so notifications stay off. Try again later."
 
 /**
  * Updates' work while the settings stay open (#923): the check of the selected channel, the download of its release
@@ -375,7 +377,7 @@ internal class UpdateController(
             catch (limited: RateLimitedException) {
                 // The feed stored the limit as the API told it ([UpdateSettings.apiSeen]).
                 if (checkJob === mine) problem = rateLimitText(limited.resetAt)
-            } catch (_: Exception) { if (checkJob === mine) problem = "Couldn’t check for updates. Try again later." }
+            } catch (_: Exception) { if (checkJob === mine) problem = "Couldn't check for updates. Try again later." }
             finally { if (checkJob === mine) { checking = false; checkJob = null } }
         }
         checkJob = started
@@ -655,7 +657,7 @@ internal fun WhatsNew(changes: List<ReleaseChanges>) {
     val type = VeloTheme.type
     val total = changes.sumOf { release -> release.sections.sumOf { it.items.size } }
     var expanded by remember { mutableStateOf(false) }
-    Text("What’s new", Modifier.fillMaxWidth().testTag("whats-new-title").semantics { heading() }, style = type.body, fontWeight = FontWeight.SemiBold, color = colors.text)
+    Text("What's new", Modifier.fillMaxWidth().testTag("whats-new-title").semantics { heading() }, style = type.body, fontWeight = FontWeight.SemiBold, color = colors.text)
     val shown = if (expanded) changes else previewReleases(changes)
     var n = 0
     var drawn = 0

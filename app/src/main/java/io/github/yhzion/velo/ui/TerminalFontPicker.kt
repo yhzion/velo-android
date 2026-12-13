@@ -118,7 +118,7 @@ private fun FontChoice(font: TerminalFont, enabled: Boolean, remove: ((TerminalF
 }
 
 /**
- * The Terminal Font page of the settings (canvas SetFont block): search, the monospaced/all
+ * The Terminal font page of the settings (canvas SetFont block): search, the monospaced/all
  * filter, a sample of the chosen font, importing one, and the fonts by group. A tapped font is the
  * terminal's font at once, as every other setting of the sheet is; the sheet's Back returns to
  * Appearance. [top] goes over the page (its title beside the categories).

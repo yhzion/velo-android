@@ -380,7 +380,7 @@ private fun KeyBusyLine() {
 /**
  * Settings → Remotes → SSH → SSH key: the keys logins offer, in their order ([keyRows]): this
  * phone's key, then the imported keys. Each key's line can be copied, or turned into the command
- * that installs it on a host (convenience B), copied or shared. "Import a key…" adds a private key
+ * that installs it on a host (convenience B), copied or shared. "Import key…" adds a private key
  * file after the keys kept; "Replace key…" makes a new phone key, after asking; Remove forgets an
  * imported key, after asking. Keystore and key work run off the main thread; a key being
  * imported and its passphrase are kept in memory only, while their dialog is open. Keys that
@@ -700,7 +700,7 @@ private fun ImportedKeyRow(row: KeyRow, place: String, busy: Boolean, copied: Bo
 }
 
 /**
- * Import a key…: the imported keys' last row, in the accent, as Add Remote… is the remotes'. Under
+ * Import key…: the imported keys' last row, in the accent, as Add Remote… is the remotes'. Under
  * its words it says why the last import or removal failed ([problem], "" for none). The row is a
  * polite live region that is always there, so a screen reader is told when its words change, as
  * [LiveText] is; with nothing to say the row is as the board draws it.

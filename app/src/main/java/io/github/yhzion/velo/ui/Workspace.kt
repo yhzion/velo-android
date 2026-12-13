@@ -1950,7 +1950,7 @@ internal fun Workspace(
             // A remote's name is the phone's own: a blank one changes nothing, so it cannot be sent.
             is RenameTarget.OfRemote -> RenameDialog("Rename remote", r.text, allowEmpty = false,
                 onRename = { app.renameRemote(t.id, it) }, onDismiss = { renaming = null })
-            is RenameTarget.OfSession -> RenameDialog("Rename Session", r.text, allowEmpty = true,
+            is RenameTarget.OfSession -> RenameDialog("Rename session", r.text, allowEmpty = true,
                 onRename = { r.conn.op("renameSession", "session" to t.session, "label" to it) }, onDismiss = { renaming = null })
             is RenameTarget.OfTab -> RenameDialog("Rename Tab", r.text, allowEmpty = true,
                 onRename = { r.conn.op("renameWindow", "session" to t.session, "window" to t.tab, "label" to it) }, onDismiss = { renaming = null })

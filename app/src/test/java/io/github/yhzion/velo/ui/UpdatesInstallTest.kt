@@ -76,7 +76,7 @@ class UpdatesInstallTest {
         val install = compose.runOnIdle { activity.updateInstallation() }
         compose.runOnIdle { install.start(activity, activity.cacheDir.resolve("missing.apk"), release) }
         compose.waitUntil(5_000) { compose.runOnIdle { install.status?.active == false } }
-        message("Couldn’t start the update. Check for updates and download it again.", danger)
+        message("Couldn't start the update. Check for updates and download it again.", danger)
     }
 
     @Test fun androidInstallFailuresStandOutEvenOverANormalDownloadNotice() {
@@ -86,10 +86,10 @@ class UpdatesInstallTest {
         result(PackageInstaller.STATUS_FAILURE_STORAGE)
         message("Not enough storage to install the update.", danger)
         result(PackageInstaller.STATUS_FAILURE)
-        message("Couldn’t install the update. Check for updates and try again.", danger)
+        message("Couldn't install the update. Check for updates and try again.", danger)
         result(PackageInstaller.STATUS_SUCCESS)
         result(PackageInstaller.STATUS_PENDING_USER_ACTION)
-        message("Couldn’t install the update. Check for updates and try again.", danger)
+        message("Couldn't install the update. Check for updates and try again.", danger)
     }
 
     @Test fun confirmationCancellationAndSuccessDoNotInheritAnEarlierError() {

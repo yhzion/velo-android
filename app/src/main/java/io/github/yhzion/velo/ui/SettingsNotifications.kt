@@ -100,7 +100,7 @@ internal fun alertTagId(kind: PaneAlertKind): String = when (kind) {
 fun volumeValue(volume: Float): String = "${(volume * 100).roundToInt()}%"
 
 /**
- * What keeps an activity sound from being heard, as the page says under Sound volume (#921). [row] is the setting a
+ * What keeps an activity sound from being heard, as the page says under Activity sound volume (#921). [row] is the setting a
  * line is about, so the search finds it there; each line is a reason [PaneNotifications.play] plays nothing for. Each
  * is one line at the phone's width, so the page keeps to its 620dp with what Android holds back above it.
  */

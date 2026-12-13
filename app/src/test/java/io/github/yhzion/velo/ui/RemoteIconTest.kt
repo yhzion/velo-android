@@ -335,7 +335,7 @@ class RemoteIconTest {
         // SbDevicePicker: Change opens the dialog for This Device on its icon; Save keeps the new one.
         compose.onNodeWithTag("tailscale-icon-button").performClick()
         compose.waitForIdle()
-        compose.onNodeWithTag("remote-icon-dialog-title", useUnmergedTree = true).assert(hasText("Icon for This Device"))
+        compose.onNodeWithTag("remote-icon-dialog-title", useUnmergedTree = true).assert(hasText("Icon for This device"))
         cell("phone").assertIsSelected()
         cell("tablet").performClick()
         compose.onNodeWithTag("remote-icon-dialog-confirm", useUnmergedTree = true).performClick()

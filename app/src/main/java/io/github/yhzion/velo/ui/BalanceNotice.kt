@@ -12,7 +12,7 @@ import io.github.yhzion.velo.HostConnection
  * back when the setting is turned off, so the words do not offer to keep it. The setting is named as its switch in
  * Settings → Appearance begins.
  */
-internal const val BalanceNoticeText = "Evened out a split's own ratio. To keep such ratios, turn off Balance splits in Settings → Appearance."
+internal const val BalanceNoticeText = "Evened out a split's own ratio. To keep such ratios, turn off Balance splits in Settings › Appearance."
 
 /** One showing of the balance notice ([HeardNotices]): the core's count of it. */
 private data class BalanceNoticeKey(val count: Long)

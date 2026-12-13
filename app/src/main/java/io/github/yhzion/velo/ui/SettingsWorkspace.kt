@@ -32,7 +32,7 @@ internal const val OverviewCaption = "Arrange tab previews."
 internal const val RailCaption = "Dynamic can switch sides."
 internal const val SwitchCaption = "What moves the rail to the other side."
 internal const val LastTabCaption = "Keep leaves it open. Close asks first."
-internal const val BalanceCaption = "Only for changes on this device."
+internal const val BalanceCaption = "Only for changes on this phone."
 
 /** SettingRow has no subtitle slot. Keep both lines together beside the control at ordinary widths. */
 @Composable

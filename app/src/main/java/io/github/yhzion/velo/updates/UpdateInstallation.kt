@@ -41,7 +41,7 @@ internal class UpdateInstallation : ViewModel() {
                 UpdateInstaller.install(activity.applicationContext, file, release, result.intentSender)
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
-                status = InstallStatus(release.sha256, "Couldn’t start the update. Check for updates and download it again.", active = false, failed = true)
+                status = InstallStatus(release.sha256, "Couldn't start the update. Check for updates and download it again.", active = false, failed = true)
             }
         }
     }
@@ -72,7 +72,7 @@ internal class UpdateInstallation : ViewModel() {
             PackageInstaller.STATUS_FAILURE_ABORTED -> "Update canceled."
             PackageInstaller.STATUS_FAILURE_BLOCKED -> "Android blocked the update. Check whether Velo is allowed to install apps."
             PackageInstaller.STATUS_FAILURE_STORAGE -> "Not enough storage to install the update."
-            else -> "Couldn’t install the update. Check for updates and try again."
+            else -> "Couldn't install the update. Check for updates and try again."
         }
         val failed = code != PackageInstaller.STATUS_SUCCESS && code != PackageInstaller.STATUS_FAILURE_ABORTED
         status = InstallStatus(digest, message, active = false, failed = failed)

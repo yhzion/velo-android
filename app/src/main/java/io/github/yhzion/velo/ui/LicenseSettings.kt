@@ -251,7 +251,7 @@ internal fun LicenseDetail(
     }
 
     @Composable
-    fun Unread(notice: LoadedNotice) = Text("Couldn’t read ${notice.text.asset} from the app.", color = c.secondary)
+    fun Unread(notice: LoadedNotice) = Text("Couldn't read ${notice.text.asset} from the app.", color = c.secondary)
 
     @Composable
     fun Note() = DisableSelection {

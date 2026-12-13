@@ -399,7 +399,7 @@ class UpdatesStateTest {
         answer = { throw IOException("offline") }
         show(emptyList())
         checked()
-        compose.onNodeWithTag("updates-last-checked").assertTextEquals("Couldn’t check for updates. Try again later.")
+        compose.onNodeWithTag("updates-last-checked").assertTextEquals("Couldn't check for updates. Try again later.")
         assertEquals(red, ink("updates-last-checked"))
         nothingSays("No newer release")
         compose.onNodeWithTag("updates-downgrade-note").assertDoesNotExist()
@@ -409,7 +409,7 @@ class UpdatesStateTest {
         answer = { throw RateLimitedException(System.currentTimeMillis() + 3_600_000L) }
         compose.onNodeWithTag("updates-check-now-button").performClick()
         checked()
-        compose.onNodeWithTag("updates-last-checked").assertTextContains("GitHub’s hourly limit for update checks is reached.", substring = true)
+        compose.onNodeWithTag("updates-last-checked").assertTextContains("GitHub's hourly limit for update checks is reached.", substring = true)
         assertEquals(red, ink("updates-last-checked"))
     }
 
@@ -549,7 +549,7 @@ class UpdatesStateTest {
             assertTrue("Edge's ended read is back on the page's thread", github.back(2))
             compose.waitForIdle()
             assertNull(controller.problem)
-            nothingSays("Couldn’t check for updates")
+            nothingSays("Couldn't check for updates")
             nothingSays("hourly limit")
             compose.onNodeWithTag("updates-last-checked").assertTextContains("Last checked:", substring = true)
             compose.onNodeWithTag("updates-downgrade-note").assertTextEquals(
@@ -811,7 +811,7 @@ class UpdatesStateTest {
         checked()
         val toggle = compose.onNodeWithTag("updates-notify-row")
         val problem = compose.onNodeWithTag("updates-notify-problem")
-        val error = "Couldn’t change the background check schedule."
+        val error = "Couldn't change the background check schedule."
         try {
             TestJobs.throwsOnSchedule = true
             toggle.performScrollTo().performClick()

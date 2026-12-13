@@ -119,7 +119,7 @@ internal fun forwardQuestionTitle(link: LoopbackLink): String = "Forward port ${
  */
 internal fun forwardQuestionText(link: LoopbackLink, remote: String, asked: Boolean = false, source: ForwardPortSource? = null): String =
     "${cutForQuestion(link.url)}\n\n${forwardQuestionSource(remote, asked, source)} To open it, Velo forwards port ${link.port} of $remote to this phone. " +
-        "While the forward is open, apps on this phone can reach that port of $remote. It stays open until you stop it in Settings → Remotes."
+        "While the forward is open, apps on this phone can reach that port of $remote. It stays open until you stop it in Settings › Remotes."
 
 /** Where the port came from: the terminal's text, a Rex user's `rex open` on [remote] (#546), or Forward Port… ([source]). */
 private fun forwardQuestionSource(remote: String, asked: Boolean, source: ForwardPortSource?): String = when {

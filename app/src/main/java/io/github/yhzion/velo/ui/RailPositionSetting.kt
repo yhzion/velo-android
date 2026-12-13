@@ -133,7 +133,7 @@ object NativeRailRules : RailRules {
 }
 
 /** The line under Shake in the Switch action menu on a device that has no motion sensor to feel a shake ([RailUnselectable.NoMotionSensor]). */
-const val NoMotionSensorNote = "No motion sensor on this device"
+const val NoMotionSensorNote = "No motion sensor on this phone"
 
 /**
  * The Rail position row of the Layout card: Left, Right or Dynamic, and in Dynamic the Switch action row under it.
