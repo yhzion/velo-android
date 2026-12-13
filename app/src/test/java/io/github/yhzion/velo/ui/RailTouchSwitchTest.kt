@@ -252,7 +252,7 @@ class RailTouchSwitchTest {
         val strip = compose.onAllNodes(hasContentDescription(WheelName)).fetchSemanticsNodes().single().boundsInRoot
         val button = compose.onNodeWithTag("rail-sidebar").fetchSemanticsNode().boundsInRoot
         compose.mainClock.autoAdvance = false
-        compose.onRoot().performTouchInput { down(0, strip.center) }
+        compose.onRoot().performTouchInput { down(0, strip.center); moveBy(androidx.compose.ui.geometry.Offset(0f, -viewConfiguration.touchSlop - 1f)) }
         repeat(80) { compose.mainClock.advanceTimeByFrame() }
         assertTrue("held, the wheel is up", compose.onAllNodes(hasContentDescription(WheelName)).fetchSemanticsNodes().isEmpty())
         forgetHaptic()

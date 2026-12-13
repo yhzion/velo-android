@@ -270,7 +270,7 @@ class RailShakeTest {
         val app = workspace(rules, shake)
         val strip = compose.onAllNodes(hasContentDescription(WheelName)).fetchSemanticsNodes().single().boundsInRoot
         compose.mainClock.autoAdvance = false
-        compose.onRoot().performTouchInput { down(strip.center) }
+        compose.onRoot().performTouchInput { down(strip.center); moveBy(Offset(0f, -viewConfiguration.touchSlop - 1f)) }
         repeat(80) { compose.mainClock.advanceTimeByFrame() }
         assertTrue("held, the wheel is up in the strip's place", compose.onAllNodes(hasContentDescription(WheelName)).fetchSemanticsNodes().isEmpty())
         compose.runOnUiThread { shake.shake() }

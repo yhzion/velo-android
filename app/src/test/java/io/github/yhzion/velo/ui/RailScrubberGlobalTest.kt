@@ -104,8 +104,7 @@ class RailScrubberGlobalTest {
             view = LocalView.current
             CompositionLocalProvider(LocalReorderRules provides FakeReorderRules()) {
                 VeloTheme(UiSize.Medium) {
-                    RailScrubber(windows, shown = shown, scrolls = false, turns = true, haptics = haptics,
-                        pane = { null }, touchEpoch = { 0 }, pressed = { false }, onScroll = { _, _ -> false },
+                    RailScrubber(windows, shown = shown, turns = true, haptics = haptics,
                         onOpen = { opened += 1; windows }, onTurn = { _, front -> turned += front },
                         onPick = { picked += it; true }, onSelect = { selected += it },
                         modifier = Modifier.size(60.dp, 600.dp).testTag("strip"), feel = { from, to -> feels(from, to) })
@@ -117,10 +116,10 @@ class RailScrubberGlobalTest {
 
     private val detent get() = WheelDetentDp * view.context.resources.displayMetrics.density
 
-    /** A long press on the node tagged [tag]: the wheel opens under the finger. */
-    private fun press(tag: String) {
-        compose.onNodeWithTag(tag).performTouchInput { down(center) }
-        compose.mainClock.advanceTimeBy(1_000)
+    /** A drag past the slop on the node tagged [tag]: the wheel opens under the finger. */
+    private fun openWheel(tag: String) {
+        compose.onNodeWithTag(tag).performTouchInput { down(center); moveBy(Offset(0f, -viewConfiguration.touchSlop - 1f)) }
+        compose.mainClock.advanceTimeBy(300)
         forgetHaptic()
     }
 
@@ -135,7 +134,7 @@ class RailScrubberGlobalTest {
 
     @Test fun wheelTicksTickInsideASessionAndBoundaryAcross() {
         strip(shown = 0)
-        press("strip")
+        openWheel("strip")
         val tick = wheelTickFeedback(34)
         val boundary = passFeedback(PassFeel.Boundary, 34)
         fun step(windows: Float): Int {
@@ -163,7 +162,7 @@ class RailScrubberGlobalTest {
 
     @Test fun wheelEndsKeepEndFeedback() {
         strip(shown = 0)
-        press("strip")
+        openWheel("strip")
         val end = checkNotNull(wheelEndFeedback(34))
         // A pull past the first window: the end, as the wheel of one session felt it.
         turn("strip", -0.5f)
@@ -188,7 +187,7 @@ class RailScrubberGlobalTest {
 
     @Test fun dividerBetweenTitlesOfTwoSessions() {
         strip(shown = 1)
-        press("strip")
+        openWheel("strip")
         // a1 a2 | b1 | c1 c2: a divider after a2 and after b1, and none inside a session.
         compose.drawn("wheel-divider-1").assertExists()
         compose.drawn("wheel-divider-2").assertExists()
@@ -305,10 +304,10 @@ class RailScrubberGlobalTest {
 
     private fun sent(op: String) = ShadowVeloCore.commands.filter { it.contains("\"op\":\"$op\"") }
 
-    /** A long press on the rail's strip in the workspace, and the drum opened under it. */
+    /** A drag on the rail's strip in the workspace, and the drum opened under it. */
     private fun holdWheel() {
         compose.mainClock.autoAdvance = false
-        press("rail-strip")
+        openWheel("rail-strip")
         compose.mainClock.advanceTimeBy(1_000)
     }
 
@@ -516,8 +515,7 @@ class RailScrubberGlobalTest {
                     // The measure (#525): this scope composes again only when the closed wheel's windows change.
                     stripCompositions++
                     closedSeen = windows.value
-                    RailScrubber(windows.value, shown = shown.value, scrolls = false, turns = true, haptics = true,
-                        pane = { null }, touchEpoch = { 0 }, pressed = { false }, onScroll = { _, _ -> false },
+                    RailScrubber(windows.value, shown = shown.value, turns = true, haptics = true,
                         onOpen = { opened += 1; namedWheelWindows(app, conn, true, order.value) },
                         onTurn = { _, _ -> }, onPick = { true }, onSelect = {},
                         modifier = Modifier.size(60.dp, 600.dp).testTag("strip"))
@@ -554,6 +552,38 @@ class RailScrubberGlobalTest {
         holdWheel()
         // The drum names the tab as it is named now, not as it was when the rail was last composed.
         compose.drawn("wheel-title-c1-name").assertTextEquals("renamed while shut")
+    }
+
+    @Test fun aWorkspaceOfOneTabTurnsTheWheelOfItAlone() {
+        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), orderRules)
+            .also { this.app = it }
+        app.addRemote("one", "https://one.example.ts.net")
+        val first = app.rows.single()
+        val one = checkNotNull(app.connectionOf(first))
+        app.activate(first.url)
+        one.publish(UiState(status = "connected", server = "one", sessions = listOf(SessionInfo("a", "alpha", listOf(tab("a1", shown = true)))),
+            session = "a", windows = listOf(window("a1")), window = "a1", focused = "block:a1"))
+        wheelOrder = orderOf(Triple(first.id, "a", listOf("a1")), shown = 0, newTabs = false)
+        rowOrder = wheelOrder
+        compose.setContent {
+            view = LocalView.current
+            val active = checkNotNull(app.active)
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalReorderRules provides FakeReorderRules(),
+                LocalKeyLayoutRules provides UneditedKeyLayoutRules()) {
+                VeloTheme(UiSize.Medium) {
+                    Workspace(app, active, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
+                        settingsOpen = false, onSettings = {}, onTailscale = {})
+                }
+            }
+        }
+        settle()
+        ShadowVeloCore.commands.clear()
+        // One tab is nothing to turn to: the slider is silent, and the strip still turns the wheel of it alone.
+        assertTrue(compose.onAllNodes(androidx.compose.ui.test.hasContentDescription(WheelName)).fetchSemanticsNodes().isEmpty())
+        holdWheel()
+        compose.drawn("wheel-title-a1-name").assertExists()
+        letGo()
+        assertEquals(listOf("""{"op":"selectWindow","window":"a1"}"""), sent("selectWindow"))
     }
 
     private companion object {

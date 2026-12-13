@@ -7,10 +7,9 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.sign
 
-// The rail's window wheel (#304). A long press on the rail's free strip turns the strip into a wheel of the
-// session's windows: each window the wheel turns past ticks once, and the window at its front when the finger lifts is
-// selected. A plain drag on the strip scrolls the focused pane instead. The numbers come from the mockup the owner chose
-// (v2, 2026-11-23).
+// The rail's window wheel (#304). A drag on the rail's free strip turns the strip into a wheel of the session's
+// windows: each window the wheel turns past ticks once, and the window at its front when the finger lifts is
+// selected. A press held without moving does nothing. The numbers come from the mockup the owner chose (v2, 2026-11-23).
 
 /** The fastest the wheel turns, in windows per second: one tick every 25 ms at most, so ticks never blur into a buzz. */
 internal const val WheelMaxSpeed = 40f
@@ -39,9 +38,6 @@ internal const val WheelTitleAngle = 30f
 /** The least time between two ticks out, in ms: ticks a dropped frame bunched up leave one after another. */
 internal const val WheelTickGapMs = 22L
 
-/** A press shows no charge ring for this long: most scrolls begin within it. derived: the mockup (v2). */
-internal const val ChargeDelayMs = 110L
-
 /** The finger's speed, dp per ms, below which the wheel turns one window per [WheelDetentDp]. */
 private const val GainFrom = 0.35f
 
@@ -61,35 +57,6 @@ internal fun wheelGain(dpPerMs: Float): Float = 1f + (MaxGain - 1f) * smoothStep
 
 /** Where the wheel shows a pull of [over] windows past an end: it gives less and less, never three quarters of a window. */
 internal fun wheelRubber(over: Float): Float = (1f - 1f / (over.coerceAtLeast(0f) * 0.6f + 1f)) * 0.75f
-
-/** How full the ring around a press on the strip is after [heldMs]: empty while a scroll may still begin, full at the long press. */
-internal fun pressCharge(heldMs: Long, longPressMs: Long): Float =
-    if (longPressMs <= ChargeDelayMs) 1f else ((heldMs - ChargeDelayMs).toFloat() / (longPressMs - ChargeDelayMs)).coerceIn(0f, 1f)
-
-/**
- * Where the ring's middle stands on a strip [height] px tall, px: at the press ([pressY]), kept [radius] inside the strip;
- * in the middle of a strip shorter than the ring. In landscape the rail's buttons can leave the strip no room at all, and
- * a press beside the page counter still reaches it through its touch target (#534).
- */
-internal fun chargeCentre(pressY: Float, height: Float, radius: Float): Float =
-    if (height < 2 * radius) height / 2 else pressY.coerceIn(radius, height - radius)
-
-/** What the strip makes of a finger that has not yet held long enough to turn the wheel. */
-internal enum class StripFinger {
-    /** Still: it may become the wheel's. */
-    Holding,
-    /** It moved past the touch slop: it scrolls the focused pane. */
-    Scrolls,
-    /** Lifted, or joined by another finger: neither a scroll nor the wheel. */
-    Gone,
-}
-
-/** A finger that went down on the strip and has moved by ([dx], [dy]). */
-internal fun stripFinger(dx: Float, dy: Float, slop: Float, pressed: Boolean, fingers: Int): StripFinger = when {
-    !pressed || fingers > 1 -> StripFinger.Gone
-    abs(dx) > slop || abs(dy) > slop -> StripFinger.Scrolls
-    else -> StripFinger.Holding
-}
 
 /** The haptic of a window the wheel turns past: the frequent tick of a dial where the system has it (API 34). */
 internal fun wheelTickFeedback(sdk: Int): Int =

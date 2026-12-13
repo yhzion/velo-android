@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -50,8 +51,8 @@ class RailWheelTilesTest {
     private var size by mutableStateOf(UiSize.Medium)
 
     /**
-     * The strip with its wheel held open on [shown], as a long press opens it. The held wheel turns frame by frame,
-     * so the clock is moved by hand: the test never waits for it to rest.
+     * The strip with its wheel held open on [shown], as a drag past the slop opens it. The held wheel turns frame by
+     * frame, so the clock is moved by hand: the test never waits for it to rest.
      */
     private fun holdWheel(shown: String) {
         compose.mainClock.autoAdvance = false
@@ -60,14 +61,13 @@ class RailWheelTilesTest {
                 LocalReorderRules provides FakeReorderRules(),
             ) {
                 VeloTheme(size = size) {
-                    RailScrubber(windows, shown = windows.indexOfFirst { it.id == shown }, scrolls = false, turns = true, haptics = false,
-                        pane = { null }, touchEpoch = { 0 }, pressed = { false }, onScroll = { _, _ -> false },
+                    RailScrubber(windows, shown = windows.indexOfFirst { it.id == shown }, turns = true, haptics = false,
                         onOpen = { windows }, onTurn = { _, _ -> }, onPick = { false }, onSelect = {},
                         modifier = Modifier.size(60.dp, 600.dp).testTag("strip"))
                 }
             }
         }
-        compose.onNodeWithTag("strip").performTouchInput { down(center) }
+        compose.onNodeWithTag("strip").performTouchInput { down(center); moveBy(Offset(0f, -viewConfiguration.touchSlop - 1f)) }
         compose.mainClock.advanceTimeBy(1_000)
     }
 

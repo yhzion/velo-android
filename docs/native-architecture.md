@@ -328,7 +328,7 @@ than two cards' layers moving it composed most frames on the GPU (see [Measuring
 Before API 34 the cards move live. The pane area takes every gesture of
 two or more fingers before a pane sees it, and every finger while the overview is open.
 
-Holding and dragging the rail's free strip (`ui/RailScrubber.kt`) turns the same tab cards on the
+Dragging the rail's free strip (`ui/RailScrubber.kt`) turns the same tab cards on the
 window-wheel drum (`DrumSpec` in `ui/OverviewMotion.kt`, drawn by `ui/Overview.kt`). With a right
 rail the cards shift toward the right edge and each tab's name stands to its card's left, aligned
 to the screen's right (`AbsoluteAlignment.CenterRight`). With a left rail (`DrumSpec.railOnLeft`)

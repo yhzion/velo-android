@@ -318,7 +318,7 @@ class RailLayoutTest {
         val app = workspace(FakeRailRules(sides = mapOf(RailFlip(RailPosition.Left, false) to true)))
         val strip = compose.onAllNodes(hasContentDescription(WheelName)).fetchSemanticsNodes().single().boundsInRoot
         compose.mainClock.autoAdvance = false
-        compose.onRoot().performTouchInput { down(strip.center) }
+        compose.onRoot().performTouchInput { down(strip.center); moveBy(androidx.compose.ui.geometry.Offset(0f, -viewConfiguration.touchSlop - 1f)) }
         repeat(80) { compose.mainClock.advanceTimeByFrame() }
         assertFalse("held, the wheel is up", stripShown())
         compose.runOnUiThread { app.settings.saveRailPosition(RailPosition.Left) }

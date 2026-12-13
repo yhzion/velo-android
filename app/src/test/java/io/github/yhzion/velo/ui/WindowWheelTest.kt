@@ -13,7 +13,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * The rail's window wheel (#304): ticks, its speed limit, and the strip's finger. The end's feel is the core's
+ * The rail's window wheel (#304): ticks and its speed limit. The end's feel is the core's
  * end-pull rule's ([io.github.yhzion.velo.EndPullNative.wheel], `native/src/rex/EndPull.zig`), whose own unit
  * tests live there; the wheel's End ticks and its rubber are asserted here on [ShadowEndPullNative].
  */
@@ -134,43 +134,6 @@ class WindowWheelTest {
         assertTrue(wheelRubber(0.5f) < 0.5f)
         assertTrue(wheelRubber(1f) > wheelRubber(0.5f))
         assertTrue(wheelRubber(100f) < 0.75f)
-    }
-
-    @Test
-    fun theRingFillsAfterTheScrollsChanceUntilTheLongPress() {
-        assertEquals(0f, pressCharge(50, 400), 0f)
-        assertEquals(0f, pressCharge(ChargeDelayMs, 400), 0f)
-        assertEquals(0.5f, pressCharge(ChargeDelayMs + 145, 400), 1e-4f)
-        assertEquals(1f, pressCharge(400, 400), 0f)
-        assertEquals(1f, pressCharge(900, 400), 0f)
-        // A long press shorter than the ring's wait is full at once.
-        assertEquals(1f, pressCharge(10, 100), 0f)
-    }
-
-    @Test
-    fun theRingStandsAtThePressKeptInsideTheStrip() {
-        assertEquals(100f, chargeCentre(100f, 400f, 60.5f), 0f)
-        assertEquals(60.5f, chargeCentre(10f, 400f, 60.5f), 0f)
-        assertEquals(339.5f, chargeCentre(395f, 400f, 60.5f), 0f)
-        // Just room for the ring: it stands in the middle.
-        assertEquals(60.5f, chargeCentre(10f, 121f, 60.5f), 0f)
-    }
-
-    @Test
-    fun theRingOnAStripWithNoRoomStandsInItsMiddle() {
-        // #534: in landscape the rail's buttons leave the strip 0 px tall, and a press beside the page counter reaches
-        // it through its touch target. The ring drew at an empty range and Velo closed.
-        assertEquals(0f, chargeCentre(30f, 0f, 60.5f), 0f)
-        assertEquals(50f, chargeCentre(30f, 100f, 60.5f), 0f)
-    }
-
-    @Test
-    fun aFingerScrollsOncePastTheSlopAndIsGoneWhenLiftedOrJoined() {
-        assertEquals(StripFinger.Holding, stripFinger(2f, 3f, slop = 8f, pressed = true, fingers = 1))
-        assertEquals(StripFinger.Scrolls, stripFinger(0f, -9f, slop = 8f, pressed = true, fingers = 1))
-        assertEquals(StripFinger.Scrolls, stripFinger(9f, 0f, slop = 8f, pressed = true, fingers = 1))
-        assertEquals(StripFinger.Gone, stripFinger(0f, 0f, slop = 8f, pressed = false, fingers = 1))
-        assertEquals(StripFinger.Gone, stripFinger(0f, 0f, slop = 8f, pressed = true, fingers = 2))
     }
 
     @Test

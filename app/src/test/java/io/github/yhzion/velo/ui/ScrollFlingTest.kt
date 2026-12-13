@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The terminal's scroll fling (#384): its length, its cap, its stop, and the speed a leaving finger had. */
+/** The terminal's scroll fling (#384): its length, its cap and its stop. */
 class ScrollFlingTest {
 
     @Test fun theLengthFollowsTheSpeedAndTheTimeConstant() {
@@ -29,9 +29,5 @@ class ScrollFlingTest {
 
     @Test fun aStillFingerGivesNoFling() {
         assertFalse(ScrollFling(0f, 0f, 1f).moving)
-        assertEquals(0f, flingVelocity(listOf(ScrollSample(900L, 0f), ScrollSample(1000L, -40f)), 1100L), 0f)
-        assertEquals(-400f, flingVelocity(listOf(ScrollSample(900L, 0f), ScrollSample(1000L, -40f)), 1040L), 0.01f)
-        // One place in the last 100 ms: the two last, up to 260 ms apart.
-        assertEquals(-200f, flingVelocity(listOf(ScrollSample(850L, 0f), ScrollSample(1000L, -30f)), 1010L), 0.01f)
     }
 }

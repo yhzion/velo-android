@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalView
@@ -106,8 +107,7 @@ class RailStripRoomTest {
                             overviewOpen = false, sidebarOpen = false, keepScreenOn = false, onKeepScreenOn = {},
                             keyboardAvailable = !wheelOpen || ime > 0, onMenu = {}, onKeyboard = {}, onSidebar = {}, onOverview = {}, menu = {},
                             page = RailPage(2, 4), icon = "",
-                            strip = { RailScrubber(windows, shown = 0, scrolls = false, turns = true, haptics = false,
-                                pane = { null }, touchEpoch = { 0 }, pressed = { false }, onScroll = { _, _ -> false },
+                            strip = { RailScrubber(windows, shown = 0, turns = true, haptics = false,
                                 onOpen = { wheelOpen = true; windows }, onTurn = { _, _ -> },
                                 onPick = { picked.add(it); wheelOpen = false; false }, onSelect = {},
                                 modifier = Modifier.weight(1f).testTag("rail-strip")) })
@@ -129,9 +129,9 @@ class RailStripRoomTest {
         settle()
     }
 
-    /** The wheel held open on the strip, as a long press opens it. The held wheel never rests: the clock is moved by hand. */
+    /** The wheel held open on the strip, as a drag past the slop opens it. The held wheel never rests: the clock is moved by hand. */
     private fun holdWheel() {
-        compose.onNodeWithTag("rail-strip").performTouchInput { down(center) }
+        compose.onNodeWithTag("rail-strip").performTouchInput { down(center); moveBy(Offset(0f, -viewConfiguration.touchSlop - 1f)) }
         compose.mainClock.advanceTimeBy(1_000)
         compose.mainClock.advanceTimeByFrame()
         compose.mainClock.advanceTimeByFrame()

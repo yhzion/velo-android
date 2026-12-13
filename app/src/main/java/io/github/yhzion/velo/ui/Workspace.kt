@@ -883,12 +883,10 @@ internal fun Workspace(
         resetting != null ||
         linkQuestion != null || forwardPort != null || files.download?.shown == true || files.question != null || overview.paneMove != null
     val canAcceptInput = keyboardPanes.isNotEmpty() && !overlayOpen
-    // The workspace's touch count and whether a finger is down anywhere: every pointer of the workspace passes
-    // the root's view, so the count rises with each finger that lands and pressedNow follows them all (#384).
-    // The count is of the panes, key bar and rail; pressedNow also sees the system bars, the cut-out and the
+    // Whether a finger is down anywhere in the workspace's window: every pointer of the workspace passes the
+    // root's view, so pressedNow follows them all (#384). It also sees the system bars, the cut-out and the
     // outer margin, where a thumb rests as a hand holds the phone. Nothing in composition reads pressedNow,
     // so keeping it costs no recomposition.
-    var touchEpoch by remember { mutableIntStateOf(0) }
     var pressedNow by remember { mutableStateOf(false) }
     // The shake that moves the rail (#301). The core feels it on a sensor thread of its own while the core's rules say it
     // is the switch action now, the workspace is resumed and the settings are closed (a notification's screen leaves this
@@ -1087,16 +1085,7 @@ internal fun Workspace(
                 }
             }
             .background(backdrop.surface).windowInsetsPadding(WindowInsets.screenSafeDrawing)
-            .padding(horizontal = outerX, vertical = outerY)
-            // Inside them, any finger that lands on the panes, the key bar or the rail raises the count, whatever
-            // else is on the glass.
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        if (awaitPointerEvent(PointerEventPass.Initial).changes.any { it.changedToDownIgnoreConsumed() }) touchEpoch++
-                    }
-                }
-            },
+            .padding(horizontal = outerX, vertical = outerY),
         content = {
         // A new tab needs a session to live in; without one, make the session.
         // From the overview left open on an empty session (#247), the overview goes: the new tab is what to see.
@@ -1636,33 +1625,14 @@ internal fun Workspace(
                 }
             },
             strip = {
-                // The free strip (#304): a plain drag scrolls the focused pane as a finger on it would; a long press turns
-                // a wheel of every tab over the overview's drum (#510), and the tab in front when the finger lifts is shown,
-                // with its session and its remote. The workspace's [state] is without the titles: the wheel reads
-                // [HostConnection.state].
+                // The free strip (#304): a drag turns a wheel of every tab over the overview's drum (#510), and the
+                // tab in front when the finger lifts is shown, with its session and its remote. The workspace's
+                // [state] is without the titles: the wheel reads [HostConnection.state].
                 val windows by wheelWindows
                 val shownAt by wheelShown
                 RailScrubber(windows, shown = shownAt,
-                    scrolls = focused != null && !panesHidden && !overviewVisible,
                     turns = connected && window != null && !panesHidden && !overviewVisible && overview.paneMove == null && !overview.pinching,
-                    // The pane the strip's scroll is for now; a coast keeps the one it began for, and ends when it has gone.
-                    pane = { focused },
-                    // Every new touch in the workspace raises this; a coast ends when it has.
-                    touchEpoch = { touchEpoch },
-                    // Whether a finger is down anywhere in the workspace's window, its edges too: the strip's coast
-                    // starts only while none is — the strip cannot see the panes' own fingers, the root can.
-                    pressed = { pressedNow },
                     haptics = s.haptics,
-                    onScroll = { block, dy ->
-                        // A pane that has gone — closed, its tab switched away, the panes hidden or under the
-                        // overview — takes no scroll, and the coast feeding it ends.
-                        if (block == null || panesHidden || overviewVisible || block !in visiblePanes) false else {
-                            // At the pane's middle: a program that takes the mouse gets the wheel there.
-                            val size = conn.shownPaneSize(block)
-                            conn.pan(block, 0f, dy, (size?.width ?: 0) / 2f, (size?.height ?: 0) / 2f)
-                            true
-                        }
-                    },
                     onOpen = {
                         // The wheel opens on the names and tiles as they are now (#525): the only place that reads them
                         // of other sessions' tabs, read once while the finger holds the wheel.

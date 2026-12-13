@@ -210,9 +210,9 @@ private fun ScreenScene(view: SceneView, rail: SceneRail = RightRail, drumTabs: 
             // As the workspace draws it: it turns only while the overview is shut, and a turn sends nothing here.
             strip = {
                 val windows = wheelWindows(conn.state, conn.activityReadState, conn.connected)
-                RailScrubber(windows, shown = windows.indexOfFirst { it.id == shown }, scrolls = !overview.showing,
-                    turns = conn.connected && !overview.showing && overview.paneMove == null && !overview.pinching, haptics = false, pane = { focused }, touchEpoch = { 0 }, pressed = { false },
-                    onScroll = { _, _ -> false }, onOpen = { overview.openWheel()?.let { drumWindows(it, windows) } }, onTurn = overview::turnWheel,
+                RailScrubber(windows, shown = windows.indexOfFirst { it.id == shown },
+                    turns = conn.connected && !overview.showing && overview.paneMove == null && !overview.pinching, haptics = false,
+                    onOpen = { overview.openWheel()?.let { drumWindows(it, windows) } }, onTurn = overview::turnWheel,
                     onPick = { overview.pickWheel(it.slot, select = false) }, onSelect = {}, modifier = Modifier.weight(1f))
             })
         if (picking) {
@@ -402,10 +402,9 @@ private fun EmptyOverviewScene() = SceneLayer {
             caption = { modifier -> PaneCaption(null, connected = true, basis.readState, host = Host, modifier = modifier) },
             strip = {
                 val windows = wheelWindows(conn.state, conn.activityReadState, conn.connected)
-                RailScrubber(windows, shown = windows.indexOfFirst { it.id == empty.window }, scrolls = !overview.showing,
+                RailScrubber(windows, shown = windows.indexOfFirst { it.id == empty.window },
                     turns = conn.connected && !overview.showing && overview.paneMove == null && !overview.pinching, haptics = false,
-                    pane = { null }, touchEpoch = { 0 }, pressed = { false },
-                    onScroll = { _, _ -> false }, onOpen = { overview.openWheel()?.let { drumWindows(it, windows) } }, onTurn = overview::turnWheel,
+                    onOpen = { overview.openWheel()?.let { drumWindows(it, windows) } }, onTurn = overview::turnWheel,
                     onPick = { overview.pickWheel(it.slot, select = false) }, onSelect = {}, modifier = Modifier.weight(1f))
             })
     }

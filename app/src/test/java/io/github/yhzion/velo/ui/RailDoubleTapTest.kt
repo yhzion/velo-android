@@ -16,6 +16,7 @@ import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import io.github.yhzion.velo.ShadowEndPullNative
 import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.ui.FakeRailTapJudges.Told
 import io.github.yhzion.velo.ui.theme.UiSize
@@ -36,7 +37,7 @@ import org.robolectric.annotation.Config
  * and which lift is a cancel; here a [FakeRailTapJudges] answers.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class, qualifiers = "w393dp-h894dp-420dpi")
+@Config(sdk = [34], application = Application::class, shadows = [ShadowEndPullNative::class], qualifiers = "w393dp-h894dp-420dpi")
 class RailDoubleTapTest {
     private val compose = createComposeRule()
     @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
@@ -46,16 +47,13 @@ class RailDoubleTapTest {
     private var doubleTaps = 0
     private var watching by mutableStateOf(true)
     private var shown by mutableStateOf(true)
-    private var scrolled = 0f
     private var opened = 0
     private val picked = mutableListOf<String>()
 
     private fun strip() {
         compose.setContent {
             VeloTheme(UiSize.Medium) {
-                if (shown) RailScrubber(windows, shown = 0, scrolls = true, turns = true, haptics = false,
-                    pane = { "p" }, touchEpoch = { 0 }, pressed = { false },
-                    onScroll = { _, dy -> scrolled += dy; true },
+                if (shown) RailScrubber(windows, shown = 0, turns = true, haptics = false,
                     onOpen = { opened++; windows }, onTurn = { _, _ -> }, onPick = { picked += it.id; false }, onSelect = {},
                     modifier = Modifier.size(60.dp, 600.dp).testTag("strip"),
                     onDoubleTap = if (watching) ({ doubleTaps++ }) else null, tapJudge = judges::make)
@@ -159,17 +157,43 @@ class RailDoubleTapTest {
         assertEquals(0, doubleTaps)
     }
 
-    @Test fun aDragScrollsThePaneAsFarAsWithoutIt() {
+    @Test fun aPressHeldStillDoesNothing() {
+        strip()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("strip").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(1_000)
+        assertEquals(0, opened)
+        compose.onNodeWithTag("strip").performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals(emptyList<String>(), picked)
+        assertEquals(0, doubleTaps)
+    }
+
+    @Test fun aDragOpensTheWheelAndLiftPicks() {
+        strip()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("strip").performTouchInput { down(center); moveBy(Offset(0f, -100f)) }
+        compose.mainClock.advanceTimeBy(100)
+        assertEquals(1, opened)
+        compose.onNodeWithTag("strip").performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals(listOf("a"), picked)
+        assertEquals(0, doubleTaps)
+    }
+
+    @Test fun aDragTurnsTheWheelTheSameWithAndWithoutTheJudge() {
         watching = false
         strip()
         drag()
-        val without = scrolled
-        assertTrue("the drag scrolled $without", without > 100f)
-        scrolled = 0f
+        assertEquals(1, opened)
+        assertEquals(listOf("a"), picked)
+        opened = 0
+        picked.clear()
         watching = true
         compose.waitForIdle()
         drag()
-        assertEquals(without, scrolled, 0.01f)
+        assertEquals(1, opened)
+        assertEquals(listOf("a"), picked)
         // The judge saw the drag, and took none of it.
         val touches = judges.made.single().touches
         assertEquals(RailTouch.Down, touches.first())
@@ -178,16 +202,25 @@ class RailDoubleTapTest {
         assertEquals(0, doubleTaps)
     }
 
-    @Test fun aLongPressStillTurnsTheWheelAndPicks() {
-        strip()
+    @Test fun aStripOfOneWindowOpensTheWheelOnADrag() {
+        val lone = listOf(WheelWindow("only", "one", null))
+        opened = 0
+        picked.clear()
         compose.mainClock.autoAdvance = false
-        compose.onNodeWithTag("strip").performTouchInput { down(center) }
-        compose.mainClock.advanceTimeBy(1_000)
+        compose.setContent {
+            VeloTheme(UiSize.Medium) {
+                RailScrubber(lone, shown = 0, turns = true, haptics = false,
+                    onOpen = { opened++; lone }, onTurn = { _, _ -> }, onPick = { picked += it.id; false }, onSelect = {},
+                    modifier = Modifier.size(60.dp, 600.dp).testTag("strip"))
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("strip").performTouchInput { down(center); moveBy(Offset(0f, -100f)) }
+        compose.mainClock.advanceTimeBy(100)
         assertEquals(1, opened)
         compose.onNodeWithTag("strip").performTouchInput { up() }
         compose.mainClock.advanceTimeBy(500)
-        assertEquals(listOf("a"), picked)
-        assertEquals(0, doubleTaps)
+        assertEquals(listOf("only"), picked)
     }
 
     @Test fun theJudgeIsLetGoWhenItIsTakenAwayOrTheStripGoes() {
