@@ -151,7 +151,7 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
     SettingEntry("Switch action", "전환 동작", Workspace, tag = "workspace-rail-switch-action", subtitle = SwitchCaption, words = "rail, shake, double tap, 레일, 흔들기",
         needs = until(railDynamic) { it.railPosition == RailPosition.Dynamic }),
     SettingEntry("Minimized windows", "최소화된 창", Workspace, tag = "workspace-minimized", words = "capsule, corner, minimize, 캡슐, 최소화"),
-    SettingEntry("Session on last tab closed", "마지막 탭 닫기", Workspace, tag = "workspace-last-tab", subtitle = LastTabCaption, words = "close tab, session, 탭 닫기"),
+    SettingEntry("Session on last tab closed", "마지막 탭 닫기", Workspace, tag = "workspace-last-tab", subtitle = LastTabCaption, words = "close tab, session, closing last tab, 탭 닫기"),
     SettingEntry("Undo Close lasts", "닫기 취소 시간", Workspace, tag = "workspace-undo-close",
         words = "undo, restore, reopen, 되돌리기, 실행 취소, 복원"),
     SettingEntry("Balance splits after opening or closing", "분할 균형 맞추기", Workspace, tag = "workspace-auto-balance", subtitle = BalanceCaption,
