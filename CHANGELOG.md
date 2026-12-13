@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- Settings: copy toasts and node errors say what failed and what was copied, and the update dot no longer repeats what the row already says.
+
 ## 2.40.0 - 2026-12-13
 
 ### Added
