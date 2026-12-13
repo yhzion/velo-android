@@ -1,6 +1,6 @@
 //! What the Typing group of Settings › Keyboard shows and answers with (#402, boards SetTyping,
 //! SetFeelSpec): which of its controls are dimmed, what it says of a phone or an audio output
-//! that keeps the key sounds silent, what the line under the Try it bar says, and whether a
+//! that keeps the key sounds silent, what the line under the Try your key feel bar says, and whether a
 //! change of setting is answered with one tap of the bar's Tab key.
 //!
 //! Pure, std only, no state. The phone's ringer mode is `AudioManager.getRingerMode()` as the
@@ -30,7 +30,7 @@ pub const Note = enum(u8) {
     paused = 3,
 };
 
-/// What the line under the Try it bar says. Codes cross JNI as these numbers.
+/// What the line under the Try your key feel bar says. Codes cross JNI as these numbers.
 pub const Hint = enum(u8) {
     /// "Press a key to hear and feel it. Nothing is sent to the terminal."
     press = 0,
@@ -57,7 +57,7 @@ pub const Group = struct {
 
 /// The group with Haptic feedback `haptics`, Key sounds `key_sounds`, the phone's ringer in
 /// `ringer_mode`, and the key sounds' stream judged too slow or not (`output_slow`; false with
-/// no stream). The Try it bar is never dimmed: with both senses off its keys still move, and
+/// no stream). The Try your key feel bar is never dimmed: with both senses off its keys still move, and
 /// the hint says so.
 pub fn group(haptics: bool, key_sounds: bool, ringer_mode: i32, output_slow: bool) Group {
     const note = silenced(key_sounds, ringer_mode, output_slow);
@@ -112,7 +112,7 @@ pub const Change = enum(u8) {
 /// the quick tap the sound's preview plays (`KeyStroke.tap_ms`), so the three keep one beat.
 pub const tap_ms: u16 = key_stroke.tap_ms;
 
-/// Whether `change` is answered with one tap of the Try it bar's Tab key, seen, and felt and
+/// Whether `change` is answered with one tap of the Try your key feel bar's Tab key, seen, and felt and
 /// heard as far as the senses are on. `on`: what a switch was turned to (a pick passes true).
 /// `haptics`, `key_sounds`: the two switches after the change. `tab_held`: a finger holds the
 /// bar's Tab key, which then answers for itself.
