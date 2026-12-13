@@ -401,7 +401,7 @@ class RemotesPageTest {
 
     @Test fun renamingStartsWithTheOldNameSelectedSoTypingReplacesIt() {
         var renamed: String? = null
-        compose.setContent { VeloTheme(UiSize.Medium) { RenameDialog("Rename Remote", "Alpha", allowEmpty = false, onRename = { renamed = it }, onDismiss = {}) } }
+        compose.setContent { VeloTheme(UiSize.Medium) { RenameDialog("Rename remote", "Alpha", allowEmpty = false, onRename = { renamed = it }, onDismiss = {}) } }
         compose.onNode(hasSetTextAction()).performTextInput("Omega")
         compose.onNodeWithText("Rename").performClick()
         assertEquals("Omega", renamed)
@@ -409,7 +409,7 @@ class RemotesPageTest {
 
     @Test fun aBlankNameCannotRenameARemote() {
         var renamed: String? = null
-        compose.setContent { VeloTheme(UiSize.Medium) { RenameDialog("Rename Remote", "Alpha", allowEmpty = false, onRename = { renamed = it }, onDismiss = {}) } }
+        compose.setContent { VeloTheme(UiSize.Medium) { RenameDialog("Rename remote", "Alpha", allowEmpty = false, onRename = { renamed = it }, onDismiss = {}) } }
         compose.onNode(hasSetTextAction()).performTextReplacement("   ")
         compose.onNodeWithText("Rename").assertIsNotEnabled()
         assertEquals(null, renamed)
@@ -425,12 +425,12 @@ class RemotesPageTest {
         compose.waitForIdle()
         // Said once: by the passphrase question, which covers the page.
         compose.onAllNodesWithTag("ssh-busy", useUnmergedTree = true).assertCountEquals(1)
-        compose.onNodeWithText("Enter Passphrase").assertExists()
+        compose.onNodeWithText("Enter passphrase").assertExists()
 
         width = UnfoldedWidth
         compose.waitForIdle()
         compose.onAllNodesWithTag("ssh-busy", useUnmergedTree = true).assertCountEquals(1)
-        compose.onNodeWithText("Enter Passphrase").assertExists()
+        compose.onNodeWithText("Enter passphrase").assertExists()
 
         // Leaving the page and coming back finds the same work, not a page that forgot it.
         compose.runOnIdle { session.openLevel(SettingsLevel.Device) }
@@ -438,7 +438,7 @@ class RemotesPageTest {
         compose.runOnIdle { session.openLevel(SettingsLevel.SshKey) }
         compose.waitForIdle()
         compose.onAllNodesWithTag("ssh-busy", useUnmergedTree = true).assertCountEquals(1)
-        compose.onNodeWithText("Enter Passphrase").assertExists()
+        compose.onNodeWithText("Enter passphrase").assertExists()
         // The question answered away, the page itself says that the key is still being worked on, and then says nothing.
         compose.runOnIdle { session.slot(KeyFormSlot) { KeyForm() }.locked = null }
         compose.waitForIdle()

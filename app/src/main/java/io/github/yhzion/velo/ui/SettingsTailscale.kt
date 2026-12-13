@@ -107,7 +107,7 @@ private const val TAILSCALE_MACHINES_URL = "https://console.tailscale.com/admin/
 data class TailnetChip(val text: String, val status: Status)
 
 /** What the node's switch says it does when off, while nothing about the node needs saying. */
-const val NodeOffExplanation = "Off: Velo connects through the phone's network"
+const val NodeOffExplanation = "Off: Velo connects through the phone's network."
 
 /** The chip of the node's [state]; while Android holds the network back ([paused]) it is Paused, unless the node is off. */
 fun tailnetChip(state: TailnetState, paused: Boolean): TailnetChip = when {
@@ -171,7 +171,7 @@ internal fun controlServerRow(s: Settings, state: TailnetState): ControlServerRo
 internal const val CONTROL_SERVER = "tailscale-control-server"
 
 /** What the control server's field says under itself; the search finds Control server by it too. */
-internal const val ControlServerHelp = "For Headscale or another control server you run. Sign out before you change it."
+internal const val ControlServerHelp = "For Headscale or another control server you run. Log out before you change it."
 
 /** What a copy says once the text is on the clipboard. */
 internal const val COPIED = "Copied"
@@ -376,7 +376,8 @@ internal fun DeviceSettings(host: SettingsHost) {
                     Text(name.ifEmpty { "Not named yet" }, Modifier.fillMaxWidth().testTag("tailscale-name-value"), style = VeloTheme.type.body, color = c.text,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                VeloButton("Rename", { renaming = true }, kind = ButtonKind.Text, row = true, tag = "tailscale-rename-button")
+                VeloButton("Rename", { renaming = true }, kind = ButtonKind.Text, row = true, tag = "tailscale-rename-button",
+                    contentDescription = "Rename node")
             }
             GroupDivider()
             SidebarIconRow(LocalRemoteIconRules.current.parse(s.deviceIcon, forDevice = true)) { choosingIcon = true }
@@ -404,7 +405,7 @@ internal fun DeviceSettings(host: SettingsHost) {
                 style = VeloTheme.type.caption.paragraph(1.45.em), color = c.secondary, textAlign = TextAlign.Center)
         }
     }
-    if (renaming) RenameDialog("Rename This Node", name, allowEmpty = false, onRename = { typed ->
+    if (renaming) RenameDialog("Rename this node", name, allowEmpty = false, onRename = { typed ->
         val wanted = typed.filter { ch -> ch.isLetterOrDigit() || ch == '-' }
         if (renameAsksFirst(wanted, s.tailnetName)) asking = TailnetAction.Rename to wanted
     }, onDismiss = { renaming = false })
@@ -470,7 +471,8 @@ private fun SidebarIconRow(icon: RemoteIconChoice, onChange: () -> Unit) {
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        VeloButton("Change", onChange, kind = ButtonKind.Text, row = true, tag = "tailscale-icon-button")
+        VeloButton("Change", onChange, kind = ButtonKind.Text, row = true, tag = "tailscale-icon-button",
+            contentDescription = "Change sidebar icon")
     }
 }
 

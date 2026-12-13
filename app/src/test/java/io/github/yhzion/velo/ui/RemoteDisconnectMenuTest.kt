@@ -68,8 +68,8 @@ class RemoteDisconnectMenuTest {
 
     @Test
     fun theOfferNamesTheRemoteAndItsTwoButtons() {
-        assertEquals("“Studio” is disconnected.", disconnectedOfferText("Studio"))
-        assertEquals("“Remote” is disconnected.", disconnectedOfferText(""))
+        assertEquals("\"Studio\" is disconnected.", disconnectedOfferText("Studio"))
+        assertEquals("\"Remote\" is disconnected.", disconnectedOfferText(""))
         assertEquals("Connect", ConnectRemoteCommand)
         assertEquals("Disconnect", DisconnectRemoteCommand)
         assertEquals("Not now", NotNowCommand)

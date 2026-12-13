@@ -407,10 +407,10 @@ class MenuModelTest {
         assertTrue(items.indexOfLast { it.action is PaletteAction.MovePane } < items.indexOfFirst { it.action is PaletteAction.Jump })
         val moves = items.indexOfLast { it.action is PaletteAction.Jump }
         assertEquals(
-            CapsuleCorner.entries.map { MenuItem<PaletteAction>(PaletteAction.MoveCapsules(it), "Move Minimized Windows to ${it.label}", it != CapsuleCorner.TopRight) },
+            CapsuleCorner.entries.map { MenuItem<PaletteAction>(PaletteAction.MoveCapsules(it), "Move Minimized Windows to ${it.label.lowercase()}", it != CapsuleCorner.TopRight) },
             items.subList(moves + 3, moves + 7),
         )
-        assertEquals("Move Minimized Windows to Top Left", items[moves + 3].label)
+        assertEquals("Move Minimized Windows to top left", items[moves + 3].label)
         assertFalse(PaletteAction.MoveCapsules(CapsuleCorner.TopRight) in full.copy(capsuleCorner = CapsuleCorner.TopRight).enabled())
         assertTrue(PaletteAction.MoveCapsules(CapsuleCorner.TopLeft) in full.copy(capsuleCorner = CapsuleCorner.TopRight).enabled())
         // The unit's default is the app's default corner.

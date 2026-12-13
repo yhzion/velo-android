@@ -145,7 +145,7 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
     removing?.let { font ->
         val digest = importDigest(font.id)
         val families = choices.filter { importDigest(it.id) == digest }
-        VeloDialog("Remove imported font?", { removing = null }, "Delete", {
+        VeloDialog("Delete imported font?", { removing = null }, "Delete", {
             removing = null
             loading = true
             scope.launch {
@@ -155,7 +155,7 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
                     choices = choices.filterNot { importDigest(it.id) == digest }
                     error = null
                 } else {
-                    error = "Could not remove ${font.label}."
+                    error = "Velo couldn't delete ${font.label}."
                     list.scrollToItem(0)
                 }
             }
@@ -204,7 +204,7 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
                 if (target == null) use(family) else useFace(target, face)
             } catch (e: CancellationException) { throw e }
             catch (_: FontTooLarge) { error = "Choose a font no larger than 32 MiB." }
-            catch (_: Exception) { error = "Could not read this font. Choose a TTF, OTF, or TTC file." }
+            catch (_: Exception) { error = "Velo couldn't read this font. Choose a TTF, OTF, or TTC file." }
             finally { loading = false }
         }
     }
@@ -326,9 +326,9 @@ private fun FontSample(font: TerminalFont, preview: Result<FontFamily>?, size: S
     ) {
         val face = preview?.getOrNull()
         if (preview == null) {
-            Text("Loading preview", style = VeloTheme.type.caption, color = c.secondary)
+            Text("Loading preview…", style = VeloTheme.type.caption, color = c.secondary)
         } else if (face == null) {
-            Text("Could not load the preview of ${font.label}.", Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            Text("Velo couldn't load the preview of ${font.label}.", Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 style = VeloTheme.type.caption, color = c.dangerText)
         } else {
             Text("Aa 0O 1Il  ->  {code}", Modifier.fillMaxWidth().testTag("font-sample-text"), style = textAt(17f).copy(fontFamily = face),

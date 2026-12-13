@@ -129,7 +129,7 @@ class Settings internal constructor(
     /** How the tab overview lays its cards out (Appearance → Interface → Overview); phone only, not sent with `app.setting`. */
     var overviewLayout by mutableStateOf(OverviewLayout.parse(prefs.getString("overviewLayout", null)))
         private set
-    /** What closing a session's last tab does (Appearance → Interface → Session on last tab closed); phone only, not sent with `app.setting`. */
+    /** What closing a session's last tab does (Workspace → Tabs & splits → Session on last tab closed); phone only, not sent with `app.setting`. */
     var lastTabClose by mutableStateOf(LastTabClose.parse(prefs.getString("lastTabClose", null)))
         private set
     /**
@@ -198,7 +198,7 @@ class Settings internal constructor(
     fun saveStayConnected(on: Boolean) { stayConnected = on; prefs.edit().putBoolean("stayConnected", on).apply() }
     /**
      * A program on a remote may copy to this phone's clipboard, as tmux or Neovim does with OSC 52 (Settings →
-     * Remotes → Remote Control, #650). Off until the person turns it on; each core hears it (`setting{programCopy}`).
+     * Remotes → Remote control, #650). Off until the person turns it on; each core hears it (`setting{programCopy}`).
      */
     var programCopy by mutableStateOf(prefs.getBoolean("programCopy", false))
         private set

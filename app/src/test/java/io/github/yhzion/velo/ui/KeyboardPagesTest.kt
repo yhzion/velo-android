@@ -61,7 +61,7 @@ class KeyboardPagesTest {
         println("Keyboard at 393dp Medium: $height")
         assertTrue("$height", height <= 600.dp)
         node("keyboard-keep-open-label").assertTextEquals("Open keyboard when a session connects")
-        node("keyboard-keep-open-caption").assertTextEquals("Opens it once. You can still close it.")
+        node("keyboard-keep-open-caption").assertTextEquals("The keyboard opens once per connection. You can still close it.")
         node("keyboard-macros-nav-value").assertTextEquals("None")
         node("keyboard-tap-gestures-nav-value").assertTextEquals("Off")
         node("keyboard-key-feel-nav-value").assertTextEquals("Haptics · Medium · Pebbles in hand")

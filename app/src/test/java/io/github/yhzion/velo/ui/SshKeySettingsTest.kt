@@ -91,12 +91,12 @@ class SshKeySettingsTest {
     fun theRemoveQuestionNamesTheKeyItRemoves() {
         val rsa = imported("SHA256:GhswSPCeaDn6GU/dJmDa7Okd2newSgy5cnnUIIlFP1k", comment = "alice@mac")
         val rows = keyRows(listOf(phone, first, second, rsa))
-        assertEquals(KeyQuestion("Remove this key?", "alice@mac fkwY1xcy\nHosts that only accept it will ask for a password.", "Remove"),
+        assertEquals(KeyQuestion("Remove this key?", "alice@mac fkwY1xcy\nHosts that accept only this key ask for a password.", "Remove"),
             removeKeyQuestion(rows[2]))
-        assertEquals(KeyQuestion("Remove this key?", "alice@mac GhswSPCe\nHosts that only accept it will ask for a password.", "Remove"),
+        assertEquals(KeyQuestion("Remove this key?", "alice@mac GhswSPCe\nHosts that accept only this key ask for a password.", "Remove"),
             removeKeyQuestion(rows[3]))
         // A key named by its fingerprint already says those characters, once.
-        assertEquals(KeyQuestion("Remove this key?", "Imported key 47DEQpj8\nHosts that only accept it will ask for a password.", "Remove"),
+        assertEquals(KeyQuestion("Remove this key?", "Imported key 47DEQpj8\nHosts that accept only this key ask for a password.", "Remove"),
             removeKeyQuestion(rows[1]))
         // The question, the body and the button are the ones Remove always had.
         for (row in rows.drop(1)) {

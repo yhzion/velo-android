@@ -137,7 +137,7 @@ class LicenseSearchTest {
 
         search("licenses-search").performTextReplacement("nothing here")
         assertTrue(rows().isEmpty())
-        compose.onNodeWithTag("licenses-none").assertTextEquals("No license matches “nothing here”.")
+        compose.onNodeWithTag("licenses-none").assertTextEquals("No license matches \"nothing here\".")
     }
 
     @Test fun theGoModulesPageHasItsOwnSearch() {
@@ -154,7 +154,7 @@ class LicenseSearchTest {
 
         search("license-parts-search").performTextReplacement("nothing here")
         assertTrue(rows().isEmpty())
-        compose.onNodeWithTag("license-parts-none").assertTextEquals("No license matches “nothing here”.")
+        compose.onNodeWithTag("license-parts-none").assertTextEquals("No license matches \"nothing here\".")
     }
 
     @Test fun theLicenseListSearchClearsAtEveryEdgeAtSmall() = checkClearEdges(UiSize.Small, "licenses-search")

@@ -254,7 +254,7 @@ internal fun keyActionText(action: KeyAction, key: SshKey): String? = when (acti
 internal fun keysNote(count: Int): String? = if (count > MAX_OFFERED_KEYS) "Velo offers the first $MAX_OFFERED_KEYS keys to a host." else null
 
 /** A button of the SSH key page itself: Import adds a key after the ones kept; Replace makes a new phone key. */
-internal enum class KeyPageAction(val label: String) { Import("Import a key…"), Replace("Replace key…") }
+internal enum class KeyPageAction(val label: String) { Import("Import key…"), Replace("Replace key…") }
 
 /** What replacing the phone key costs, said under Replace and in its question. */
 internal const val REPLACE_KEY_NOTE = "Hosts that know only the current key ask for a password again."
@@ -283,7 +283,7 @@ internal fun keyPageQuestion(action: KeyPageAction): KeyQuestion? = when (action
 }
 
 /** What Remove asks before an imported key goes (Global Constraints). */
-internal val REMOVE_KEY_QUESTION = KeyQuestion("Remove this key?", "Hosts that only accept it will ask for a password.", "Remove")
+internal val REMOVE_KEY_QUESTION = KeyQuestion("Remove this key?", "Hosts that accept only this key ask for a password.", "Remove")
 
 /**
  * What Remove asks before [row]'s key goes: [REMOVE_KEY_QUESTION], whose text first names the key
@@ -598,7 +598,7 @@ internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatch
             if (controls.confirm) import(pem, passphrase)
         }
         // While its import runs the dialog stays: Cancel, Back and a tap beside it wait for the answer.
-        VeloDialog("Enter Passphrase", onDismissRequest = { locked = null; passphraseError = null }, confirmText = "Import",
+        VeloDialog("Enter passphrase", onDismissRequest = { locked = null; passphraseError = null }, confirmText = "Import",
             onConfirm = ::unlock, text = SshSecrets.NEEDS_PASSPHRASE, confirmEnabled = controls.confirm, cancelEnabled = controls.cancel,
             closesOnBack = controls.cancel, closesOnTapOutside = controls.cancel, fieldFocus = focus) {
             VeloTextField(

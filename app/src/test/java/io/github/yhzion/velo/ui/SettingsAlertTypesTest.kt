@@ -437,7 +437,7 @@ class SettingsAlertTypesTest {
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         shell { settings.eachKindItsOwn() }
         // Never asked: Android's own question is the way, and the page offers it in a line beside the link.
-        row("notifications-permission-note").assertTextEquals("Alerts not allowed yet.")
+        row("notifications-permission-note").assertTextEquals("Not allowed yet.")
         compose.onNodeWithTag("notifications-android-settings").assertDoesNotExist()
         assertEquals("2 sounds", value("notifications-alert-types-nav"))
         openAlertTypes()
@@ -473,18 +473,18 @@ class SettingsAlertTypesTest {
         hold(PaneAlertKind.Done)
         shell()
         // Counted in one line, with Android's page for the app, where every kind's channel is.
-        assertEquals("Android turned off 1 alert.", line("notifications-permission-note"))
+        assertEquals("Android turned off 1 kind.", line("notifications-permission-note"))
         compose.onNodeWithTag("notifications-allow").assertDoesNotExist()
         hold(PaneAlertKind.Error)
         shellResumes()
-        assertEquals("Android turned off 2 alerts.", line("notifications-permission-note"))
+        assertEquals("Android turned off 2 kinds.", line("notifications-permission-note"))
         row("notifications-android-settings").performClick()
         assertEquals(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS, shadowOf(app).nextStartedActivity.action)
         assertTrue("the page is ${contentHeight()} high with two kinds held", contentHeight() <= 620.dp)
         assertEquals("1 notification · 3 sounds", value("notifications-alert-types-nav"))
         openAlertTypes()
         // Both kinds are named on the page of the kinds, and only their switches are dimmed.
-        val said = "Android turned off these alerts: Work completed, Work failed."
+        val said = "Android turned off these notifications: Work completed, Work failed."
         row("alert-work-completed-notification-row").assertIsNotEnabled()
         row("alert-work-failed-notification-row").assertIsNotEnabled()
         row("alert-needs-response-notification-row").assertIsEnabled()
@@ -503,7 +503,7 @@ class SettingsAlertTypesTest {
         shellResumes()
         compose.onNodeWithTag("settings-back").performClick()
         compose.waitForIdle()
-        assertEquals("Android turned off 5 alerts.", line("notifications-permission-note"))
+        assertEquals("Android turned off 5 kinds.", line("notifications-permission-note"))
         row("notifications-android-settings").performClick()
         assertEquals(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS, shadowOf(app).nextStartedActivity.action)
     }
@@ -511,13 +511,13 @@ class SettingsAlertTypesTest {
     @Test fun `where android explains nothing after a request, both ways are offered, allow asks android again, and nothing is said of asking`() {
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         page(at = null)
-        row("notifications-permission-note").assertTextEquals("Alerts not allowed yet.")
+        row("notifications-permission-note").assertTextEquals("Not allowed yet.")
         compose.onNodeWithTag("notifications-android-settings").assertDoesNotExist()
         row("notifications-allow").performClick()
         // Refused, with nothing explained before it or since: the answer of a question dismissed with neither button pressed, and
         // of a refusal with no question. Whether Android asks again is not for Velo to say, so it says neither and offers both ways.
         androidAnswers(denied = true)
-        row("notifications-permission-note").assertTextEquals("Alerts not allowed.")
+        row("notifications-permission-note").assertTextEquals("Not allowed.")
         row("notifications-allow").assertIsDisplayed()
         row("notifications-android-settings").assertIsDisplayed()
         assertTrue("the page is ${contentHeight()} high with both links", contentHeight() <= 620.dp)
@@ -529,7 +529,7 @@ class SettingsAlertTypesTest {
         // Allow asks Android again: the request is found where the first was answered and answered as before, and the page is as it was.
         row("notifications-allow").performClick()
         androidAnswers(denied = true)
-        row("notifications-permission-note").assertTextEquals("Alerts not allowed.")
+        row("notifications-permission-note").assertTextEquals("Not allowed.")
         row("notifications-allow").assertIsDisplayed()
         row("notifications-android-settings").assertIsDisplayed()
         // Android's settings, which allow it however Android answers.
@@ -540,7 +540,7 @@ class SettingsAlertTypesTest {
         compose.waitForIdle()
         compose.runOnIdle { pageShown = true }
         compose.waitForIdle()
-        row("notifications-permission-note").assertTextEquals("Alerts not allowed.")
+        row("notifications-permission-note").assertTextEquals("Not allowed.")
         row("notifications-allow").assertIsDisplayed()
         row("notifications-android-settings").assertIsDisplayed()
         // Given in Android's settings meanwhile: it is not held back any more, and the record is gone with it.
@@ -554,11 +554,11 @@ class SettingsAlertTypesTest {
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         androidExplains(true)
         page(at = null)
-        row("notifications-permission-note").assertTextEquals("Alerts not allowed yet.")
+        row("notifications-permission-note").assertTextEquals("Not allowed yet.")
         row("notifications-allow").performClick()
         // Dismissed with neither button pressed: the permission is as it was, and Android still explains the refusal before.
         androidAnswers(denied = true)
-        row("notifications-permission-note").assertTextEquals("Alerts not allowed yet.")
+        row("notifications-permission-note").assertTextEquals("Not allowed yet.")
         row("notifications-allow").assertIsDisplayed()
         compose.onNodeWithTag("notifications-android-settings").assertDoesNotExist()
     }
@@ -571,13 +571,13 @@ class SettingsAlertTypesTest {
         // Its question asked again and dismissed: the permission and Android's explanation are as they were.
         row("notifications-allow").performClick()
         androidAnswers(denied = true)
-        row("notifications-permission-note").assertTextEquals("Alerts not allowed yet.")
+        row("notifications-permission-note").assertTextEquals("Not allowed yet.")
         compose.onNodeWithTag("notifications-android-settings").assertDoesNotExist()
         // Away from the app, Android's answers to the question are cleared, as resetting the app in its settings does, while the
         // app's own record stays. A second denial reads the same, and Velo does not choose: both ways, nothing said of asking again.
         androidExplains(false)
         resume()
-        row("notifications-permission-note").assertTextEquals("Alerts not allowed.")
+        row("notifications-permission-note").assertTextEquals("Not allowed.")
         row("notifications-allow").assertIsDisplayed()
         row("notifications-android-settings").assertIsDisplayed()
         compose.runOnIdle { session.go(SettingsRoute(SettingsCategory.Notifications, SettingsLevel.AlertTypes)) }
@@ -588,7 +588,7 @@ class SettingsAlertTypesTest {
         // Allow asks Android, which answers as it stands.
         row("notifications-allow").performClick()
         androidAnswers(denied = true)
-        row("notifications-permission-note").assertTextEquals("Alerts not allowed.")
+        row("notifications-permission-note").assertTextEquals("Not allowed.")
         row("notifications-android-settings").assertIsDisplayed()
     }
 
@@ -597,7 +597,7 @@ class SettingsAlertTypesTest {
         askedRecord(asked = true)
         shadowOf(app.packageManager).setShouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS, true)
         shell()
-        row("notifications-permission-note").assertTextEquals("Alerts not allowed yet.")
+        row("notifications-permission-note").assertTextEquals("Not allowed yet.")
         row("notifications-allow").assertIsDisplayed()
         row("notifications-allow").performClick()
         assertEquals("android.content.pm.action.REQUEST_PERMISSIONS", shadowOf(app).nextStartedActivity.action)
@@ -650,7 +650,7 @@ class SettingsAlertTypesTest {
     @Test fun `the banner of the notifications page leaves as the permission is allowed in android's settings`() {
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         page(at = null)
-        row("notifications-permission-note").assertTextEquals("Alerts not allowed yet.")
+        row("notifications-permission-note").assertTextEquals("Not allowed yet.")
         allow()
         resume()
         compose.onNodeWithTag("notifications-permission-note").assertDoesNotExist()

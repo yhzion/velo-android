@@ -62,7 +62,7 @@ internal const val NEEDS_ATTENTION = "Needs attention"
 
 /** What the Advanced rows hold, under their row. */
 internal const val ROUTE_NOTE =
-    "SSH hosts to connect through first, in order, and a proxy for the connection. Kept on this phone. Velo connects through the proxy first, then the jump hosts."
+    "SSH hosts to connect through, in order, and a proxy for the connection. Kept on this phone. Velo connects through the proxy first, then the jump hosts."
 
 /** The saved ssh remotes offered as a jump host, over their rows. */
 internal const val JUMP_PICKS_TITLE = "Saved SSH remotes"

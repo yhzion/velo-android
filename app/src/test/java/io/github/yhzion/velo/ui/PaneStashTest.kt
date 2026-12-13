@@ -306,8 +306,8 @@ class PaneStashTest {
 
     @Test
     fun theMoveToACornerLabelsNameTheCorner() {
-        assertEquals("Move Minimized Windows to Top Left", moveCornerLabel(CapsuleCorner.TopLeft))
-        assertEquals("Move Minimized Windows to Bottom Right", moveCornerLabel(CapsuleCorner.BottomRight))
+        assertEquals("Move Minimized Windows to top left", moveCornerLabel(CapsuleCorner.TopLeft))
+        assertEquals("Move Minimized Windows to bottom right", moveCornerLabel(CapsuleCorner.BottomRight))
     }
 
     @Test

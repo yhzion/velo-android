@@ -195,7 +195,7 @@ class ReadOnceTest {
 
     @Test fun theMinimizedWindowsMenuSaysItsDescriptionOnce() {
         scene("settings-rail-right")
-        assertEquals(listOf("Minimized windows: Bottom Left"), said("workspace-minimized-menu"))
+        assertEquals(listOf("Minimized windows: Bottom left"), said("workspace-minimized-menu"))
         assertStillActs("workspace-minimized-menu", Role.DropdownList)
     }
 
@@ -222,20 +222,20 @@ class ReadOnceTest {
 
     @Test fun theMinimizedWindowsRowSaysItsLabelOnce() {
         scene("settings-rail-right")
-        assertMenuRowSaysItsLabelOnce("workspace-minimized", "Minimized windows: Bottom Left", "Bottom Left")
+        assertMenuRowSaysItsLabelOnce("workspace-minimized", "Minimized windows: Bottom left", "Bottom left")
     }
 
     // #298: the Switch action row in Dynamic, and its menu on a device without a motion sensor.
 
     @Test fun theSwitchActionMenuSaysItsDescriptionOnce() {
         scene("settings-rail-dynamic")
-        assertEquals(listOf("Switch action: Double tap rail. Change rail sides."), said("workspace-rail-switch-action-menu"))
+        assertEquals(listOf("Switch action: Double tap rail. What moves the rail to the other side."), said("workspace-rail-switch-action-menu"))
         assertStillActs("workspace-rail-switch-action-menu", Role.DropdownList)
     }
 
     @Test fun theSwitchActionRowSaysItsLabelOnce() {
         scene("settings-rail-dynamic")
-        assertMenuRowSaysItsLabelOnce("workspace-rail-switch-action", "Switch action: Double tap rail. Change rail sides.", "Double tap rail")
+        assertMenuRowSaysItsLabelOnce("workspace-rail-switch-action", "Switch action: Double tap rail. What moves the rail to the other side.", "Double tap rail")
     }
 
     @Test fun aDimmedShakeSaysItsNameAndItsNoteOnce() {
@@ -391,7 +391,7 @@ class ReadOnceTest {
 
     @Test fun theSoundVolumeRowSaysItsValueOnce() {
         scene("settings-notif")
-        assertSliderRowSaysItsValueOnce("notifications-volume", "Sound volume", listOf("Activity sound volume", "100%"))
+        assertSliderRowSaysItsValueOnce("notifications-volume", "Activity sound volume", listOf("Activity sound volume", "100%"))
     }
 
     @Test fun theFontSizeRowSaysItsValueOnce() {

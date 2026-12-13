@@ -188,7 +188,7 @@ class KeyGridEditorTest {
         live.settle()
         val from = live.mark()
         compose.onNodeWithTag("keyboard-split-again-button").performClick()
-        compose.onNodeWithText("Reset two-row layout?").assertExists()
+        compose.onNodeWithText("Split one row again?").assertExists()
         assertEquals("Esc,Ctrl;/,Tab", settings.keyBarGrid)
         compose.onNodeWithTag("keyboard-reset-cancel").performClick()
         assertEquals("Esc,Ctrl;/,Tab", settings.keyBarGrid)
@@ -491,8 +491,8 @@ class KeyGridEditorTest {
         assertEquals(listOf("gridToggle", null, bar, "Esc"), keyRules.edits.last())
         assertEquals(HapticFeedbackConstants.REJECT, lastHaptic())
         compose.onNodeWithTag("keyboard-chip-esc").assertIsSelected()
-        compose.onNodeWithText("Keep at least one key on the bar").assertIsDisplayed()
-        assertEquals(listOf(View.ACCESSIBILITY_LIVE_REGION_POLITE to listOf("Keep at least one key on the bar")), live.liveEvents(from))
+        compose.onNodeWithText("Keep at least one key on the bar.").assertIsDisplayed()
+        assertEquals(listOf(View.ACCESSIBILITY_LIVE_REGION_POLITE to listOf("Keep at least one key on the bar.")), live.liveEvents(from))
         assertNull(settings.keyBarGrid)
     }
 

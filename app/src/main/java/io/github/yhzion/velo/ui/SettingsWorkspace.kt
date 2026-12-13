@@ -30,7 +30,7 @@ import io.github.yhzion.velo.ui.theme.VeloTheme
 
 internal const val OverviewCaption = "Arrange tab previews."
 internal const val RailCaption = "Dynamic can switch sides."
-internal const val SwitchCaption = "Change rail sides."
+internal const val SwitchCaption = "What moves the rail to the other side."
 internal const val LastTabCaption = "Keep leaves it open. Close asks first."
 internal const val BalanceCaption = "Only for changes on this device."
 

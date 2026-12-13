@@ -62,7 +62,7 @@ internal interface SettingsHost {
     /** The terminal's font changed: the rasterizer takes it, and every remote redraws with its line height. */
     fun pushFont()
     /**
-     * The terminal's font store, which keeps the fonts imported on this phone and their files: Terminal Font removes
+     * The terminal's font store, which keeps the fonts imported on this phone and their files: Terminal font removes
      * an imported font through it (H6). Null for a host without one, as a test's fake, which has no imported font.
      */
     val fontStore: TerminalFonts? get() = null

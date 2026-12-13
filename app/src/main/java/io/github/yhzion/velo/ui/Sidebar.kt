@@ -269,7 +269,7 @@ fun hostName(state: UiState): String {
 internal const val DISCONNECTED_NOTE = "Disconnected"
 
 /** The second line of a remote that is another address of a server another saved remote connects (#855): Rex's words. */
-internal const val SAME_SERVER_NOTE = "Same server as the other host"
+internal const val SAME_SERVER_NOTE = "Same server as another remote"
 
 /**
  * The second line of a remote row: the words of its connection's phase ([connectionPhase]) in

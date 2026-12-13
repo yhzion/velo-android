@@ -114,11 +114,11 @@ internal const val EnterWarning = "Enter sends whatever is typed in the terminal
 
 /** The lines under the Joystick rows, which the settings' search also finds them by (#918). */
 internal const val JoystickDelayCaption = "How long the Arrows key waits before its first arrow."
-internal const val JoystickVerticalCaption = "How far apart its arrows go toward Up and Down."
-internal const val JoystickHorizontalCaption = "How far apart its arrows go toward Left and Right."
+internal const val JoystickVerticalCaption = "How far apart the Arrows key's arrows go toward Up and Down."
+internal const val JoystickHorizontalCaption = "How far apart the Arrows key's arrows go toward Left and Right."
 
 internal const val SidebarLayoutNote = "This screen uses two rows with the sidebar beside the panes, one row with it closed."
-internal const val ConnectCaption = "Opens it once. You can still close it."
+internal const val ConnectCaption = "The keyboard opens once per connection. You can still close it."
 internal const val TapDelay = "While tap gestures are on, a single tap waits briefly for another tap."
 internal const val NoTapKeys = "Choose a key for Double tap or Triple tap, or turn off tap gestures."
 internal const val NoJoystick = "Joystick is off for this layout. Add the Arrows key above to use it."
@@ -170,15 +170,16 @@ private fun KeyboardOverview(s: Settings, open: (SettingsLevel) -> Unit) {
     GroupHeader("Gestures")
     GroupCard {
         val taps = if (s.tapGestures) "2x ${s.doubleTapKey.label} · 3x ${s.tripleTapKey.label}" else "Off"
-        KeyboardPage(SettingsLevel.TapGestures, "keyboard-tap-gestures-nav", taps, open)
+        val tapsSaid = if (s.tapGestures) "Double tap ${s.doubleTapKey.spoken} · Triple tap ${s.tripleTapKey.spoken}" else null
+        KeyboardPage(SettingsLevel.TapGestures, "keyboard-tap-gestures-nav", taps, open, tapsSaid)
     }
 }
 
 /** Keep the value on one line. If it cannot fit beside the title, give it the whole line below. */
 @Composable
-private fun KeyboardPage(level: SettingsLevel, tag: String, summary: String, open: (SettingsLevel) -> Unit) {
+private fun KeyboardPage(level: SettingsLevel, tag: String, summary: String, open: (SettingsLevel) -> Unit, said: String? = null) {
     val space = VeloTheme.space
-    Row(Modifier.groupBleed().shownSetting(tag).testTag("$tag-row").fillMaxWidth()
+    Row(Modifier.semantics { said?.let { contentDescription = it } }.groupBleed().shownSetting(tag).testTag("$tag-row").fillMaxWidth()
         .heightIn(min = VeloTheme.sizes.row.coerceAtLeast(MinTouch)).clickable(role = Role.Button) { open(level) }
         .groupInset().padding(vertical = VeloTheme.space.s6),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(space.s12)) {
@@ -427,7 +428,7 @@ private fun GridEditor(s: Settings, previewWidth: Int) {
             if (saved != null) VeloButton(SplitAgainLabel, { resetting = true },
                 Modifier.padding(bottom = VeloTheme.space.s12).offset(x = -VeloTheme.space.s12).shownSetting(SplitAgainRow),
                 kind = ButtonKind.Text, row = true, tag = "keyboard-split-again-button")
-            if (resetting && saved != null) VeloDialog("Reset two-row layout?", { resetting = false }, "Reset", {
+            if (resetting && saved != null) VeloDialog("Split one row again?", { resetting = false }, "Split", {
                 resetting = false
                 if (shown?.tag == SplitAgainRow) shown.shown()
                 s.saveKeyBarGrid(null)
@@ -491,7 +492,7 @@ private fun KeyEditor(
             if (refusals > 0) key(refusals) {
                 // The last key may be near the very end of the list, well below this hint.
                 val note = remember { BringIntoViewRequester() }
-                WarningNote("Keep at least one key on the bar", Modifier.padding(bottom = space.s12)
+                WarningNote("Keep at least one key on the bar.", Modifier.padding(bottom = space.s12)
                     .testTag("keyboard-last-key").bringIntoViewRequester(note)
                     .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite })
                 LaunchedEffect(note) { note.bringIntoView() }

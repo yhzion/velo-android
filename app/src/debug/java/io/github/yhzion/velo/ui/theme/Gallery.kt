@@ -257,7 +257,7 @@ private fun FlatSample() {
                 VeloTextField(name, { name = it }, label = "Address", placeholder = "https://", error = "Already added as workstation")
             }
             DialogSurface("Remove workstation?", "Remove", {}, {}, destructive = true,
-                text = "It is removed from this phone only. Its sessions keep running on the computer.")
+                text = "It is removed from this phone only. Its sessions keep running on that remote.")
         }
         Title("Buttons, fields, marks")
         Row(horizontalArrangement = Arrangement.spacedBy(s.menuPadding), verticalAlignment = Alignment.CenterVertically) {

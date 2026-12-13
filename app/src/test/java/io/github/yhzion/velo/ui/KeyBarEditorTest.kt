@@ -997,7 +997,7 @@ class KeyBarEditorTest {
         live.settle()
         assertEquals(HapticFeedbackConstants.REJECT, lastHaptic())
         compose.onNodeWithTag("keyboard-last-key").assertIsDisplayed()
-        assertEquals(listOf(View.ACCESSIBILITY_LIVE_REGION_POLITE to listOf("Keep at least one key on the bar")), live.liveEvents(from))
+        assertEquals(listOf(View.ACCESSIBILITY_LIVE_REGION_POLITE to listOf("Keep at least one key on the bar.")), live.liveEvents(from))
         assertEquals(listOf("rowToggle", listOf("Esc"), "Esc"), keyRules.edits.last())
         assertEquals(listOf("Esc"), settings.keyBar)
         compose.onNodeWithTag("keyboard-chip-esc").assertIsSelected()

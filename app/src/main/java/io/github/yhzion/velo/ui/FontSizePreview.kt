@@ -71,7 +71,7 @@ internal fun FontSizePreview(host: SettingsHost) {
         }
     }
     val face = loaded?.getOrNull()
-    val failure = if (loaded?.isFailure == true) "Could not load the preview of ${font.label}." else null
+    val failure = if (loaded?.isFailure == true) "Velo couldn't load the preview of ${font.label}." else null
     val metrics = remember(face) { face?.let(::faceMetrics) }
     val density = LocalDensity.current
     val backdrop = VeloTheme.colors.backdrop
@@ -100,7 +100,7 @@ internal fun FontSizePreview(host: SettingsHost) {
                 .border(sizes.edge, VeloTheme.surface.divider, shape).padding(horizontal = VeloTheme.space.s14, vertical = inset)
                 .clearAndSetSemantics {
                     if (failure != null) liveRegion = LiveRegionMode.Polite
-                    contentDescription = failure ?: if (face == null) "Loading preview" else "Preview of ${font.label} at $shown"
+                    contentDescription = failure ?: if (face == null) "Loading preview…" else "Preview of ${font.label} at $shown"
                 },
         ) {
             if (failure != null) {

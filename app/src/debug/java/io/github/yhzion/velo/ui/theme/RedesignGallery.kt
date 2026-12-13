@@ -292,8 +292,8 @@ private fun Menus() {
         MenuItem("Remove Remote…", {}, Modifier.testTag("popup-menu-item-destructive"), icon = Icons.Default.Delete, destructive = true)
     }
     MenuSurface(Modifier.width(VeloTheme.medium(240.dp)).testTag("select-menu")) {
-        SelectMenuItem("Bottom Left", true, {}, Modifier.testTag("select-menu-option-bottom-left"))
-        SelectMenuItem("Bottom Right", false, {}, Modifier.testTag("select-menu-option-bottom-right"))
+        SelectMenuItem("Bottom left", true, {}, Modifier.testTag("select-menu-option-bottom-left"))
+        SelectMenuItem("Bottom right", false, {}, Modifier.testTag("select-menu-option-bottom-right"))
         SelectMenuItem("Hidden", false, {}, Modifier.testTag("select-menu-option-hidden"))
     }
 }

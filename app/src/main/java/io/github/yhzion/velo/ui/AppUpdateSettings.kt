@@ -58,6 +58,11 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
 
+/** What Check for updates automatically says under itself; the search shares the line. */
+internal const val AUTO_CHECK_LINE = "When Velo opens, at most every 12 hours"
+
+/** What Notify me about updates says under itself; the search shares the line. */
+internal const val NOTIFY_LINE = "An Android notification, even when Velo is closed"
 /** What the update checks remember ([UpdateStatus]), kept current while it is on screen. */
 @Composable
 internal fun rememberUpdateStatus(): UpdateStatus {
@@ -190,7 +195,7 @@ internal fun AppUpdateSettings(host: SettingsHost) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME && blocked && allowed()) {
                 blocked = false
-                notice = UpdateNotice("Notifications are allowed. Turn “Notify me about updates” on to be told of a new release.")
+                notice = UpdateNotice("Notifications are allowed. Turn \"Notify me about updates\" on to be told of a new release.")
             }
         }
         owner.lifecycle.addObserver(observer)
@@ -212,13 +217,11 @@ internal fun AppUpdateSettings(host: SettingsHost) {
             SwitchRow("Check for updates automatically", automatic, { on ->
                 UpdateSettings.setAutomatic(ctx, on)
                 automatic = UpdateSettings.automatic(ctx)
-            }, subtitle = "When Velo opens, at most every 12 hours", tag = "updates-auto-check")
-            GroupDivider()
+            }, subtitle = AUTO_CHECK_LINE, tag = "updates-auto-check")
             SwitchRow("Notify me about updates", enabled, { on ->
                 if (on && Build.VERSION.SDK_INT >= 33 && !allowed()) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 else toggle(on)
-            }, subtitle = "An Android notification, even when Velo is closed", tag = "updates-notify")
-            GroupDivider()
+            }, subtitle = NOTIFY_LINE, tag = "updates-notify")
             var choosing by remember { mutableStateOf(false) }
             SettingRow("Channel", tag = "updates-channel", labelFills = false, saidByControl = true) {
                 Box {

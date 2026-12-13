@@ -276,7 +276,7 @@ class AppearancePagesTest {
     @Test fun aFailedFontPreviewSaysWhyInsteadOfAnnouncingASample() {
         fake.settings.saveFont(TerminalFont("missing", "Lost", true, assets = listOf("missing.ttf")))
         show()
-        val node = tag("appearance-font-sample").assertContentDescriptionEquals("Could not load the preview of Lost.")
+        val node = tag("appearance-font-sample").assertContentDescriptionEquals("Velo couldn't load the preview of Lost.")
         assertEquals(LiveRegionMode.Polite, node.fetchSemanticsNode().config[SemanticsProperties.LiveRegion])
     }
 }

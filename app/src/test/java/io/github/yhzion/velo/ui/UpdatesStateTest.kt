@@ -757,7 +757,7 @@ class UpdatesStateTest {
         compose.waitForIdle()
         compose.onNodeWithTag("updates-open-notification-settings").assertDoesNotExist()
         compose.onNodeWithTag("updates-notify-problem").assertTextEquals(
-            "Notifications are allowed. Turn “Notify me about updates” on to be told of a new release.")
+            "Notifications are allowed. Turn \"Notify me about updates\" on to be told of a new release.")
         compose.onNodeWithTag("updates-notify-row").assertIsOff()
         assertFalse(UpdateSettings.enabled(context))
 

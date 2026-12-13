@@ -128,7 +128,7 @@ internal const val HOST_KEYS_DIFFER_TEXT = "This phone keeps two different keys 
  * whose key accepted it, so the Forget takes the passwords of every login to this `host:port`
  * with the key ([SshSecrets.forgetHostKey]), and the row says so before the user taps it.
  */
-internal const val HOST_KEY_FORGET_TEXT = "Forget also forgets the passwords saved for this host."
+internal const val HOST_KEY_FORGET_TEXT = "Forget also removes the passwords saved for this host."
 
 /** What the host key's Forget asks first, and the button that confirms it. */
 internal const val HOST_KEY_FORGET_TITLE = "Forget host key and saved passwords?"

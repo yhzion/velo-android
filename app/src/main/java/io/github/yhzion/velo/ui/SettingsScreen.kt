@@ -110,7 +110,7 @@ internal fun TailscaleScreen(host: SettingsHost, onBack: () -> Unit) {
         .verticalScroll(rememberScrollState()).padding(sizes.rowPadding)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             GlassIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack)
-            Text("This Device", Modifier.padding(start = sizes.rowGap).semantics { heading() }, style = VeloTheme.type.screenTitle)
+            Text("Tailscale", Modifier.padding(start = sizes.rowGap).semantics { heading() }, style = VeloTheme.type.screenTitle)
         }
         DeviceSettings(host)
     }
@@ -123,7 +123,7 @@ internal enum class SettingsCategory(val title: String, val id: String, @Drawabl
     Workspace("Workspace", "workspace", R.drawable.ic_category_workspace, "Overview, rail, closing tabs, screen on"),
     Keyboard("Keyboard", "keyboard", R.drawable.ic_category_keyboard, "Key bar, macros, key feel, tap gestures"),
     Notifications("Notifications", "notifications", R.drawable.ic_category_notifications, "Alerts, sounds, background"),
-    Remotes("Remotes", "remotes", R.drawable.ic_category_remotes, "Tailscale, SSH key, saved, remote control"),
+    Remotes("Remotes", "remotes", R.drawable.ic_category_remotes, "Tailscale, SSH key, saved remotes, remote control"),
     // About's line is the installed version and the release found ([aboutSummary]).
     About("About", "about", R.drawable.ic_category_about, ""),
     ;
@@ -143,7 +143,7 @@ internal enum class SettingsCategory(val title: String, val id: String, @Drawabl
  * by the remote ([remoteName]).
  */
 internal enum class SettingsLevel(val title: String, val category: SettingsCategory) {
-    Highlight("Highlight color", SettingsCategory.Appearance), Font("Terminal Font", SettingsCategory.Appearance),
+    Highlight("Highlight color", SettingsCategory.Appearance), Font("Terminal font", SettingsCategory.Appearance),
     Cursor("Cursor", SettingsCategory.Appearance),
     KeyBar("Key bar", SettingsCategory.Keyboard), Macros("Macros", SettingsCategory.Keyboard),
     KeyFeel("Key feel & sounds", SettingsCategory.Keyboard), TapGestures("Tap gestures", SettingsCategory.Keyboard),
@@ -692,7 +692,7 @@ private fun Modifier.selectedBar(color: Color) = drawWithContent {
 }
 
 /** What the line under the Tailscale switch says while Android holds the node back: the search finds the node by it too. */
-internal const val TailnetPausedLine = "Paused while Velo is in the background"
+internal const val TailnetPausedLine = "Paused while Velo is in the background."
 
 /** The line under the Tailscale switch: what the node is doing, and why when it cannot. */
 fun tailnetStatusLine(state: TailnetState, paused: Boolean): String = when {
@@ -700,7 +700,7 @@ fun tailnetStatusLine(state: TailnetState, paused: Boolean): String = when {
     paused -> TailnetPausedLine
     state == TailnetState.Starting -> "Starting…"
     state is TailnetState.NeedsLogin -> "Needs login"
-    state == TailnetState.LoggedOut -> "Logged out of Tailscale."
+    state == TailnetState.LoggedOut -> "Logged out of Tailscale"
     state is TailnetState.LockedOut -> TailnetLockedOutSummary
     state is TailnetState.Running -> "Connected as ${state.name}"
     state is TailnetState.Error -> "Error: ${state.message}"

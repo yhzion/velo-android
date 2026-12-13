@@ -68,7 +68,7 @@ internal fun MacroSettings(s: Settings) {
             NavigationRow(macro.label, { editId = macro.id }, tag = "keyboard-${keyTagId(macro.id)}", contentDescription = "Edit ${macro.label}")
             GroupDivider()
         }
-        ActionRow("Create macro", Icons.Default.Add, { creating = true }, enabled = !full, tag = "keyboard-create-macro-row")
+        ActionRow("Create macro…", Icons.Default.Add, { creating = true }, enabled = !full, tag = "keyboard-create-macro-row")
     }
     // Under the group, as the Updates page's status line: 4 at the sides, 8 above.
     if (full) Text(MacrosLimitNote,
@@ -84,7 +84,7 @@ internal fun MacroSettings(s: Settings) {
         close = { creating = false; editId = null },
         delete = { selected?.let { s.deleteMacro(it.id) }; editId = null })
     if (placementFailed) VeloDialog("Macro saved", { placementFailed = false }, "OK", { placementFailed = false },
-        text = "The macro wasn’t added to the key bar. You can add it in Key bar.", tagPrefix = "macro-full")
+        text = "The macro wasn't added to the key bar. You can add it in Key bar.", tagPrefix = "macro-full")
 }
 
 /** Creating appends a fresh id. Ask for both edits before saving either; an unsaved grid follows the row. */
@@ -147,7 +147,7 @@ private fun MacroEditor(macro: KeyMacro?, save: (String, String, Boolean) -> Boo
     val stepsOk = remember(source) { parseMacro(source) != null }
     val focus = remember { FocusRequester() }
     val dismiss = guardedDismiss(name != macro?.label.orEmpty() || source != macro?.source.orEmpty() || add, close) ?: return
-    VeloDialog(if (macro == null) "Create macro" else "Edit macro", dismiss, "Save", {
+    VeloDialog(if (macro == null) "Create macro…" else "Edit macro", dismiss, "Save", {
         if (save(name, source, add)) close() else rejected = true
     }, Modifier.imePadding(), confirmEnabled = nameOk && stepsOk, fieldFocus = focus, tagPrefix = "macro-editor", scrimTag = "macro-editor-scrim") {
         VeloTextField(name, { name = it; rejected = false }, Modifier.fillMaxWidth().focusRequester(focus),
@@ -159,7 +159,7 @@ private fun MacroEditor(macro: KeyMacro?, save: (String, String, Boolean) -> Boo
         lines.forEachIndexed { i, line ->
             val literal = line.startsWith("text ")
             val value = line.substringAfter(' ')
-            val summary = if (literal) "Text: “$value”" else macroKeyLabel(value)
+            val summary = if (literal) "Text: \"$value\"" else macroKeyLabel(value)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f).testTag("macro-edit-$i").heightIn(min = 48.dp).clickable(onClickLabel = "Edit step") {
                     textStep = literal; editing = i
@@ -174,7 +174,7 @@ private fun MacroEditor(macro: KeyMacro?, save: (String, String, Boolean) -> Boo
         VeloButton("Add key combination", { textStep = false; editing = lines.size }, enabled = lines.size < MAX_MACRO_STEPS)
         VeloButton("Add text", { textStep = true; editing = lines.size }, enabled = lines.size < MAX_MACRO_STEPS)
         if (lines.isNotEmpty() && !stepsOk) MacroError("Sequence is too long. Shorten a text step.")
-        if (rejected) MacroError("This macro couldn’t be saved.")
+        if (rejected) MacroError("This macro couldn't be saved.")
         if (macro != null) VeloButton("Delete macro", { deleting = true }, kind = ButtonKind.Destructive)
     }
 }

@@ -216,7 +216,7 @@ class SettingsScrollFocusTest(private val width: ScanWidth) {
         val titles = mapOf(
             "appearance" to "Appearance", "workspace" to "Workspace", "keyboard" to "Keyboard",
             "notif" to "Notifications", "remotes" to "Remotes", "about" to "About",
-            "highlight" to "Highlight color", "cursor" to "Cursor", "font" to "Terminal Font",
+            "highlight" to "Highlight color", "cursor" to "Cursor", "font" to "Terminal font",
             "keybar" to "Key bar", "keyboard-one-row" to "Key bar", "macros" to "Macros",
             "keyfeel" to "Key feel & sounds", "tap-gestures" to "Tap gestures", "alert-types" to "Alert types",
             "alerts" to "Alert types", "remote-details" to "studio-mac", "tailscale" to "Tailscale",

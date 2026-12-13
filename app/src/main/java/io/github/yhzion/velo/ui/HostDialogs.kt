@@ -224,13 +224,13 @@ fun RemoveRemoteDialog(remote: Remote, remove: () -> Unit, onDismiss: () -> Unit
     VeloDialog("Remove ${remote.label.ifEmpty { "Remote" }}?", onDismiss, confirmText = "Remove",
         destructive = true, onConfirm = { remove(); onDismiss() }) {
         Text(remote.url, style = VeloTheme.type.body, color = VeloTheme.surface.text)
-        Text("It is removed from this phone only. Its sessions keep running on the computer.",
+        Text("It is removed from this phone only. Its sessions keep running on that remote.",
             style = VeloTheme.type.body, color = VeloTheme.surface.secondary)
     }
 }
 
 /** The words of the offer for a remote the user disconnected (#630). */
-fun disconnectedOfferText(label: String): String = "“${label.ifEmpty { "Remote" }}” is disconnected."
+fun disconnectedOfferText(label: String): String = "\"${label.ifEmpty { "Remote" }}\" is disconnected."
 
 /** The offer's other button: the remote stays disconnected. */
 const val NotNowCommand = "Not now"

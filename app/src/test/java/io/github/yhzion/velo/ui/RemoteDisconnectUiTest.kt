@@ -234,7 +234,7 @@ class RemoteDisconnectUiTest {
         }
         compose.waitForIdle()
 
-        compose.onNodeWithTag("connect-remote-title", useUnmergedTree = true).assert(hasText("“home-nas” is disconnected."))
+        compose.onNodeWithTag("connect-remote-title", useUnmergedTree = true).assert(hasText("\"home-nas\" is disconnected."))
         compose.onNodeWithTag("connect-remote-confirm").assert(hasText("Connect"))
         compose.onNodeWithTag("connect-remote-cancel").assert(hasText("Not now"))
 

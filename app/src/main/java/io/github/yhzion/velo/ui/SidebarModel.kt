@@ -761,7 +761,7 @@ fun closeSessionQuestion(label: String, tabs: Int?): String = when (tabs) {
     else -> "Close $label? $tabs tabs will end."
 }
 
-/** What closing a session's last tab does (Appearance › Interface › Session on last tab closed, #661); kept on this phone only. */
+/** What closing a session's last tab does (Workspace › Tabs & splits › Session on last tab closed, #661); kept on this phone only. */
 enum class LastTabClose(
     /** The value kept in the settings. */
     val saved: String,

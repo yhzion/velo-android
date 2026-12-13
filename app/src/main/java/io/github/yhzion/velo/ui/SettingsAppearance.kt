@@ -189,13 +189,13 @@ internal const val TEXT_CONTRAST_LINE =
     "Adjust hard-to-read text colors."
 
 /** What Force style says under itself; the search shares the line. */
-internal const val FORCE_STYLE_LINE = "Keep this cursor when a program asks for another"
+internal const val FORCE_STYLE_LINE = "Keep this cursor when a program asks for another."
 
 /** What Rounded corners says under itself; the search shares the line. */
-internal const val CURSOR_ROUNDED_LINE = "Round the corners of the cursor's block, bar and underline"
+internal const val CURSOR_ROUNDED_LINE = "Round the corners of the cursor's block, bar and underline."
 
 /** What Smooth movement says under itself; the search shares the line. */
-internal const val CURSOR_SMOOTH_LINE = "Glide between cells; Reduce Motion turns it off"
+internal const val CURSOR_SMOOTH_LINE = "Glide between cells; Reduce Motion turns it off."
 
 /** A cursor shape for a program that asks for none ([Settings.cursorStyle]); [saved] is also its name in the core's `cursor` setting. */
 enum class CursorStyle(val saved: String) {
@@ -211,7 +211,7 @@ enum class CursorStyle(val saved: String) {
  * core's `boldBright` setting. Off until the person chooses, as every version before it drew bold by weight alone.
  */
 enum class BoldBright(val saved: String, val label: String) {
-    Off("off", "Off"), Always("always", "Always"), Light("light", "Light themes"), Dark("dark", "Dark themes");
+    Off("off", "Off"), Always("always", "Always"), Light("light", "In light themes"), Dark("dark", "In dark themes");
 
     companion object {
         fun parse(saved: String?): BoldBright = entries.firstOrNull { it.saved == saved } ?: Off

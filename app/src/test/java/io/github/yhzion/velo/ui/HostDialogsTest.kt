@@ -288,7 +288,7 @@ class HostDialogsTest {
 
     @Test
     fun aLoggedOutNodeSaysSoInsteadOfStarting() {
-        assertEquals("Logged out of Tailscale.", tailnetStatusLine(TailnetState.LoggedOut, paused = false))
+        assertEquals("Logged out of Tailscale", tailnetStatusLine(TailnetState.LoggedOut, paused = false))
         assertEquals("Starting…", tailnetStatusLine(TailnetState.Starting, paused = false))
     }
 }

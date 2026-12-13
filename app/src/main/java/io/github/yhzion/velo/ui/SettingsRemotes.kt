@@ -113,16 +113,16 @@ fun cardFingerprint(key: SshKey): String {
 internal fun remotesDotStatus(state: TailnetState, paused: Boolean): Status? =
     if (state == TailnetState.Off) null else tailnetChip(state, paused).status
 
-internal const val REMOTE_CONTROL_GROUP = "Remote Control"
+internal const val REMOTE_CONTROL_GROUP = "Remote control"
 internal const val REMOTE_PROGRAM_COPY = "Programs may copy to this phone"
 /** What the switch lets a program on a remote do: copy to the phone's clipboard, from the pane on screen only (#650). */
 internal const val REMOTE_PROGRAM_COPY_LINE =
-    "A program that copies in the pane you are looking at, such as tmux or Neovim, puts the text on this phone's clipboard."
+    "A program such as tmux or Neovim that copies in the pane you're looking at puts the text on this phone's clipboard."
 
 /**
  * Remotes (canvas SetRemotes block): This Device's Tailscale node and the phone's SSH key, each a
  * row that opens its page, then the saved remotes with their menus and forwarded ports, and Add
- * Remote… as the group's last row (owner decision: a row, not a button). Remote Control follows
+ * Remote… as the group's last row (owner decision: a row, not a button). Remote control follows
  * with the switch that lets programs copy to the phone's clipboard (#650), off until the person
  * turns it on. Opening links from Rex moved to each saved remote's details (#557), where #546's
  * one switch for every remote had been.
@@ -151,7 +151,7 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
         onPauseOrDispose {}
     }
     Column(Modifier.fillMaxWidth().testTag("remotes-content").padding(bottom = VeloTheme.space.s24)) {
-        GroupHeader("This Device", Modifier.testTag("remotes-this-device-header"), first = true)
+        GroupHeader("This device", Modifier.testTag("remotes-this-device-header"), first = true)
         GroupCard(Modifier.testTag("remotes-this-device-group")) {
             PageRow(
                 "remotes-tailscale", "Tailscale", tailnetStatusLine(state, host.tailnetPaused),
@@ -247,7 +247,7 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
     }
     host.saved.firstOrNull { it.id == renamingId }?.let { remote ->
         RenameDialog(
-            "Rename Remote", remote.label, allowEmpty = false,
+            "Rename remote", remote.label, allowEmpty = false,
             onRename = { host.renameRemote(remote.id, it) }, onDismiss = { renamingId = null },
         )
     }
@@ -272,8 +272,8 @@ internal fun stopForwardTitle(label: String) = "Stop forwarding $label?"
 /** What stopping a forwarded port costs. */
 internal const val STOP_FORWARD_NOTE = "Programs on this phone that use the port lose it. The remote can forward it again."
 
-/** What the Remote Control group says of where the other remote-driven setting is. */
-internal const val REMOTE_PROGRAM_COPY_NOTE = "Each remote has its own Rex link settings, in its details."
+/** What the Remote control group says of where the other remote-driven setting is. */
+internal const val REMOTE_PROGRAM_COPY_NOTE = "Each remote has its own Links and questions from Rex switch, in its details."
 
 /**
  * A row that opens a page: its icon, its name over a [line] about it, what [trailing] adds, and a
@@ -373,7 +373,7 @@ private fun SavedRemoteRow(
 }
 
 /** The note under the saved remotes while Velo checks its own update automatically (#620). */
-internal const val SAVED_NOTE_CHECKING = "The Latest Stable is read from Rex's release list at most as often as Velo checks its own update."
+internal const val SAVED_NOTE_CHECKING = "Velo reads the Latest Stable from Rex's release list whenever it checks for its own updates."
 
 /** The note while it does not: Velo reads the list only with that check. */
 internal const val SAVED_NOTE_NOT_CHECKING = "Check for updates automatically is off, so Velo does not read Rex's release list: " +
@@ -391,7 +391,7 @@ private fun OlderServerLine(name: String, server: RemoteServer, ago: (Long) -> S
     val warning = statusColor(Status.Warning)
     val lastSeen = if (server.live) null else "last seen ${ago(server.seen.seenAt)}"
     val version = server.seen.version
-    val said = listOfNotNull("Rex server $version", lastSeen, "${latest.version} available").joinToString(", ")
+    val said = listOfNotNull("Rex $version", lastSeen, "${latest.version} available").joinToString(", ")
     Row(Modifier.fillMaxWidth().testTag("saved-remote-server-$name").clearAndSetSemantics { contentDescription = said },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.space.s6)) {
         Box(Modifier.testTag("saved-remote-server-dot-$name").size(VeloTheme.sizes.mark).clip(Capsule).background(warning))

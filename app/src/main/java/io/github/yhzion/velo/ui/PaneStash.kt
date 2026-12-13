@@ -40,10 +40,10 @@ fun floatingToggle(window: WindowInfo): Boolean? = when {
 
 /** The pane area's corner where the minimized-pane capsules sit; corners are visual, also in a right-to-left layout. */
 enum class CapsuleCorner(val saved: String, val label: String) {
-    TopLeft("top-left", "Top Left"),
-    TopRight("top-right", "Top Right"),
-    BottomLeft("bottom-left", "Bottom Left"),
-    BottomRight("bottom-right", "Bottom Right");
+    TopLeft("top-left", "Top left"),
+    TopRight("top-right", "Top right"),
+    BottomLeft("bottom-left", "Bottom left"),
+    BottomRight("bottom-right", "Bottom right");
 
     companion object {
         /** The corner saved as [saved], or null for no value or one this app does not know. */
@@ -89,7 +89,7 @@ fun CapsuleInsets.padding(corner: CapsuleCorner): PaddingValues =
     PaddingValues.Absolute(left = side, top = if (corner.bottom) side else top, right = side, bottom = side)
 
 /** What the palette and a screen reader call the move of the capsules to [c]. */
-fun moveCornerLabel(c: CapsuleCorner) = "Move Minimized Windows to ${c.label}"
+fun moveCornerLabel(c: CapsuleCorner) = "Move Minimized Windows to ${c.label.lowercase()}"
 
 /**
  * Where the top-left of a [row]-sized row stands, in px, at [corner] of a [box]-sized box, with [CapsuleInsets] of

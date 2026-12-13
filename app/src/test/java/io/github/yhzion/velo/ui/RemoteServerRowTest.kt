@@ -95,7 +95,7 @@ class RemoteServerRowTest {
         show()
         compose.onNodeWithTag("saved-remote-server-workstation", useUnmergedTree = true).assertExists()
         compose.onNodeWithTag("saved-remote-server-text-workstation", useUnmergedTree = true).assertTextEquals("Rex 1.0.0-snapshot.2913 · 1.0.1\u00A0available")
-        assertEquals("Rex server 1.0.0-snapshot.2913, 1.0.1 available", spoken("saved-remote-server-workstation"))
+        assertEquals("Rex 1.0.0-snapshot.2913, 1.0.1 available", spoken("saved-remote-server-workstation"))
         compose.onAllNodesWithTag("saved-remote-server-macbook-pro-rex", useUnmergedTree = true).assertCountEquals(0)
         compose.onAllNodesWithTag("saved-remote-server-velvet", useUnmergedTree = true).assertCountEquals(0)
         // The dot is the line's, said by its words.
@@ -105,7 +105,7 @@ class RemoteServerRowTest {
     @Test fun aRemoteNotConnectedSaysTheVersionLastSeen() {
         show()
         compose.onNodeWithTag("saved-remote-server-text-fold8", useUnmergedTree = true).assertTextEquals("Rex 1.0.0 (last seen 2 days ago) · 1.0.1\u00A0available")
-        assertEquals("Rex server 1.0.0, last seen 2 days ago, 1.0.1 available", spoken("saved-remote-server-fold8"))
+        assertEquals("Rex 1.0.0, last seen 2 days ago, 1.0.1 available", spoken("saved-remote-server-fold8"))
     }
 
     /** As the mockup: on a narrow phone the line goes on to a second, whole, with the Stable kept in one piece. */

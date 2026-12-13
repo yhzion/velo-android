@@ -176,8 +176,8 @@ class SshDialogsTest {
         assertEquals(KeyQuestion("Replace this phone's key?", "Hosts that know only the current key ask for a password again.", "Replace key"),
             keyPageQuestion(KeyPageAction.Replace))
         assertNull(keyPageQuestion(KeyPageAction.Import))
-        assertEquals(KeyQuestion("Remove this key?", "Hosts that only accept it will ask for a password.", "Remove"), REMOVE_KEY_QUESTION)
-        assertEquals(listOf("Import a key…", "Replace key…"), KeyPageAction.entries.map { it.label })
+        assertEquals(KeyQuestion("Remove this key?", "Hosts that accept only this key ask for a password.", "Remove"), REMOVE_KEY_QUESTION)
+        assertEquals(listOf("Import key…", "Replace key…"), KeyPageAction.entries.map { it.label })
     }
 
     @Test

@@ -157,7 +157,7 @@ class SettingsSearchTest {
         settings.savePaneHighlight(PaneHighlight(null, 0x7FA6F5))
         assertEquals(SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Highlight, setting = "appearance-highlight-picker"), first("hard to see").route)
         assertEquals("remote-details-advanced", first("proxy username", listOf(ssh)).route.setting)
-        assertEquals(CONTROL_SERVER, first("sign out before").route.setting)
+        assertEquals(CONTROL_SERVER, first("log out before").route.setting)
         assertEquals("tailscale-node", first("paused while velo").route.setting)
     }
 
@@ -165,7 +165,7 @@ class SettingsSearchTest {
         val sshKey = { tag: String -> SettingsRoute(SettingsCategory.Remotes, SettingsLevel.SshKey, setting = tag) }
         assertEquals(sshKey("ssh-replace-key"), first("replace key").route)
         assertEquals(sshKey("ssh-replace-key"), first("hosts that know only").route)
-        assertEquals(sshKey("ssh-import-key"), first("import a key").route)
+        assertEquals(sshKey("ssh-import-key"), first("import key").route)
         assertEquals(SettingsRoute(SettingsCategory.Keyboard, SettingsLevel.Macros, setting = "keyboard-create-macro-row"),
             first("save up to 32 macros").route)
         // Split one row again forgets two rows the person arranged: before there are any, its find names the Layout row.

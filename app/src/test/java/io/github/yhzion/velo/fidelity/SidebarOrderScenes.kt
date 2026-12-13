@@ -202,7 +202,7 @@ private fun RemoteMenuScene(open: Boolean) = VeloTheme(UiSize.Medium) {
 }
 
 /**
- * A saved remote that is another address of studio-mac's server (#855): its row says "Same server as the other host",
+ * A saved remote that is another address of studio-mac's server (#855): its row says "Same server as another remote",
  * shows that server's dot and lists nothing. studio-mac's and build-server's rows are as on the board.
  */
 @Composable

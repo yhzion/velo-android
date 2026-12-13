@@ -182,7 +182,7 @@ class SshDetailsTest {
         val rows = rows("ssh-ed25519 $fingerprint", """{"socket":"$socket","refused_until":0}""", password = true)
         // #29: the row says what else its Forget forgets.
         assertEquals(listOf(DetailLine("$hostPort · ED25519"), DetailLine(fingerprint, code = true), DetailLine(HOST_KEY_FORGET_TEXT)), rows.getValue(SshDetail.HostKey).lines)
-        assertEquals("Forget also forgets the passwords saved for this host.", HOST_KEY_FORGET_TEXT)
+        assertEquals("Forget also removes the passwords saved for this host.", HOST_KEY_FORGET_TEXT)
         assertEquals(listOf(DetailLine(socket, code = true)), rows.getValue(SshDetail.ServerSocket).lines)
         assertEquals(listOf(DetailLine(PASSWORD_SAVED)), rows.getValue(SshDetail.Password).lines)
         assertEquals("Saved on this phone, encrypted", PASSWORD_SAVED)

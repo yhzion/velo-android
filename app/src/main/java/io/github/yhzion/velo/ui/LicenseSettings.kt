@@ -116,7 +116,7 @@ internal fun OpenSourceLicenseList(components: List<LicenseComponent>, open: (St
             "Velo's own code is MIT licensed. It is built on the projects below, each under its own license. Tap one to read it.",
             Modifier.fillMaxWidth().padding(horizontal = space.s4).testTag("licenses-intro").padding(bottom = space.s4),
             style = VeloTheme.type.caption.paragraph(1.5.em), color = VeloTheme.surface.secondary,
-        ) else if (found.isEmpty()) Text("No license matches “$words”.", Modifier.fillMaxWidth().padding(horizontal = space.s4).testTag("licenses-none"),
+        ) else if (found.isEmpty()) Text("No license matches \"$words\".", Modifier.fillMaxWidth().padding(horizontal = space.s4).testTag("licenses-none"),
             style = VeloTheme.type.caption.paragraph(1.5.em), color = VeloTheme.surface.secondary)
         for ((group, members) in licenseGroups(found)) {
             val id = licenseGroupId(group)
@@ -226,7 +226,7 @@ internal fun LicenseDetail(
                 SearchField(words, { words = it }, Modifier.fillMaxWidth().padding(bottom = space.s12).testTag("license-parts-search"),
                     placeholder = "Search ${component.name}")
                 GroupHeader(component.name, first = true)
-                if (parts.isEmpty()) Text("No license matches “${words.trim()}”.", Modifier.fillMaxWidth().padding(horizontal = space.s4).testTag("license-parts-none"),
+                if (parts.isEmpty()) Text("No license matches \"${words.trim()}\".", Modifier.fillMaxWidth().padding(horizontal = space.s4).testTag("license-parts-none"),
                     style = VeloTheme.type.caption.paragraph(1.5.em), color = c.secondary)
                 else LicenseRows(parts, open)
             }

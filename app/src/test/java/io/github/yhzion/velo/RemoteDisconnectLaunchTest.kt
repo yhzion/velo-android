@@ -158,7 +158,7 @@ class RemoteDisconnectLaunchTest {
         var left = false
         show(Address, shortcut = true, rules = rules, leave = { left = true })
 
-        compose.onNodeWithText("“Studio” is disconnected.").assertExists()
+        compose.onNodeWithText("\"Studio\" is disconnected.").assertExists()
         compose.onNodeWithTag("disconnected-connect").assertExists()
         compose.onNodeWithTag("disconnected-leave").assertExists()
         // Not the opening's own notice: the launch was not started.
@@ -184,7 +184,7 @@ class RemoteDisconnectLaunchTest {
         val token = checkNotNull(app.paneAlerts.find(remote.id, target)).token
         show(token, shortcut = false, leave = {})
 
-        compose.onNodeWithText("“Studio” is disconnected.").assertExists()
+        compose.onNodeWithText("\"Studio\" is disconnected.").assertExists()
         compose.onNodeWithTag("disconnected-connect").assertExists()
         compose.onNodeWithTag("disconnected-notice").assertExists()
         compose.onNodeWithTag("shortcut-notice").assertDoesNotExist()

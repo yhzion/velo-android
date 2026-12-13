@@ -50,7 +50,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * A saved remote that is another address of a server another saved remote connects (#855): its sidebar row says
- * "Same server as the other host", lists nothing of its own and selects that server when tapped; Settings › Remotes
+ * "Same server as another remote", lists nothing of its own and selects that server when tapped; Settings › Remotes
  * says the same under its address. The remotes are fixed here, as the workspace makes their rows.
  */
 @RunWith(RobolectricTestRunner::class)

@@ -131,7 +131,7 @@ class RailPositionSettingTest {
         assertEquals(RailPosition.Dynamic, settings.railPosition)
         option(RailPosition.Dynamic).assertIsSelected()
         compose.onNodeWithTag("$action-row").assertExists()
-        menuButton().assertContentDescriptionEquals("Switch action: Double tap rail. Change rail sides.")
+        menuButton().assertContentDescriptionEquals("Switch action: Double tap rail. What moves the rail to the other side.")
     }
 
     @Test fun pickingLeftOrRightHidesTheSwitchActionAndKeepsTheChosenOne() {
@@ -146,7 +146,7 @@ class RailPositionSettingTest {
             compose.onNodeWithTag("$action-row").assertDoesNotExist()
             assertEquals(RailSwitchAction.LongPressSidebar, settings.railSwitchAction)
             pick(RailPosition.Dynamic)
-            menuButton().assertContentDescriptionEquals("Switch action: Hold sidebar button. Change rail sides.")
+            menuButton().assertContentDescriptionEquals("Switch action: Hold sidebar button. What moves the rail to the other side.")
             menuButton().assertTextEquals("Hold sidebar button")
             openMenu()
             menuOption(RailSwitchAction.LongPressSidebar).assertIsSelected().assertTextEquals("Hold sidebar button").performClick()
@@ -175,7 +175,7 @@ class RailPositionSettingTest {
         menuOption(RailSwitchAction.Shake).performClick()
         compose.waitForIdle()
         assertEquals(RailSwitchAction.Shake, settings.railSwitchAction)
-        menuButton().assertContentDescriptionEquals("Switch action: Shake. Change rail sides.")
+        menuButton().assertContentDescriptionEquals("Switch action: Shake. What moves the rail to the other side.")
     }
 
     @Test fun anActionTheRulesCannotPickIsListedButCannotBePickedAndSaysWhy() {
@@ -208,7 +208,7 @@ class RailPositionSettingTest {
             // The core's answer without a sensor: picking the double tap the saved Shake shows as saves nothing.
             unsavedPicks = setOf(RailSwitchAction.Shake to RailSwitchAction.DoubleTapRail))
         showRow(settings, rules, shakeSensor = 0)
-        menuButton().assertContentDescriptionEquals("Switch action: Double tap rail. Change rail sides.")
+        menuButton().assertContentDescriptionEquals("Switch action: Double tap rail. What moves the rail to the other side.")
         // Picking the action already shown changes nothing, so the saved Shake stays.
         pickAction(RailSwitchAction.DoubleTapRail)
         assertEquals(RailSwitchAction.Shake, settings.railSwitchAction)
