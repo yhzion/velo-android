@@ -50,7 +50,7 @@ import java.util.concurrent.TimeUnit
 /**
  * The Typing group of Settings › Keyboard plays through the app's own key sounds (#402 on #385): the page is given
  * the app's settings host ([AppSettingsHost]), whose sounds are the gate the workspace's key bar plays through. A key
- * of the Try it bar, a feel and a loudness picked reach the core with the sound and the volume chosen; the stream is
+ * of the Try your key feel bar, a feel and a loudness picked reach the core with the sound and the volume chosen; the stream is
  * open while the bar is on the page; and what the gate knows of the phone's ringer and of a slow output is what the
  * page asks the rules with. The core is a fake that keeps what it is told ([FakeKeySoundCore]); what the group does
  * with the rules' answers is `TypingSettingsTest`'s.

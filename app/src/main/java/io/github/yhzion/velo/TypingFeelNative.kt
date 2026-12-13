@@ -13,12 +13,12 @@ object TypingFeelNative {
     /**
      * The group with Haptic feedback [haptics], Key sounds [keySounds], the phone's ringer in [ringerMode]
      * (`AudioManager`'s) and the key sounds' output judged too slow or not ([outputSlow]). Packed: Volume dimmed in
-     * bit 0, the key feels dimmed in bit 1, the note under Key sounds in bits 2-3, the Try it bar's hint in bits 4-6.
+     * bit 0, the key feels dimmed in bit 1, the note under Key sounds in bits 2-3, the Try your key feel bar's hint in bits 4-6.
      */
     @JvmStatic external fun group(haptics: Boolean, keySounds: Boolean, ringerMode: Int, outputSlow: Boolean): Int
 
     /**
-     * Whether [change] (the core's `Change` code) is answered with one tap of the Try it bar's Tab key. [on]: what a
+     * Whether [change] (the core's `Change` code) is answered with one tap of the Try your key feel bar's Tab key. [on]: what a
      * switch was turned to; [haptics], [keySounds]: the two switches after the change; [tabHeld]: a finger holds that key.
      */
     @JvmStatic external fun tap(change: Int, on: Boolean, haptics: Boolean, keySounds: Boolean, tabHeld: Boolean): Boolean

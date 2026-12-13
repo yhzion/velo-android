@@ -131,7 +131,7 @@ class KeyFeelTest {
         // The setting changes while the bar shows: the next press feels as the new preset.
         preset = KeyFeelPreset.Blue
         player.play(KeyCapGroup.Base, KeyMoment.Down)
-        // The settings' Try it bar names the preset it shows.
+        // The settings' Try your key feel bar names the preset it shows.
         player.play(KeyCapGroup.Base, KeyMoment.Down, preset = KeyFeelPreset.Felt)
         assertEquals(listOf(KeyFeelPreset.Hand, KeyFeelPreset.Blue, KeyFeelPreset.Felt), rules.presets)
         assertEquals(listOf(800, 804, 802).map { Haptic.Constant(it) }, output.played)

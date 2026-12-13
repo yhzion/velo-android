@@ -386,7 +386,7 @@ class KeyBarEditorInstrumentation : Instrumentation() {
 
     /**
      * The live regions that are an announcement: Typing's standing lines, the note under Key sounds and the line under
-     * the Try it bar (#402), are polite live regions too, and they stay on the page.
+     * the Try your key feel bar (#402), are polite live regions too, and they stay on the page.
      */
     private fun announcements() = liveNodes().filterNot { live -> TypingLines.any { live.endsWith(":$it") } }
 

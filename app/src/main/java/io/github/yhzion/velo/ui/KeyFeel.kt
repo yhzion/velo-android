@@ -262,7 +262,7 @@ class DeviceHapticOutput(
 /**
  * Plays the feel of each key moment (#384, #401): what [rules] say for [output] on API [sdk] in the key feel preset
  * [preset] gives, while the Haptic feedback setting ([appOn]) is on. The one way a key is felt: the key bar, its editor
- * and the settings' Try it bar all play through it. A constant goes through the view, which follows Android's
+ * and the settings' Try your key feel bar all play through it. A constant goes through the view, which follows Android's
  * touch-vibration setting itself; a composition goes through the vibrator, so it follows that setting here
  * ([systemOn]). [tune] changes a step: a debug build tries other strengths with it.
  *

@@ -34,7 +34,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * What a screen reader hears of the Typing group while the page is open (#402): the note under Key sounds as the phone
- * is silenced, and the line under the Try it bar as it changes, each politely and once. The events are read as
+ * is silenced, and the line under the Try your key feel bar as it changes, each politely and once. The events are read as
  * TalkBack reads them ([LiveSpeech]); nothing is spoken aloud.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -74,7 +74,7 @@ class TypingSpeechTest {
     private val polite = View.ACCESSIBILITY_LIVE_REGION_POLITE
 
     @Test fun thePhonePutOnVibrateIsSaidOnceUnderKeySoundsAndOnceUnderTheBar() {
-        // The Try it bar in view: the note, as it comes, pushes the bar's line down and not out.
+        // The Try your key feel bar in view: the note, as it comes, pushes the bar's line down and not out.
         show()
         val from = live.mark()
         // The gate hears of the ringer, the group asks the rules again, and their answer names the phone's state.
@@ -93,7 +93,7 @@ class TypingSpeechTest {
     }
 
     @Test fun withTheBarBelowTheViewOnlyTheNoteIsSaid() {
-        // Leave room below Key sounds for its live note, but keep the Try it bar offscreen.
+        // Leave room below Key sounds for its live note, but keep the Try your key feel bar offscreen.
         show(inView = "keyboard-volume-row")
         val from = live.mark()
         typing.group = typing.group.copy(note = SilenceNote.Vibrate, hint = TryHint.Vibrate)

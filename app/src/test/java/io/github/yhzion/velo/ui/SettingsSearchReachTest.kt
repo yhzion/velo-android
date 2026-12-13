@@ -313,7 +313,7 @@ class SettingsSearchReachTest {
     private val notSettings = mapOf(
         "font-sample-caption" to "the chosen font and its size",
         "updates-installed-label" to "the installed version",
-        "keyboard-try-hint" to "what the Try it bar says as keys are pressed",
+        "keyboard-try-hint" to "what the Try your key feel bar says as keys are pressed",
         "remotes-saved-note" to "how the saved remotes' Latest Stable is read",
         "about-app-name" to "the app's name over its version",
         "tailscale-advanced-label" to "a row that shows the control server's field, found as Control server",

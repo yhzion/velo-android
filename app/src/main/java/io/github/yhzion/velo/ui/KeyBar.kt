@@ -484,7 +484,7 @@ internal fun keyTestTag(key: String, prefix: String = "key"): String = "$prefix-
  * ([ArrowsKey], #669) sends no key of its own: it sends the arrows, as [arrowStick] tells them, and a slide on it
  * never scrolls the bar.
  *
- * A bar that is not the workspace's (the Keyboard settings' Try it bar, #402) names its parts with its own [tag]
+ * A bar that is not the workspace's (the Keyboard settings' Try your key feel bar, #402) names its parts with its own [tag]
  * (`<tag>-bar`, `<tag>-esc`), says each key as [spoken] gives it, and shows on a key of [taps] the tap given for it
  * ([ShownTap]): the key held with no finger on it.
  *

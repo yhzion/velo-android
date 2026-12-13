@@ -2551,7 +2551,7 @@ wire a few ms after).
   voices and then to finish with the old ones. A callback that does not come in that time is not
   coming: the stream is closed, the old voices are freed, and a new stream is opened
   (`afterChange`); what is wanted after that is read afresh.
-- `preview()` (the settings' preview of a sound, the Try it bar's sibling): once the stream's
+- `preview()` (the settings' preview of a sound, the Try your key feel bar's sibling): once the stream's
   thread has the family's voices, a base key's press in the middle of the bar and, `KeyStroke.tap_ms`
   = 110 ms later, its lift (`tapInto`; the core queues both at once, so that a late thread cannot
   stretch the tap).
@@ -2615,9 +2615,9 @@ output of a moment is told in the same order: the vibration first, the sound aft
 
 ### `input/TypingFeel.zig` (Input)
 
-What the Typing group of Settings › Keyboard shows and answers with (#402): which controls are dimmed, what is said of a phone or an audio output that keeps the key sounds silent, what the line under the Try it bar says, and whether a change of setting is answered with a tap of the bar's Tab key. Pure, std only, no state; it reads `KeyStroke.tap_ms`; its `ringer_silent` 0 and `ringer_vibrate` 1 are Android's, and its tests read `KeyGate.ringer_normal`. The note and the gate judge by the same facts (the ringer mode as the gate reads it, and whether the stream was judged too slow), so the group never says the keys sound while the gate keeps them silent. Its tests are in the file (`zig build test -Dtest-filter=TypingFeel`).
+What the Typing group of Settings › Keyboard shows and answers with (#402): which controls are dimmed, what is said of a phone or an audio output that keeps the key sounds silent, what the line under the Try your key feel bar says, and whether a change of setting is answered with a tap of the bar's Tab key. Pure, std only, no state; it reads `KeyStroke.tap_ms`; its `ringer_silent` 0 and `ringer_vibrate` 1 are Android's, and its tests read `KeyGate.ringer_normal`. The note and the gate judge by the same facts (the ringer mode as the gate reads it, and whether the stream was judged too slow), so the group never says the keys sound while the gate keeps them silent. Its tests are in the file (`zig build test -Dtest-filter=TypingFeel`).
 
-- `group(haptics, key_sounds, ringer_mode, output_slow) Group`: `volume_dimmed` = Key sounds off; `feel_dimmed` = both senses off; `note` and `hint`. The Try it bar is never dimmed.
+- `group(haptics, key_sounds, ringer_mode, output_slow) Group`: `volume_dimmed` = Key sounds off; `feel_dimmed` = both senses off; `note` and `hint`. The Try your key feel bar is never dimmed.
 - `Note` (`enum(u8)`: `none` 0, `vibrate` 1, `muted` 2, `paused` 3), said under Key sounds only while it is on. A vibrating or silent phone comes first (`AudioManager.RINGER_MODE_VIBRATE` 1, `SILENT` 0); a mode not read yet or unknown says nothing of the phone, and then a slow output is `paused`.
 - `Hint` (`enum(u8)`: `press` 0, `vibrate` 1, `muted` 2, `only_move` 3, `paused` 4): `only_move` when both senses are off, else by the note.
 - `Change` (`enum(u8)`: `feel` 0, `volume` 1, `haptics` 2, `key_sounds` 3) and `tap(change, on, haptics, key_sounds, tab_held)`: a feel pick answers while either sense is on, a volume pick while Key sounds is on, a switch only as it is turned on; nothing while a finger holds the Tab key. `tap_ms` = `KeyStroke.tap_ms` (110 ms), so the answering tap and the sound's preview keep one beat.

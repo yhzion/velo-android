@@ -68,13 +68,13 @@ internal const val KeySoundsCaption = "Only while your phone's sound is on."
 internal const val FeelOffNote = "Turn on Haptic feedback or Key sounds to choose a feel."
 
 /**
- * What a screen reader calls the Try it bar: said by the bar's title, as a heading before its keys. A name on the bar
+ * What a screen reader calls the Try your key feel bar: said by the bar's title, as a heading before its keys. A name on the bar
  * itself would be no stop in a screen reader's order and would make the whole page one (#235, #336).
  */
 internal const val TryBarName = "Try your key feel"
 
 /**
- * The Try it bar's keys (board SetTyping): one of each group of the bar, the two keys with a sound of their own (Space,
+ * The Try your key feel bar's keys (board SetTyping): one of each group of the bar, the two keys with a sound of their own (Space,
  * Enter), a modifier that latches (Ctrl) and two keys a hold repeats (Up, Backspace). Seven: an eighth would leave a
  * key under the least width on the narrowest phone.
  */
@@ -83,10 +83,10 @@ internal val TryKeys = listOf("Esc", "Tab", "Ctrl", "Up", "Space", "Enter", "Bac
 /** The key that answers a change of setting with a tap. */
 internal const val TryTapKey = "Tab"
 
-/** What a screen reader says for [key] of the Try it bar: "Try Escape". */
+/** What a screen reader says for [key] of the Try your key feel bar: "Try Escape". */
 internal fun tryKeyName(key: String): String = "Try ${spokenKeyName(key)}"
 
-/** Where [key] is across the Try it bar, for its sound: the middle of its cell, 0 the bar's left edge and 1 its right. */
+/** Where [key] is across the Try your key feel bar, for its sound: the middle of its cell, 0 the bar's left edge and 1 its right. */
 internal fun tryKeyPosition(key: String): Float = (TryKeys.indexOf(key).coerceAtLeast(0) + 0.5f) / TryKeys.size
 
 /**
@@ -147,7 +147,7 @@ private class AnsweringTap(private val scope: CoroutineScope, private val uptime
 /**
  * Key feel & sounds: Haptic feedback and Key sounds; under Key
  * sounds, what keeps them silent now (a phone on vibrate or muted, an audio output too slow for them); Volume; the key
- * feels; the Try it bar and the line under it. Each save is answered at once: a feel or a
+ * feels; the Try your key feel bar and the line under it. Each save is answered at once: a feel or a
  * loudness picked, or a sense switched on, taps the bar's Tab key ([AnsweringTap]).
  */
 @Composable
@@ -241,7 +241,7 @@ private fun KeyFeelList(chosen: KeyFeelPreset, dimmed: Boolean, onPick: (KeyFeel
 }
 
 /**
- * The Try it bar (board SetTyping): the workspace's key bar with [TryKeys] on the panes' black. Every press, release,
+ * The Try your key feel bar (board SetTyping): the workspace's key bar with [TryKeys] on the panes' black. Every press, release,
  * latch and repeat is seen, felt ([feel]) and heard ([sounds]) as on the workspace, from the same moments
  * ([KeyStrokes]); nothing is sent to a terminal. Ctrl latches, and lets go where the next key would have used it; a
  * double tap locks it until it is tapped again ([BarModifiers], #654). The sounds are kept ready while the bar is here.
@@ -262,7 +262,7 @@ private fun TryIt(s: Settings, sounds: TypingSounds, feel: KeyFeelPlayer, tap: A
         onDispose { sounds.barShown(owner, false) }
     }
     KeyBarBand(s, "keyboard-try", spacing = VeloTheme.space.s10) { radius ->
-        Text("Try it", Modifier.testTag("keyboard-try-title").semantics { contentDescription = TryBarName; heading() },
+        Text("Try your key feel", Modifier.testTag("keyboard-try-title").semantics { contentDescription = TryBarName; heading() },
             style = textAt(12f).paragraph(TryTitleLine), color = VeloTheme.surface.secondary)
         // One row whatever the window: the bar is a sample of keys, not the saved layout.
         KeyBar(TryKeys, modifiers.latched, Modifier, radius = radius, upright = false, locked = modifiers.locked,
@@ -279,5 +279,5 @@ private fun TryIt(s: Settings, sounds: TypingSounds, feel: KeyFeelPlayer, tap: A
     }
 }
 
-/** The line of the Try it bar's title: 16 at 12, as the canvas sets it. */
+/** The line of the Try your key feel bar's title: 16 at 12, as the canvas sets it. */
 private val TryTitleLine = (16f / 12f).em

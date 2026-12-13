@@ -7,6 +7,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Fixed
 
 - Settings: copy toasts and node errors say what failed and what was copied, and the update dot no longer repeats what the row already says.
+- Settings: the key feel bar reads as one name, Try your key feel, on the screen and to the screen reader; the Workspace group that holds the screen switch is now Phone.
 
 ## 2.40.0 - 2026-12-13
 

@@ -59,7 +59,7 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * Settings › Keyboard › Typing lets the user choose and try the key feel (#402): the key feels as a radio group, the
  * three loudnesses, what is dimmed and what the group says of a silent phone, the tap that answers a change, and the
- * Try it bar, whose keys are felt and heard at each moment as the workspace's are. What is dimmed, said and answered
+ * Try your key feel bar, whose keys are felt and heard at each moment as the workspace's are. What is dimmed, said and answered
  * is the rules' ([FakeTypingFeelRules] gives the answers the test chose, never the core's table again); these check
  * what the page asks them, what it does with their answers, and what reaches the haptics ([RecordingHapticOutput]) and
  * the sounds ([RecordingTypingSounds]).
@@ -110,7 +110,7 @@ class TypingSettingsTest {
     private fun mark(m: KeyMoment) = FakeKeyFeelRules.mark(m)
     private fun asked(g: KeyCapGroup, m: KeyMoment, latched: Boolean = false) = Triple(g, m, latched)
 
-    /** The Try it bar is on the screen: it lies under the key bar's editor, the switches and the feels. */
+    /** The Try your key feel bar is on the screen: it lies under the key bar's editor, the switches and the feels. */
     private fun bringTryBar() {
         compose.onNodeWithTag("keyboard-try-hint").performScrollTo()
         compose.waitForIdle()
@@ -617,13 +617,13 @@ class TypingSettingsTest {
         assertEquals("Tab is back up", up, pixelsOf(tab))
     }
 
-    // ---- The Try it bar ----
+    // ---- The Try your key feel bar ----
 
     @Test fun theBarHasSevenKeysOfOneWidthNamedForAScreenReader() {
         show()
         bringTryBar()
         // The title names the bar for a screen reader, as a heading before its keys.
-        node("keyboard-try-title").assertTextEquals("Try it").assertContentDescriptionEquals("Try your key feel")
+        node("keyboard-try-title").assertTextEquals("Try your key feel").assertContentDescriptionEquals("Try your key feel")
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
         assertTrue(topOf("keyboard-try-bar") >= bottomOf("keyboard-try-title"))
         assertEquals(listOf("Esc", "Tab", "Ctrl", "Up", "Space", "Enter", "Backspace"), TryKeys)

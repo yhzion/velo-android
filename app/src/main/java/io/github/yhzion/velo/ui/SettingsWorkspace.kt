@@ -111,7 +111,7 @@ internal fun WorkspaceSettings(host: SettingsHost) {
                 host.pushSetting("autoBalanceSplits", on)
             }, subtitle = BalanceCaption, tag = "workspace-auto-balance")
         }
-        GroupHeader("Device", Modifier.testTag("workspace-device-header"))
+        GroupHeader("Phone", Modifier.testTag("workspace-device-header"))
         GroupCard(Modifier.testTag("workspace-device-group")) {
             SwitchRow("Keep screen on while using Velo", s.keepScreenOn, s::saveKeepScreenOn, tag = "workspace-keep-screen-on")
         }

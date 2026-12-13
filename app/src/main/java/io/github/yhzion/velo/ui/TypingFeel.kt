@@ -21,7 +21,7 @@ enum class SilenceNote(val code: Int, internal val zigName: String, val words: S
     }
 }
 
-/** What the line under the Try it bar says: the core's `Hint`. */
+/** What the line under the Try your key feel bar says: the core's `Hint`. */
 enum class TryHint(val code: Int, internal val zigName: String, val words: String) {
     Press(0, "press", "Press a key to hear and feel it. Nothing is sent to the terminal."),
     Vibrate(1, "vibrate", "No sound while your phone is on vibrate. Nothing is sent to the terminal."),
@@ -48,7 +48,7 @@ enum class TypingChange(val code: Int, internal val zigName: String) {
 
 /**
  * The group as it is shown: Volume cannot be chosen while [volumeDimmed], nor a key feel while [feelDimmed], when a
- * line says why; [note] is said under Key sounds, [hint] under the Try it bar.
+ * line says why; [note] is said under Key sounds, [hint] under the Try your key feel bar.
  */
 data class TypingGroup(val volumeDimmed: Boolean, val feelDimmed: Boolean, val note: SilenceNote, val hint: TryHint) {
     companion object {
@@ -71,7 +71,7 @@ interface TypingFeelRules {
     fun group(haptics: Boolean, keySounds: Boolean, ringerMode: Int, outputSlow: Boolean): TypingGroup
 
     /**
-     * Whether [change] is answered with one tap of the Try it bar's Tab key. [on]: what a switch was turned to (true for
+     * Whether [change] is answered with one tap of the Try your key feel bar's Tab key. [on]: what a switch was turned to (true for
      * a pick); [haptics], [keySounds]: the two switches after the change; [tabHeld]: a finger holds that key.
      */
     fun tap(change: TypingChange, on: Boolean, haptics: Boolean, keySounds: Boolean, tabHeld: Boolean): Boolean

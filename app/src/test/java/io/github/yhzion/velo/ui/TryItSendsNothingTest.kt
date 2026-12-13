@@ -51,9 +51,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The Try it bar sends nothing to the terminal (#402). The settings are opened over a workspace whose pane takes the
+ * The Try your key feel bar sends nothing to the terminal (#402). The settings are opened over a workspace whose pane takes the
  * keys: a key of the workspace's bar reaches the core ([ShadowVeloCore.keys] keeps it), which shows that a key sent
- * here is seen; then every key of the Try it bar is tapped, held and clicked as a screen reader clicks, and the core
+ * here is seen; then every key of the Try your key feel bar is tapped, held and clicked as a screen reader clicks, and the core
  * gets none of them.
  */
 @RunWith(RobolectricTestRunner::class)

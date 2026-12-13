@@ -167,7 +167,7 @@ internal interface SettingsHost {
 
 /**
  * The app's key sounds as the Typing group uses them: every call is the gate's own ([KeySounds]), which decides what
- * is heard. The one place the settings' Try it bar and its previews meet the sounds of the workspace's key bar.
+ * is heard. The one place the settings' Try your key feel bar and its previews meet the sounds of the workspace's key bar.
  */
 private class AppTypingSounds(private val sounds: KeySounds) : TypingSounds {
     override val ringerMode: Int get() = sounds.ringerMode
