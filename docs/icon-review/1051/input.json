@@ -1,0 +1,7138 @@
+{
+  "datadog": {
+    "classic": false,
+    "18": {
+      "center": 0.67,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 0.96,
+      "area": 12.61,
+      "weight": 11.45,
+      "dx": 0.95,
+      "dy": -0.14,
+      "offset": 0.96,
+      "contrast": 6.91,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.33,
+      "gap": 24.44,
+      "size": 51.11,
+      "ratio": 0.96,
+      "area": 12.44,
+      "weight": 11.35,
+      "dx": 0.03,
+      "dy": -1.09,
+      "offset": 1.09,
+      "contrast": 6.94,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      4,
+      5,
+      2,
+      4
+    ],
+    "note": "Bell reads as alerts",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "sanity": {
+    "classic": false,
+    "18": {
+      "center": 0.0,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.0,
+      "area": 26.89,
+      "weight": 22.87,
+      "dx": 0.0,
+      "dy": 0.0,
+      "offset": 0.0,
+      "contrast": 16.79,
+      "low": 20.3
+    },
+    "30": {
+      "center": 0.79,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.0,
+      "area": 27.27,
+      "weight": 23.11,
+      "dx": 0.56,
+      "dy": 0.56,
+      "offset": 0.79,
+      "contrast": 16.9,
+      "low": 20.5
+    },
+    "review": [
+      4,
+      2,
+      3,
+      4,
+      2
+    ],
+    "note": "Remove black inset",
+    "mono": 5,
+    "flags": [
+      "nested"
+    ],
+    "group": "regular",
+    "form": 2
+  },
+  "railway": {
+    "classic": false,
+    "18": {
+      "center": 0.2,
+      "gap": 25.93,
+      "size": 48.15,
+      "ratio": 1.0,
+      "area": 12.59,
+      "weight": 11.95,
+      "dx": -0.0,
+      "dy": 0.68,
+      "offset": 0.68,
+      "contrast": 13.95,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.94,
+      "gap": 24.44,
+      "size": 50.0,
+      "ratio": 1.05,
+      "area": 12.77,
+      "weight": 12.15,
+      "dx": 0.55,
+      "dy": 1.23,
+      "offset": 1.34,
+      "contrast": 14.31,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Rails resemble hash",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "duckdb": {
+    "classic": false,
+    "18": {
+      "center": 1.44,
+      "gap": 25.93,
+      "size": 46.3,
+      "ratio": 1.19,
+      "area": 13.84,
+      "weight": 12.72,
+      "dx": 1.09,
+      "dy": 1.39,
+      "offset": 1.77,
+      "contrast": 8.82,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.15,
+      "gap": 26.67,
+      "size": 46.67,
+      "ratio": 1.11,
+      "area": 14.48,
+      "weight": 13.4,
+      "dx": 0.17,
+      "dy": 0.45,
+      "offset": 0.48,
+      "contrast": 8.82,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      5,
+      4,
+      2,
+      4
+    ],
+    "note": "Layout lacks duck cue",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "browser": {
+    "classic": false,
+    "18": {
+      "center": 1.31,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.0,
+      "area": 17.17,
+      "weight": 15.13,
+      "dx": 0.92,
+      "dy": 0.92,
+      "offset": 1.31,
+      "contrast": 5.34,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.01,
+      "gap": 24.44,
+      "size": 51.11,
+      "ratio": 1.0,
+      "area": 16.96,
+      "weight": 15.04,
+      "dx": -0.04,
+      "dy": -0.0,
+      "offset": 0.04,
+      "contrast": 5.28,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      4
+    ],
+    "note": "Keep compass cutout",
+    "mono": 5,
+    "flags": [],
+    "group": "round",
+    "form": 2
+  },
+  "aside": {
+    "classic": false,
+    "18": {
+      "center": 1.32,
+      "gap": 25.93,
+      "size": 44.44,
+      "ratio": 1.04,
+      "area": 9.56,
+      "weight": 8.61,
+      "dx": -1.0,
+      "dy": 0.74,
+      "offset": 1.25,
+      "contrast": 7.59,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.2,
+      "gap": 26.67,
+      "size": 45.56,
+      "ratio": 1.14,
+      "area": 9.4,
+      "weight": 8.6,
+      "dx": -1.94,
+      "dy": -0.17,
+      "offset": 1.95,
+      "contrast": 7.6,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Sidebar cue is clear",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "butler": {
+    "classic": false,
+    "18": {
+      "center": 0.1,
+      "gap": 25.93,
+      "size": 48.15,
+      "ratio": 1.04,
+      "area": 12.89,
+      "weight": 11.79,
+      "dx": -0.02,
+      "dy": 2.48,
+      "offset": 2.48,
+      "contrast": 7.67,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.77,
+      "gap": 24.44,
+      "size": 50.0,
+      "ratio": 1.1,
+      "area": 13.21,
+      "weight": 12.13,
+      "dx": 0.53,
+      "dy": 3.11,
+      "offset": 3.16,
+      "contrast": 7.67,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      5,
+      5,
+      4,
+      4
+    ],
+    "note": "Retain bell gap",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "azure": {
+    "classic": true,
+    "18": {
+      "center": 0.31,
+      "gap": 29.63,
+      "size": 38.89,
+      "ratio": 0.95,
+      "area": 6.92,
+      "weight": 6.58,
+      "dx": 0.2,
+      "dy": 1.15,
+      "offset": 1.17,
+      "contrast": 13.78,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.7,
+      "gap": 30.0,
+      "size": 40.0,
+      "ratio": 0.94,
+      "area": 7.12,
+      "weight": 6.79,
+      "dx": 0.2,
+      "dy": 2.31,
+      "offset": 2.32,
+      "contrast": 13.78,
+      "low": 0.0
+    },
+    "review": [
+      3,
+      5,
+      4,
+      2,
+      2
+    ],
+    "note": "Initial collides with other A marks",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 5
+  },
+  "bazel": {
+    "classic": false,
+    "18": {
+      "center": 1.35,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.0,
+      "area": 10.74,
+      "weight": 9.44,
+      "dx": 0.11,
+      "dy": 1.73,
+      "offset": 1.74,
+      "contrast": 5.28,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.85,
+      "gap": 24.44,
+      "size": 50.0,
+      "ratio": 1.0,
+      "area": 11.05,
+      "weight": 9.78,
+      "dx": -0.28,
+      "dy": 1.34,
+      "offset": 1.37,
+      "contrast": 5.23,
+      "low": 0.1
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Generic wrench",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "caddy": {
+    "classic": false,
+    "18": {
+      "center": 0.29,
+      "gap": 25.93,
+      "size": 48.15,
+      "ratio": 1.08,
+      "area": 15.62,
+      "weight": 14.07,
+      "dx": 0.96,
+      "dy": -0.0,
+      "offset": 0.96,
+      "contrast": 6.42,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.29,
+      "gap": 25.56,
+      "size": 48.89,
+      "ratio": 1.1,
+      "area": 16.56,
+      "weight": 14.99,
+      "dx": 0.97,
+      "dy": 0.01,
+      "offset": 0.97,
+      "contrast": 6.53,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      4,
+      5,
+      3,
+      4
+    ],
+    "note": "Keep both server dots",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "inspector": {
+    "classic": false,
+    "18": {
+      "center": 0.89,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.0,
+      "area": 11.72,
+      "weight": 10.3,
+      "dx": -0.03,
+      "dy": -0.08,
+      "offset": 0.09,
+      "contrast": 5.31,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.42,
+      "gap": 25.56,
+      "size": 48.89,
+      "ratio": 1.0,
+      "area": 11.62,
+      "weight": 10.25,
+      "dx": -0.95,
+      "dy": -1.01,
+      "offset": 1.39,
+      "contrast": 5.3,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      4,
+      4
+    ],
+    "note": "Lens reads clearly",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "charm": {
+    "classic": false,
+    "18": {
+      "center": 1.31,
+      "gap": 27.78,
+      "size": 42.59,
+      "ratio": 1.0,
+      "area": 15.86,
+      "weight": 13.65,
+      "dx": 0.92,
+      "dy": 0.92,
+      "offset": 1.3,
+      "contrast": 4.34,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.4,
+      "gap": 26.67,
+      "size": 45.56,
+      "ratio": 1.03,
+      "area": 16.64,
+      "weight": 14.4,
+      "dx": -0.02,
+      "dy": -0.0,
+      "offset": 0.02,
+      "contrast": 4.31,
+      "low": 0.1
+    },
+    "review": [
+      4,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Preserve petal holes",
+    "mono": 5,
+    "flags": [],
+    "group": "solid",
+    "form": 2
+  },
+  "clang": {
+    "classic": false,
+    "18": {
+      "center": 0.6,
+      "gap": 18.52,
+      "size": 62.96,
+      "ratio": 1.7,
+      "area": 10.17,
+      "weight": 7.25,
+      "dx": 0.72,
+      "dy": -2.47,
+      "offset": 2.57,
+      "contrast": 3.87,
+      "low": 40.0
+    },
+    "30": {
+      "center": 0.23,
+      "gap": 18.89,
+      "size": 62.22,
+      "ratio": 1.65,
+      "area": 10.18,
+      "weight": 7.41,
+      "dx": 0.75,
+      "dy": -2.8,
+      "offset": 2.9,
+      "contrast": 3.75,
+      "low": 44.1
+    },
+    "review": [
+      1,
+      2,
+      1,
+      2,
+      1
+    ],
+    "note": "Pale dragon disappears",
+    "mono": 3,
+    "flags": [
+      "contrast",
+      "loss"
+    ],
+    "group": "wide",
+    "form": 2
+  },
+  "coder": {
+    "classic": false,
+    "18": {
+      "center": 1.29,
+      "gap": 14.81,
+      "size": 70.37,
+      "ratio": 2.11,
+      "area": 15.6,
+      "weight": 14.98,
+      "dx": 4.29,
+      "dy": -0.01,
+      "offset": 4.29,
+      "contrast": 19.73,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.23,
+      "gap": 16.67,
+      "size": 66.67,
+      "ratio": 2.14,
+      "area": 13.83,
+      "weight": 13.36,
+      "dx": 4.08,
+      "dy": -0.0,
+      "offset": 4.08,
+      "contrast": 19.73,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      5,
+      4,
+      4,
+      4
+    ],
+    "note": "C and block need breathing room",
+    "mono": 5,
+    "flags": [],
+    "group": "wide",
+    "form": 2
+  },
+  "codex": {
+    "classic": true,
+    "18": {
+      "center": 1.31,
+      "gap": 20.37,
+      "size": 57.41,
+      "ratio": 1.0,
+      "area": 14.6,
+      "weight": 13.78,
+      "dx": 0.92,
+      "dy": 0.91,
+      "offset": 1.3,
+      "contrast": 18.26,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.0,
+      "gap": 22.22,
+      "size": 55.56,
+      "ratio": 1.0,
+      "area": 13.85,
+      "weight": 13.18,
+      "dx": -0.01,
+      "dy": -0.01,
+      "offset": 0.01,
+      "contrast": 18.56,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "note": "Preserve knot counters",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 5
+  },
+  "crush": {
+    "classic": false,
+    "18": {
+      "center": 1.31,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.08,
+      "area": 13.22,
+      "weight": 11.36,
+      "dx": 0.92,
+      "dy": 0.93,
+      "offset": 1.31,
+      "contrast": 4.55,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.0,
+      "gap": 25.56,
+      "size": 48.89,
+      "ratio": 1.05,
+      "area": 13.03,
+      "weight": 11.37,
+      "dx": -0.0,
+      "dy": 0.0,
+      "offset": 0.0,
+      "contrast": 4.54,
+      "low": 2.3
+    },
+    "review": [
+      4,
+      5,
+      4,
+      4,
+      4
+    ],
+    "note": "Keep central gap",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "daytona": {
+    "classic": false,
+    "18": {
+      "center": 2.26,
+      "gap": 22.22,
+      "size": 51.85,
+      "ratio": 0.93,
+      "area": 9.58,
+      "weight": 9.03,
+      "dx": 1.7,
+      "dy": -0.23,
+      "offset": 1.72,
+      "contrast": 14.99,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.91,
+      "gap": 24.44,
+      "size": 48.89,
+      "ratio": 0.93,
+      "area": 8.4,
+      "weight": 7.99,
+      "dx": 2.08,
+      "dy": 0.34,
+      "offset": 2.11,
+      "contrast": 15.72,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      4,
+      4,
+      4,
+      4
+    ],
+    "note": "Preserve radial gaps",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "dbcli": {
+    "classic": false,
+    "18": {
+      "center": 1.17,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 0.93,
+      "area": 15.32,
+      "weight": 14.14,
+      "dx": 0.92,
+      "dy": 0.21,
+      "offset": 0.95,
+      "contrast": 9.45,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.55,
+      "gap": 25.56,
+      "size": 48.89,
+      "ratio": 0.89,
+      "area": 14.44,
+      "weight": 13.42,
+      "dx": 0.55,
+      "dy": -0.03,
+      "offset": 0.55,
+      "contrast": 9.58,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      4,
+      4
+    ],
+    "note": "Keep database bands",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "mastra": {
+    "classic": false,
+    "18": {
+      "center": 0.0,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.0,
+      "area": 26.14,
+      "weight": 21.97,
+      "dx": -0.0,
+      "dy": -0.0,
+      "offset": 0.0,
+      "contrast": 18.07,
+      "low": 23.1
+    },
+    "30": {
+      "center": 0.78,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.0,
+      "area": 26.48,
+      "weight": 22.17,
+      "dx": 0.55,
+      "dy": 0.54,
+      "offset": 0.77,
+      "contrast": 18.07,
+      "low": 22.1
+    },
+    "review": [
+      4,
+      2,
+      4,
+      4,
+      2
+    ],
+    "note": "Remove black badge",
+    "mono": 5,
+    "flags": [
+      "nested"
+    ],
+    "group": "regular",
+    "form": 2
+  },
+  "depot": {
+    "classic": false,
+    "18": {
+      "center": 0.46,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.0,
+      "area": 13.95,
+      "weight": 13.45,
+      "dx": -1.41,
+      "dy": -0.65,
+      "offset": 1.55,
+      "contrast": 16.96,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.37,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.0,
+      "area": 14.17,
+      "weight": 13.59,
+      "dx": -0.92,
+      "dy": -0.11,
+      "offset": 0.93,
+      "contrast": 16.96,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "note": "Retain stepped channels",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "devin": {
+    "classic": false,
+    "18": {
+      "center": 0.3,
+      "gap": 27.78,
+      "size": 44.44,
+      "ratio": 0.96,
+      "area": 13.03,
+      "weight": 12.06,
+      "dx": -1.17,
+      "dy": -0.0,
+      "offset": 1.17,
+      "contrast": 9.46,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.4,
+      "gap": 26.67,
+      "size": 46.67,
+      "ratio": 0.95,
+      "area": 13.75,
+      "weight": 12.82,
+      "dx": -1.26,
+      "dy": 0.01,
+      "offset": 1.26,
+      "contrast": 9.51,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Generic D",
+    "mono": 5,
+    "flags": [],
+    "group": "solid",
+    "form": 2
+  },
+  "droid": {
+    "classic": false,
+    "18": {
+      "center": 0.66,
+      "gap": 25.93,
+      "size": 48.15,
+      "ratio": 1.08,
+      "area": 15.13,
+      "weight": 14.37,
+      "dx": -0.0,
+      "dy": 2.14,
+      "offset": 2.14,
+      "contrast": 13.58,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.7,
+      "gap": 24.44,
+      "size": 50.0,
+      "ratio": 1.1,
+      "area": 15.37,
+      "weight": 14.67,
+      "dx": 0.55,
+      "dy": 2.73,
+      "offset": 2.79,
+      "contrast": 13.76,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      4,
+      4
+    ],
+    "note": "Keep antenna distinct",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "emacs": {
+    "classic": false,
+    "18": {
+      "center": 1.32,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.0,
+      "area": 20.24,
+      "weight": 15.54,
+      "dx": 0.86,
+      "dy": 1.03,
+      "offset": 1.34,
+      "contrast": 3.95,
+      "low": 25.4
+    },
+    "30": {
+      "center": 0.42,
+      "gap": 24.44,
+      "size": 51.11,
+      "ratio": 0.98,
+      "area": 19.91,
+      "weight": 15.34,
+      "dx": -0.11,
+      "dy": 0.07,
+      "offset": 0.13,
+      "contrast": 4.02,
+      "low": 23.0
+    },
+    "review": [
+      4,
+      3,
+      4,
+      4,
+      3
+    ],
+    "note": "Purple disc adds a frame",
+    "mono": 3,
+    "flags": [],
+    "group": "round",
+    "form": 2
+  },
+  "prime-agent": {
+    "classic": false,
+    "18": {
+      "center": 0.14,
+      "gap": 25.93,
+      "size": 48.15,
+      "ratio": 1.04,
+      "area": 11.13,
+      "weight": 10.6,
+      "dx": -0.01,
+      "dy": 1.7,
+      "offset": 1.7,
+      "contrast": 14.11,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.13,
+      "gap": 25.56,
+      "size": 48.89,
+      "ratio": 1.02,
+      "area": 11.79,
+      "weight": 11.27,
+      "dx": -0.0,
+      "dy": 1.73,
+      "offset": 1.73,
+      "contrast": 14.29,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Star lacks identity",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "goose": {
+    "classic": false,
+    "18": {
+      "center": 0.01,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.0,
+      "area": 24.29,
+      "weight": 20.79,
+      "dx": -0.0,
+      "dy": 0.03,
+      "offset": 0.03,
+      "contrast": 12.89,
+      "low": 22.1
+    },
+    "30": {
+      "center": 0.0,
+      "gap": 24.44,
+      "size": 51.11,
+      "ratio": 1.0,
+      "area": 25.53,
+      "weight": 21.84,
+      "dx": -0.0,
+      "dy": 0.0,
+      "offset": 0.0,
+      "contrast": 13.73,
+      "low": 21.7
+    },
+    "review": [
+      4,
+      2,
+      3,
+      4,
+      2
+    ],
+    "note": "Remove white inset",
+    "mono": 5,
+    "flags": [
+      "nested"
+    ],
+    "group": "regular",
+    "form": 2
+  },
+  "homey": {
+    "classic": false,
+    "18": {
+      "center": 0.19,
+      "gap": 25.93,
+      "size": 48.15,
+      "ratio": 1.08,
+      "area": 13.46,
+      "weight": 11.94,
+      "dx": -0.0,
+      "dy": 0.63,
+      "offset": 0.63,
+      "contrast": 5.28,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.56,
+      "gap": 25.56,
+      "size": 47.78,
+      "ratio": 1.05,
+      "area": 13.61,
+      "weight": 12.14,
+      "dx": 0.55,
+      "dy": 1.22,
+      "offset": 1.34,
+      "contrast": 5.41,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Roof silhouette clear",
+    "mono": 5,
+    "flags": [],
+    "group": "solid",
+    "form": 2
+  },
+  "jupyter": {
+    "classic": false,
+    "18": {
+      "center": 0.92,
+      "gap": 16.67,
+      "size": 66.67,
+      "ratio": 0.75,
+      "area": 7.31,
+      "weight": 6.33,
+      "dx": 0.89,
+      "dy": -0.27,
+      "offset": 0.93,
+      "contrast": 5.01,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.32,
+      "gap": 16.67,
+      "size": 66.67,
+      "ratio": 0.75,
+      "area": 7.38,
+      "weight": 6.5,
+      "dx": -0.4,
+      "dy": -0.6,
+      "offset": 0.72,
+      "contrast": 5.03,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      4,
+      4,
+      5,
+      4
+    ],
+    "note": "Preserve satellites",
+    "mono": 5,
+    "flags": [],
+    "group": "tall",
+    "form": 2
+  },
+  "unreal-engine": {
+    "classic": false,
+    "18": {
+      "center": 2.12,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.35,
+      "area": 12.57,
+      "weight": 11.97,
+      "dx": 1.16,
+      "dy": 1.9,
+      "offset": 2.23,
+      "contrast": 15.09,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.07,
+      "gap": 25.56,
+      "size": 48.89,
+      "ratio": 1.29,
+      "area": 12.41,
+      "weight": 11.87,
+      "dx": 0.23,
+      "dy": 0.98,
+      "offset": 1.01,
+      "contrast": 15.06,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Controller reads as gaming",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "julia": {
+    "classic": false,
+    "18": {
+      "center": 1.73,
+      "gap": 20.37,
+      "size": 57.41,
+      "ratio": 1.07,
+      "area": 16.06,
+      "weight": 13.46,
+      "dx": 0.92,
+      "dy": 1.59,
+      "offset": 1.84,
+      "contrast": 3.61,
+      "low": 0.9
+    },
+    "30": {
+      "center": 2.1,
+      "gap": 22.22,
+      "size": 53.33,
+      "ratio": 1.09,
+      "area": 14.43,
+      "weight": 12.24,
+      "dx": -0.0,
+      "dy": 0.79,
+      "offset": 0.79,
+      "contrast": 3.61,
+      "low": 0.5
+    },
+    "review": [
+      5,
+      5,
+      4,
+      5,
+      4
+    ],
+    "note": "Keep three separate dots",
+    "mono": 3,
+    "flags": [],
+    "group": "round",
+    "form": 2
+  },
+  "junie": {
+    "classic": false,
+    "18": {
+      "center": 0.68,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.0,
+      "area": 13.59,
+      "weight": 12.59,
+      "dx": 1.61,
+      "dy": 1.61,
+      "offset": 2.28,
+      "contrast": 9.58,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.45,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.0,
+      "area": 13.83,
+      "weight": 12.88,
+      "dx": 2.13,
+      "dy": 2.13,
+      "offset": 3.01,
+      "contrast": 9.69,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      4,
+      4,
+      4
+    ],
+    "note": "Preserve notch",
+    "mono": 3,
+    "flags": [],
+    "group": "solid",
+    "form": 2
+  },
+  "opscope": {
+    "classic": false,
+    "18": {
+      "center": 1.92,
+      "gap": 20.37,
+      "size": 57.41,
+      "ratio": 1.19,
+      "area": 10.22,
+      "weight": 9.0,
+      "dx": 1.04,
+      "dy": 1.21,
+      "offset": 1.6,
+      "contrast": 5.32,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.09,
+      "gap": 21.11,
+      "size": 57.78,
+      "ratio": 1.18,
+      "area": 10.38,
+      "weight": 9.21,
+      "dx": 0.11,
+      "dy": 0.26,
+      "offset": 0.29,
+      "contrast": 5.25,
+      "low": 0.1
+    },
+    "review": [
+      5,
+      5,
+      5,
+      4,
+      4
+    ],
+    "note": "Keep pulse peaks",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "cloudflare": {
+    "classic": false,
+    "18": {
+      "center": 0.95,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 0.93,
+      "area": 14.21,
+      "weight": 12.22,
+      "dx": 0.91,
+      "dy": -1.43,
+      "offset": 1.7,
+      "contrast": 4.22,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.69,
+      "gap": 25.56,
+      "size": 48.89,
+      "ratio": 0.95,
+      "area": 14.04,
+      "weight": 12.15,
+      "dx": -0.02,
+      "dy": -2.31,
+      "offset": 2.31,
+      "contrast": 4.2,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Shield obscures cloud identity",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "gemini": {
+    "classic": true,
+    "18": {
+      "center": 1.31,
+      "gap": 22.22,
+      "size": 53.7,
+      "ratio": 1.0,
+      "area": 8.18,
+      "weight": 6.87,
+      "dx": 0.91,
+      "dy": 0.93,
+      "offset": 1.3,
+      "contrast": 3.85,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.01,
+      "gap": 24.44,
+      "size": 51.11,
+      "ratio": 1.0,
+      "area": 7.86,
+      "weight": 6.64,
+      "dx": -0.01,
+      "dy": 0.03,
+      "offset": 0.03,
+      "contrast": 3.85,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      5,
+      5,
+      5,
+      5
+    ],
+    "note": "Strong star silhouette",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 5
+  },
+  "ollama": {
+    "classic": false,
+    "18": {
+      "center": 0.48,
+      "gap": 18.52,
+      "size": 59.26,
+      "ratio": 0.69,
+      "area": 6.93,
+      "weight": 6.43,
+      "dx": 0.01,
+      "dy": -2.73,
+      "offset": 2.73,
+      "contrast": 19.95,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.04,
+      "gap": 18.89,
+      "size": 57.78,
+      "ratio": 0.67,
+      "area": 6.45,
+      "weight": 6.07,
+      "dx": 0.57,
+      "dy": -2.28,
+      "offset": 2.35,
+      "contrast": 19.95,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      4,
+      3,
+      5,
+      4
+    ],
+    "note": "Check fine facial strokes",
+    "mono": 5,
+    "flags": [],
+    "group": "tall",
+    "form": 2
+  },
+  "micro": {
+    "classic": false,
+    "18": {
+      "center": 0.01,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.0,
+      "area": 20.81,
+      "weight": 18.49,
+      "dx": 0.01,
+      "dy": -0.02,
+      "offset": 0.02,
+      "contrast": 9.33,
+      "low": 10.3
+    },
+    "30": {
+      "center": 0.78,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.0,
+      "area": 21.19,
+      "weight": 18.87,
+      "dx": 0.56,
+      "dy": 0.54,
+      "offset": 0.78,
+      "contrast": 9.33,
+      "low": 9.0
+    },
+    "review": [
+      4,
+      3,
+      4,
+      4,
+      3
+    ],
+    "note": "Disc competes with letter",
+    "mono": 3,
+    "flags": [],
+    "group": "round",
+    "form": 2
+  },
+  "modal": {
+    "classic": false,
+    "18": {
+      "center": 1.25,
+      "gap": 24.07,
+      "size": 48.15,
+      "ratio": 0.88,
+      "area": 9.71,
+      "weight": 9.02,
+      "dx": 0.86,
+      "dy": -1.44,
+      "offset": 1.68,
+      "contrast": 9.84,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.8,
+      "gap": 23.33,
+      "size": 50.0,
+      "ratio": 0.87,
+      "area": 9.95,
+      "weight": 9.31,
+      "dx": 0.45,
+      "dy": -1.86,
+      "offset": 1.91,
+      "contrast": 9.84,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Bolt is generic",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "nanoc": {
+    "classic": false,
+    "18": {
+      "center": 1.49,
+      "gap": 25.93,
+      "size": 46.3,
+      "ratio": 0.84,
+      "area": 13.51,
+      "weight": 11.81,
+      "dx": -1.32,
+      "dy": 2.73,
+      "offset": 3.03,
+      "contrast": 5.34,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.12,
+      "gap": 25.56,
+      "size": 47.78,
+      "ratio": 0.86,
+      "area": 13.96,
+      "weight": 12.41,
+      "dx": -1.73,
+      "dy": 2.43,
+      "offset": 2.98,
+      "contrast": 5.34,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Fold reads as file",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "nomad": {
+    "classic": false,
+    "18": {
+      "center": 0.67,
+      "gap": 25.93,
+      "size": 48.15,
+      "ratio": 0.85,
+      "area": 11.87,
+      "weight": 10.34,
+      "dx": -0.01,
+      "dy": -2.23,
+      "offset": 2.23,
+      "contrast": 4.86,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.06,
+      "gap": 24.44,
+      "size": 50.0,
+      "ratio": 0.84,
+      "area": 12.56,
+      "weight": 11.02,
+      "dx": -0.04,
+      "dy": -2.23,
+      "offset": 2.23,
+      "contrast": 4.92,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Reads as location",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "sqlite": {
+    "classic": false,
+    "18": {
+      "center": 0.0,
+      "gap": 27.78,
+      "size": 44.44,
+      "ratio": 1.0,
+      "area": 14.71,
+      "weight": 12.98,
+      "dx": 0.0,
+      "dy": -0.0,
+      "offset": 0.0,
+      "contrast": 5.64,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.79,
+      "gap": 26.67,
+      "size": 45.56,
+      "ratio": 0.95,
+      "area": 14.98,
+      "weight": 13.42,
+      "dx": 0.55,
+      "dy": 0.55,
+      "offset": 0.78,
+      "contrast": 5.7,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Server lacks database cue",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "oxide": {
+    "classic": false,
+    "18": {
+      "center": 0.0,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.0,
+      "area": 25.94,
+      "weight": 20.86,
+      "dx": -0.0,
+      "dy": 0.0,
+      "offset": 0.0,
+      "contrast": 5.14,
+      "low": 35.8
+    },
+    "30": {
+      "center": 0.79,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.0,
+      "area": 26.32,
+      "weight": 21.81,
+      "dx": 0.55,
+      "dy": 0.56,
+      "offset": 0.79,
+      "contrast": 5.14,
+      "low": 32.4
+    },
+    "review": [
+      4,
+      4,
+      4,
+      3,
+      4
+    ],
+    "note": "Server slots need contrast",
+    "mono": 3,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "crystal": {
+    "classic": false,
+    "18": {
+      "center": 1.31,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.0,
+      "area": 11.33,
+      "weight": 10.71,
+      "dx": 0.92,
+      "dy": 0.92,
+      "offset": 1.3,
+      "contrast": 13.04,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.78,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 0.96,
+      "area": 11.61,
+      "weight": 11.04,
+      "dx": 0.55,
+      "dy": 0.55,
+      "offset": 0.78,
+      "contrast": 13.04,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Diamond lacks unique detail",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "proto": {
+    "classic": false,
+    "18": {
+      "center": 1.05,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.0,
+      "area": 14.92,
+      "weight": 13.42,
+      "dx": 2.43,
+      "dy": -2.51,
+      "offset": 3.49,
+      "contrast": 6.46,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.3,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.0,
+      "area": 15.14,
+      "weight": 13.71,
+      "dx": 2.98,
+      "dy": -1.96,
+      "offset": 3.56,
+      "contrast": 6.5,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      4,
+      4
+    ],
+    "note": "Keep asymmetric star",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "github": {
+    "classic": true,
+    "18": {
+      "center": 1.43,
+      "gap": 18.52,
+      "size": 61.11,
+      "ratio": 1.03,
+      "area": 15.95,
+      "weight": 15.14,
+      "dx": 1.48,
+      "dy": -1.23,
+      "offset": 1.93,
+      "contrast": 13.78,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.68,
+      "gap": 20.0,
+      "size": 60.0,
+      "ratio": 1.04,
+      "area": 15.4,
+      "weight": 14.7,
+      "dx": 0.56,
+      "dy": -2.21,
+      "offset": 2.28,
+      "contrast": 13.78,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "note": "Preserve ear cutouts",
+    "mono": 5,
+    "flags": [],
+    "group": "round",
+    "form": 5
+  },
+  "gitlab": {
+    "classic": false,
+    "18": {
+      "center": 0.96,
+      "gap": 25.93,
+      "size": 48.15,
+      "ratio": 1.13,
+      "area": 12.48,
+      "weight": 10.83,
+      "dx": -0.87,
+      "dy": 0.92,
+      "offset": 1.26,
+      "contrast": 4.82,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.66,
+      "gap": 25.56,
+      "size": 48.89,
+      "ratio": 1.07,
+      "area": 12.86,
+      "weight": 11.27,
+      "dx": -1.2,
+      "dy": 0.54,
+      "offset": 1.32,
+      "contrast": 4.79,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Playback cue obscures fox",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "stripe": {
+    "classic": false,
+    "18": {
+      "center": 0.0,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.0,
+      "area": 26.53,
+      "weight": 20.7,
+      "dx": -0.01,
+      "dy": -0.01,
+      "offset": 0.01,
+      "contrast": 5.33,
+      "low": 24.8
+    },
+    "30": {
+      "center": 0.78,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.0,
+      "area": 26.91,
+      "weight": 20.88,
+      "dx": 0.55,
+      "dy": 0.55,
+      "offset": 0.78,
+      "contrast": 5.33,
+      "low": 23.1
+    },
+    "review": [
+      4,
+      2,
+      4,
+      3,
+      2
+    ],
+    "note": "Remove violet inset",
+    "mono": 3,
+    "flags": [
+      "nested"
+    ],
+    "group": "regular",
+    "form": 2
+  },
+  "redis": {
+    "classic": false,
+    "18": {
+      "center": 1.19,
+      "gap": 25.93,
+      "size": 46.3,
+      "ratio": 0.88,
+      "area": 13.88,
+      "weight": 12.15,
+      "dx": -0.77,
+      "dy": -0.42,
+      "offset": 0.87,
+      "contrast": 5.25,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.41,
+      "gap": 26.67,
+      "size": 46.67,
+      "ratio": 0.88,
+      "area": 13.75,
+      "weight": 12.12,
+      "dx": -1.7,
+      "dy": -1.32,
+      "offset": 2.15,
+      "contrast": 5.23,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Generic R",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "vagrant": {
+    "classic": false,
+    "18": {
+      "center": 0.94,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.08,
+      "area": 11.11,
+      "weight": 9.95,
+      "dx": 0.92,
+      "dy": 2.71,
+      "offset": 2.86,
+      "contrast": 6.25,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.73,
+      "gap": 24.44,
+      "size": 50.0,
+      "ratio": 1.1,
+      "area": 11.43,
+      "weight": 10.3,
+      "dx": 0.55,
+      "dy": 2.32,
+      "offset": 2.38,
+      "contrast": 6.25,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Tent lacks brand cue",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "sleep": {
+    "classic": false,
+    "18": {
+      "center": 0.59,
+      "gap": 25.93,
+      "size": 46.3,
+      "ratio": 0.96,
+      "area": 12.16,
+      "weight": 11.35,
+      "dx": -2.36,
+      "dy": 2.33,
+      "offset": 3.32,
+      "contrast": 10.13,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.78,
+      "gap": 25.56,
+      "size": 47.78,
+      "ratio": 0.95,
+      "area": 12.37,
+      "weight": 11.6,
+      "dx": -1.84,
+      "dy": 2.91,
+      "offset": 3.45,
+      "contrast": 10.17,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "note": "Clear crescent",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "sofka": {
+    "classic": false,
+    "18": {
+      "center": 1.03,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 0.93,
+      "area": 11.1,
+      "weight": 10.22,
+      "dx": 0.92,
+      "dy": 3.7,
+      "offset": 3.82,
+      "contrast": 9.73,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.83,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 0.91,
+      "area": 11.45,
+      "weight": 10.64,
+      "dx": 0.55,
+      "dy": 3.37,
+      "offset": 3.41,
+      "contrast": 9.81,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Preserve cluster spacing",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "swift": {
+    "classic": false,
+    "18": {
+      "center": 1.05,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.17,
+      "area": 10.14,
+      "weight": 8.71,
+      "dx": 1.0,
+      "dy": -0.66,
+      "offset": 1.2,
+      "contrast": 4.67,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.57,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.27,
+      "area": 10.41,
+      "weight": 9.05,
+      "dx": 0.6,
+      "dy": -1.09,
+      "offset": 1.24,
+      "contrast": 4.66,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Gauge lacks bird cue",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "kotlin": {
+    "classic": false,
+    "18": {
+      "center": 2.41,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 0.96,
+      "area": 20.02,
+      "weight": 17.51,
+      "dx": -5.86,
+      "dy": 0.05,
+      "offset": 5.86,
+      "contrast": 4.46,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.7,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 0.98,
+      "area": 20.31,
+      "weight": 17.81,
+      "dx": -5.35,
+      "dy": 0.6,
+      "offset": 5.38,
+      "contrast": 4.47,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "note": "Retain angular silhouette",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "zed-delta": {
+    "classic": false,
+    "18": {
+      "center": 1.31,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.17,
+      "area": 10.57,
+      "weight": 9.13,
+      "dx": 0.92,
+      "dy": 0.92,
+      "offset": 1.31,
+      "contrast": 4.94,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.0,
+      "gap": 25.56,
+      "size": 48.89,
+      "ratio": 1.16,
+      "area": 10.42,
+      "weight": 9.14,
+      "dx": -0.0,
+      "dy": -0.01,
+      "offset": 0.01,
+      "contrast": 4.94,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Bars resemble generic code",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "tessl": {
+    "classic": false,
+    "18": {
+      "center": 1.33,
+      "gap": 27.78,
+      "size": 42.59,
+      "ratio": 1.0,
+      "area": 11.1,
+      "weight": 10.23,
+      "dx": 0.39,
+      "dy": 1.47,
+      "offset": 1.52,
+      "contrast": 10.23,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.22,
+      "gap": 27.78,
+      "size": 44.44,
+      "ratio": 1.0,
+      "area": 11.57,
+      "weight": 10.86,
+      "dx": -0.52,
+      "dy": 0.52,
+      "offset": 0.74,
+      "contrast": 10.23,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Keep round corner cell",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "postgres": {
+    "classic": false,
+    "18": {
+      "center": 2.27,
+      "gap": 24.07,
+      "size": 46.3,
+      "ratio": 0.84,
+      "area": 11.92,
+      "weight": 10.56,
+      "dx": -1.14,
+      "dy": -1.11,
+      "offset": 1.59,
+      "contrast": 5.82,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.79,
+      "gap": 24.44,
+      "size": 47.78,
+      "ratio": 0.81,
+      "area": 11.73,
+      "weight": 10.47,
+      "dx": -2.04,
+      "dy": -2.01,
+      "offset": 2.87,
+      "contrast": 5.8,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "P lacks elephant cue",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "typst": {
+    "classic": false,
+    "18": {
+      "center": 0.59,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 0.57,
+      "area": 6.95,
+      "weight": 5.93,
+      "dx": -1.85,
+      "dy": 0.67,
+      "offset": 1.97,
+      "contrast": 4.28,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.57,
+      "gap": 25.56,
+      "size": 48.89,
+      "ratio": 0.59,
+      "area": 6.5,
+      "weight": 5.59,
+      "dx": -1.78,
+      "dy": 0.67,
+      "offset": 1.9,
+      "contrast": 4.34,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      4
+    ],
+    "note": "Keep terminal curve",
+    "mono": 3,
+    "flags": [],
+    "group": "tall",
+    "form": 2
+  },
+  "poolside-icon": {
+    "classic": false,
+    "18": {
+      "center": 0.78,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.23,
+      "area": 8.19,
+      "weight": 7.39,
+      "dx": 0.44,
+      "dy": 0.02,
+      "offset": 0.44,
+      "contrast": 6.81,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.41,
+      "gap": 24.44,
+      "size": 50.0,
+      "ratio": 1.18,
+      "area": 8.41,
+      "weight": 7.66,
+      "dx": 0.02,
+      "dy": -0.44,
+      "offset": 0.44,
+      "contrast": 6.9,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      4,
+      4
+    ],
+    "note": "Preserve wave gap",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "elixir": {
+    "classic": false,
+    "18": {
+      "center": 4.95,
+      "gap": 11.11,
+      "size": 75.93,
+      "ratio": 2.41,
+      "area": 6.9,
+      "weight": 5.95,
+      "dx": -13.59,
+      "dy": 2.74,
+      "offset": 13.87,
+      "contrast": 5.76,
+      "low": 15.9
+    },
+    "30": {
+      "center": 3.93,
+      "gap": 11.11,
+      "size": 76.67,
+      "ratio": 2.46,
+      "area": 6.63,
+      "weight": 5.89,
+      "dx": -13.04,
+      "dy": 3.2,
+      "offset": 13.42,
+      "contrast": 5.76,
+      "low": 12.8
+    },
+    "review": [
+      3,
+      3,
+      2,
+      3,
+      2
+    ],
+    "note": "Drop tiny wordmark",
+    "mono": 3,
+    "flags": [
+      "loss"
+    ],
+    "group": "wide",
+    "form": 2
+  },
+  "vakna": {
+    "classic": false,
+    "18": {
+      "center": 1.08,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.08,
+      "area": 10.9,
+      "weight": 9.51,
+      "dx": 0.92,
+      "dy": -0.28,
+      "offset": 0.96,
+      "contrast": 5.01,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.04,
+      "gap": 25.56,
+      "size": 48.89,
+      "ratio": 1.07,
+      "area": 10.73,
+      "weight": 9.44,
+      "dx": -0.0,
+      "dy": -1.15,
+      "offset": 1.15,
+      "contrast": 4.92,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Generic V",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "vault": {
+    "classic": false,
+    "18": {
+      "center": 1.36,
+      "gap": 25.93,
+      "size": 46.3,
+      "ratio": 1.0,
+      "area": 13.04,
+      "weight": 12.07,
+      "dx": 0.92,
+      "dy": 1.17,
+      "offset": 1.49,
+      "contrast": 8.92,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.08,
+      "gap": 26.67,
+      "size": 46.67,
+      "ratio": 1.0,
+      "area": 13.62,
+      "weight": 12.63,
+      "dx": -0.04,
+      "dy": 0.27,
+      "offset": 0.27,
+      "contrast": 8.94,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      4,
+      4
+    ],
+    "note": "Retain keyhole",
+    "mono": 5,
+    "flags": [],
+    "group": "round",
+    "form": 2
+  },
+  "waypoint": {
+    "classic": false,
+    "18": {
+      "center": 0.74,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.0,
+      "area": 9.7,
+      "weight": 8.51,
+      "dx": -0.47,
+      "dy": -0.36,
+      "offset": 0.6,
+      "contrast": 5.11,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.21,
+      "gap": 24.44,
+      "size": 50.0,
+      "ratio": 1.0,
+      "area": 10.0,
+      "weight": 8.83,
+      "dx": -0.84,
+      "dy": -0.76,
+      "offset": 1.13,
+      "contrast": 5.05,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Check diagonal connections",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "planetscale": {
+    "classic": false,
+    "18": {
+      "center": 1.12,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.0,
+      "area": 15.82,
+      "weight": 15.09,
+      "dx": -1.88,
+      "dy": -3.22,
+      "offset": 3.73,
+      "contrast": 14.55,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.42,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.0,
+      "area": 16.06,
+      "weight": 15.38,
+      "dx": -1.36,
+      "dy": -2.68,
+      "offset": 3.01,
+      "contrast": 14.94,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      4
+    ],
+    "note": "Preserve slash channels",
+    "mono": 5,
+    "flags": [],
+    "group": "round",
+    "form": 2
+  },
+  "terraform": {
+    "classic": false,
+    "18": {
+      "center": 1.93,
+      "gap": 24.07,
+      "size": 48.15,
+      "ratio": 0.81,
+      "area": 12.21,
+      "weight": 11.0,
+      "dx": 0.92,
+      "dy": 1.33,
+      "offset": 1.62,
+      "contrast": 6.76,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.86,
+      "gap": 24.44,
+      "size": 50.0,
+      "ratio": 0.78,
+      "area": 12.56,
+      "weight": 11.37,
+      "dx": 0.55,
+      "dy": 0.89,
+      "offset": 1.04,
+      "contrast": 6.74,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Spade lacks cube cue",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "claude": {
+    "classic": true,
+    "18": {
+      "center": 1.39,
+      "gap": 18.52,
+      "size": 61.11,
+      "ratio": 1.0,
+      "area": 14.84,
+      "weight": 11.85,
+      "dx": 1.98,
+      "dy": -0.05,
+      "offset": 1.98,
+      "contrast": 3.25,
+      "low": 16.8
+    },
+    "30": {
+      "center": 0.43,
+      "gap": 20.0,
+      "size": 60.0,
+      "ratio": 1.0,
+      "area": 14.32,
+      "weight": 11.62,
+      "dx": 1.05,
+      "dy": -0.96,
+      "offset": 1.42,
+      "contrast": 3.25,
+      "low": 16.3
+    },
+    "review": [
+      4,
+      4,
+      4,
+      5,
+      5
+    ],
+    "note": "Check light ray tips",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 5
+  },
+  "terminal": {
+    "classic": true,
+    "18": {
+      "center": 5.55,
+      "gap": 24.07,
+      "size": 46.3,
+      "ratio": 1.47,
+      "area": 2.49,
+      "weight": 2.32,
+      "dx": -1.74,
+      "dy": 7.08,
+      "offset": 7.3,
+      "contrast": 13.78,
+      "low": 0.0
+    },
+    "30": {
+      "center": 4.62,
+      "gap": 24.44,
+      "size": 46.67,
+      "ratio": 1.45,
+      "area": 2.59,
+      "weight": 2.44,
+      "dx": -2.33,
+      "dy": 6.07,
+      "offset": 6.5,
+      "contrast": 13.78,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      3,
+      4,
+      4
+    ],
+    "note": "Enlarge thin prompt",
+    "mono": 5,
+    "flags": [],
+    "group": "wide",
+    "form": 5
+  },
+  "xcode": {
+    "classic": false,
+    "18": {
+      "center": 1.79,
+      "gap": 24.07,
+      "size": 48.15,
+      "ratio": 1.0,
+      "area": 13.69,
+      "weight": 11.98,
+      "dx": 0.17,
+      "dy": 1.66,
+      "offset": 1.66,
+      "contrast": 5.0,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.86,
+      "gap": 25.56,
+      "size": 47.78,
+      "ratio": 1.0,
+      "area": 13.5,
+      "weight": 11.87,
+      "dx": -0.72,
+      "dy": 0.72,
+      "offset": 1.02,
+      "contrast": 4.95,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Tools merge into X",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "gradle": {
+    "classic": false,
+    "18": {
+      "center": 1.66,
+      "gap": 20.37,
+      "size": 59.26,
+      "ratio": 1.39,
+      "area": 14.15,
+      "weight": 13.45,
+      "dx": -1.23,
+      "dy": 3.24,
+      "offset": 3.46,
+      "contrast": 13.58,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.27,
+      "gap": 20.0,
+      "size": 58.89,
+      "ratio": 1.36,
+      "area": 14.32,
+      "weight": 13.66,
+      "dx": -0.67,
+      "dy": 2.9,
+      "offset": 2.97,
+      "contrast": 13.73,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      4,
+      5,
+      4
+    ],
+    "note": "Protect trunk gap",
+    "mono": 5,
+    "flags": [],
+    "group": "wide",
+    "form": 2
+  },
+  "consul": {
+    "classic": false,
+    "18": {
+      "center": 0.96,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.0,
+      "area": 10.92,
+      "weight": 9.62,
+      "dx": 0.92,
+      "dy": 2.95,
+      "offset": 3.09,
+      "contrast": 5.38,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.57,
+      "gap": 24.44,
+      "size": 48.89,
+      "ratio": 1.02,
+      "area": 10.79,
+      "weight": 9.54,
+      "dx": -0.0,
+      "dy": 2.0,
+      "offset": 2.0,
+      "contrast": 5.37,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Preserve node spacing",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "hugging-face": {
+    "classic": false,
+    "18": {
+      "center": 1.31,
+      "gap": 25.93,
+      "size": 46.3,
+      "ratio": 0.92,
+      "area": 13.01,
+      "weight": 11.98,
+      "dx": 0.93,
+      "dy": 0.93,
+      "offset": 1.31,
+      "contrast": 8.2,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.0,
+      "gap": 26.67,
+      "size": 46.67,
+      "ratio": 0.9,
+      "area": 12.83,
+      "weight": 11.91,
+      "dx": -0.0,
+      "dy": 0.0,
+      "offset": 0.0,
+      "contrast": 8.16,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "H lacks face cue",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "ladybird": {
+    "classic": false,
+    "18": {
+      "center": 0.03,
+      "gap": 20.37,
+      "size": 59.26,
+      "ratio": 1.23,
+      "area": 10.21,
+      "weight": 7.71,
+      "dx": 0.07,
+      "dy": -0.06,
+      "offset": 0.1,
+      "contrast": 3.9,
+      "low": 34.0
+    },
+    "30": {
+      "center": 0.78,
+      "gap": 20.0,
+      "size": 58.89,
+      "ratio": 1.23,
+      "area": 10.36,
+      "weight": 8.1,
+      "dx": 0.55,
+      "dy": 0.55,
+      "offset": 0.78,
+      "contrast": 4.06,
+      "low": 33.1
+    },
+    "review": [
+      4,
+      3,
+      2,
+      4,
+      2
+    ],
+    "note": "Thin loops fade",
+    "mono": 3,
+    "flags": [
+      "contrast"
+    ],
+    "group": "regular",
+    "form": 2
+  },
+  "vite-plus": {
+    "classic": false,
+    "18": {
+      "center": 1.13,
+      "gap": 18.52,
+      "size": 61.11,
+      "ratio": 1.74,
+      "area": 9.68,
+      "weight": 8.57,
+      "dx": -1.47,
+      "dy": -1.12,
+      "offset": 1.85,
+      "contrast": 5.28,
+      "low": 3.6
+    },
+    "30": {
+      "center": 1.01,
+      "gap": 18.89,
+      "size": 61.11,
+      "ratio": 1.72,
+      "area": 9.66,
+      "weight": 8.69,
+      "dx": -1.34,
+      "dy": -2.09,
+      "offset": 2.49,
+      "contrast": 5.58,
+      "low": 1.0
+    },
+    "review": [
+      4,
+      4,
+      4,
+      4,
+      4
+    ],
+    "note": "Keep plus distinct",
+    "mono": 5,
+    "flags": [],
+    "group": "wide",
+    "form": 2
+  },
+  "kakoune": {
+    "classic": false,
+    "18": {
+      "center": 1.34,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.0,
+      "area": 14.28,
+      "weight": 12.29,
+      "dx": 0.97,
+      "dy": 1.02,
+      "offset": 1.41,
+      "contrast": 4.83,
+      "low": 11.1
+    },
+    "30": {
+      "center": 0.02,
+      "gap": 24.44,
+      "size": 51.11,
+      "ratio": 1.0,
+      "area": 14.86,
+      "weight": 12.88,
+      "dx": 0.04,
+      "dy": 0.06,
+      "offset": 0.07,
+      "contrast": 4.85,
+      "low": 10.2
+    },
+    "review": [
+      3,
+      4,
+      3,
+      4,
+      3
+    ],
+    "note": "Simplify facet shadows",
+    "mono": 3,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "d2": {
+    "classic": false,
+    "18": {
+      "center": 0.08,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.0,
+      "area": 21.22,
+      "weight": 19.72,
+      "dx": -0.03,
+      "dy": 0.28,
+      "offset": 0.28,
+      "contrast": 10.44,
+      "low": 1.9
+    },
+    "30": {
+      "center": 0.74,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.0,
+      "area": 21.93,
+      "weight": 20.45,
+      "dx": -0.41,
+      "dy": 0.47,
+      "offset": 0.62,
+      "contrast": 10.74,
+      "low": 1.8
+    },
+    "review": [
+      3,
+      2,
+      3,
+      3,
+      2
+    ],
+    "note": "Remove white disc",
+    "mono": 3,
+    "flags": [
+      "nested"
+    ],
+    "group": "round",
+    "form": 2
+  },
+  "fm": {
+    "classic": false,
+    "18": {
+      "center": 1.31,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.29,
+      "area": 13.27,
+      "weight": 11.98,
+      "dx": 0.92,
+      "dy": 0.93,
+      "offset": 1.31,
+      "contrast": 6.37,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.79,
+      "gap": 24.44,
+      "size": 50.0,
+      "ratio": 1.22,
+      "area": 14.49,
+      "weight": 13.12,
+      "dx": 0.55,
+      "dy": 0.56,
+      "offset": 0.78,
+      "contrast": 6.48,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Preserve chip cutout",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "fx": {
+    "classic": false,
+    "18": {
+      "center": 0.97,
+      "gap": 24.07,
+      "size": 48.15,
+      "ratio": 1.13,
+      "area": 10.42,
+      "weight": 9.83,
+      "dx": -1.18,
+      "dy": 1.34,
+      "offset": 1.79,
+      "contrast": 12.85,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.83,
+      "gap": 24.44,
+      "size": 47.78,
+      "ratio": 1.08,
+      "area": 10.74,
+      "weight": 10.21,
+      "dx": -1.69,
+      "dy": 0.94,
+      "offset": 1.93,
+      "contrast": 13.4,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Keep both bars",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "go": {
+    "classic": false,
+    "18": {
+      "center": 0.98,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.04,
+      "area": 22.61,
+      "weight": 18.77,
+      "dx": 0.02,
+      "dy": 1.11,
+      "offset": 1.11,
+      "contrast": 9.07,
+      "low": 19.7
+    },
+    "30": {
+      "center": 1.76,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.04,
+      "area": 22.94,
+      "weight": 19.06,
+      "dx": 0.56,
+      "dy": 1.67,
+      "offset": 1.76,
+      "contrast": 9.46,
+      "low": 24.2
+    },
+    "review": [
+      4,
+      3,
+      3,
+      5,
+      3
+    ],
+    "note": "Simplify eyes and hair",
+    "mono": 3,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "hx": {
+    "classic": false,
+    "18": {
+      "center": 0.0,
+      "gap": 20.37,
+      "size": 59.26,
+      "ratio": 0.62,
+      "area": 12.82,
+      "weight": 11.26,
+      "dx": -0.0,
+      "dy": 0.0,
+      "offset": 0.0,
+      "contrast": 5.38,
+      "low": 0.9
+    },
+    "30": {
+      "center": 1.24,
+      "gap": 20.0,
+      "size": 58.89,
+      "ratio": 0.64,
+      "area": 13.0,
+      "weight": 11.51,
+      "dx": 1.11,
+      "dy": 0.56,
+      "offset": 1.24,
+      "contrast": 5.36,
+      "low": 0.7
+    },
+    "review": [
+      5,
+      4,
+      4,
+      5,
+      4
+    ],
+    "note": "Preserve ribbon breaks",
+    "mono": 3,
+    "flags": [],
+    "group": "tall",
+    "form": 2
+  },
+  "jj": {
+    "classic": false,
+    "18": {
+      "center": 0.0,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.0,
+      "area": 25.29,
+      "weight": 21.82,
+      "dx": -0.0,
+      "dy": -0.0,
+      "offset": 0.0,
+      "contrast": 5.94,
+      "low": 15.7
+    },
+    "30": {
+      "center": 0.79,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.0,
+      "area": 25.6,
+      "weight": 21.93,
+      "dx": 0.55,
+      "dy": 0.56,
+      "offset": 0.79,
+      "contrast": 6.69,
+      "low": 16.6
+    },
+    "review": [
+      3,
+      2,
+      2,
+      3,
+      2
+    ],
+    "note": "Remove backdrop and simplify birds",
+    "mono": 3,
+    "flags": [
+      "nested",
+      "loss"
+    ],
+    "group": "regular",
+    "form": 2
+  },
+  "pi": {
+    "classic": true,
+    "18": {
+      "center": 0.58,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.0,
+      "area": 16.33,
+      "weight": 14.98,
+      "dx": -2.93,
+      "dy": -0.4,
+      "offset": 2.96,
+      "contrast": 7.96,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.13,
+      "gap": 24.44,
+      "size": 51.11,
+      "ratio": 1.02,
+      "area": 15.63,
+      "weight": 14.49,
+      "dx": -3.75,
+      "dy": -1.25,
+      "offset": 3.95,
+      "contrast": 7.96,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "note": "Retain stepped P",
+    "mono": 5,
+    "flags": [],
+    "group": "solid",
+    "form": 5
+  },
+  "uv": {
+    "classic": false,
+    "18": {
+      "center": 1.1,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.0,
+      "area": 24.08,
+      "weight": 21.56,
+      "dx": -0.58,
+      "dy": -0.29,
+      "offset": 0.65,
+      "contrast": 5.67,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.1,
+      "gap": 24.44,
+      "size": 51.11,
+      "ratio": 1.0,
+      "area": 24.36,
+      "weight": 22.01,
+      "dx": -0.06,
+      "dy": 0.31,
+      "offset": 0.32,
+      "contrast": 5.67,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      4,
+      4,
+      4
+    ],
+    "note": "Protect narrow slot",
+    "mono": 3,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "amp": {
+    "classic": true,
+    "18": {
+      "center": 2.25,
+      "gap": 24.07,
+      "size": 48.15,
+      "ratio": 1.04,
+      "area": 9.34,
+      "weight": 8.46,
+      "dx": 2.44,
+      "dy": 1.07,
+      "offset": 2.66,
+      "contrast": 6.82,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.23,
+      "gap": 25.56,
+      "size": 46.67,
+      "ratio": 1.05,
+      "area": 9.0,
+      "weight": 8.19,
+      "dx": 1.49,
+      "dy": -0.0,
+      "offset": 1.49,
+      "contrast": 6.82,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "note": "Preserve slash spacing",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 5
+  },
+  "bat": {
+    "classic": false,
+    "18": {
+      "center": 1.21,
+      "gap": 31.48,
+      "size": 35.19,
+      "ratio": 0.68,
+      "area": 6.45,
+      "weight": 5.85,
+      "dx": -0.2,
+      "dy": 1.38,
+      "offset": 1.39,
+      "contrast": 11.56,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.63,
+      "gap": 32.22,
+      "size": 34.44,
+      "ratio": 0.74,
+      "area": 6.55,
+      "weight": 6.04,
+      "dx": -0.69,
+      "dy": -0.7,
+      "offset": 0.98,
+      "contrast": 11.66,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Generic B",
+    "mono": 5,
+    "flags": [],
+    "group": "tall",
+    "form": 2
+  },
+  "bun": {
+    "classic": true,
+    "18": {
+      "center": 1.78,
+      "gap": 18.52,
+      "size": 61.11,
+      "ratio": 1.14,
+      "area": 21.7,
+      "weight": 20.71,
+      "dx": 0.91,
+      "dy": 2.91,
+      "offset": 3.05,
+      "contrast": 13.78,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.6,
+      "gap": 20.0,
+      "size": 60.0,
+      "ratio": 1.12,
+      "area": 20.93,
+      "weight": 20.03,
+      "dx": -0.01,
+      "dy": 1.99,
+      "offset": 1.99,
+      "contrast": 13.78,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      4,
+      5,
+      5
+    ],
+    "note": "Protect hairlines",
+    "mono": 5,
+    "flags": [],
+    "group": "round",
+    "form": 5
+  },
+  "e2b": {
+    "classic": false,
+    "18": {
+      "center": 1.18,
+      "gap": 31.48,
+      "size": 35.19,
+      "ratio": 1.12,
+      "area": 8.54,
+      "weight": 8.22,
+      "dx": 0.27,
+      "dy": 0.93,
+      "offset": 0.96,
+      "contrast": 20.5,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.18,
+      "gap": 33.33,
+      "size": 33.33,
+      "ratio": 1.15,
+      "area": 8.08,
+      "weight": 7.79,
+      "dx": -0.59,
+      "dy": 0.0,
+      "offset": 0.59,
+      "contrast": 20.44,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      4,
+      4
+    ],
+    "note": "Retain E gaps",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "cua": {
+    "classic": false,
+    "18": {
+      "center": 1.42,
+      "gap": 14.81,
+      "size": 70.37,
+      "ratio": 1.06,
+      "area": 11.35,
+      "weight": 9.79,
+      "dx": -0.09,
+      "dy": 4.75,
+      "offset": 4.75,
+      "contrast": 5.98,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.41,
+      "gap": 15.56,
+      "size": 67.78,
+      "ratio": 1.05,
+      "area": 10.73,
+      "weight": 9.48,
+      "dx": -0.09,
+      "dy": 4.55,
+      "offset": 4.55,
+      "contrast": 6.01,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      4,
+      4,
+      5,
+      4
+    ],
+    "note": "Check outline and eyes",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "git": {
+    "classic": true,
+    "18": {
+      "center": 1.32,
+      "gap": 18.52,
+      "size": 61.11,
+      "ratio": 1.0,
+      "area": 17.11,
+      "weight": 14.41,
+      "dx": 0.37,
+      "dy": 1.43,
+      "offset": 1.48,
+      "contrast": 3.89,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.22,
+      "gap": 20.0,
+      "size": 60.0,
+      "ratio": 1.0,
+      "area": 16.48,
+      "weight": 14.01,
+      "dx": -0.54,
+      "dy": 0.48,
+      "offset": 0.72,
+      "contrast": 3.89,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "note": "Preserve branch dots",
+    "mono": 5,
+    "flags": [],
+    "group": "solid",
+    "form": 5
+  },
+  "gnu": {
+    "classic": false,
+    "18": {
+      "center": 4.29,
+      "gap": 14.81,
+      "size": 57.41,
+      "ratio": 0.94,
+      "area": 6.98,
+      "weight": 5.88,
+      "dx": 1.05,
+      "dy": -1.2,
+      "offset": 1.59,
+      "contrast": 18.02,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.81,
+      "gap": 15.56,
+      "size": 62.22,
+      "ratio": 1.02,
+      "area": 7.31,
+      "weight": 6.49,
+      "dx": 0.08,
+      "dy": -3.03,
+      "offset": 3.03,
+      "contrast": 18.55,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      3,
+      2,
+      4,
+      3
+    ],
+    "note": "Horn hatching merges",
+    "mono": 5,
+    "flags": [
+      "loss"
+    ],
+    "group": "regular",
+    "form": 2
+  },
+  "k9s": {
+    "classic": false,
+    "18": {
+      "center": 2.0,
+      "gap": 31.48,
+      "size": 35.19,
+      "ratio": 0.79,
+      "area": 5.74,
+      "weight": 5.45,
+      "dx": -0.78,
+      "dy": 1.31,
+      "offset": 1.52,
+      "contrast": 16.57,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.99,
+      "gap": 32.22,
+      "size": 34.44,
+      "ratio": 0.81,
+      "area": 5.8,
+      "weight": 5.53,
+      "dx": -1.3,
+      "dy": -0.76,
+      "offset": 1.51,
+      "contrast": 16.27,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Generic K",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "log": {
+    "classic": false,
+    "18": {
+      "center": 0.47,
+      "gap": 27.78,
+      "size": 44.44,
+      "ratio": 1.09,
+      "area": 10.53,
+      "weight": 9.71,
+      "dx": -0.02,
+      "dy": -1.58,
+      "offset": 1.58,
+      "contrast": 9.34,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.49,
+      "gap": 26.67,
+      "size": 46.67,
+      "ratio": 1.11,
+      "area": 11.04,
+      "weight": 10.27,
+      "dx": -0.05,
+      "dy": -1.62,
+      "offset": 1.62,
+      "contrast": 9.45,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      4,
+      4
+    ],
+    "note": "Keep staggered bars",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "nix": {
+    "classic": false,
+    "18": {
+      "center": 1.27,
+      "gap": 31.48,
+      "size": 35.19,
+      "ratio": 0.79,
+      "area": 6.75,
+      "weight": 6.46,
+      "dx": 0.24,
+      "dy": 1.33,
+      "offset": 1.35,
+      "contrast": 19.13,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.79,
+      "gap": 32.22,
+      "size": 34.44,
+      "ratio": 1.15,
+      "area": 4.1,
+      "weight": 3.5,
+      "dx": 0.55,
+      "dy": 0.56,
+      "offset": 0.78,
+      "contrast": 5.17,
+      "low": 0.4
+    },
+    "review": [
+      4,
+      4,
+      3,
+      4,
+      3
+    ],
+    "note": "Enlarge snowflake",
+    "mono": 3,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "omp": {
+    "classic": true,
+    "18": {
+      "center": 0.71,
+      "gap": 20.37,
+      "size": 55.56,
+      "ratio": 0.9,
+      "area": 14.4,
+      "weight": 11.95,
+      "dx": -0.57,
+      "dy": -6.06,
+      "offset": 6.09,
+      "contrast": 3.63,
+      "low": 0.0
+    },
+    "30": {
+      "center": 2.19,
+      "gap": 22.22,
+      "size": 55.56,
+      "ratio": 0.92,
+      "area": 13.98,
+      "weight": 11.77,
+      "dx": -1.49,
+      "dy": -7.15,
+      "offset": 7.31,
+      "contrast": 3.63,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "note": "Reference full field and white mark",
+    "mono": 5,
+    "flags": [],
+    "group": "solid",
+    "form": 5
+  },
+  "php": {
+    "classic": false,
+    "18": {
+      "center": 1.09,
+      "gap": 16.67,
+      "size": 64.81,
+      "ratio": 2.06,
+      "area": 9.15,
+      "weight": 7.92,
+      "dx": 0.37,
+      "dy": -0.44,
+      "offset": 0.58,
+      "contrast": 5.03,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.76,
+      "gap": 16.67,
+      "size": 63.33,
+      "ratio": 2.04,
+      "area": 9.17,
+      "weight": 8.06,
+      "dx": 0.92,
+      "dy": -0.79,
+      "offset": 1.21,
+      "contrast": 5.15,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      4,
+      5,
+      4
+    ],
+    "note": "Preserve p counters",
+    "mono": 5,
+    "flags": [],
+    "group": "wide",
+    "form": 2
+  },
+  "rex": {
+    "classic": false,
+    "18": {
+      "center": 0.48,
+      "gap": 27.78,
+      "size": 44.44,
+      "ratio": 1.09,
+      "area": 14.68,
+      "weight": 12.76,
+      "dx": 1.61,
+      "dy": 0.0,
+      "offset": 1.61,
+      "contrast": 4.85,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.96,
+      "gap": 26.67,
+      "size": 45.56,
+      "ratio": 1.05,
+      "area": 14.99,
+      "weight": 13.23,
+      "dx": 2.16,
+      "dy": 1.66,
+      "offset": 2.73,
+      "contrast": 4.88,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      4
+    ],
+    "note": "Keep panel gutters",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "top": {
+    "classic": false,
+    "18": {
+      "center": 0.24,
+      "gap": 25.93,
+      "size": 46.3,
+      "ratio": 0.96,
+      "area": 11.38,
+      "weight": 10.5,
+      "dx": 0.81,
+      "dy": 2.19,
+      "offset": 2.34,
+      "contrast": 9.89,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.27,
+      "gap": 25.56,
+      "size": 46.67,
+      "ratio": 1.0,
+      "area": 11.99,
+      "weight": 11.22,
+      "dx": 0.83,
+      "dy": 2.24,
+      "offset": 2.38,
+      "contrast": 10.02,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      4,
+      4
+    ],
+    "note": "Keep distinct bar heights",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "vim": {
+    "classic": true,
+    "18": {
+      "center": 1.9,
+      "gap": 18.52,
+      "size": 61.11,
+      "ratio": 1.0,
+      "area": 13.62,
+      "weight": 11.97,
+      "dx": 4.09,
+      "dy": -1.03,
+      "offset": 4.21,
+      "contrast": 6.15,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.44,
+      "gap": 20.0,
+      "size": 58.89,
+      "ratio": 1.02,
+      "area": 13.11,
+      "weight": 11.62,
+      "dx": 3.11,
+      "dy": -1.91,
+      "offset": 3.65,
+      "contrast": 6.15,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      3,
+      3,
+      4,
+      3
+    ],
+    "note": "Small lettering fills in",
+    "mono": 5,
+    "flags": [
+      "overlay-review"
+    ],
+    "group": "regular",
+    "form": 5
+  },
+  "zig": {
+    "classic": false,
+    "18": {
+      "center": 2.06,
+      "gap": 18.52,
+      "size": 61.11,
+      "ratio": 1.18,
+      "area": 16.44,
+      "weight": 14.64,
+      "dx": 1.0,
+      "dy": 1.77,
+      "offset": 2.03,
+      "contrast": 6.5,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.76,
+      "gap": 21.11,
+      "size": 56.67,
+      "ratio": 1.13,
+      "area": 14.32,
+      "weight": 12.84,
+      "dx": 0.59,
+      "dy": 0.37,
+      "offset": 0.7,
+      "contrast": 6.5,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      4,
+      4,
+      5,
+      4
+    ],
+    "note": "Preserve diagonal",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "zsh": {
+    "classic": true,
+    "18": {
+      "center": 2.8,
+      "gap": 18.52,
+      "size": 61.11,
+      "ratio": 1.74,
+      "area": 5.25,
+      "weight": 4.36,
+      "dx": -9.91,
+      "dy": 3.02,
+      "offset": 10.36,
+      "contrast": 4.49,
+      "low": 0.0
+    },
+    "30": {
+      "center": 3.28,
+      "gap": 20.0,
+      "size": 60.0,
+      "ratio": 1.69,
+      "area": 5.04,
+      "weight": 4.29,
+      "dx": -10.76,
+      "dy": 1.95,
+      "offset": 10.94,
+      "contrast": 4.49,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      4,
+      3,
+      4,
+      4
+    ],
+    "note": "Thin underscore drifts",
+    "mono": 5,
+    "flags": [],
+    "group": "wide",
+    "form": 5
+  },
+  "gitchanges": {
+    "classic": false,
+    "18": {
+      "center": 1.48,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.08,
+      "area": 8.29,
+      "weight": 7.22,
+      "dx": -1.28,
+      "dy": 2.7,
+      "offset": 2.99,
+      "contrast": 4.72,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.72,
+      "gap": 24.44,
+      "size": 50.0,
+      "ratio": 1.07,
+      "area": 8.54,
+      "weight": 7.5,
+      "dx": -1.66,
+      "dy": 2.38,
+      "offset": 2.9,
+      "contrast": 4.78,
+      "low": 0.5
+    },
+    "review": [
+      5,
+      5,
+      5,
+      4,
+      4
+    ],
+    "note": "Preserve plus gap",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "tailscale": {
+    "classic": false,
+    "18": {
+      "center": 0.42,
+      "gap": 31.48,
+      "size": 35.19,
+      "ratio": 0.84,
+      "area": 3.75,
+      "weight": 3.57,
+      "dx": 0.04,
+      "dy": -3.56,
+      "offset": 3.56,
+      "contrast": 14.09,
+      "low": 0.0
+    },
+    "30": {
+      "center": 2.14,
+      "gap": 32.22,
+      "size": 34.44,
+      "ratio": 0.81,
+      "area": 3.82,
+      "weight": 3.64,
+      "dx": 0.64,
+      "dy": -5.58,
+      "offset": 5.61,
+      "contrast": 12.63,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "T lacks dot grid",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "boundary": {
+    "classic": false,
+    "18": {
+      "center": 0.62,
+      "gap": 25.93,
+      "size": 44.44,
+      "ratio": 1.0,
+      "area": 15.18,
+      "weight": 13.36,
+      "dx": -0.0,
+      "dy": 2.25,
+      "offset": 2.25,
+      "contrast": 5.28,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.55,
+      "gap": 25.56,
+      "size": 46.67,
+      "ratio": 0.93,
+      "area": 15.43,
+      "weight": 13.71,
+      "dx": 0.54,
+      "dy": 2.77,
+      "offset": 2.82,
+      "contrast": 5.31,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Generic lock",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "bash": {
+    "classic": true,
+    "18": {
+      "center": 1.87,
+      "gap": 20.37,
+      "size": 55.56,
+      "ratio": 0.9,
+      "area": 10.43,
+      "weight": 9.36,
+      "dx": 0.54,
+      "dy": 1.31,
+      "offset": 1.42,
+      "contrast": 7.44,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.52,
+      "gap": 22.22,
+      "size": 54.44,
+      "ratio": 0.94,
+      "area": 10.06,
+      "weight": 9.16,
+      "dx": -0.38,
+      "dy": 0.39,
+      "offset": 0.54,
+      "contrast": 7.44,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      4,
+      5,
+      4
+    ],
+    "note": "Keep prompt open",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 5
+  },
+  "brew": {
+    "classic": false,
+    "18": {
+      "center": 0.97,
+      "gap": 18.52,
+      "size": 59.26,
+      "ratio": 0.59,
+      "area": 14.67,
+      "weight": 12.63,
+      "dx": -0.22,
+      "dy": 1.74,
+      "offset": 1.76,
+      "contrast": 9.53,
+      "low": 14.8
+    },
+    "30": {
+      "center": 0.6,
+      "gap": 18.89,
+      "size": 58.89,
+      "ratio": 0.62,
+      "area": 14.65,
+      "weight": 12.49,
+      "dx": -0.66,
+      "dy": 1.99,
+      "offset": 2.09,
+      "contrast": 9.51,
+      "low": 15.1
+    },
+    "review": [
+      4,
+      4,
+      3,
+      4,
+      3
+    ],
+    "note": "Foam detail merges",
+    "mono": 3,
+    "flags": [],
+    "group": "tall",
+    "form": 2
+  },
+  "btop": {
+    "classic": false,
+    "18": {
+      "center": 0.37,
+      "gap": 20.37,
+      "size": 59.26,
+      "ratio": 0.62,
+      "area": 18.46,
+      "weight": 17.0,
+      "dx": -1.19,
+      "dy": 0.25,
+      "offset": 1.22,
+      "contrast": 9.28,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.35,
+      "gap": 20.0,
+      "size": 60.0,
+      "ratio": 0.59,
+      "area": 19.02,
+      "weight": 17.59,
+      "dx": -1.16,
+      "dy": 0.21,
+      "offset": 1.18,
+      "contrast": 9.06,
+      "low": 0.0
+    },
+    "review": [
+      1,
+      1,
+      2,
+      2,
+      1
+    ],
+    "note": "Remove offset black extrusion",
+    "mono": 3,
+    "flags": [],
+    "group": "tall",
+    "form": 2
+  },
+  "buck": {
+    "classic": false,
+    "18": {
+      "center": 0.45,
+      "gap": 22.22,
+      "size": 51.85,
+      "ratio": 0.82,
+      "area": 6.44,
+      "weight": 5.58,
+      "dx": -1.61,
+      "dy": 2.92,
+      "offset": 3.33,
+      "contrast": 5.44,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.7,
+      "gap": 21.11,
+      "size": 53.33,
+      "ratio": 0.81,
+      "area": 6.66,
+      "weight": 5.87,
+      "dx": -2.05,
+      "dy": 2.96,
+      "offset": 3.6,
+      "contrast": 5.58,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      4,
+      3,
+      4,
+      3
+    ],
+    "note": "Protect antlers",
+    "mono": 3,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "dart": {
+    "classic": false,
+    "18": {
+      "center": 0.0,
+      "gap": 25.93,
+      "size": 48.15,
+      "ratio": 1.0,
+      "area": 12.97,
+      "weight": 11.24,
+      "dx": -0.01,
+      "dy": -0.0,
+      "offset": 0.01,
+      "contrast": 4.9,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.77,
+      "gap": 24.44,
+      "size": 50.0,
+      "ratio": 1.0,
+      "area": 13.12,
+      "weight": 11.47,
+      "dx": 0.53,
+      "dy": 0.53,
+      "offset": 0.75,
+      "contrast": 5.0,
+      "low": 0.2
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Target lacks Dart cue",
+    "mono": 5,
+    "flags": [],
+    "group": "round",
+    "form": 2
+  },
+  "expo": {
+    "classic": false,
+    "18": {
+      "center": 1.57,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 0.78,
+      "area": 13.18,
+      "weight": 12.18,
+      "dx": 0.93,
+      "dy": 2.07,
+      "offset": 2.27,
+      "contrast": 9.67,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.34,
+      "gap": 24.44,
+      "size": 51.11,
+      "ratio": 0.74,
+      "area": 13.12,
+      "weight": 12.3,
+      "dx": -0.0,
+      "dy": 1.14,
+      "offset": 1.14,
+      "contrast": 9.74,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Device shape is generic",
+    "mono": 5,
+    "flags": [],
+    "group": "tall",
+    "form": 2
+  },
+  "fish": {
+    "classic": true,
+    "18": {
+      "center": 1.07,
+      "gap": 22.22,
+      "size": 53.7,
+      "ratio": 1.93,
+      "area": 10.31,
+      "weight": 9.46,
+      "dx": -0.08,
+      "dy": 0.73,
+      "offset": 0.74,
+      "contrast": 7.61,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.1,
+      "gap": 22.22,
+      "size": 54.44,
+      "ratio": 1.88,
+      "area": 9.95,
+      "weight": 9.19,
+      "dx": -1.04,
+      "dy": -0.19,
+      "offset": 1.05,
+      "contrast": 7.61,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "note": "Clear eye and tail",
+    "mono": 5,
+    "flags": [],
+    "group": "wide",
+    "form": 5
+  },
+  "grok": {
+    "classic": false,
+    "18": {
+      "center": 0.0,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.27,
+      "area": 11.17,
+      "weight": 10.54,
+      "dx": 0.0,
+      "dy": -0.0,
+      "offset": 0.0,
+      "contrast": 13.42,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.0,
+      "gap": 23.33,
+      "size": 53.33,
+      "ratio": 1.33,
+      "area": 11.07,
+      "weight": 10.51,
+      "dx": 0.01,
+      "dy": -0.0,
+      "offset": 0.01,
+      "contrast": 13.52,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Eye lacks unique identity",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "htop": {
+    "classic": true,
+    "18": {
+      "center": 1.31,
+      "gap": 18.52,
+      "size": 61.11,
+      "ratio": 1.0,
+      "area": 18.94,
+      "weight": 14.61,
+      "dx": 0.93,
+      "dy": 0.93,
+      "offset": 1.31,
+      "contrast": 3.61,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.01,
+      "gap": 20.0,
+      "size": 60.0,
+      "ratio": 1.0,
+      "area": 17.73,
+      "weight": 14.43,
+      "dx": 0.01,
+      "dy": 0.02,
+      "offset": 0.02,
+      "contrast": 3.61,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      3,
+      3,
+      4,
+      3
+    ],
+    "note": "Narrow grid gaps merge",
+    "mono": 5,
+    "flags": [
+      "overlay-review"
+    ],
+    "group": "regular",
+    "form": 5
+  },
+  "hunk": {
+    "classic": false,
+    "18": {
+      "center": 2.46,
+      "gap": 18.52,
+      "size": 57.41,
+      "ratio": 1.0,
+      "area": 10.99,
+      "weight": 10.23,
+      "dx": 4.45,
+      "dy": -1.63,
+      "offset": 4.74,
+      "contrast": 16.49,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.44,
+      "gap": 23.33,
+      "size": 48.89,
+      "ratio": 1.0,
+      "area": 8.63,
+      "weight": 8.05,
+      "dx": 3.18,
+      "dy": -1.6,
+      "offset": 3.56,
+      "contrast": 16.48,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      4,
+      3,
+      4,
+      3
+    ],
+    "note": "Thin floor plan walls",
+    "mono": 3,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "kimi": {
+    "classic": true,
+    "18": {
+      "center": 2.93,
+      "gap": 18.52,
+      "size": 61.11,
+      "ratio": 1.03,
+      "area": 12.92,
+      "weight": 12.3,
+      "dx": -7.28,
+      "dy": 4.02,
+      "offset": 8.31,
+      "contrast": 13.78,
+      "low": 0.0
+    },
+    "30": {
+      "center": 2.58,
+      "gap": 20.0,
+      "size": 60.0,
+      "ratio": 1.04,
+      "area": 12.36,
+      "weight": 11.83,
+      "dx": -8.01,
+      "dy": 3.11,
+      "offset": 8.59,
+      "contrast": 13.78,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "note": "Preserve detached dot",
+    "mono": 5,
+    "flags": [
+      "overlay-review"
+    ],
+    "group": "regular",
+    "form": 5
+  },
+  "kiro": {
+    "classic": true,
+    "18": {
+      "center": 1.45,
+      "gap": 25.93,
+      "size": 46.3,
+      "ratio": 1.0,
+      "area": 17.9,
+      "weight": 16.27,
+      "dx": 1.06,
+      "dy": 1.44,
+      "offset": 1.79,
+      "contrast": 6.27,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.23,
+      "gap": 26.67,
+      "size": 45.56,
+      "ratio": 0.98,
+      "area": 17.36,
+      "weight": 15.78,
+      "dx": -0.0,
+      "dy": 0.53,
+      "offset": 0.53,
+      "contrast": 6.27,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "note": "Clear ghost silhouette",
+    "mono": 5,
+    "flags": [],
+    "group": "solid",
+    "form": 5
+  },
+  "kube": {
+    "classic": false,
+    "18": {
+      "center": 2.4,
+      "gap": 22.22,
+      "size": 53.7,
+      "ratio": 1.04,
+      "area": 21.4,
+      "weight": 13.78,
+      "dx": 0.98,
+      "dy": 3.03,
+      "offset": 3.18,
+      "contrast": 3.5,
+      "low": 46.7
+    },
+    "30": {
+      "center": 0.37,
+      "gap": 22.22,
+      "size": 55.56,
+      "ratio": 1.04,
+      "area": 21.85,
+      "weight": 14.51,
+      "dx": 0.06,
+      "dy": 1.23,
+      "offset": 1.23,
+      "contrast": 3.95,
+      "low": 44.0
+    },
+    "review": [
+      4,
+      4,
+      4,
+      5,
+      4
+    ],
+    "note": "Check spokes separately",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "maki": {
+    "classic": false,
+    "18": {
+      "center": 0.39,
+      "gap": 25.93,
+      "size": 46.3,
+      "ratio": 0.8,
+      "area": 14.17,
+      "weight": 12.81,
+      "dx": 0.0,
+      "dy": -0.85,
+      "offset": 0.85,
+      "contrast": 7.04,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.13,
+      "gap": 25.56,
+      "size": 47.78,
+      "ratio": 0.84,
+      "area": 14.98,
+      "weight": 13.74,
+      "dx": -0.0,
+      "dy": -0.86,
+      "offset": 0.86,
+      "contrast": 7.03,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Generic bookmark",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "meta": {
+    "classic": false,
+    "18": {
+      "center": 1.31,
+      "gap": 22.22,
+      "size": 53.7,
+      "ratio": 1.26,
+      "area": 9.77,
+      "weight": 8.59,
+      "dx": 0.92,
+      "dy": 0.92,
+      "offset": 1.3,
+      "contrast": 5.42,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.0,
+      "gap": 24.44,
+      "size": 51.11,
+      "ratio": 1.21,
+      "area": 9.67,
+      "weight": 8.6,
+      "dx": -0.0,
+      "dy": -0.0,
+      "offset": 0.0,
+      "contrast": 5.43,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Brackets lack loop cue",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "mise": {
+    "classic": false,
+    "18": {
+      "center": 2.39,
+      "gap": 20.37,
+      "size": 57.41,
+      "ratio": 0.94,
+      "area": 5.9,
+      "weight": 5.23,
+      "dx": 4.57,
+      "dy": 2.13,
+      "offset": 5.04,
+      "contrast": 16.53,
+      "low": 0.0
+    },
+    "30": {
+      "center": 2.39,
+      "gap": 21.11,
+      "size": 56.67,
+      "ratio": 0.94,
+      "area": 5.95,
+      "weight": 5.5,
+      "dx": 4.76,
+      "dy": 1.77,
+      "offset": 5.08,
+      "contrast": 20.02,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      3,
+      2,
+      4,
+      3
+    ],
+    "note": "Chef detail too fine",
+    "mono": 5,
+    "flags": [
+      "loss"
+    ],
+    "group": "regular",
+    "form": 2
+  },
+  "mole": {
+    "classic": false,
+    "18": {
+      "center": 0.83,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.04,
+      "area": 10.32,
+      "weight": 9.39,
+      "dx": -0.3,
+      "dy": 2.06,
+      "offset": 2.08,
+      "contrast": 7.1,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.57,
+      "gap": 24.44,
+      "size": 48.89,
+      "ratio": 1.0,
+      "area": 10.22,
+      "weight": 9.35,
+      "dx": -1.22,
+      "dy": 1.15,
+      "offset": 1.68,
+      "contrast": 7.13,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Spade overlaps Terraform cue",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "moon": {
+    "classic": false,
+    "18": {
+      "center": 0.49,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.0,
+      "area": 16.69,
+      "weight": 14.62,
+      "dx": -1.24,
+      "dy": 1.07,
+      "offset": 1.64,
+      "contrast": 4.43,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.9,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.0,
+      "area": 16.96,
+      "weight": 14.93,
+      "dx": -0.7,
+      "dy": 1.65,
+      "offset": 1.79,
+      "contrast": 4.43,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      4,
+      4,
+      4
+    ],
+    "note": "Separate orbiting dot",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "nano": {
+    "classic": false,
+    "18": {
+      "center": 1.72,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.0,
+      "area": 10.16,
+      "weight": 9.1,
+      "dx": 1.89,
+      "dy": -1.88,
+      "offset": 2.67,
+      "contrast": 6.01,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.57,
+      "gap": 23.33,
+      "size": 50.0,
+      "ratio": 1.0,
+      "area": 10.32,
+      "weight": 9.33,
+      "dx": 2.49,
+      "dy": -0.29,
+      "offset": 2.51,
+      "contrast": 6.17,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Generic pencil",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "node": {
+    "classic": true,
+    "18": {
+      "center": 1.55,
+      "gap": 18.52,
+      "size": 61.11,
+      "ratio": 0.88,
+      "area": 11.1,
+      "weight": 9.7,
+      "dx": 1.75,
+      "dy": 1.22,
+      "offset": 2.13,
+      "contrast": 6.24,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.26,
+      "gap": 20.0,
+      "size": 60.0,
+      "ratio": 0.89,
+      "area": 10.65,
+      "weight": 9.51,
+      "dx": 0.81,
+      "dy": 0.31,
+      "offset": 0.87,
+      "contrast": 6.24,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      4,
+      4,
+      5,
+      4
+    ],
+    "note": "Keep JS strokes open",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 5
+  },
+  "pack": {
+    "classic": false,
+    "18": {
+      "center": 1.24,
+      "gap": 25.93,
+      "size": 46.3,
+      "ratio": 1.14,
+      "area": 13.27,
+      "weight": 12.12,
+      "dx": 0.92,
+      "dy": 2.73,
+      "offset": 2.88,
+      "contrast": 7.72,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.64,
+      "gap": 26.67,
+      "size": 45.56,
+      "ratio": 1.11,
+      "area": 13.31,
+      "weight": 12.24,
+      "dx": 0.55,
+      "dy": 2.36,
+      "offset": 2.43,
+      "contrast": 7.69,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Box reads as package",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "pixi": {
+    "classic": false,
+    "18": {
+      "center": 1.91,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.33,
+      "area": 14.87,
+      "weight": 13.56,
+      "dx": -5.54,
+      "dy": 0.98,
+      "offset": 5.63,
+      "contrast": 11.65,
+      "low": 11.0
+    },
+    "30": {
+      "center": 1.59,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.31,
+      "area": 15.42,
+      "weight": 14.09,
+      "dx": -5.01,
+      "dy": 1.17,
+      "offset": 5.14,
+      "contrast": 11.65,
+      "low": 10.4
+    },
+    "review": [
+      3,
+      2,
+      2,
+      3,
+      2
+    ],
+    "note": "Tiny lettering and texture",
+    "mono": 3,
+    "flags": [
+      "loss"
+    ],
+    "group": "regular",
+    "form": 2
+  },
+  "pnpm": {
+    "classic": true,
+    "18": {
+      "center": 2.21,
+      "gap": 18.52,
+      "size": 61.11,
+      "ratio": 1.0,
+      "area": 26.1,
+      "weight": 23.5,
+      "dx": 3.25,
+      "dy": 2.83,
+      "offset": 4.31,
+      "contrast": 6.52,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.87,
+      "gap": 20.0,
+      "size": 60.0,
+      "ratio": 1.0,
+      "area": 25.12,
+      "weight": 22.87,
+      "dx": 2.23,
+      "dy": 1.85,
+      "offset": 2.9,
+      "contrast": 6.52,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      4,
+      5,
+      5
+    ],
+    "note": "Keep cell gaps visible",
+    "mono": 5,
+    "flags": [
+      "overlay-review"
+    ],
+    "group": "solid",
+    "form": 5
+  },
+  "ruby": {
+    "classic": false,
+    "18": {
+      "center": 0.54,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.0,
+      "area": 22.4,
+      "weight": 19.86,
+      "dx": 1.29,
+      "dy": 1.24,
+      "offset": 1.79,
+      "contrast": 4.65,
+      "low": 3.0
+    },
+    "30": {
+      "center": 1.32,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.0,
+      "area": 22.78,
+      "weight": 20.25,
+      "dx": 1.85,
+      "dy": 1.8,
+      "offset": 2.58,
+      "contrast": 4.65,
+      "low": 2.9
+    },
+    "review": [
+      5,
+      4,
+      4,
+      5,
+      4
+    ],
+    "note": "Preserve facet contrast",
+    "mono": 3,
+    "flags": [],
+    "group": "solid",
+    "form": 2
+  },
+  "rust": {
+    "classic": false,
+    "18": {
+      "center": 1.21,
+      "gap": 20.37,
+      "size": 57.41,
+      "ratio": 1.0,
+      "area": 17.15,
+      "weight": 16.19,
+      "dx": 0.69,
+      "dy": 0.68,
+      "offset": 0.97,
+      "contrast": 17.62,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.1,
+      "gap": 21.11,
+      "size": 57.78,
+      "ratio": 1.0,
+      "area": 17.37,
+      "weight": 16.6,
+      "dx": -0.25,
+      "dy": -0.24,
+      "offset": 0.34,
+      "contrast": 17.62,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      4,
+      3,
+      5,
+      4
+    ],
+    "note": "Check gear teeth",
+    "mono": 5,
+    "flags": [],
+    "group": "round",
+    "form": 2
+  },
+  "sail": {
+    "classic": false,
+    "18": {
+      "center": 1.37,
+      "gap": 24.07,
+      "size": 48.15,
+      "ratio": 0.96,
+      "area": 10.49,
+      "weight": 9.56,
+      "dx": 1.91,
+      "dy": 2.22,
+      "offset": 2.93,
+      "contrast": 7.73,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.05,
+      "gap": 24.44,
+      "size": 47.78,
+      "ratio": 1.0,
+      "area": 10.84,
+      "weight": 9.97,
+      "dx": 1.58,
+      "dy": 1.89,
+      "offset": 2.47,
+      "contrast": 7.81,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      4,
+      4
+    ],
+    "note": "Clear hull gap",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "tart": {
+    "classic": false,
+    "18": {
+      "center": 0.0,
+      "gap": 25.93,
+      "size": 48.15,
+      "ratio": 1.04,
+      "area": 12.58,
+      "weight": 11.42,
+      "dx": -0.0,
+      "dy": -2.16,
+      "offset": 2.16,
+      "contrast": 7.88,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.25,
+      "gap": 24.44,
+      "size": 51.11,
+      "ratio": 1.07,
+      "area": 13.38,
+      "weight": 12.29,
+      "dx": -0.0,
+      "dy": -2.12,
+      "offset": 2.12,
+      "contrast": 8.34,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Monitor is generic",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "task": {
+    "classic": false,
+    "18": {
+      "center": 0.01,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 0.86,
+      "area": 16.75,
+      "weight": 15.28,
+      "dx": 0.0,
+      "dy": 0.03,
+      "offset": 0.03,
+      "contrast": 6.42,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.79,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 0.83,
+      "area": 17.01,
+      "weight": 15.57,
+      "dx": 0.57,
+      "dy": 0.57,
+      "offset": 0.81,
+      "contrast": 6.59,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      4,
+      4
+    ],
+    "note": "Retain three planes",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "tilt": {
+    "classic": false,
+    "18": {
+      "center": 0.02,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.0,
+      "area": 21.04,
+      "weight": 19.49,
+      "dx": -0.0,
+      "dy": -0.08,
+      "offset": 0.08,
+      "contrast": 6.79,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.76,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.0,
+      "area": 21.27,
+      "weight": 19.75,
+      "dx": 0.55,
+      "dy": 0.42,
+      "offset": 0.69,
+      "contrast": 6.74,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      5,
+      4,
+      4,
+      3
+    ],
+    "note": "Inner disc dominates",
+    "mono": 3,
+    "flags": [],
+    "group": "round",
+    "form": 2
+  },
+  "vite": {
+    "classic": false,
+    "18": {
+      "center": 0.13,
+      "gap": 18.52,
+      "size": 62.96,
+      "ratio": 1.62,
+      "area": 11.19,
+      "weight": 9.8,
+      "dx": -0.18,
+      "dy": -1.76,
+      "offset": 1.77,
+      "contrast": 4.53,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.89,
+      "gap": 18.89,
+      "size": 61.11,
+      "ratio": 1.62,
+      "area": 10.72,
+      "weight": 9.56,
+      "dx": -0.0,
+      "dy": -2.67,
+      "offset": 2.67,
+      "contrast": 4.56,
+      "low": 0.3
+    },
+    "review": [
+      5,
+      4,
+      4,
+      5,
+      4
+    ],
+    "note": "Keep bolt clear of brackets",
+    "mono": 5,
+    "flags": [],
+    "group": "wide",
+    "form": 2
+  },
+  "yazi": {
+    "classic": false,
+    "18": {
+      "center": 0.03,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.0,
+      "area": 22.22,
+      "weight": 20.08,
+      "dx": 0.07,
+      "dy": 0.05,
+      "offset": 0.09,
+      "contrast": 6.24,
+      "low": 2.1
+    },
+    "30": {
+      "center": 0.01,
+      "gap": 23.33,
+      "size": 53.33,
+      "ratio": 1.0,
+      "area": 22.32,
+      "weight": 20.28,
+      "dx": 0.04,
+      "dy": 0.03,
+      "offset": 0.05,
+      "contrast": 6.28,
+      "low": 3.1
+    },
+    "review": [
+      4,
+      3,
+      3,
+      4,
+      3
+    ],
+    "note": "Disc and duck compete",
+    "mono": 3,
+    "flags": [],
+    "group": "round",
+    "form": 2
+  },
+  "vercel": {
+    "classic": false,
+    "18": {
+      "center": 0.84,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.22,
+      "area": 11.51,
+      "weight": 11.07,
+      "dx": -0.01,
+      "dy": 3.69,
+      "offset": 3.69,
+      "contrast": 17.04,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.75,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.15,
+      "area": 11.89,
+      "weight": 11.47,
+      "dx": 0.55,
+      "dy": 4.81,
+      "offset": 4.84,
+      "contrast": 17.22,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "note": "Clear triangle",
+    "mono": 5,
+    "flags": [],
+    "group": "solid",
+    "form": 2
+  },
+  "cursor": {
+    "classic": true,
+    "18": {
+      "center": 1.28,
+      "gap": 18.52,
+      "size": 61.11,
+      "ratio": 0.88,
+      "area": 17.76,
+      "weight": 16.95,
+      "dx": -0.75,
+      "dy": 1.87,
+      "offset": 2.01,
+      "contrast": 13.78,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.57,
+      "gap": 20.0,
+      "size": 60.0,
+      "ratio": 0.89,
+      "area": 17.09,
+      "weight": 16.34,
+      "dx": -1.65,
+      "dy": 0.95,
+      "offset": 1.91,
+      "contrast": 13.78,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "note": "Preserve folded planes",
+    "mono": 5,
+    "flags": [],
+    "group": "solid",
+    "form": 5
+  },
+  "packer": {
+    "classic": false,
+    "18": {
+      "center": 1.31,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.08,
+      "area": 12.51,
+      "weight": 11.01,
+      "dx": 0.92,
+      "dy": 0.92,
+      "offset": 1.31,
+      "contrast": 5.14,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.0,
+      "gap": 25.56,
+      "size": 48.89,
+      "ratio": 1.1,
+      "area": 12.31,
+      "weight": 10.85,
+      "dx": 0.0,
+      "dy": 0.0,
+      "offset": 0.0,
+      "contrast": 5.21,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Keep block separation",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "flutter": {
+    "classic": false,
+    "18": {
+      "center": 1.53,
+      "gap": 24.07,
+      "size": 46.3,
+      "ratio": 1.0,
+      "area": 14.18,
+      "weight": 12.68,
+      "dx": -0.82,
+      "dy": -1.56,
+      "offset": 1.76,
+      "contrast": 5.61,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.46,
+      "gap": 25.56,
+      "size": 45.56,
+      "ratio": 1.0,
+      "area": 13.98,
+      "weight": 12.52,
+      "dx": -1.78,
+      "dy": -2.45,
+      "offset": 3.03,
+      "contrast": 5.54,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Flag lacks Flutter cue",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "rclone": {
+    "classic": false,
+    "18": {
+      "center": 0.98,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.08,
+      "area": 13.26,
+      "weight": 11.9,
+      "dx": 0.01,
+      "dy": 1.05,
+      "offset": 1.05,
+      "contrast": 9.55,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.96,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.04,
+      "area": 13.45,
+      "weight": 12.18,
+      "dx": 0.53,
+      "dy": 1.27,
+      "offset": 1.38,
+      "contrast": 9.55,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      4,
+      5,
+      4
+    ],
+    "note": "Check link openings",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "minimal": {
+    "classic": false,
+    "18": {
+      "center": 0.34,
+      "gap": 27.78,
+      "size": 44.44,
+      "ratio": 1.09,
+      "area": 12.75,
+      "weight": 11.49,
+      "dx": 0.0,
+      "dy": -1.14,
+      "offset": 1.14,
+      "contrast": 6.99,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.59,
+      "gap": 26.67,
+      "size": 45.56,
+      "ratio": 1.11,
+      "area": 12.84,
+      "weight": 11.78,
+      "dx": 0.56,
+      "dy": -0.64,
+      "offset": 0.85,
+      "contrast": 6.98,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Generic M",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "nushell": {
+    "classic": false,
+    "18": {
+      "center": 0.0,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.0,
+      "area": 26.89,
+      "weight": 25.8,
+      "dx": 0.0,
+      "dy": 0.0,
+      "offset": 0.0,
+      "contrast": 20.48,
+      "low": 1.7
+    },
+    "30": {
+      "center": 0.79,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.0,
+      "area": 27.27,
+      "weight": 26.2,
+      "dx": 0.56,
+      "dy": 0.56,
+      "offset": 0.79,
+      "contrast": 20.48,
+      "low": 1.7
+    },
+    "review": [
+      4,
+      2,
+      2,
+      3,
+      2
+    ],
+    "note": "Remove terminal screenshot",
+    "mono": 3,
+    "flags": [
+      "nested",
+      "loss"
+    ],
+    "group": "regular",
+    "form": 2
+  },
+  "render": {
+    "classic": false,
+    "18": {
+      "center": 1.31,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.0,
+      "area": 13.57,
+      "weight": 12.51,
+      "dx": 0.93,
+      "dy": 0.92,
+      "offset": 1.31,
+      "contrast": 10.88,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.0,
+      "gap": 25.56,
+      "size": 48.89,
+      "ratio": 1.0,
+      "area": 13.35,
+      "weight": 12.45,
+      "dx": -0.0,
+      "dy": -0.0,
+      "offset": 0.0,
+      "contrast": 10.97,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      4,
+      4
+    ],
+    "note": "Preserve central square",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "llama-cpp": {
+    "classic": false,
+    "18": {
+      "center": 0.81,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.0,
+      "area": 12.55,
+      "weight": 12.06,
+      "dx": -0.95,
+      "dy": 2.52,
+      "offset": 2.69,
+      "contrast": 18.88,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.34,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.0,
+      "area": 12.72,
+      "weight": 12.28,
+      "dx": -0.41,
+      "dy": 3.1,
+      "offset": 3.12,
+      "contrast": 18.88,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      4,
+      4
+    ],
+    "note": "Keep diagonal break",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "shopify": {
+    "classic": false,
+    "18": {
+      "center": 0.58,
+      "gap": 25.93,
+      "size": 46.3,
+      "ratio": 1.0,
+      "area": 13.84,
+      "weight": 12.22,
+      "dx": -0.77,
+      "dy": -0.84,
+      "offset": 1.13,
+      "contrast": 5.42,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.42,
+      "gap": 25.56,
+      "size": 47.78,
+      "ratio": 1.0,
+      "area": 14.11,
+      "weight": 12.55,
+      "dx": -0.28,
+      "dy": -0.31,
+      "offset": 0.42,
+      "contrast": 5.43,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Tag lacks bag cue",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "placeholder": {
+    "classic": false,
+    "18": {
+      "center": 1.3,
+      "gap": 27.78,
+      "size": 42.59,
+      "ratio": 1.0,
+      "area": 13.54,
+      "weight": 11.95,
+      "dx": 0.91,
+      "dy": 0.91,
+      "offset": 1.28,
+      "contrast": 5.08,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.0,
+      "gap": 28.89,
+      "size": 42.22,
+      "ratio": 1.0,
+      "area": 14.27,
+      "weight": 12.59,
+      "dx": -0.0,
+      "dy": 0.0,
+      "offset": 0.0,
+      "contrast": 5.27,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      4
+    ],
+    "note": "Intentional fallback",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "neovim": {
+    "classic": true,
+    "18": {
+      "center": 2.41,
+      "gap": 20.37,
+      "size": 59.26,
+      "ratio": 0.84,
+      "area": 13.62,
+      "weight": 11.78,
+      "dx": 5.79,
+      "dy": -1.09,
+      "offset": 5.89,
+      "contrast": 4.75,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.73,
+      "gap": 20.0,
+      "size": 58.89,
+      "ratio": 0.83,
+      "area": 13.19,
+      "weight": 11.49,
+      "dx": 4.77,
+      "dy": -1.92,
+      "offset": 5.14,
+      "contrast": 4.75,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      4,
+      3,
+      4,
+      4
+    ],
+    "note": "Left hairline nearly vanishes",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 5
+  },
+  "mistral": {
+    "classic": false,
+    "18": {
+      "center": 0.77,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.4,
+      "area": 11.47,
+      "weight": 9.71,
+      "dx": 0.16,
+      "dy": 2.57,
+      "offset": 2.57,
+      "contrast": 5.31,
+      "low": 2.8
+    },
+    "30": {
+      "center": 0.75,
+      "gap": 24.44,
+      "size": 51.11,
+      "ratio": 1.35,
+      "area": 10.86,
+      "weight": 9.32,
+      "dx": 0.16,
+      "dy": 2.51,
+      "offset": 2.52,
+      "contrast": 5.3,
+      "low": 4.7
+    },
+    "review": [
+      5,
+      4,
+      4,
+      5,
+      4
+    ],
+    "note": "Preserve pixel steps",
+    "mono": 3,
+    "flags": [],
+    "group": "wide",
+    "form": 2
+  },
+  "copilot": {
+    "classic": true,
+    "18": {
+      "center": 3.19,
+      "gap": 20.37,
+      "size": 57.41,
+      "ratio": 1.35,
+      "area": 15.83,
+      "weight": 15.08,
+      "dx": 1.07,
+      "dy": 3.63,
+      "offset": 3.79,
+      "contrast": 13.78,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.53,
+      "gap": 22.22,
+      "size": 55.56,
+      "ratio": 1.32,
+      "area": 15.23,
+      "weight": 14.58,
+      "dx": -0.01,
+      "dy": 2.52,
+      "offset": 2.52,
+      "contrast": 13.78,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "note": "Keep eye slots",
+    "mono": 5,
+    "flags": [],
+    "group": "solid",
+    "form": 5
+  },
+  "buildkite": {
+    "classic": false,
+    "18": {
+      "center": 0.7,
+      "gap": 20.37,
+      "size": 59.26,
+      "ratio": 1.52,
+      "area": 13.33,
+      "weight": 12.17,
+      "dx": 2.31,
+      "dy": -1.85,
+      "offset": 2.96,
+      "contrast": 6.87,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.74,
+      "gap": 21.11,
+      "size": 57.78,
+      "ratio": 1.49,
+      "area": 13.04,
+      "weight": 11.95,
+      "dx": 2.28,
+      "dy": -2.21,
+      "offset": 3.17,
+      "contrast": 6.87,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      4,
+      4,
+      4
+    ],
+    "note": "Check folded planes",
+    "mono": 3,
+    "flags": [],
+    "group": "wide",
+    "form": 2
+  },
+  "shell-curl": {
+    "classic": false,
+    "18": {
+      "center": 1.33,
+      "gap": 25.93,
+      "size": 48.15,
+      "ratio": 0.96,
+      "area": 10.14,
+      "weight": 9.41,
+      "dx": 0.92,
+      "dy": 3.17,
+      "offset": 3.3,
+      "contrast": 9.34,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.15,
+      "gap": 24.44,
+      "size": 48.89,
+      "ratio": 0.95,
+      "area": 9.94,
+      "weight": 9.25,
+      "dx": -0.0,
+      "dy": 2.08,
+      "offset": 2.08,
+      "contrast": 9.31,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      4,
+      4
+    ],
+    "note": "Clear download cue",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "nextflow": {
+    "classic": false,
+    "18": {
+      "center": 0.04,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.0,
+      "area": 11.8,
+      "weight": 10.49,
+      "dx": -0.12,
+      "dy": 0.09,
+      "offset": 0.15,
+      "contrast": 5.85,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.78,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.0,
+      "area": 11.92,
+      "weight": 10.7,
+      "dx": 0.44,
+      "dy": 0.64,
+      "offset": 0.78,
+      "contrast": 5.92,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      4
+    ],
+    "note": "Preserve horizontal break",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "orbstack": {
+    "classic": false,
+    "18": {
+      "center": 1.25,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.0,
+      "area": 12.76,
+      "weight": 11.23,
+      "dx": 0.38,
+      "dy": 1.13,
+      "offset": 1.2,
+      "contrast": 5.38,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.73,
+      "gap": 24.44,
+      "size": 50.0,
+      "ratio": 1.0,
+      "area": 13.1,
+      "weight": 11.65,
+      "dx": -0.02,
+      "dy": 0.77,
+      "offset": 0.77,
+      "contrast": 5.38,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      4
+    ],
+    "note": "Strong orbit silhouette",
+    "mono": 5,
+    "flags": [],
+    "group": "round",
+    "form": 2
+  },
+  "hermes": {
+    "classic": false,
+    "18": {
+      "center": 0.84,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 0.74,
+      "area": 5.4,
+      "weight": 4.68,
+      "dx": -0.0,
+      "dy": -0.65,
+      "offset": 0.65,
+      "contrast": 6.22,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.69,
+      "gap": 24.44,
+      "size": 50.0,
+      "ratio": 0.78,
+      "area": 5.48,
+      "weight": 4.82,
+      "dx": 0.55,
+      "dy": -0.1,
+      "offset": 0.56,
+      "contrast": 6.21,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      4,
+      3,
+      4,
+      3
+    ],
+    "note": "Fine wings disappear",
+    "mono": 3,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "heroku": {
+    "classic": true,
+    "18": {
+      "center": 1.46,
+      "gap": 29.63,
+      "size": 38.89,
+      "ratio": 0.81,
+      "area": 7.84,
+      "weight": 7.38,
+      "dx": 1.14,
+      "dy": -1.41,
+      "offset": 1.81,
+      "contrast": 13.78,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.08,
+      "gap": 30.0,
+      "size": 40.0,
+      "ratio": 0.83,
+      "area": 7.95,
+      "weight": 7.62,
+      "dx": -0.01,
+      "dy": -0.27,
+      "offset": 0.27,
+      "contrast": 13.78,
+      "low": 0.0
+    },
+    "review": [
+      3,
+      5,
+      4,
+      2,
+      2
+    ],
+    "note": "H collides with other initials",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 5
+  },
+  "sublime": {
+    "classic": false,
+    "18": {
+      "center": 1.31,
+      "gap": 25.93,
+      "size": 46.3,
+      "ratio": 0.84,
+      "area": 11.24,
+      "weight": 9.99,
+      "dx": 0.93,
+      "dy": 0.93,
+      "offset": 1.31,
+      "contrast": 5.88,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.79,
+      "gap": 25.56,
+      "size": 47.78,
+      "ratio": 0.81,
+      "area": 11.54,
+      "weight": 10.31,
+      "dx": 0.55,
+      "dy": 0.56,
+      "offset": 0.79,
+      "contrast": 6.49,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "I lacks ribbon cue",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "podman": {
+    "classic": false,
+    "18": {
+      "center": 0.9,
+      "gap": 31.48,
+      "size": 35.19,
+      "ratio": 0.74,
+      "area": 5.22,
+      "weight": 4.7,
+      "dx": -1.36,
+      "dy": -1.69,
+      "offset": 2.17,
+      "contrast": 13.2,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.55,
+      "gap": 32.22,
+      "size": 34.44,
+      "ratio": 0.77,
+      "area": 5.25,
+      "weight": 4.86,
+      "dx": -1.9,
+      "dy": -3.84,
+      "offset": 4.28,
+      "contrast": 13.2,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Generic P",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "turborepo": {
+    "classic": false,
+    "18": {
+      "center": 1.0,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.0,
+      "area": 12.51,
+      "weight": 11.3,
+      "dx": 2.71,
+      "dy": 1.94,
+      "offset": 3.33,
+      "contrast": 16.77,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.56,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.02,
+      "area": 12.72,
+      "weight": 11.64,
+      "dx": 3.25,
+      "dy": 2.5,
+      "offset": 4.1,
+      "contrast": 17.37,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      4,
+      4,
+      5,
+      4
+    ],
+    "note": "Protect ring gaps",
+    "mono": 3,
+    "flags": [],
+    "group": "round",
+    "form": 2
+  },
+  "porter": {
+    "classic": false,
+    "18": {
+      "center": 0.21,
+      "gap": 25.93,
+      "size": 48.15,
+      "ratio": 1.13,
+      "area": 16.55,
+      "weight": 15.39,
+      "dx": -0.0,
+      "dy": 1.46,
+      "offset": 1.46,
+      "contrast": 9.39,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.59,
+      "gap": 24.44,
+      "size": 50.0,
+      "ratio": 1.15,
+      "area": 16.73,
+      "weight": 15.66,
+      "dx": 0.55,
+      "dy": 1.94,
+      "offset": 2.02,
+      "contrast": 9.56,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Briefcase is generic",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "ibm-bob": {
+    "classic": false,
+    "18": {
+      "center": 0.45,
+      "gap": 27.78,
+      "size": 44.44,
+      "ratio": 0.92,
+      "area": 14.16,
+      "weight": 12.32,
+      "dx": -1.48,
+      "dy": 0.3,
+      "offset": 1.51,
+      "contrast": 4.92,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.66,
+      "gap": 26.67,
+      "size": 45.56,
+      "ratio": 0.9,
+      "area": 14.32,
+      "weight": 12.57,
+      "dx": -0.88,
+      "dy": 0.85,
+      "offset": 1.22,
+      "contrast": 4.99,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Generic B",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "netlify": {
+    "classic": false,
+    "18": {
+      "center": 0.5,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.17,
+      "area": 3.96,
+      "weight": 3.42,
+      "dx": -1.66,
+      "dy": 0.0,
+      "offset": 1.66,
+      "contrast": 5.96,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.56,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.21,
+      "area": 4.0,
+      "weight": 3.57,
+      "dx": -1.08,
+      "dy": 0.56,
+      "offset": 1.21,
+      "contrast": 6.04,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      4,
+      4,
+      5,
+      4
+    ],
+    "note": "Keep radial gaps open",
+    "mono": 3,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "notion": {
+    "classic": false,
+    "18": {
+      "center": 1.07,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.35,
+      "area": 7.2,
+      "weight": 6.75,
+      "dx": 1.22,
+      "dy": 1.17,
+      "offset": 1.69,
+      "contrast": 12.14,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.68,
+      "gap": 24.44,
+      "size": 50.0,
+      "ratio": 1.32,
+      "area": 7.35,
+      "weight": 6.95,
+      "dx": 0.83,
+      "dy": 0.75,
+      "offset": 1.12,
+      "contrast": 12.15,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Check lacks N cue",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "shell-manual": {
+    "classic": false,
+    "18": {
+      "center": 1.12,
+      "gap": 25.93,
+      "size": 46.3,
+      "ratio": 1.19,
+      "area": 14.06,
+      "weight": 13.08,
+      "dx": 0.92,
+      "dy": -0.05,
+      "offset": 0.92,
+      "contrast": 9.48,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.09,
+      "gap": 25.56,
+      "size": 48.89,
+      "ratio": 1.19,
+      "area": 14.67,
+      "weight": 13.74,
+      "dx": -0.0,
+      "dy": -1.0,
+      "offset": 1.0,
+      "contrast": 9.44,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      4
+    ],
+    "note": "Clear book gutter",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "proton-pass": {
+    "classic": false,
+    "18": {
+      "center": 0.01,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.0,
+      "area": 25.08,
+      "weight": 23.91,
+      "dx": 0.01,
+      "dy": 0.01,
+      "offset": 0.02,
+      "contrast": 16.83,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.79,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.0,
+      "area": 25.45,
+      "weight": 24.27,
+      "dx": 0.57,
+      "dy": 0.57,
+      "offset": 0.8,
+      "contrast": 16.83,
+      "low": 0.0
+    },
+    "review": [
+      3,
+      2,
+      3,
+      3,
+      2
+    ],
+    "note": "White plate swallows gradient",
+    "mono": 3,
+    "flags": [
+      "nested"
+    ],
+    "group": "regular",
+    "form": 2
+  },
+  "caffeinate": {
+    "classic": false,
+    "18": {
+      "center": 0.59,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.12,
+      "area": 16.88,
+      "weight": 15.67,
+      "dx": -1.88,
+      "dy": -1.53,
+      "offset": 2.42,
+      "contrast": 9.2,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.95,
+      "gap": 23.33,
+      "size": 51.11,
+      "ratio": 1.12,
+      "area": 16.2,
+      "weight": 15.14,
+      "dx": -1.27,
+      "dy": -1.03,
+      "offset": 1.63,
+      "contrast": 9.2,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      4,
+      4
+    ],
+    "note": "Keep handle open",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "android": {
+    "classic": false,
+    "18": {
+      "center": 0.4,
+      "gap": 20.37,
+      "size": 59.26,
+      "ratio": 1.68,
+      "area": 13.28,
+      "weight": 10.8,
+      "dx": -0.01,
+      "dy": 3.5,
+      "offset": 3.5,
+      "contrast": 3.06,
+      "low": 10.7
+    },
+    "30": {
+      "center": 0.65,
+      "gap": 20.0,
+      "size": 58.89,
+      "ratio": 1.71,
+      "area": 12.97,
+      "weight": 10.61,
+      "dx": 0.54,
+      "dy": 2.72,
+      "offset": 2.77,
+      "contrast": 3.06,
+      "low": 6.9
+    },
+    "review": [
+      5,
+      5,
+      4,
+      5,
+      4
+    ],
+    "note": "Check antenna contrast",
+    "mono": 3,
+    "flags": [],
+    "group": "wide",
+    "form": 2
+  },
+  "pulumi": {
+    "classic": false,
+    "18": {
+      "center": 0.84,
+      "gap": 25.93,
+      "size": 48.15,
+      "ratio": 1.0,
+      "area": 12.75,
+      "weight": 11.92,
+      "dx": -0.0,
+      "dy": 2.79,
+      "offset": 2.79,
+      "contrast": 11.1,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.85,
+      "gap": 24.44,
+      "size": 51.11,
+      "ratio": 1.05,
+      "area": 13.53,
+      "weight": 12.76,
+      "dx": -0.0,
+      "dy": 2.83,
+      "offset": 2.83,
+      "contrast": 11.38,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      3,
+      4
+    ],
+    "note": "Hierarchy reads clearly",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "openclaw": {
+    "classic": false,
+    "18": {
+      "center": 1.13,
+      "gap": 25.93,
+      "size": 48.15,
+      "ratio": 1.04,
+      "area": 13.45,
+      "weight": 11.69,
+      "dx": -0.0,
+      "dy": -1.62,
+      "offset": 1.62,
+      "contrast": 4.57,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.9,
+      "gap": 24.44,
+      "size": 50.0,
+      "ratio": 1.1,
+      "area": 13.67,
+      "weight": 11.94,
+      "dx": 0.53,
+      "dy": -1.09,
+      "offset": 1.21,
+      "contrast": 4.53,
+      "low": 0.5
+    },
+    "review": [
+      4,
+      5,
+      4,
+      4,
+      4
+    ],
+    "note": "Keep claws separate",
+    "mono": 3,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "opencode": {
+    "classic": true,
+    "18": {
+      "center": 1.29,
+      "gap": 18.52,
+      "size": 61.11,
+      "ratio": 0.82,
+      "area": 21.7,
+      "weight": 20.69,
+      "dx": 0.82,
+      "dy": 0.92,
+      "offset": 1.24,
+      "contrast": 13.78,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.0,
+      "gap": 20.0,
+      "size": 60.0,
+      "ratio": 0.85,
+      "area": 20.98,
+      "weight": 20.13,
+      "dx": 0.0,
+      "dy": 0.0,
+      "offset": 0.0,
+      "contrast": 13.78,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "note": "Frame is the mark itself",
+    "mono": 5,
+    "flags": [],
+    "group": "solid",
+    "form": 5
+  },
+  "proton-drive": {
+    "classic": false,
+    "18": {
+      "center": 0.01,
+      "gap": 24.07,
+      "size": 51.85,
+      "ratio": 1.0,
+      "area": 25.08,
+      "weight": 23.66,
+      "dx": 0.01,
+      "dy": 0.01,
+      "offset": 0.02,
+      "contrast": 16.81,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.79,
+      "gap": 23.33,
+      "size": 52.22,
+      "ratio": 1.0,
+      "area": 25.45,
+      "weight": 24.02,
+      "dx": 0.57,
+      "dy": 0.57,
+      "offset": 0.8,
+      "contrast": 16.75,
+      "low": 0.0
+    },
+    "review": [
+      3,
+      2,
+      3,
+      3,
+      2
+    ],
+    "note": "Remove inner plate",
+    "mono": 3,
+    "flags": [
+      "nested"
+    ],
+    "group": "regular",
+    "form": 2
+  },
+  "apple-container": {
+    "classic": false,
+    "18": {
+      "center": 1.31,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.08,
+      "area": 13.29,
+      "weight": 11.72,
+      "dx": 0.93,
+      "dy": 0.93,
+      "offset": 1.31,
+      "contrast": 5.79,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.79,
+      "gap": 24.44,
+      "size": 50.0,
+      "ratio": 1.1,
+      "area": 13.76,
+      "weight": 12.32,
+      "dx": 0.56,
+      "dy": 0.55,
+      "offset": 0.79,
+      "contrast": 5.79,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      4,
+      4
+    ],
+    "note": "Keep brackets apart",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "docker": {
+    "classic": true,
+    "18": {
+      "center": 2.01,
+      "gap": 18.52,
+      "size": 61.11,
+      "ratio": 1.43,
+      "area": 13.98,
+      "weight": 12.08,
+      "dx": -2.98,
+      "dy": 4.5,
+      "offset": 5.4,
+      "contrast": 4.8,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.53,
+      "gap": 20.0,
+      "size": 60.0,
+      "ratio": 1.42,
+      "area": 13.58,
+      "weight": 11.89,
+      "dx": -3.82,
+      "dy": 3.38,
+      "offset": 5.1,
+      "contrast": 4.8,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      4,
+      5,
+      5
+    ],
+    "note": "Preserve crate gutters",
+    "mono": 5,
+    "flags": [],
+    "group": "wide",
+    "form": 5
+  },
+  "python": {
+    "classic": true,
+    "18": {
+      "center": 1.26,
+      "gap": 18.52,
+      "size": 61.11,
+      "ratio": 1.0,
+      "area": 23.16,
+      "weight": 18.65,
+      "dx": 0.86,
+      "dy": 0.75,
+      "offset": 1.14,
+      "contrast": 3.13,
+      "low": 2.4
+    },
+    "30": {
+      "center": 0.06,
+      "gap": 20.0,
+      "size": 60.0,
+      "ratio": 1.0,
+      "area": 22.4,
+      "weight": 18.24,
+      "dx": -0.04,
+      "dy": -0.2,
+      "offset": 0.21,
+      "contrast": 3.13,
+      "low": 1.6
+    },
+    "review": [
+      4,
+      5,
+      4,
+      5,
+      4
+    ],
+    "note": "Increase blue field contrast",
+    "mono": 5,
+    "flags": [],
+    "group": "solid",
+    "form": 5
+  },
+  "dotnet": {
+    "classic": false,
+    "18": {
+      "center": 1.27,
+      "gap": 31.48,
+      "size": 35.19,
+      "ratio": 0.79,
+      "area": 6.75,
+      "weight": 6.1,
+      "dx": 0.24,
+      "dy": 1.33,
+      "offset": 1.35,
+      "contrast": 11.56,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.83,
+      "gap": 32.22,
+      "size": 34.44,
+      "ratio": 0.81,
+      "area": 6.85,
+      "weight": 6.3,
+      "dx": 0.58,
+      "dy": -0.76,
+      "offset": 0.96,
+      "contrast": 11.66,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      5,
+      5,
+      2,
+      4
+    ],
+    "note": "Generic N",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "shell-container": {
+    "classic": false,
+    "18": {
+      "center": 1.01,
+      "gap": 24.07,
+      "size": 50.0,
+      "ratio": 1.08,
+      "area": 14.11,
+      "weight": 13.09,
+      "dx": 0.92,
+      "dy": -0.82,
+      "offset": 1.23,
+      "contrast": 9.04,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.65,
+      "gap": 24.44,
+      "size": 50.0,
+      "ratio": 1.12,
+      "area": 13.38,
+      "weight": 12.47,
+      "dx": 0.55,
+      "dy": -1.15,
+      "offset": 1.27,
+      "contrast": 9.07,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      4,
+      4
+    ],
+    "note": "Preserve layer gaps",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "omnigent": {
+    "classic": false,
+    "18": {
+      "center": 0.92,
+      "gap": 24.07,
+      "size": 48.15,
+      "ratio": 1.0,
+      "area": 13.2,
+      "weight": 10.99,
+      "dx": -1.0,
+      "dy": 1.44,
+      "offset": 1.75,
+      "contrast": 3.95,
+      "low": 5.7
+    },
+    "30": {
+      "center": 1.26,
+      "gap": 23.33,
+      "size": 48.89,
+      "ratio": 1.0,
+      "area": 13.52,
+      "weight": 11.39,
+      "dx": -1.0,
+      "dy": 1.1,
+      "offset": 1.49,
+      "contrast": 4.0,
+      "low": 7.5
+    },
+    "review": [
+      4,
+      3,
+      3,
+      4,
+      3
+    ],
+    "note": "Face and secondary star merge",
+    "mono": 3,
+    "flags": [],
+    "group": "regular",
+    "form": 2
+  },
+  "antigravity": {
+    "classic": true,
+    "18": {
+      "center": 2.53,
+      "gap": 22.22,
+      "size": 53.7,
+      "ratio": 1.21,
+      "area": 8.39,
+      "weight": 7.97,
+      "dx": 0.91,
+      "dy": 3.53,
+      "offset": 3.64,
+      "contrast": 13.78,
+      "low": 0.0
+    },
+    "30": {
+      "center": 1.13,
+      "gap": 23.33,
+      "size": 53.33,
+      "ratio": 1.23,
+      "area": 8.1,
+      "weight": 7.73,
+      "dx": -0.0,
+      "dy": 2.47,
+      "offset": 2.47,
+      "contrast": 13.78,
+      "low": 0.0
+    },
+    "review": [
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "note": "Preserve central valley",
+    "mono": 5,
+    "flags": [],
+    "group": "regular",
+    "form": 5
+  },
+  "snowflake": {
+    "classic": false,
+    "18": {
+      "center": 0.93,
+      "gap": 25.93,
+      "size": 48.15,
+      "ratio": 1.04,
+      "area": 22.29,
+      "weight": 20.91,
+      "dx": 0.0,
+      "dy": 0.93,
+      "offset": 0.93,
+      "contrast": 7.56,
+      "low": 0.0
+    },
+    "30": {
+      "center": 0.79,
+      "gap": 24.44,
+      "size": 50.0,
+      "ratio": 1.05,
+      "area": 23.89,
+      "weight": 22.4,
+      "dx": 0.56,
+      "dy": 0.56,
+      "offset": 0.79,
+      "contrast": 7.13,
+      "low": 0.0
+    },
+    "review": [
+      4,
+      2,
+      3,
+      4,
+      2
+    ],
+    "note": "Remove cyan square",
+    "mono": 3,
+    "flags": [
+      "nested"
+    ],
+    "group": "regular",
+    "form": 2
+  }
+}

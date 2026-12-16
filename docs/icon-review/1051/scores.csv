@@ -1,0 +1,174 @@
+id,group,score,grade,form,size,mass,center,color,contrast,structure,reading,identity,style,mono,flags,note
+datadog,regular,80.8,C,2,3,5,5,5,5,4,5,2,4,5,shape,Bell reads as alerts
+sanity,regular,61.6,D,2,3,1,5,4,5,2,3,4,2,5,shape nested,Remove black inset
+railway,regular,82.8,C,2,3,5,5,5,5,5,5,2,4,5,shape,Rails resemble hash
+duckdb,regular,73.6,D,2,2,4,5,4,5,5,4,2,4,5,shape,Layout lacks duck cue
+browser,round,85.2,B,2,2,5,5,5,5,5,5,5,4,5,shape,Keep compass cutout
+aside,regular,77.6,C,2,2,4,5,4,5,5,5,3,4,5,shape,Sidebar cue is clear
+butler,regular,83.6,C,2,3,5,5,4,5,5,5,4,4,5,shape,Retain bell gap
+azure,regular,69.6,D,5,1,3,5,3,5,5,4,2,2,5,,Initial collides with other A marks
+bazel,regular,80.8,C,2,3,4,5,5,5,5,5,2,4,5,shape,Generic wrench
+caddy,regular,80.4,C,2,3,4,5,5,5,4,5,3,4,5,shape,Keep both server dots
+inspector,regular,86.0,B,2,3,5,5,5,5,5,5,4,4,5,shape,Lens reads clearly
+charm,solid,80.0,C,2,3,5,5,4,4,5,5,3,4,5,shape,Preserve petal holes
+clang,wide,41.6,F,2,3,4,5,1,1,2,1,2,1,3,shape contrast loss,Pale dragon disappears
+coder,wide,79.6,C,2,4,3,5,4,5,5,4,4,4,5,shape,C and block need breathing room
+codex,regular,97.6,S,5,4,5,5,5,5,5,5,5,5,5,,Preserve knot counters
+crush,regular,81.2,C,2,3,5,5,4,5,5,4,4,4,5,shape,Keep central gap
+daytona,regular,77.6,C,2,3,3,5,5,5,4,4,4,4,5,shape,Preserve radial gaps
+dbcli,regular,84.0,C,2,3,4,5,5,5,5,5,4,4,5,shape,Keep database bands
+mastra,regular,64.0,D,2,3,1,5,4,5,2,4,4,2,5,shape nested,Remove black badge
+depot,regular,87.2,B,2,3,4,5,5,5,5,5,5,5,5,shape,Retain stepped channels
+devin,solid,80.4,C,2,3,5,5,4,5,5,5,2,4,5,shape,Generic D
+droid,regular,84.0,C,2,3,4,5,5,5,5,5,4,4,5,shape,Keep antenna distinct
+emacs,round,70.0,D,2,2,5,5,4,4,3,4,4,3,3,shape,Purple disc adds a frame
+prime-agent,regular,82.8,C,2,3,5,5,5,5,5,5,2,4,5,shape,Star lacks identity
+goose,regular,61.6,D,2,3,1,5,4,5,2,3,4,2,5,shape nested,Remove white inset
+homey,solid,82.4,C,2,3,4,5,5,5,5,5,3,4,5,shape,Roof silhouette clear
+jupyter,tall,86.0,B,2,5,4,5,5,5,4,4,5,4,5,shape,Preserve satellites
+unreal-engine,regular,82.8,C,2,3,5,5,5,5,5,5,2,4,5,shape,Controller reads as gaming
+julia,round,78.0,C,2,3,4,5,5,3,5,4,5,4,3,shape,Keep three separate dots
+junie,solid,84.8,C,2,4,5,5,5,5,5,4,4,4,3,shape,Preserve notch
+opscope,regular,86.4,B,2,4,4,5,5,5,5,5,4,4,5,shape,Keep pulse peaks
+cloudflare,regular,80.8,C,2,3,5,5,5,4,5,5,2,4,5,shape,Shield obscures cloud identity
+gemini,regular,86.8,B,5,3,3,5,4,4,5,5,5,5,5,,Strong star silhouette
+ollama,tall,76.8,C,2,3,3,5,5,5,4,3,5,4,5,shape,Check fine facial strokes
+micro,round,72.4,D,2,3,4,5,4,5,3,4,4,3,3,shape,Disc competes with letter
+modal,regular,82.4,C,2,3,4,5,5,5,5,5,3,4,5,shape,Bolt is generic
+nanoc,regular,79.6,C,2,2,5,5,4,5,5,5,3,4,5,shape,Fold reads as file
+nomad,regular,82.8,C,2,3,5,5,5,5,5,5,2,4,5,shape,Reads as location
+sqlite,regular,78.4,C,2,2,4,5,5,5,5,5,2,4,5,shape,Server lacks database cue
+oxide,regular,68.4,D,2,3,1,5,4,5,4,4,3,4,3,shape,Server slots need contrast
+crystal,regular,84.4,C,2,3,5,5,5,5,5,5,3,4,5,shape,Diamond lacks unique detail
+proto,regular,84.0,C,2,3,4,5,5,5,5,5,4,4,5,shape,Keep asymmetric star
+github,round,97.6,S,5,4,5,5,5,5,5,5,5,5,5,,Preserve ear cutouts
+gitlab,regular,82.8,C,2,3,5,5,5,5,5,5,2,4,5,shape,Playback cue obscures fox
+stripe,regular,61.2,D,2,3,1,5,4,5,2,4,3,2,3,shape nested,Remove violet inset
+redis,regular,80.4,C,2,2,5,5,5,5,5,5,2,4,5,shape,Generic R
+vagrant,regular,82.8,C,2,3,5,5,5,5,5,5,2,4,5,shape,Tent lacks brand cue
+sleep,regular,86.8,B,2,2,5,5,5,5,5,5,5,5,5,shape,Clear crescent
+sofka,regular,84.4,C,2,3,5,5,5,5,5,5,3,4,5,shape,Preserve cluster spacing
+swift,regular,80.8,C,2,3,4,5,5,5,5,5,2,4,5,shape,Gauge lacks bird cue
+kotlin,regular,81.2,C,2,3,2,5,5,4,5,5,5,5,5,shape,Retain angular silhouette
+zed-delta,regular,80.0,C,2,3,4,5,4,5,5,5,3,4,5,shape,Bars resemble generic code
+tessl,regular,79.6,C,2,2,5,5,4,5,5,5,3,4,5,shape,Keep round corner cell
+postgres,regular,80.4,C,2,2,5,5,5,5,5,5,2,4,5,shape,P lacks elephant cue
+typst,tall,75.6,C,2,1,3,5,5,4,5,5,5,4,3,shape,Keep terminal curve
+poolside-icon,regular,82.0,C,2,3,3,5,5,5,5,5,4,4,5,shape,Preserve wave gap
+elixir,wide,62.8,D,2,5,3,3,3,5,3,2,3,2,3,shape loss,Drop tiny wordmark
+vakna,regular,80.8,C,2,3,4,5,5,5,5,5,2,4,5,shape,Generic V
+vault,round,79.2,C,2,1,4,5,5,5,5,5,4,4,5,shape,Retain keyhole
+waypoint,regular,82.4,C,2,3,4,5,5,5,5,5,3,4,5,shape,Check diagonal connections
+planetscale,round,87.6,B,2,3,5,5,5,5,5,5,5,4,5,shape,Preserve slash channels
+terraform,regular,82.8,C,2,3,5,5,5,5,5,5,2,4,5,shape,Spade lacks cube cue
+claude,regular,89.2,B,5,5,5,5,4,3,4,4,5,5,5,,Check light ray tips
+terminal,wide,71.4,D,5,1,1,2,5,5,5,3,4,4,5,,Enlarge thin prompt
+xcode,regular,82.0,C,2,2,5,5,5,5,5,5,3,4,5,shape,Tools merge into X
+gradle,wide,79.2,C,2,3,2,5,5,5,5,4,5,4,5,shape,Protect trunk gap
+consul,regular,82.4,C,2,3,4,5,5,5,5,5,3,4,5,shape,Preserve node spacing
+hugging-face,regular,80.4,C,2,2,5,5,5,5,5,5,2,4,5,shape,H lacks face cue
+ladybird,regular,60.8,D,2,5,3,5,4,1,3,2,4,2,3,shape contrast,Thin loops fade
+vite-plus,wide,79.2,C,2,3,5,5,4,5,4,4,4,4,5,shape,Keep plus distinct
+kakoune,regular,71.6,D,2,3,5,5,3,5,4,3,4,3,3,shape,Simplify facet shadows
+d2,round,60.4,D,2,3,3,5,3,5,2,3,3,2,3,shape nested,Remove white disc
+fm,regular,84.4,C,2,3,5,5,5,5,5,5,3,4,5,shape,Preserve chip cutout
+fx,regular,82.0,C,2,2,5,5,5,5,5,5,3,4,5,shape,Keep both bars
+go,regular,65.6,D,2,3,1,5,4,5,3,3,5,3,3,shape,Simplify eyes and hair
+hx,tall,80.0,C,2,3,4,5,5,5,4,4,5,4,3,shape,Preserve ribbon breaks
+jj,regular,54.0,F,2,3,1,5,3,5,2,2,3,2,3,shape nested loss,Remove backdrop and simplify birds
+pi,solid,97.6,S,5,4,5,5,5,5,5,5,5,5,5,,Retain stepped P
+uv,regular,74.4,D,2,3,1,5,5,5,5,4,4,4,3,shape,Protect narrow slot
+amp,regular,90.8,A,5,2,4,5,5,5,5,5,5,5,5,,Preserve slash spacing
+bat,tall,71.6,D,2,1,3,5,4,5,5,5,2,4,5,shape,Generic B
+bun,round,91.2,A,5,4,3,5,5,5,5,4,5,5,5,,Protect hairlines
+e2b,regular,77.2,C,2,1,3,5,5,5,5,5,4,4,5,shape,Retain E gaps
+cua,regular,86.0,B,2,5,4,5,5,5,4,4,5,4,5,shape,Check outline and eyes
+git,solid,98.0,S,5,5,5,5,5,4,5,5,5,5,5,,Preserve branch dots
+gnu,regular,69.6,D,2,5,3,3,4,5,3,2,4,3,5,shape loss,Horn hatching merges
+k9s,regular,72.0,D,2,1,2,5,5,5,5,5,2,4,5,shape,Generic K
+log,regular,83.6,C,2,2,5,5,5,5,5,5,4,4,5,shape,Keep staggered bars
+nix,regular,61.2,D,2,1,1,5,4,5,4,3,4,3,3,shape,Enlarge snowflake
+omp,solid,94.0,A,5,5,4,5,5,3,5,5,5,5,5,,Reference full field and white mark
+php,wide,87.6,B,2,4,5,5,5,5,5,4,5,4,5,shape,Preserve p counters
+rex,regular,85.2,B,2,2,5,5,5,5,5,5,5,4,5,shape,Keep panel gutters
+top,regular,83.6,C,2,2,5,5,5,5,5,5,4,4,5,shape,Keep distinct bar heights
+vim,regular,84.0,C,5,5,5,5,4,5,3,3,4,3,5,overlay-review,Small lettering fills in
+zig,regular,85.6,B,2,4,5,5,5,5,4,4,5,4,5,shape,Preserve diagonal
+zsh,wide,76.2,C,5,3,2,4,5,4,4,3,4,4,5,,Thin underscore drifts
+gitchanges,regular,82.0,C,2,3,3,5,5,5,5,5,4,4,5,shape,Preserve plus gap
+tailscale,regular,67.6,D,2,1,1,5,4,5,5,5,2,4,5,shape,T lacks dot grid
+boundary,regular,80.0,C,2,2,4,5,5,5,5,5,3,4,5,shape,Generic lock
+bash,regular,91.6,A,5,4,4,5,5,5,5,4,5,4,5,,Keep prompt open
+brew,tall,70.0,D,2,3,3,5,4,5,4,3,4,3,3,shape,Foam detail merges
+btop,tall,46.4,F,2,4,1,5,1,5,1,2,2,1,3,shape,Remove offset black extrusion
+buck,regular,70.4,D,2,4,2,5,4,5,4,3,4,3,3,shape,Protect antlers
+dart,round,78.4,C,2,2,4,5,5,5,5,5,2,4,5,shape,Target lacks Dart cue
+expo,tall,75.6,C,2,2,3,5,4,5,5,5,3,4,5,shape,Device shape is generic
+fish,wide,92.8,A,5,2,5,5,5,5,5,5,5,5,5,,Clear eye and tail
+grok,regular,85.2,B,2,4,5,5,5,5,5,5,2,4,5,shape,Eye lacks unique identity
+htop,regular,78.0,C,5,5,4,5,4,3,3,3,4,3,5,overlay-review,Narrow grid gaps merge
+hunk,regular,70.0,D,2,3,3,5,4,5,4,3,4,3,3,shape,Thin floor plan walls
+kimi,regular,100.0,S,5,5,5,5,5,5,5,5,5,5,5,overlay-review,Preserve detached dot
+kiro,solid,95.2,S,5,3,5,5,5,5,5,5,5,5,5,,Clear ghost silhouette
+kube,regular,77.2,C,2,4,4,5,4,3,4,4,5,4,5,shape,Check spokes separately
+maki,regular,77.6,C,2,2,4,5,4,5,5,5,3,4,5,shape,Generic bookmark
+meta,regular,80.8,C,2,3,4,5,5,5,5,5,2,4,5,shape,Brackets lack loop cue
+mise,regular,67.2,D,2,4,2,5,4,5,3,2,4,3,5,shape loss,Chef detail too fine
+mole,regular,82.4,C,2,3,4,5,5,5,5,5,3,4,5,shape,Spade overlaps Terraform cue
+moon,regular,79.6,C,2,3,4,5,5,4,5,4,4,4,5,shape,Separate orbiting dot
+nano,regular,82.4,C,2,3,4,5,5,5,5,5,3,4,5,shape,Generic pencil
+node,regular,92.0,A,5,5,4,5,5,5,4,4,5,4,5,,Keep JS strokes open
+pack,regular,79.6,C,2,2,5,5,4,5,5,5,3,4,5,shape,Box reads as package
+pixi,regular,60.0,D,2,3,4,5,3,5,2,2,3,2,3,shape loss,Tiny lettering and texture
+pnpm,solid,91.6,A,5,5,2,5,5,5,5,4,5,5,5,overlay-review,Keep cell gaps visible
+ruby,solid,80.4,C,2,4,3,5,5,5,4,4,5,4,3,shape,Preserve facet contrast
+rust,round,83.2,C,2,4,5,5,5,5,4,3,5,4,5,shape,Check gear teeth
+sail,regular,83.6,C,2,2,5,5,5,5,5,5,4,4,5,shape,Clear hull gap
+tart,regular,84.4,C,2,3,5,5,5,5,5,5,3,4,5,shape,Monitor is generic
+task,regular,82.0,C,2,3,3,5,5,5,5,5,4,4,5,shape,Retain three planes
+tilt,round,76.4,C,2,3,4,5,4,5,5,4,4,3,3,shape,Inner disc dominates
+vite,wide,83.2,C,2,3,5,5,5,5,4,4,5,4,5,shape,Keep bolt clear of brackets
+yazi,round,68.0,D,2,3,3,5,4,5,3,3,4,3,3,shape,Disc and duck compete
+vercel,solid,89.6,B,2,4,4,5,5,5,5,5,5,5,5,shape,Clear triangle
+cursor,solid,100.0,S,5,5,5,5,5,5,5,5,5,5,5,,Preserve folded planes
+packer,regular,84.4,C,2,3,5,5,5,5,5,5,3,4,5,shape,Keep block separation
+flutter,regular,80.4,C,2,2,5,5,5,5,5,5,2,4,5,shape,Flag lacks Flutter cue
+rclone,regular,85.2,B,2,3,5,5,5,5,5,4,5,4,5,shape,Check link openings
+minimal,regular,79.6,C,2,2,5,5,4,5,5,5,3,4,5,shape,Generic M
+nushell,regular,56.4,F,2,3,1,5,4,5,2,2,3,2,3,shape nested loss,Remove terminal screenshot
+render,regular,86.0,B,2,3,5,5,5,5,5,5,4,4,5,shape,Preserve central square
+llama-cpp,regular,86.0,B,2,3,5,5,5,5,5,5,4,4,5,shape,Keep diagonal break
+shopify,regular,80.4,C,2,2,5,5,5,5,5,5,2,4,5,shape,Tag lacks bag cue
+placeholder,regular,82.8,C,2,1,5,5,5,5,5,5,5,4,5,shape,Intentional fallback
+neovim,regular,87.6,B,5,5,5,5,4,5,4,3,4,4,5,,Left hairline nearly vanishes
+mistral,wide,77.2,C,2,1,5,5,5,5,4,4,5,4,3,shape,Preserve pixel steps
+copilot,solid,99.0,S,5,5,5,4,5,5,5,5,5,5,5,,Keep eye slots
+buildkite,wide,78.0,C,2,2,4,5,5,5,5,4,4,4,3,shape,Check folded planes
+shell-curl,regular,84.0,C,2,3,4,5,5,5,5,5,4,4,5,shape,Clear download cue
+nextflow,regular,87.6,B,2,3,5,5,5,5,5,5,5,4,5,shape,Preserve horizontal break
+orbstack,round,83.2,C,2,2,4,5,5,5,5,5,5,4,5,shape,Strong orbit silhouette
+hermes,regular,68.0,D,2,3,2,5,4,5,4,3,4,3,3,shape,Fine wings disappear
+heroku,regular,69.6,D,5,1,3,5,3,5,5,4,2,2,5,,H collides with other initials
+sublime,regular,80.4,C,2,2,5,5,5,5,5,5,2,4,5,shape,I lacks ribbon cue
+podman,regular,69.6,D,2,1,2,5,4,5,5,5,2,4,5,shape,Generic P
+turborepo,round,80.0,C,2,3,4,5,5,5,4,4,5,4,3,shape,Protect ring gaps
+porter,regular,80.4,C,2,3,3,5,5,5,5,5,3,4,5,shape,Briefcase is generic
+ibm-bob,regular,80.4,C,2,2,5,5,5,5,5,5,2,4,5,shape,Generic B
+netlify,regular,74.0,D,2,3,1,5,5,5,4,4,5,4,3,shape,Keep radial gaps open
+notion,regular,76.4,C,2,3,3,5,4,5,5,5,2,4,5,shape,Check lacks N cue
+shell-manual,regular,85.6,B,2,3,4,5,5,5,5,5,5,4,5,shape,Clear book gutter
+proton-pass,regular,56.4,F,2,3,1,5,3,5,2,3,3,2,3,shape nested,White plate swallows gradient
+caffeinate,regular,82.0,C,2,3,3,5,5,5,5,5,4,4,5,shape,Keep handle open
+android,wide,80.0,C,2,3,5,5,5,3,5,4,5,4,3,shape,Check antenna contrast
+pulumi,regular,84.4,C,2,3,5,5,5,5,5,5,3,4,5,shape,Hierarchy reads clearly
+openclaw,regular,80.0,C,2,3,5,5,4,5,5,4,4,4,3,shape,Keep claws separate
+opencode,solid,96.0,S,5,5,3,5,5,5,5,5,5,5,5,,Frame is the mark itself
+proton-drive,regular,56.4,F,2,3,1,5,3,5,2,3,3,2,3,shape nested,Remove inner plate
+apple-container,regular,86.0,B,2,3,5,5,5,5,5,5,4,4,5,shape,Keep brackets apart
+docker,wide,90.8,A,5,3,4,5,5,5,5,4,5,5,5,,Preserve crate gutters
+python,solid,87.6,B,5,5,4,5,4,3,5,4,5,4,5,,Increase blue field contrast
+dotnet,regular,69.6,D,2,1,2,5,4,5,5,5,2,4,5,shape,Generic N
+shell-container,regular,86.0,B,2,3,5,5,5,5,5,5,4,4,5,shape,Preserve layer gaps
+omnigent,regular,70.0,D,2,3,5,5,4,4,3,3,4,3,3,shape,Face and secondary star merge
+antigravity,regular,93.6,A,5,4,3,5,5,5,5,5,5,5,5,,Preserve central valley
+snowflake,regular,60.4,D,2,3,1,5,4,5,2,3,4,2,3,shape nested,Remove cyan square
