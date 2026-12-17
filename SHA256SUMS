@@ -11,7 +11,7 @@ fbe41276611c82fd66cbc742cd3fc03dbaa37a42d117d5de1020b6c04c15427f  cover/clean-M2
 27badeda86bb4385e0ec493a074ddd8b26c474128c66d1d9e1ac13ed0c7e9f74  cover/verified-Light-landscape-icon-menu.png
 dc79e790faa311b1ac8587407b603bfc8e60bd5ddf4864b71022a13b859247b6  cover/verified-Light-landscape-key-bar.png
 6cd851a95e83c86cfedbdae25979b3dc5c87d7b95e064cc044ef79ba9d4f4211  cover/verified-Light-landscape-key-feel.png
-4efddd43dd1f479a4ec0bd7b6ea6aed1ca2fe18776f92f44c28b4dbf861d0db4  cover/verified-Light-landscape-search-no-ime.png
+ead0b8864bee0678ac5cb217363a5049103ce43d1eaeee4cceb6eab6ba98a76a  cover/verified-Light-landscape-search-no-ime.png
 58cc24b28d682b3e8ada9597d6a8755eeb60f6b518655330158c0bb50e395a16  inner/clean-M1-landscape-interface.png
 305b1933c6ee265b25c08171e0bd406dc7d28d25afd14dd2e6b10bf9bb9b3170  inner/clean-M1-portrait-interface.png
 4f34976cf1bce5e139545624c56ae0233ae86152a87f44640b43d60b59b703e7  inner/clean-M2-auto-no-landscape-interface.png
@@ -23,6 +23,6 @@ d4054f613783bd4c0bae19e1c54064df93b5b4fbabc38ed9884316f6ad190bdb  inner/clean-M2
 8740630377efdb87728e71477bb5f51e32f19313683dbb1c912969e051780dbb  inner/clean-M2-explicit-Light-os-yes-landscape-interface.png
 f49c14792616a29029475a6923a0cac4345664cf5970a8ce3b387972837b5f6a  inner/clean-M2-explicit-Light-os-yes-portrait-interface.png
 88cb9eb767e3d889313056c23935e91fe8a68912134aad67ac2b890ededcfec9  inner/verified-Light-landscape-icon-menu.png
-fbbb412ecc9ea32be63034b3d31c854669b27fbd41faaacfc844d3ddf53a771c  inner/verified-Light-landscape-key-bar.png
+8060c5e71b1eff47c685b24e23ab10fbe95857a9a75cd1a79287b8c6264de79d  inner/verified-Light-landscape-key-bar.png
 a2e8bc82a2085e6a134d20e2cc24cea107a2a3508d1adcd81b20f53791ebed13  inner/verified-Light-landscape-key-feel.png
-c40a99966c5b846f9f82db4129bf0af5f937797963ca12b84310483376a3b5c0  inner/verified-Light-landscape-search-no-ime.png
+021ac53778e534d3e99e300f78fbeb11d9d88bd703e782625528756612f0aecc  inner/verified-Light-landscape-search-no-ime.png
