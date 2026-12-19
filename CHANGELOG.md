@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.49.3 - 2026-12-19
+
 ### Fixed
 
 - Settings › Interface and Open source licenses use the same heading spacing as the other pages.
