@@ -1545,7 +1545,10 @@ internal fun Workspace(
                         // its place, at a mount or at an uncover (#809, P1-2 and P2-1).
                         var hostedBarSize by remember { mutableStateOf(IntSize.Zero) }
                         var hostingFailed by remember { mutableStateOf(false) }
-                        val barCoveredNow = barCovered || hostingFailed || hostedBarSize.height <= 0
+                        // An appearance switch covers the bar too while it lasts (#1116): no window's picture of the old
+                        // look holds the hosted bar's own surface, so the in-window bar draws the bar through the fade.
+                        val switching = appearanceSwitching()
+                        val barCoveredNow = surfaceBarCovered(barCovered, hostingFailed, hostedBarSize.height, switching)
                         // Which bar a lift's frame is drawn by (#809): the surface's while it shows, the
                         // in-window bar's while the in-window bar is over it (covered, not yet reporting,
                         // hosting failed). The strokes plan a lift by it — every key's at the press's
@@ -1589,6 +1592,7 @@ internal fun Workspace(
                                     onHostingFailed = { hostingFailed = true })
                             }
                             if (barCoveredNow) {
+                                SurfaceBarSwitchFill(switching)
                                 KeyBar(s.keyBar, modifiers.latched, Modifier,
                                     enabled = barEnabled, locked = modifiers.locked, radius = radius,
                                     grid = barGrid, onTwoRows = s::saveTwoRowWidth, onShown = barOnShown,
@@ -2256,6 +2260,25 @@ internal fun captionSlot(gap: Dp): Modifier = Modifier.padding(top = gap)
 
 /** The key bar's place: [gap] under the caption and [below] over what lies under it, across the pane column's whole width (#218). */
 internal fun keyBarSlot(gap: Dp, below: Dp = 0.dp): Modifier = Modifier.padding(top = gap, bottom = below)
+
+/**
+ * Whether the in-window bar draws over the surface bar in its slot (#809): something [covered] the bar, hosting failed,
+ * or the hosted bar has not reported its height yet. An appearance switch counts as a cover while it is [switching]
+ * (#1116): the windows' pictures of the old look cannot hold the hosted bar's surface.
+ */
+internal fun surfaceBarCovered(covered: Boolean, hostingFailed: Boolean, hostedHeight: Int, switching: Boolean): Boolean =
+    covered || hostingFailed || hostedHeight <= 0 || switching
+
+/**
+ * The backdrop over the surface bar's whole slot while an appearance switch lasts (#1116), between the hosted bar and
+ * the in-window bar drawn over it. The hosted bar's view clears its rectangle of the window for its surface, so a fill
+ * under it would be cleared too; drawn here, no pixel of the hosted bar, which changes colour on a time of its own,
+ * shows beside the in-window bar's rounded strip.
+ */
+@Composable
+internal fun BoxScope.SurfaceBarSwitchFill(switching: Boolean) {
+    if (switching) Box(Modifier.matchParentSize().background(VeloTheme.colors.backdrop.surface))
+}
 
 /**
  * The room under the key bar beyond the screen's [outer] margin: in Compact style, the margin is a few

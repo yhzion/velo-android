@@ -198,6 +198,14 @@ a `backdrop` surface of `#ECE4D6`, a `sidebar` surface of `#F3EBDD` and a `chrom
 `#020D1B` and a `chrome` surface of `#05111F` with the text `#DCEAF6` and the accent `#7DF4DA`; Paper leaves the fills
 grey (`#ECECEC` for the `sidebar`) and every dark look leaves the backdrop black.
 
+The switch between Light and Dark (#1116), chosen in Color scheme or followed in Auto, changes the app's surfaces, the
+panes' terminal colours and the marks over the panes together, in one crossfade of 200 ms, linear, which Android's
+animator duration scale stretches. Each window is copied as it shows the old look, its panes under it; the cores take
+the new slot's look under that picture, and it gives way once every shown pane has drawn a frame since (250 ms at most,
+and the old look is never held past 500 ms). The tapped choice shows selected at once; the fade begins a few frames
+later. With Remove animations on, the switch is immediate. Applying or undoing a look, Tint with theme and a theme the
+server sends change at once.
+
 What the unit test `TokensContrastTest` holds, in both appearances and for every group, and for
 the raised card on the sheet and on the sidebar: text, secondary text and destructive text
 (`dangerText`) reach 4.5 on the surface, on a selected row and on glass; a paragraph on a card

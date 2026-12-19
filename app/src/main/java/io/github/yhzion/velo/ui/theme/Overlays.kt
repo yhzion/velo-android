@@ -100,6 +100,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import io.github.yhzion.velo.ui.AppearanceFadeOver
 import io.github.yhzion.velo.ui.screenSafeDrawing
 
 // What opens over the panes: a menu, a dialog, a popover, the command palette. Each is an
@@ -171,6 +172,9 @@ internal fun OverlayHost(
             }
             OverlayScrim(onDismissRequest, closesOnTapOutside, scrimTag, scrim, content)
         }
+        // Last in the overlay's window, over its scrim and content: this window's picture of the old look while a switch
+        // between Light and Dark shows one (#1116). The tap that switches comes from the Settings sheet, which is one.
+        AppearanceFadeOver((view.parent as? DialogWindowProvider)?.window)
     }
 }
 

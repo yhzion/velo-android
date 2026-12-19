@@ -217,17 +217,24 @@ private class BackdropCopier(private val fill: Int) {
         while (slots.size <= slot) slots.add(null)
         val bitmap = slots[slot]?.takeIf { it.width == part.dest.width && it.height == part.dest.height }
             ?: Bitmap.createBitmap(part.dest.width, part.dest.height, Bitmap.Config.ARGB_8888).also { slots[slot] = it }
-        val ok = suspendCancellableCoroutine { next ->
-            try {
-                request(bitmap) { result -> if (next.isActive) next.resume(result == PixelCopy.SUCCESS) }
-            } catch (e: IllegalArgumentException) {
-                // The surface went away between the check and the request.
-                next.resume(false)
-            }
-        }
+        val ok = pixelCopy { done -> request(bitmap, done) }
         return if (ok) Copied(part, bitmap) else null
     }
 }
+
+/**
+ * Runs one [PixelCopy] [request] and waits for its end: true when the pixels were copied. The overlays' backdrop and an
+ * appearance switch's pictures (#1116) copy through it.
+ */
+internal suspend fun pixelCopy(request: (PixelCopy.OnPixelCopyFinishedListener) -> Unit): Boolean =
+    suspendCancellableCoroutine { next ->
+        try {
+            request { result -> if (next.isActive) next.resume(result == PixelCopy.SUCCESS) }
+        } catch (e: IllegalArgumentException) {
+            // The surface went away between the check and the request.
+            next.resume(false)
+        }
+    }
 
 /**
  * The picture behind [target] (a rectangle of the screen that may move or be unknown at first),

@@ -39,6 +39,9 @@ import io.github.yhzion.velo.ui.RailShakeSource
 import io.github.yhzion.velo.ui.RailRules
 import io.github.yhzion.velo.ui.RailTapJudge
 import io.github.yhzion.velo.ui.PlaceMemory
+import io.github.yhzion.velo.ui.AppearanceFade
+import io.github.yhzion.velo.ui.AppearancePictures
+import io.github.yhzion.velo.ui.PixelCopyAppearancePictures
 import io.github.yhzion.velo.updates.UpdateSettings
 import java.io.File
 import java.nio.ByteBuffer
@@ -77,6 +80,11 @@ class AppController(
      * The app passes its own and tells every change to [appearanceChanged]; without one a controller starts in the dark.
      */
     appIsDark: Boolean = true,
+    /**
+     * Where an appearance switch takes its pictures of the old look from (#1116): copies of the screen's windows and their
+     * panes; a JVM test passes its own.
+     */
+    appearancePictures: AppearancePictures = PixelCopyAppearancePictures,
 ) {
     internal val closeOffers = io.github.yhzion.velo.ui.CloseOffers<HostConnection>()
     private val main = Handler(Looper.getMainLooper())
@@ -1094,14 +1102,26 @@ class AppController(
     fun setting(key: String, value: Any) = remotes.all.forEach { it.setting(key, value) }
 
     /**
+     * The crossfade of a switch between Light and Dark (#1116): it holds the cores' new palette until the screen's windows
+     * show a picture of the old look, so the panes and the app's surfaces change together under it.
+     */
+    internal val appearanceFade = AppearanceFade(appearancePictures)
+
+    /**
      * The app's resolved appearance changed (#1116): each core draws with the palette of the appearance's slot, so every
-     * core hears that slot's palette again. A change that resolves to the same light or dark sends nothing. Main thread,
+     * core hears that slot's palette again, once [appearanceFade] has the old look's pictures up (at once without a
+     * resumed screen or with animations off). A change that resolves to the same light or dark sends nothing. Main thread,
      * as [setting] is: the remotes belong to it.
      */
     internal fun appearanceChanged(appearance: AppAppearance) {
         if (appearance.isDark == env.isDark) return
+        val wasDark = env.isDark
         env.isDark = appearance.isDark
-        remotes.all.forEach { it.pushTerminalPalette() }
+        val palettes = settings.terminalPalettes
+        // The colours each slot sends ([TerminalPalette.wire]): two slots that send the same (Server colors in both) change
+        // no pane, and the fade waits for no pane's frame.
+        val panesChange = palettes.activeFor(wasDark).colors != palettes.activeFor(appearance.isDark).colors
+        appearanceFade.switched(wasDark, panesChange) { remotes.all.forEach { it.pushTerminalPalette() } }
     }
 
     /** Switches the rasterizer to the chosen font, then has every core redraw with its line height. */
@@ -1136,6 +1156,8 @@ class AppController(
     private fun pxPerSp(resources: Resources) = resources.displayMetrics.density * resources.configuration.fontScale
 
     fun destroy() {
+        // A switch under way tells the cores its palette before they go, and holds no picture past the controller.
+        appearanceFade.settle()
         destroyed = true
         background.update(enabled = false, foreground = false, remotes = 0)
         rexServers.close()

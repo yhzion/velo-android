@@ -9,6 +9,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Looper
+import android.provider.Settings.Global
 import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.Window
@@ -70,10 +71,13 @@ import io.github.yhzion.velo.ui.FakeGlobalTabRules
 import io.github.yhzion.velo.ui.FakeRailRules
 import io.github.yhzion.velo.ui.FakeRailShake
 import io.github.yhzion.velo.ui.FakeRailTapJudges
+import io.github.yhzion.velo.ui.AppearanceFadeMillis
+import io.github.yhzion.velo.ui.AppearanceHoldMillis
 import io.github.yhzion.velo.ui.FakeRemoteIconRules
 import io.github.yhzion.velo.ui.LocalPageScroll
 import io.github.yhzion.velo.ui.LocalSettingsSession
 import io.github.yhzion.velo.ui.NativeRemoteIconRules
+import io.github.yhzion.velo.ui.RecordingAppearancePictures
 import io.github.yhzion.velo.ui.SplashSeen
 import io.github.yhzion.velo.ui.searchInput
 import io.github.yhzion.velo.ui.theme.LocalShownSetting
@@ -118,10 +122,16 @@ class MainWindowAppearanceTest {
     private val app = ApplicationProvider.getApplicationContext<VeloApplication>()
     private val seen = SplashSeen.inProcess
     private lateinit var host: AppController
+    /** What a switch would copy (#1116): a stand-in, as Robolectric has no screen to copy; only the tests that turn animations on reach it. */
+    private val pictures = RecordingAppearancePictures()
 
     @Before fun startInLight() {
         UpdateSettings.setAutomatic(app, false)
-        host = AppController(app, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), FakeGlobalTabRules())
+        // Animations off: a switch is immediate (#1116), so the tests that switch on a live screen read its result at once.
+        Global.putFloat(app.contentResolver, Global.ANIMATOR_DURATION_SCALE, 0f)
+        host = AppController(app, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), FakeGlobalTabRules(),
+            appearancePictures = pictures)
+        pictures.pictured = { host.appearanceFade.pictured.isNotEmpty() }
         assertTrue(host.saved.isEmpty())
         ReflectionHelpers.setField(app.controller, "value", host)
         app.controller.acquire(this)
@@ -212,6 +222,98 @@ class MainWindowAppearanceTest {
                 opened.destroy()
             }
         } finally {
+            activity.pause().stop().destroy()
+        }
+    }
+
+    /** Draws one frame of the manual clock after the test's own changes, and lets the windows lay it out, as `schemeFold` does. */
+    private fun frame() {
+        val looper = shadowOf(Looper.getMainLooper())
+        looper.idle()
+        compose.mainClock.advanceTimeByFrame()
+        looper.idleFor(java.time.Duration.ofMillis(16))
+        compose.waitForIdle()
+    }
+
+    /**
+     * #1116: with animations on, a switch keeps the window's fill, its bars and the core's palette as they were until the
+     * window shows its picture of the old look. Then the core hears the new slot's look, once, and the window takes the new
+     * appearance's fill under the picture.
+     */
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(qualifiers = "w393dp-h894dp-notnight-420dpi", shadows = [RemoteIcons::class])
+    fun aSwitchKeepsWindowFillAndBarsUntilThePicturesAreUpThenTellsTheCore() {
+        SplashSeen.inProcess = true
+        val harbor = terminalPresets.single { it.id == "harbor" }
+        assertTrue(host.settings.applyTerminalPalette(PaletteSlot.Light, terminalPresets.single { it.id == "paper" }))
+        assertTrue(host.settings.applyTerminalPalette(PaletteSlot.Dark, harbor))
+        host.addRemote("Workspace", "https://workspace.example.invalid")
+        val core = ShadowVeloCore.starts.last()
+        fun palettes() = ShadowVeloCore.commandsByCore[core].orEmpty().filter { "terminalPalette" in it }
+        Global.putFloat(app.contentResolver, Global.ANIMATOR_DURATION_SCALE, 1f)
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val main = activity.get()
+            compose.onNodeWithTag("screen-workspace").assertExists()
+            compose.runOnIdle { main.checkWindow(lightBars = true) }
+            compose.mainClock.autoAdvance = false
+            ShadowVeloCore.commandsByCore.clear()
+            // What the window and the core had when the old look was copied.
+            var atCopy: List<Any>? = null
+            pictures.onCopy = {
+                atCopy = listOf((main.window.decorView.background as ColorDrawable).color,
+                    WindowCompat.getInsetsController(main.window, main.window.decorView).isAppearanceLightStatusBars, palettes())
+            }
+            assertTrue(app.selectAppColorScheme(host.settings, AppColorScheme.Dark))
+            // The choice is the app's at once; the core is told nothing yet.
+            assertTrue(app.appearance.isDark)
+            assertEquals(emptyList<String>(), palettes())
+            repeat(20) { if (palettes().isEmpty()) frame() }
+            assertEquals("the Light window was copied before the core heard anything",
+                listOf(VeloPalettes.light.chrome.surface.toArgb(), true, emptyList<String>()), atCopy)
+            assertEquals(listOf("commit", "copy", "commit with pictures"), pictures.events)
+            assertEquals("then the core hears the Dark slot's look once",
+                listOf("""{"op":"setting","key":"terminalPalette","value":${harbor.wire()}}"""), palettes())
+            frame()
+            compose.runOnIdle { main.checkWindow(lightBars = false, dark = true) }
+            compose.mainClock.advanceTimeBy(AppearanceFadeMillis + 100)
+            assertFalse(host.appearanceFade.active)
+            assertEquals("and only once", 1, palettes().size)
+        } finally {
+            compose.mainClock.autoAdvance = true
+            activity.pause().stop().destroy()
+            ShadowVeloCore.commandsByCore.clear()
+        }
+    }
+
+    /** #1116: the Settings sheet, where the switch is tapped, and the screen's window under it are copied and let go together. */
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) fun theSettingsSheetAndTheMainWindowRegisterAndReleaseTogether() {
+        SplashSeen.inProcess = true
+        Global.putFloat(app.contentResolver, Global.ANIMATOR_DURATION_SCALE, 1f)
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val fade = host.appearanceFade
+        try {
+            val main = activity.get()
+            compose.onNodeWithTag("start-intro").assertExists()
+            compose.runOnIdle { assertEquals(listOf(main.window), fade.windows) }
+            compose.onNodeWithTag("start-settings-link").performClick()
+            compose.onNodeWithTag("settings-nav-workspace").assertExists()
+            val sheet = latest()
+            compose.runOnIdle { assertEquals(setOf(main.window, sheet), fade.windows.toSet()) }
+            compose.mainClock.autoAdvance = false
+            assertTrue(app.selectAppColorScheme(host.settings, AppColorScheme.Dark))
+            repeat(20) { if (fade.pictured.size < 2) frame() }
+            assertEquals("each window shows its own picture of the old look", setOf(main.window, sheet), fade.pictured.toSet())
+            assertEquals("each was copied once", 2, pictures.copied.size)
+            assertEquals(setOf(main.window, sheet), pictures.copied.toSet())
+            compose.mainClock.advanceTimeBy(AppearanceHoldMillis + AppearanceFadeMillis)
+            assertTrue("and both let it go at the end", fade.pictured.isEmpty())
+            assertFalse(fade.active)
+            compose.mainClock.autoAdvance = true
+            compose.onNodeWithTag("settings-close").performClick()
+            compose.onNodeWithTag("screen-settings").assertDoesNotExist()
+            compose.runOnIdle { assertEquals("the closed sheet's window is gone from the switch", listOf(main.window), fade.windows) }
+        } finally {
+            compose.mainClock.autoAdvance = true
             activity.pause().stop().destroy()
         }
     }

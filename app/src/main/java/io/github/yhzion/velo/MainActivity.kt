@@ -27,9 +27,12 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import io.github.yhzion.velo.core.remoteWithUrl
+import io.github.yhzion.velo.ui.AppearanceFadeOver
+import io.github.yhzion.velo.ui.AppearanceFadeStage
 import io.github.yhzion.velo.ui.ConnectRemoteDialog
 import io.github.yhzion.velo.ui.FoldInfo
 import io.github.yhzion.velo.ui.LocalMacroKeys
+import io.github.yhzion.velo.ui.LocalAppearanceFade
 import io.github.yhzion.velo.ui.MovePaneModifiers
 import io.github.yhzion.velo.ui.PairingConnection
 import io.github.yhzion.velo.ui.PairingScreen
@@ -56,6 +59,8 @@ import io.github.yhzion.velo.ui.showSplash
 import io.github.yhzion.velo.ui.TailscaleScreen
 import io.github.yhzion.velo.ui.BackgroundPrompt
 import io.github.yhzion.velo.ui.TerminalInputView
+import io.github.yhzion.velo.ui.FadePane
+import io.github.yhzion.velo.ui.fadePanes
 import io.github.yhzion.velo.ui.metaStateIs
 import io.github.yhzion.velo.ui.movePaneDirection
 import io.github.yhzion.velo.ui.Workspace
@@ -143,14 +148,20 @@ class MainActivity : ComponentActivity() {
                 HoldWindowInsets()
                 val keepScreenOn = app.settings.keepScreenOn
                 SideEffect { root.keepScreenOn = keepScreenOn }
+                // A switch between Light and Dark fades on this screen while it is resumed (#1116).
+                val fade = app.appearanceFade
+                AppearanceFadeStage(fade)
                 // The marks over the panes take their ink from the terminal look of the appearance's slot, and with Tint with
-                // theme on so do the workspace surfaces (#1153, #1115, #1116). Both change with it.
+                // theme on so do the workspace surfaces (#1153, #1115, #1116). Both change with it. Until a switch's pictures
+                // of the old look are up, the root keeps the colours of the appearance it leaves, so the window's fill, its
+                // bars and every surface change under those pictures; the choice itself is the published one at once.
                 val appearance = velo.appearance
-                val look = app.settings.terminalPalettes.activeFor(appearance)
+                val shown = fade.heldDark?.let { appearance.copy(isDark = it) } ?: appearance
+                val look = app.settings.terminalPalettes.activeFor(shown)
                 val tint = app.settings.tintWithTheme
-                val colors = remember(appearance, look, tint) { appearance.rootColors(look, tint) }
+                val colors = remember(shown, look, tint) { shown.rootColors(look, tint) }
                 CompositionLocalProvider(
-                    LocalAppAppearance provides appearance,
+                    LocalAppAppearance provides appearance, LocalAppearanceFade provides fade,
                     LocalBackdropSource provides backdrop, LocalKeyLiftBoost provides NativeKeyLiftBoost,
                     LocalTabIconColorMode provides app.settings.tabIconColorMode,
                     LocalShellIconTheme provides app.settings.shellIconTheme,
@@ -176,6 +187,8 @@ class MainActivity : ComponentActivity() {
                             }
                             // Over the screens, which start under it: the start screen or the workspace is ready when it goes.
                             if (splash) Splash(animatorScale = animatorScale()) { splash = false }
+                            // Last, over everything the window draws: the picture of the old look while a switch shows one.
+                            AppearanceFadeOver(window) { fadePanesOf(root) }
                         }
                     }
                 }
@@ -208,6 +221,19 @@ class MainActivity : ComponentActivity() {
     /** The pane views as the screen stacks them: a docked one under a floating one. */
     private fun panes(root: ViewGroup) =
         root.descendants.filterIsInstance<PaneSurfaceView>().filter { it.isShown }.sortedBy { it.floating }.toList()
+
+    /**
+     * The pane views the workspace shows for an appearance switch's picture (#1116), bottom-first as in [panes]; null
+     * while the overview or a pinch shows the tab's panes as scaled previews, which cannot be laid under the window's
+     * picture at their layout place, so the switch completes at once. A neighbour tab's kept preview panes, drawn
+     * off-screen beside the shown one, are left out.
+     */
+    private fun fadePanesOf(root: ViewGroup): List<FadePane>? {
+        val shown = panes(root)
+        if (shown.isEmpty()) return emptyList()
+        val own = shown.filter { !it.preview }
+        return if (own.isEmpty()) null else fadePanes(own)
+    }
 
     @Composable
     private fun Screens(root: FrameLayout, gate: PaneNotificationGate?) {
