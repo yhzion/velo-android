@@ -15,6 +15,7 @@ native/zig-pkg/
 .superpowers/
 .omp/
 .openchrome/
+.pstack/
 .agents/
 # Legacy local artwork; remove any old generated overrides before building Velo.
 /app/src/debug/res/mipmap-*/ic_launcher_foreground.png
