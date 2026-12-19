@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.49.2 - 2026-12-19
+
 ### Changed
 
 - Settings › Terminal uses the same headings and spacing as the other pages: Terminal palette is a row under Colors, and Cursor has its own group.
