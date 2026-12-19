@@ -18,6 +18,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - The two-row key bar preview in Settings › Keyboard fades its scroll edges into the strip's own colour, not the panes' backdrop.
 - With a Terminal palette applied, a fast pinch’s preview outline and a pane move’s place stay visible over the panes in Light, and follow Tint with theme when it is on.
 - With Tint with theme, the working dots stay distinct from a waiting dot under warm looks like Linen, and the Tint switch is disabled while Server colors applies.
+- In Dark, the selected sidebar row stands out more clearly while its secondary text still reads.
 
 ## 2.49.3 - 2026-12-19
 

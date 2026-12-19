@@ -216,8 +216,9 @@ the raised card on the sheet and on the sidebar: text, secondary text and destru
 (`dangerText`) reach 4.5 on the surface, on a selected row and on glass; a paragraph on a card
 (`textOnRaised`) reaches 4.5 on it;
 text on an accent or danger fill reaches 4.5; every state colour and every glyph of an icon-only
-control reaches 3 on what it is drawn on; a selected row differs from its surface by 1.1 or more
-(the Duo's own pill is 1.12) and a glass control by 1.25 or more through its fill or its edge.
+control reaches 3 on what it is drawn on; a selected row differs from its surface by 1.1 or more, a glass control
+by 1.25 or more through its fill or its edge, and Dark's sidebar pill reaches 1.30 or more while its secondary text
+still reaches 4.5 (#1188; the Duo's own pill is 1.12).
 The `ListRow` outline, Settings checks and category chevron stand out
 against their own backgrounds. Keyboard focus can move without changing a selection.
 An overlay is drawn over a blur of the
@@ -276,7 +277,7 @@ The splash and Start use light icons in both appearances. Transparent overlays i
 | `glassEdge` | The light edge of a glass control: one line along its rim. | `#383C42` | D12 eye and gear capsule top rim | `#434343` | L06 "Search" capsule top rim |
 | `onGlass` | The glyph or label inside a glass control. | `#F3F4F9` | derived: text (D12 eye glyph reads #E1E6EC) | `#D5DDE4` | derived: text (L06 eye glyph reads #D0D8DD) |
 | `glassSelected` | The cell of a glass capsule that is selected or switched on. Not the Activity eye's: its cell is `accent` while Activity is on. | `#3A3D44` | derived: chrome's selected cell (D12 tab capsule) | `#383838` | derived: Dark's step from glass to its selected cell |
-| `selected` | The pill behind the selected row. | `#191A1F` | D12 selected row pill | `#131313` | L06 selected row pill |
+| `selected` | The pill behind the selected row. | `#27282E` | derived (#1188): 1.33 on the surface, up from the D12 pill `#191A1F` while secondary stays 4.5 | `#131313` | L06 selected row pill |
 | `divider` | A hairline between rows or groups. | `#2B2C30` | derived: the list card of MB2, the next step above the surface | `#2B2C30` | derived: Dark's |
 | `accent` | "This one is active": a switched-on toggle, an armed key, the working mark, a link, the Activity eye's cell while Activity is on. | `#63A2F6` | MB2 activity dot (D12 reads #5C9EF3) | `#72ACFA` | L06 dot on the eye |
 | `onAccent` | Text and glyphs on an [accent] fill. | `#0B0C11` | derived: the surface | `#000000` | derived: the surface |
@@ -1135,7 +1136,7 @@ These notes compare Velo's layout and surfaces with the visual references above.
 | Capsule of icons | In D12 the sidebar toggle is a separate disc to the right of the capsule; that is layout, which the sidebar screen decides. The capsule itself matches in height and radius. The capsule's order is Activity, command palette, Settings |
 | Row with a tile | The sidebar draws the catalog program icon (`TabTile`) in every tab row. |
 | Row with an icon (a remote, This Device) | Matches in size and position. The Duo's remote row has no state dot; the app's has one (it shows the connection) |
-| Selected pill | Matches in height, radius and inset. In the light images (L06, L09) the Duo's pill reads `#131313` on black, a ratio of 1.13; Dark keeps that value, while Light's workspace follows the appearance since #1113 (`#C2CDDF`, 1.27 on its backdrop) |
+| Selected pill | Matches in height, radius and inset. In the light images (L06, L09) the Duo's pill reads `#131313` on black, a ratio of 1.13; Velo's Dark sidebar pill is `#27282E` (1.33 on its surface, #1188) and Light's workspace follows the appearance since #1113 (`#C2CDDF`, 1.27 on its backdrop) |
 | Section header | The Duo's "+" is a circled plus and its chevron is thinner; the text matches in size, weight and colour |
 | Search field | Height, radius, fill and rim match; the magnifier is Material's (a heavier ring) at the Duo's 24 dp. On the Duo the list scrolls under the field and shows through its glass a little (L06: a row's text is faintly visible inside the capsule); here the field's fill is opaque |
 | Pane header | Title and caption match in size. The Duo's caption has a small chevron after the session name; that is content for the header's screen |

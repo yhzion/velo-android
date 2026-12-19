@@ -206,6 +206,15 @@ class TokensContrastTest {
         }
     }
 
+    /** #1188: Dark's sidebar pill reaches 1.30 or more on its surface while its secondary text still reaches 4.5. */
+    @Test fun darkSidebarSelectedStandsOutWhileSecondaryReads() {
+        val dark = VeloPalettes.dark
+        val selected = contrast(dark.sidebar.selected, dark.sidebar.surface)
+        assertTrue("dark sidebar selected %.3f".format(selected), selected >= 1.30)
+        val secondary = contrast(dark.sidebar.secondary, dark.sidebar.selected)
+        assertTrue("dark secondary on selected %.3f".format(secondary), secondary >= 4.5)
+    }
+
     @Test fun disabledTextIsDimmerThanSecondaryAndStillThere() {
         for ((appearance, colors) in appearances) for (g in groups(colors)) for (s in g.surfaces) {
             val disabled = contrast(g.c.disabled, s)
