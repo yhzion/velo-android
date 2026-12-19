@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.50.0 - 2026-12-20
+
 ### Added
 
 - In Settings › Interface › Appearance, Tint with theme gives the sidebar and the workspace surfaces the tint of the terminal look. New installs have it on; turn it on after an update.
