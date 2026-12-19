@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.49.3 - 2026-12-19
+
 ### Added
 
 - In Settings > Interface > Overview, choose the tab preview layout and show or hide the overview’s New Tab cards and New Session chip on this phone.
@@ -19,11 +21,6 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - The pane handle and the corner grip take their color from the applied terminal palette, so they stay visible over a light palette with the Light color scheme.
 - In Light, the strip under the key bar's keys is light like the rest of the app instead of a dark band; the keyboard focus ring stays visible on it.
-
-## 2.49.3 - 2026-12-19
-
-### Fixed
-
 - Settings › Interface and Open source licenses use the same heading spacing as the other pages.
 - The Tailscale switches and the sidebar's This Device row keep a full-size tap target at every size, and the connection state is centered in its row.
 
