@@ -71,6 +71,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 
 /** Where a draft goes. [label] names that pane for the user ([composerTargetLabel]), as it was when Compose opened. */
 internal class ComposerTarget(val conn: HostConnection, val session: String, val block: String, val epoch: Long, val label: String)
@@ -157,9 +158,9 @@ internal fun ComposerDialog(
                 }
                 main.postDelayed(limit, READ_LIMIT_MS)
                 val result = try {
-                    Result.success(runInterruptible(Dispatchers.IO) {
+                    Result.success(withContext(Dispatchers.Main.immediate) { runInterruptible(Dispatchers.IO) {
                         context.contentResolver.loadDocument(uri) { name -> main.post { if (!settled) draft.pendingName = name } }
-                    })
+                    } })
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

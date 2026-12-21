@@ -131,7 +131,7 @@ object PixelCopyAppearancePictures : AppearancePictures {
         // A pane's surface is behind its window, which is clear where the pane shows (Backdrop.kt does the same): each still
         // goes under the window's pixels, and a pane's handle or a glass over it stays on top. Off the main thread, as the
         // window's copy is the size of the screen.
-        if (stills.isNotEmpty()) withContext(Dispatchers.Default) { putUnder(picture, stills, area) }
+        if (stills.isNotEmpty()) withContext(Dispatchers.Main.immediate) { withContext(Dispatchers.Default) { putUnder(picture, stills, area) } }
         return picture.asImageBitmap()
     }
 

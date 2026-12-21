@@ -64,7 +64,6 @@ import io.github.yhzion.velo.ui.theme.groupBleed
 import io.github.yhzion.velo.ui.theme.groupInset
 import io.github.yhzion.velo.ui.theme.rounded
 import io.github.yhzion.velo.ui.theme.statusColor
-import kotlinx.coroutines.withContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -139,7 +138,7 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
     // Reading the phone key is Keystore work: off the main thread, as the key page reads it.
     var reads by remember { mutableIntStateOf(0) }
     val keys by produceState<KeyList>(KeyList.Loading, host, reads) {
-        value = withContext(host.io) { readKeys(host.sshSecrets::keys) }
+        value = offMain(host.io) { readKeys(host.sshSecrets::keys) }
     }
     // Back on screen: a key the Keystore could not open is read again, as the key page does.
     LifecycleResumeEffect(Unit) {

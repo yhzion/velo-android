@@ -15,8 +15,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import io.github.yhzion.velo.GlyphRasterizer
 import io.github.yhzion.velo.TerminalFont
+import io.github.yhzion.velo.ui.offMain
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /**
  * The code points of the Nerd Fonts icon sets: the Private Use Area blocks the patcher fills in OpenMono Nerd
@@ -103,7 +103,7 @@ fun rememberTitleText(title: String): AnnotatedString {
 @Composable
 private fun titleIcons(assets: AssetManager): SpanStyle? =
     produceState(titleIconsOf?.takeIf { it.first === assets }?.second, assets) {
-        if (value == null) value = withContext(Dispatchers.IO) { readTitleIcons(assets) }
+        if (value == null) value = offMain(Dispatchers.IO) { readTitleIcons(assets) }
     }.value
 
 @Volatile private var titleIconsOf: Pair<AssetManager, SpanStyle>? = null

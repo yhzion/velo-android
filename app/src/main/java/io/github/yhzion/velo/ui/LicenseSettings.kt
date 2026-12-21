@@ -60,7 +60,6 @@ import io.github.yhzion.velo.ui.theme.groupBleed
 import io.github.yhzion.velo.ui.theme.groupInset
 import io.github.yhzion.velo.ui.theme.groupSurface
 import io.github.yhzion.velo.ui.theme.paragraph
-import kotlinx.coroutines.withContext
 import java.io.IOException
 
 /** A group's id in the test tags: its title in lower case, words joined by dashes ("terminal-core"). */
@@ -173,7 +172,7 @@ internal fun LicenseDetail(
     val space = VeloTheme.space
     val c = VeloTheme.surface
     val notices by produceState<List<LoadedNotice>?>(null, component.id) {
-        value = withContext(host.io) {
+        value = offMain(host.io) {
             // A logo's credit and redistribution guidance share the bundled NOTICE.
             val notice = lazy { host.readNotice("notices/NOTICE") }
             component.texts.map { text ->

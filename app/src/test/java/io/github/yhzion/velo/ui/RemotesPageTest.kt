@@ -2,6 +2,7 @@ package io.github.yhzion.velo.ui
 
 import android.app.Application
 import android.net.Uri
+import android.os.Looper
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
@@ -90,6 +91,7 @@ import org.junit.Test
 import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -160,6 +162,15 @@ class RemotesPageTest {
     private fun title() = compose.onNodeWithTag("settings-page-title")
     private fun open(name: String) = compose.onNodeWithTag("saved-remote-open-$name", useUnmergedTree = true).performScrollTo().performClick()
     private fun back() { compose.onNodeWithTag("settings-back").performClick(); compose.waitForIdle() }
+
+    /**
+     * Waits until [condition] with the main looper idled on every turn: the settings write the change's state after
+     * its IO read hands the result back on the main thread ([offMain]), so the looper has to run for it to show.
+     */
+    private fun waitMainUntil(condition: () -> Boolean) = compose.waitUntil(10_000) {
+        shadowOf(Looper.getMainLooper()).idle()
+        condition()
+    }
     private fun field(prefix: String) = compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("$prefix-field")))
     private fun addRemote() = compose.onNodeWithTag("remotes-add-remote-row").performScrollTo().performClick()
 
@@ -740,7 +751,7 @@ class RemotesPageTest {
         compose.runOnIdle { shown = false }
         compose.waitForIdle()
         gate.countDown()
-        compose.waitUntil(10_000) { !form.busy }
+        waitMainUntil { !form.busy }
         compose.runOnIdle { assertNull(form.locked) }
     }
 
@@ -760,7 +771,7 @@ class RemotesPageTest {
         compose.waitForIdle()
         compose.onNode(hasSetTextAction()).performTextInput("pw")
         compose.onNodeWithText("Import").performClick()
-        compose.waitUntil(10_000) { !form.busy }
+        waitMainUntil { !form.busy }
         compose.runOnIdle { assertNull(form.locked) }
     }
 
@@ -793,8 +804,8 @@ class RemotesPageTest {
         // The import action appears only after the key list has finished loading on Dispatchers.IO.
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("ssh-import-key-button").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("ssh-import-key-button").performScrollTo().performClick()
-        compose.waitUntil(10_000) { form.problem != null }
-        compose.waitUntil(10_000) { !form.busy }
+        waitMainUntil { form.problem != null }
+        waitMainUntil { !form.busy }
         compose.runOnIdle {
             assertEquals(SshSecrets.NOT_A_KEY, form.problem?.text)
             assertNull(form.locked)
@@ -833,7 +844,7 @@ class RemotesPageTest {
             button.config[SemanticsActions.OnClick].action?.invoke()
         }
         gate.countDown()
-        compose.waitUntil(10_000) { !form.busy }
+        waitMainUntil { !form.busy }
         Thread.sleep(500)
         compose.waitForIdle()
         assertEquals(1, opened.get())

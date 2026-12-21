@@ -87,7 +87,7 @@ internal fun importedFace(fonts: List<TerminalFont>, slot: FontSlot): TerminalFa
 internal suspend fun SettingsHost.deleteImportedFont(font: TerminalFont): Boolean = withContext(NonCancellable) {
     val digest = importDigest(font.id) ?: return@withContext false
     // Only the file work leaves the UI thread. Leaving the page cannot cancel repair after unlink.
-    if (!withContext(io) { fontStore?.deleteImported(font.id) == true }) return@withContext false
+    if (!offMain(io) { fontStore?.deleteImported(font.id) == true }) return@withContext false
     val normal = importDigest(settings.font.id) == digest
     if (normal) settings.saveFont(TerminalFont.JETBRAINS)
     val slots = settings.styleFaces.filterValues { importDigest(it.family.id) == digest }.keys
@@ -150,7 +150,7 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
             "An active font returns to JetBrains Mono and affected styles to Automatic.", destructive = true, focusCancel = true)
     }
     LaunchedEffect(host) {
-        choices = withContext(host.io) { host.fontChoices() }
+        choices = offMain(host.io) { host.fontChoices() }
         loading = false
     }
     fun use(font: TerminalFont) {
@@ -167,7 +167,7 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
     val renderer = remember(assets) { lazy { GlyphRasterizer(assets) } }
     // Each font's face, made once when its row first shows: a row draws its own name in it.
     val faces = remember(renderer) { mutableStateMapOf<String, FontFamily>() }
-    suspend fun faceOf(font: TerminalFont): FontFamily = faces[font.id] ?: withContext(host.io) {
+    suspend fun faceOf(font: TerminalFont): FontFamily = faces[font.id] ?: offMain(host.io) {
         val rasterizer = renderer.value
         FontFamily(synchronized(rasterizer) { rasterizer.regularFaceOf(font) })
     }.also { faces[font.id] = it }
@@ -179,7 +179,7 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
             loading = true
             error = null
             try {
-                val (imported, catalog) = withContext(host.io) {
+                val (imported, catalog) = offMain(host.io) {
                     host.importFont(uri) to host.fontChoices()
                 }
                 choices = catalog

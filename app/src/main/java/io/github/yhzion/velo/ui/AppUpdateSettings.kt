@@ -49,7 +49,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -363,7 +362,7 @@ internal class UpdateController(
             try {
                 if (!host.installsReleases) { problem = "Release APKs require an ARM64 device."; return@launch }
                 val startedAt = System.currentTimeMillis()
-                val found = withContext(host.io) {
+                val found = offMain(host.io) {
                     val result = host.channelReleases(asked, installed)
                     ChannelReleases(result.latest, result.newer, result.newer.firstOrNull()?.let(kept))
                 }

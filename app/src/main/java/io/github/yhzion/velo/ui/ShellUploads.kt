@@ -74,6 +74,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -321,7 +322,7 @@ internal class ShellUploadQueue(
             }
             main.postDelayed(limit, 2_000L)
             try {
-                val picked = runInterruptible(Dispatchers.IO) { taken.map { UploadItem(uploadLabel(resolver, it, folder), it, folder) } }
+                val picked = withContext(Dispatchers.Main.immediate) { runInterruptible(Dispatchers.IO) { taken.map { UploadItem(uploadLabel(resolver, it, folder), it, folder) } } }
                 settle(picked)
             } finally {
                 main.removeCallbacks(limit)
@@ -434,11 +435,11 @@ internal class ShellUploadQueue(
             val limit = Runnable { abandon(item, UPLOAD_UNREADABLE) }
             main.postDelayed(limit, READ_LIMIT_MS)
             val result = try {
-                Result.success(runInterruptible(Dispatchers.IO) {
+                Result.success(withContext(Dispatchers.Main.immediate) { runInterruptible(Dispatchers.IO) {
                     archive(item) { read ->
                         main.post { if (inFlight === item && item.state is UploadState.Reading) item.state = UploadState.Reading(read) }
                     }
-                })
+                } })
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

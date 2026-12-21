@@ -97,7 +97,6 @@ import io.github.yhzion.velo.ui.theme.VeloTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 
 /** The heading of the SSH key page's first group, and the phone key's name. */
@@ -416,7 +415,7 @@ internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatch
     var completed by remember(secrets, form) { mutableIntStateOf(-1) }
     val loaded = completed == attempt
     LaunchedEffect(secrets, form, attempt) {
-        list = withContext(io) { readKeys(secrets::keys) }
+        list = offMain(io) { readKeys(secrets::keys) }
         completed = attempt
     }
     // Back on screen: keys the Keystore could not open are tried again.
@@ -460,7 +459,7 @@ internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatch
     /** Open the key file [pem] ([passphrase] when it was asked for); what happens next is [importStep]'s. */
     suspend fun importKey(pem: String, passphrase: String?) {
         // The bcrypt KDF of an OpenSSH key can take seconds, and holds the secrets' lock.
-        val result = withContext(io) {
+        val result = offMain(io) {
             try {
                 secrets.importKey(pem, passphrase)
             } catch (e: Exception) {
@@ -493,14 +492,14 @@ internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatch
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         // Reading the file and opening the key are one change: the page is busy from the pick to the last step.
         if (uri != null) working {
-            val pem = withContext(io) { readKeyFile(context, uri) }
+            val pem = offMain(io) { readKeyFile(context, uri) }
             if (pem == null) problem = KeyPageProblem(SshSecrets.NOT_A_KEY, KeyChange.Import) else importKey(pem, null)
         }
     }
 
     /** Run [change] ([work], off the main thread), then read the keys again; a failure is said under its button. */
     fun changeKeys(change: KeyChange, work: () -> Unit) = working {
-        val failure = withContext(io) {
+        val failure = offMain(io) {
             try {
                 work()
                 null

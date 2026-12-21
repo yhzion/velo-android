@@ -39,7 +39,6 @@ import io.github.yhzion.velo.effectiveLineHeight
 import io.github.yhzion.velo.ui.theme.VeloPalettes
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.rounded
-import kotlinx.coroutines.withContext
 import kotlin.math.ceil
 
 /** The colour of the branch in the sample: a prompt's own (canvas SetAppearance block). */
@@ -77,7 +76,7 @@ internal fun FontSizePreview(
     val rasterizer = host.rasterizer
     val loaded by key(font.id) {
         produceState<Result<Typeface>?>(null) {
-            value = withContext(host.io) { runCatching { synchronized(rasterizer) { rasterizer.regularFaceOf(font) } } }
+            value = offMain(host.io) { runCatching { synchronized(rasterizer) { rasterizer.regularFaceOf(font) } } }
         }
     }
     val face = loaded?.getOrNull()
