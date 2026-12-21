@@ -125,6 +125,16 @@ class HostKeyForgetQuestionTest {
 
     private fun shows(text: String) = compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
+    /** Waits for [latch] while idling the main looper: a read hands its result back on the main thread, so the work it starts runs on the main thread's turn. */
+    private fun awaitMain(latch: CountDownLatch, seconds: Long = 5): Boolean {
+        val limit = System.currentTimeMillis() + seconds * 1000
+        while (latch.count > 0L && System.currentTimeMillis() < limit) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+        return latch.count == 0L
+    }
+
     /** The notice under the rows is a live region that speaks through its content description. */
     private fun noticeShown(words: String) = compose.onAllNodesWithContentDescription(words).fetchSemanticsNodes().isNotEmpty()
 
@@ -226,7 +236,7 @@ class HostKeyForgetQuestionTest {
         holding.set(true)
         compose.onNodeWithTag("forget-host-key-confirm").performClick()
         settle { app.sshSecrets.hostKey(sshHostPort(hop)!!) == null }
-        assertTrue("the Forget's re-read did not start", entered.await(5, TimeUnit.SECONDS))
+        assertTrue("the Forget's re-read did not start", awaitMain(entered))
 
         // While it waits the connection recovers and the row is the remote's own again, read for it.
         compose.runOnUiThread { ConnectionEnds.recordError(STUDIO, FailureReason.Unreachable, hop) }
