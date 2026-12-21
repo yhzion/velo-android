@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.53.0 - 2026-12-21
+
 ### Changed
 
 - In Tab Full Screen, the tab controls sit beside minimized windows at the top right and hide after a moment; tap a pane to show them. Minimized windows that do not fit scroll and fade at the edge.
