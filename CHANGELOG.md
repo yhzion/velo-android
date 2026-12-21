@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.55.0 - 2026-12-22
+
 ### Added
 
 - Tap an image a program drew (omp, Codex, Claude Code) to open a viewer: pinch or double-tap to zoom, drag to pan, swipe between the pane's images. A long press or right-click offers View image.
