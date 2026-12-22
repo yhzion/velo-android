@@ -19,6 +19,17 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.test.onNodeWithText
+import io.github.yhzion.velo.AppController
+import io.github.yhzion.velo.FakeKeySoundCore
+import io.github.yhzion.velo.PaneNotificationLaunches
+import io.github.yhzion.velo.core.LayoutNode
+import io.github.yhzion.velo.core.SessionInfo
+import io.github.yhzion.velo.core.WindowInfo
+import io.github.yhzion.velo.ui.theme.UiSize
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.fidelity.CorePackage
@@ -77,6 +88,32 @@ class ErrorDetailTest {
             assertEquals(moved, context.getSystemService(ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString())
         } finally {
             conn.destroy()
+        }
+    }
+
+    @Test fun theWorkspacesNoticeOpensItToo() {
+        val conn = fakeConnection(context, UiState(status = "connected", server = "velo", sessions = listOf(SessionInfo("s", "s")), session = "s", window = "w",
+            focused = "a", windows = listOf(WindowInfo("w", layout = LayoutNode(block = "a")))))
+        val app = AppController(context, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), FakeGlobalTabRules())
+        try {
+            compose.setContent {
+                val ctx = LocalContext.current
+                CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                    LocalReorderRules provides FakeReorderRules(), LocalKeyLayoutRules provides UneditedKeyLayoutRules()) {
+                    VeloTheme(UiSize.Medium) {
+                        Workspace(app, conn, remember { TerminalInputView(ctx) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
+                            settingsOpen = false, onSettings = {}, onTailscale = {})
+                    }
+                }
+            }
+            compose.runOnIdle { conn.error = moved }
+            compose.waitForIdle()
+            compose.onNodeWithText(moved, useUnmergedTree = true).performTouchInput { click() }
+            compose.waitForIdle()
+            compose.onNodeWithTag("error-detail-body").assertTextEquals(moved)
+        } finally {
+            conn.destroy()
+            app.destroy()
         }
     }
 }
