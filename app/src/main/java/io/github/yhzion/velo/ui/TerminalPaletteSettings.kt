@@ -50,6 +50,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -458,6 +459,11 @@ internal fun TerminalPaletteSettings(
             setSnack(null)
         }
     }
+
+    // Kept by the session while another page is open, as the draft itself is (#1313).
+    val session = LocalSettingsSession.current
+    val unsaved = mode == PaletteMode.Adjust && draft.colors != draft.original
+    SideEffect { session?.unsavedColors = unsaved }
 
     PageTopEffect { browseScroll.scrollTo(0) }
 

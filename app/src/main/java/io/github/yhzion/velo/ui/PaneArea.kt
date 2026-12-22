@@ -26,6 +26,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -471,11 +473,19 @@ private fun LayoutTree(
             val inset = onePx.coerceAtMost(gap / 4)
             val saidAt = if (gapOnly) (space * r - start).coerceIn(0.dp, (hit - gap).coerceAtLeast(0.dp)) + inset else 0.dp
             val saidAcross = if (gapOnly) gap - inset * 2 else hit
-            Box(bounds.pointerInput(before, after, column, pixels, sign) {
+            // Where the gap is in the touch area, across it: the panes' own touches begin on each side of it (#1297).
+            val gapFrom = (space * r - start).let { if (sign < 0) hit - it - gap else it }
+            val gapPx by rememberUpdatedState(with(LocalDensity.current) { gapFrom.toPx()..(gapFrom + gap).toPx() })
+            Box(bounds.then(SharedTouches).pointerInput(before, after, column, pixels, sign) {
                 try {
                     awaitEachGesture {
-                        val down = awaitFirstDown()
-                        down.consume()
+                        // The pane's view has the touch's start before this, and marks it as taken.
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        // A touch that begins on a pane is the pane's as well: a tap, a long
+                        // press and a scroll along the divider stay the pane's, and only a drag across the divider
+                        // takes it from the pane, which then sees it canceled (#1297).
+                        var mine = (if (column) down.position.y else down.position.x) in gapPx
+                        if (mine) down.consume()
                         val generation = multiTouch.intValue
                         val initial = currentRatio
                         var travel = Offset.Zero
@@ -489,6 +499,18 @@ private fun LayoutTree(
                             }
                             travel += change.positionChange()
                             val distance = if (column) travel.y else travel.x * sign
+                            if (!mine) {
+                                val along = abs(if (column) travel.x else travel.y)
+                                val slop = viewConfiguration.touchSlop
+                                val across = abs(distance) > slop && abs(distance) >= along
+                                if (!change.pressed || (!across && along > slop) ||
+                                    change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) {
+                                    finished = true
+                                    return
+                                }
+                                if (!across) return
+                                mine = true
+                            }
                             if (abs(distance) > viewConfiguration.touchSlop) dragging = true
                             if (dragging && pixels > 0f) dragged = (initial + distance / pixels).coerceIn(0.05f, 0.95f)
                             change.consume()
@@ -515,6 +537,18 @@ private fun LayoutTree(
             }
         }
     }
+}
+
+/** Lets the siblings under this take the same touches (#1297): Compose gives a touch to the topmost one alone otherwise. */
+private data object SharedTouches : ModifierNodeElement<SharedTouchesNode>() {
+    override fun create() = SharedTouchesNode()
+    override fun update(node: SharedTouchesNode) = Unit
+}
+
+private class SharedTouchesNode : Modifier.Node(), PointerInputModifierNode {
+    override fun sharePointerInputWithSiblings() = true
+    override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) = Unit
+    override fun onCancelPointerInput() = Unit
 }
 
 /**

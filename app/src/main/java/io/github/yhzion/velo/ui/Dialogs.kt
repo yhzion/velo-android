@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -9,11 +10,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -146,12 +149,13 @@ internal suspend fun noticeTime(millis: Long, offScreen: () -> Boolean) {
  *
  * Its text shows [lines] lines at most and ends with an ellipsis where it is longer, so that a long error at a large
  * text size does not cover the key bar (#227). That is [ErrorNoticeLines], unless the sidebar that holds it has less
- * room above its Filter field (#240, [LocalErrorNoticeLines]). A screen reader hears all of it.
+ * room above its Filter field (#240, [LocalErrorNoticeLines]). A screen reader hears all of it. A tap on a notice that
+ * was cut gives [onShowAll] the whole text (#1304, [ErrorDetailDialog]); one that shows all of it takes no tap.
  */
 @Composable
 internal fun ErrorNotice(
     conn: HostConnection, modifier: Modifier = Modifier, text: (String) -> String = { it }, heard: HeardNotices? = null, waits: Boolean = false,
-    lines: Int = LocalErrorNoticeLines.current,
+    lines: Int = LocalErrorNoticeLines.current, onShowAll: ((String) -> Unit)? = null,
 ) {
     conn.error?.let { msg ->
         val reports = conn.errorReports
@@ -172,17 +176,28 @@ internal fun ErrorNotice(
                 // One node says it all, as a live region whose words name the error.
                 // Nothing while it waits: [waitsIn] hides it.
                 val waiting = wait?.waiting == true
+                var cut by remember(said, lines) { mutableStateOf(false) }
+                val showAll = onShowAll?.takeIf { cut && !waiting }?.let { show -> { show(said) } }
                 Snackbar(modifier.waitsIn(wait).ownWidth(own, ownHeight).clearAndSetSemantics {
                     if (!waiting) {
                         if (live) liveRegion = LiveRegionMode.Polite
                         contentDescription = errorNoticeSaid(msg, said)
+                        if (showAll != null) onClick("Show the whole message") { showAll(); true }
                     }
-                }, containerColor = VeloTheme.surface.surface, contentColor = VeloTheme.surface.text) {
-                    Text(said, maxLines = lines, overflow = TextOverflow.Ellipsis)
+                }.then(if (showAll != null) Modifier.clickable(onClick = showAll) else Modifier), containerColor = VeloTheme.surface.surface, contentColor = VeloTheme.surface.text) {
+                    Text(said, maxLines = lines, overflow = TextOverflow.Ellipsis, onTextLayout = { cut = it.hasVisualOverflow })
                 }
             }
         }
     }
+}
+
+/** The whole [message] of an error notice that was cut (#1304), which scrolls where it is long, with Copy. */
+@Composable
+internal fun ErrorDetailDialog(message: String, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    VeloDialog("Error message", onDismiss, confirmText = "Copy", onConfirm = { copyToClipboard(context, message); onDismiss() },
+        text = message, cancelText = "Close", tagPrefix = "error-detail")
 }
 
 /**

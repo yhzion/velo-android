@@ -358,6 +358,10 @@ class ShadowVeloCore {
             selected += sessionId
         }
 
+        /** What [composerTarget] answers for a pane: 0, no target, unless a test sets it and puts it back. */
+        var composerTargetAnswer = 0L
+        @JvmStatic @Implementation fun composerTarget(core: Long, session: String, block: String, requirePaste: Boolean): Long = composerTargetAnswer
+
         /** Each command sent, since a test last cleared it. */
         val commands = mutableListOf<String>()
 

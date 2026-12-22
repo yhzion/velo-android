@@ -4,6 +4,25 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Upload to Shell Folder has Cancel All during a run, and says why it stays open until the upload ends.
+- An error too long for its notice opens in full when you tap it, and can be copied.
+- When a pane cannot be opened from its notification, Velo says whether the remote is unreachable or slow, and offers Try Again.
+
+### Changed
+
+- A notification or shortcut tapped while the upload dialog is open waits, instead of ending the upload, and opens when you close the dialog.
+- Closing Settings asks first when you changed terminal colors and have not saved them.
+- Pane search buttons take touches up to 48 dp wide without overlapping each other.
+
+### Fixed
+
+- A tap or scroll beside the divider between two panes now reaches the pane. Dragging across the divider still resizes.
+- A reply from a notification that fails now plays the sound you chose for a pane that waits for you.
+- The pane search bar no longer cuts its text at large font sizes.
+- Activity says that no remote is connected even when a filter is typed.
+
 ## 2.56.1 - 2026-12-22
 
 ### Removed

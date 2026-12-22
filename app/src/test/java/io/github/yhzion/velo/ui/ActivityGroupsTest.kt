@@ -225,6 +225,8 @@ class ActivityGroupsTest {
     fun anEmptyListSaysWhy() {
         assertEquals("No matching tab", activityEmptyNote("x", connected = true))
         assertEquals("No remote is connected.", activityEmptyNote("", connected = false))
+        // No filter would find a tab then: the reason is the remotes, not the words typed (#1305).
+        assertEquals("No remote is connected.", activityEmptyNote("x", connected = false))
         assertEquals("Nothing is working or waiting.", activityEmptyNote("", connected = true))
     }
 

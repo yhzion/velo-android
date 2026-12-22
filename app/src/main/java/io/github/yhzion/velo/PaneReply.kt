@@ -381,7 +381,9 @@ class PaneReplyService : Service() {
         val history = if (action == ReplyAction.Answer) keys?.shown else null
         fun finish(body: String, retry: Boolean = false, dismiss: Boolean = false) {
             notes.replied(target, body, history, retry, dismiss)
-            done()
+            // Only a delivered answer is dismissed; any other end is rung for (#1301). The end of the last answer lets the
+            // controller go, and its sounds with it, so that waits for the sound.
+            if (!dismiss && notes.replyFailed(target, app.settings)) main.postDelayed(done, FAILURE_SOUND_MS) else done()
         }
         if (keys == null) return finish("Nothing to send.", retry = plan != null)
         // The phone asks to unlock before it sends an Approve, but a watch may not: a locked
@@ -473,6 +475,8 @@ class PaneReplyService : Service() {
         private const val CONNECT_WAIT_MS = 8_000L
         /** The longest one write waits for the core's answer. */
         private const val WRITE_TIMEOUT_MS = 10_000L
+        /** How long the service stays up for the sound of a failed answer; the longest of the app's own takes 400 ms. */
+        private const val FAILURE_SOUND_MS = 3_000L
         /** Between "Type something" and its text: the field must be up before the text arrives. */
         private const val STEP_MS = 300L
     }

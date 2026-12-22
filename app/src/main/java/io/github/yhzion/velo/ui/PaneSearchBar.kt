@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -83,6 +84,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.yhzion.velo.HostConnection
@@ -510,6 +512,7 @@ internal fun PaneSearchBarContent(
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val narrow = maxWidth < SEARCH_NARROW_PANE_WIDTH
         val sideInset = if (narrow) 0.dp else 8.dp
+        val slot = searchButtonSlot(maxWidth - sideInset * 2 - 8.dp)
         Box(
             Modifier
                 .fillMaxWidth()
@@ -536,13 +539,14 @@ internal fun PaneSearchBarContent(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .height(40.dp),
+                            .heightIn(min = 40.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         SearchTuneButton(
                             optionCount = searchOptionCount(options),
                             expanded = optionsExpanded,
                             overlay = overlay,
+                            slot = slot,
                             onClick = {
                                 onOptionsExpandedChange(!optionsExpanded)
                                 // The tune button must not take the caret from the field (#928).
@@ -577,7 +581,7 @@ internal fun PaneSearchBarContent(
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
-                                        .height(32.dp)
+                                        .heightIn(min = 32.dp)
                                         .clip(fieldShape)
                                         .background(overlay.glass)
                                         .border(
@@ -611,9 +615,9 @@ internal fun PaneSearchBarContent(
                                 }
                             },
                         )
-                        SearchIconButton(Icons.Default.KeyboardArrowUp, "Previous match", onPrev, enabled = state.canNavigate, overlay = overlay, tag = "pane-search-prev")
-                        SearchIconButton(Icons.Default.KeyboardArrowDown, "Next match", onNext, enabled = state.canNavigate, overlay = overlay, tag = "pane-search-next")
-                        SearchIconButton(Icons.Default.Close, "Close search", onClose, overlay = overlay, tag = "pane-search-close")
+                        SearchIconButton(Icons.Default.KeyboardArrowUp, "Previous match", onPrev, slot, enabled = state.canNavigate, overlay = overlay, tag = "pane-search-prev")
+                        SearchIconButton(Icons.Default.KeyboardArrowDown, "Next match", onNext, slot, enabled = state.canNavigate, overlay = overlay, tag = "pane-search-next")
+                        SearchIconButton(Icons.Default.Close, "Close search", onClose, slot, overlay = overlay, tag = "pane-search-close")
                     }
                     // A narrow pane moves the count below the row instead of letting it squeeze the
                     // query and caret: the field keeps its full width and the sheet's full wording
@@ -623,7 +627,7 @@ internal fun PaneSearchBarContent(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(top = 2.dp, start = 4.dp, end = 4.dp)
-                                .height(16.dp)
+                                .heightIn(min = 16.dp)
                                 .testTag("pane-search-count-row"),
                             horizontalArrangement = Arrangement.End,
                             verticalAlignment = Alignment.CenterVertically,
@@ -635,8 +639,7 @@ internal fun PaneSearchBarContent(
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(top = 6.dp)
-                                .height(30.dp),
+                                .padding(top = 6.dp),
                         ) {
                             SearchOptionChip("Case", options and SEARCH_OPT_CASE != 0, Modifier.weight(1f), overlay) { on ->
                                 onOptionsChange(withSearchOption(options, SEARCH_OPT_CASE, on))
@@ -657,12 +660,23 @@ internal fun PaneSearchBarContent(
     }
 }
 
-/** 36 dp visual button inside the 40 dp search row with a 48 dp touch target (#911). */
+/**
+ * How wide each of the bar's four buttons takes touches in a row [inner] dp wide (#1309): 48 dp, the least touch target,
+ * and less where a narrow pane would leave the query under [SEARCH_FIELD_WIDTH], down to the 36 dp each is drawn at. The
+ * touch areas lie side by side: one that reached over the next would give up that part of it.
+ */
+internal fun searchButtonSlot(inner: Dp): Dp = ((inner - SEARCH_FIELD_WIDTH) / 4).coerceIn(36.dp, 48.dp)
+
+/** What the query field keeps, with the count beside the query, before the buttons beside it get their whole 48 dp ([searchButtonSlot]). */
+internal val SEARCH_FIELD_WIDTH = 152.dp
+
+/** A button drawn 36 dp wide in the search row, which takes touches 48 dp high and [slot] wide (#911, #1309). */
 @Composable
 private fun SearchIconButton(
     icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
+    slot: Dp,
     enabled: Boolean = true,
     overlay: SurfaceColors = VeloTheme.colors.overlay,
     tag: String? = null,
@@ -670,10 +684,10 @@ private fun SearchIconButton(
     val tint = if (enabled) overlay.text else overlay.disabled
     val interaction = remember { MutableInteractionSource() }
     val indication = LocalIndication.current
-    Box(Modifier.size(36.dp).then(if (tag != null) Modifier.testTag(tag) else Modifier), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(slot, 36.dp).then(if (tag != null) Modifier.testTag(tag) else Modifier), contentAlignment = Alignment.Center) {
         Box(
             Modifier
-                .requiredSize(48.dp)
+                .requiredSize(slot, 48.dp)
                 .clickable(
                     interactionSource = interaction,
                     indication = null,
@@ -697,7 +711,7 @@ private fun SearchIconButton(
 }
 
 /**
- * The tune button that opens row 2: 36 dp visual in a 48 dp target, glassSelected while the row is
+ * The tune button that opens row 2: 36 dp visual that takes touches 48 dp high and [slot] wide, glassSelected while the row is
  * open, and a 7 dp accent dot while any option is on and the row is closed (#928). Its spoken name
  * carries the number of options on and the row's state.
  */
@@ -706,15 +720,16 @@ private fun SearchTuneButton(
     optionCount: Int,
     expanded: Boolean,
     overlay: SurfaceColors,
+    slot: Dp,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val indication = LocalIndication.current
     val name = "Search options, $optionCount on, ${if (expanded) "expanded" else "collapsed"}"
-    Box(Modifier.size(36.dp).testTag("pane-search-tune"), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(slot, 36.dp).testTag("pane-search-tune"), contentAlignment = Alignment.Center) {
         Box(
             Modifier
-                .requiredSize(48.dp)
+                .requiredSize(slot, 48.dp)
                 .semantics { contentDescription = name }
                 .clickable(
                     interactionSource = interaction,
@@ -741,7 +756,7 @@ private fun SearchTuneButton(
             Box(
                 Modifier
                     .align(Alignment.TopEnd)
-                    .offset(x = (-3.5).dp, y = 3.5.dp)
+                    .offset(x = -(slot - 36.dp) / 2 - 3.5.dp, y = 3.5.dp)
                     .size(10.dp)
                     .clip(CircleShape)
                     .background(overlay.surface)
@@ -774,7 +789,7 @@ private fun TuneGlyph(color: Color, modifier: Modifier = Modifier) {
 }
 
 /**
- * One option chip of row 2: a switch 30 dp tall, accent-filled with an onAccent label when on and
+ * One option chip of row 2: a switch 30 dp tall, more where large text needs it, accent-filled with an onAccent label when on and
  * glass with a secondary label when off; its label is its accessible name (#928).
  */
 @Composable
@@ -785,10 +800,10 @@ private fun SearchOptionChip(
     overlay: SurfaceColors,
     onToggle: (Boolean) -> Unit,
 ) {
-    val shape = RoundedCornerShape(15.dp)
+    val shape = CircleShape
     val labelStyle = VeloTheme.type.caption.copy(fontSize = 12.sp, lineHeight = 16.sp)
     val base = modifier
-        .height(30.dp)
+        .heightIn(min = 30.dp)
         .clip(shape)
         .background(if (on) overlay.accent else overlay.glass)
     val framed = if (on) base else base.border(VeloTheme.sizes.edge, overlay.glassEdge, shape)

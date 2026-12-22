@@ -235,11 +235,12 @@ internal fun wellReason(indicator: TabIndicator?): String? = when (indicator) {
 }
 
 /**
- * What Activity says when it lists nothing: that the filter ([query]) matches no tab, that no remote is [connected],
- * or that nothing works, waits, failed or finished.
+ * What Activity says when it lists nothing: that no remote is [connected], whatever the filter ([query]) holds, since
+ * no other filter would find a tab then (#1305); that the filter matches no tab; or that nothing works, waits, failed
+ * or finished.
  */
 internal fun activityEmptyNote(query: String, connected: Boolean): String = when {
-    query.isNotBlank() -> "No matching tab"
     !connected -> "No remote is connected."
+    query.isNotBlank() -> "No matching tab"
     else -> "Nothing is working or waiting."
 }

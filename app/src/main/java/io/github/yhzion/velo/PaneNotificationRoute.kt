@@ -7,8 +7,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.ui.screenSafeDrawing
+import io.github.yhzion.velo.ui.theme.ButtonKind
 import io.github.yhzion.velo.ui.theme.VeloButton
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import kotlinx.coroutines.flow.first
@@ -121,19 +126,20 @@ internal suspend fun openPane(
     }
 
 /** What [PaneNotificationLaunches.token] names ([MainActivity]'s `launchTarget`), decided where the intent was read and kept with it. */
-internal enum class LaunchKind {
+internal enum class LaunchKind(/** What the person opened, as a dialog it waits behind calls it (#1311). */ val said: String) {
     /** A pane notification's token. */
-    Pane,
+    Pane("notification"),
     /** A home-screen shortcut's address (#545). */
-    Shortcut,
+    Shortcut("shortcut"),
     /** The window id a `rex://tab/<window id>` link names (#860). */
-    RexTab,
+    RexTab("link"),
     /** A Rex session or tab share URL (#1055). */
-    RexSession,
+    RexSession("link"),
 }
 
 /**
- * Keep the current workspace (including its document picker) until the composer closes. A home-screen shortcut's
+ * Keep the current workspace (including its document picker) until the composer, or the dialog of an upload to a
+ * shell's folder (#1311), closes. A home-screen shortcut's
  * address (#545) and the window id of a `rex://tab` link (#860) wait the same way; which of them [token] is
  * ([kind]) is decided where the intent was read and kept with it, so a token is never taken for an address later.
  */
@@ -223,6 +229,16 @@ internal class PaneNotificationLaunches {
     }
 }
 
+/** Why a pane notification's opening ended without its pane (#1314). */
+internal enum class PaneOpenFailure {
+    /** Its session, tab or pane is not there any more, or its remote is not on the phone. */
+    Gone,
+    /** The remote is not connected. */
+    Offline,
+    /** The remote is connected, and the pane did not show in time. */
+    Late,
+}
+
 internal class PaneNotificationGate(
     val opened: Boolean,
     val opening: Boolean,
@@ -243,23 +259,63 @@ internal fun paneNotificationGate(
     app: AppController, token: String, leave: () -> Unit,
     /** What to send next at each state of the remote: the core's rule. */
     rules: PaneOpenRules = NativePaneOpenRules,
+    /** Try Again's dial: the app's, as a shortcut's ([homeShortcutGate]); a test records it. */
+    reconnect: (HostConnection) -> Unit = app::reconnect,
 ): PaneNotificationGate {
     val sub = remember(token) { app.paneAlerts.byToken(token) }
     val remote = app.saved.firstOrNull { it.id == sub?.remote }
     val conn = remote?.let(app::connectionOf)
     var opened by remember(token) { mutableStateOf(false) }
-    var failed by remember(token) { mutableStateOf(false) }
-    LaunchedEffect(token, conn) {
+    var failure by remember(token) { mutableStateOf<PaneOpenFailure?>(null) }
+    // Counts the tries: Try Again starts the opening anew.
+    var attempt by remember(token) { mutableIntStateOf(0) }
+    LaunchedEffect(token, conn, attempt) {
         if (conn == null || sub == null) return@LaunchedEffect
         app.activate(remote.url)
         val target = sub.target
         val result = openPane(target, conn, rules)
         opened = result == OpenPaneStep.Ready && target.isOpen(conn.state)
-        failed = !opened
+        failure = when {
+            opened -> null
+            result == OpenPaneStep.Gone -> PaneOpenFailure.Gone
+            conn.connected -> PaneOpenFailure.Late
+            else -> PaneOpenFailure.Offline
+        }
     }
-    return PaneNotificationGate(opened, !failed && !opened && conn != null && sub != null,
+    val opening = failure == null && !opened && conn != null && sub != null
+    val ended = failure
+    return PaneNotificationGate(opened, opening,
         targetIsOpen = { conn != null && sub != null && app.active === conn && sub.target.isOpen(conn.state) },
-        leave = leave)
+        leave = leave,
+        // A pane that is gone, and one that went after it opened, keep the plain words ([PaneNotificationNotice]).
+        notice = if (conn == null || ended == null || ended == PaneOpenFailure.Gone) null else {
+            {
+                PaneOpenFailedNotice(ended, remote.label.ifEmpty { "Remote" }, conn.failure?.text, leave) {
+                    failure = null
+                    attempt++
+                    // As a shortcut's Try Again: a remote that is not connected is dialed too.
+                    if (!conn.connected) reconnect(conn)
+                }
+            }
+        })
+}
+
+/** What the notice says for an opening that can be tried again (#1314), in the shortcut's words ([shortcutNoticeText]). */
+internal fun paneOpenFailedText(failure: PaneOpenFailure, remote: String): String =
+    if (failure == PaneOpenFailure.Offline) "$remote is not reachable." else "The original pane did not open in time."
+
+/** The notice of an opening that ended for [failure] and may work now (#1314): why, Try Again, and the way out. */
+@Composable
+private fun PaneOpenFailedNotice(failure: PaneOpenFailure, remote: String, reason: String?, leave: () -> Unit, onRetry: () -> Unit) {
+    BackHandler(onBack = leave)
+    val c = VeloTheme.surface
+    LaunchNotice("pane-open-notice") {
+        Text(paneOpenFailedText(failure, remote), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = c.text, textAlign = TextAlign.Center)
+        if (failure == PaneOpenFailure.Offline && reason != null)
+            Text(reason, color = c.secondary, style = VeloTheme.type.caption, textAlign = TextAlign.Center)
+        VeloButton("Try Again", onRetry, kind = ButtonKind.Primary, tag = "pane-open-retry")
+        VeloButton("Return to workspace", leave, tag = "pane-open-leave")
+    }
 }
 
 @Composable
@@ -270,7 +326,9 @@ internal fun PaneNotificationNotice(gate: PaneNotificationGate) {
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.screenSafeDrawing).padding(VeloTheme.sizes.overlayPadding),
         verticalArrangement = Arrangement.spacedBy(VeloTheme.sizes.overlayPadding, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(if (gate.opening) "Opening the original pane…" else "The original pane is unavailable.", color = VeloTheme.surface.text)
+        Text(if (gate.opening) "Opening the original pane…" else "The original pane is unavailable.",
+            // A screen reader hears that the opening ended.
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = VeloTheme.surface.text)
         VeloButton(if (gate.opening) "Cancel" else "Return to workspace", gate.leave)
     }
 }

@@ -65,6 +65,7 @@ class PaneFloatDividerTest {
     private val fake = FakeFloatMoveRules()
     private val taps = mutableListOf<String>()
     private val fingers = mutableListOf<String>()
+    private val focused = mutableListOf<String>()
     private var root: android.view.View? = null
     private var window by mutableStateOf(WindowInfo("w"))
     private var preview by mutableStateOf(false)
@@ -96,7 +97,7 @@ class PaneFloatDividerTest {
                     Box(Modifier.size(width, height)) {
                         WindowPanes(conn, window, "x", 4.dp, 4.dp, input, preview = preview, controls = controls, haptics = false,
                             handles = PaneHandles(onTap = { taps += it }, onLongPress = { _, _ -> }, onMoveToTab = {}),
-                            returning = emptySet(), focusMark = { 1f }, onFinger = { fingers += it }, onFocus = {})
+                            returning = emptySet(), focusMark = { 1f }, onFinger = { fingers += it }, onFocus = { focused += it })
                     }
                 }
             }
@@ -332,5 +333,72 @@ class PaneFloatDividerTest {
         assertEquals(40.dp to 120.dp, paneAt(2))
         assertEquals(160.dp, compose.onNodeWithTag("pane-2").getUnclippedBoundsInRoot().let { it.right - it.left })
         assertEquals(0, dividers())
+    }
+
+    // #1297: the divider's touch area lies 14 px over each pane beside the gap. Two tiled panes a and b here: 198 px
+    // each, the gap from 198 to 202, the area from 184 to 216.
+
+    private val pair = WindowInfo("w", layout = LayoutNode(dir = "row", ratio = 0.5f, first = LayoutNode(block = "a"), second = LayoutNode(block = "b")))
+
+    private fun touch(at: Offset, moves: List<Offset> = emptyList(), hold: Long = 0) {
+        compose.onNodeWithTag("pane-1").performTouchInput {
+            down(at)
+            if (hold > 0) advanceEventTime(hold)
+            moves.forEach { moveBy(it) }
+            up()
+        }
+        compose.waitForIdle()
+    }
+
+    private fun panned() = ShadowVeloCore.pans.map { it.substringBefore(' ') }.distinct()
+
+    private fun showPair() {
+        show(pair)
+        surfacesArrive()
+        ShadowVeloCore.pans.clear()
+    }
+
+    @Test fun aTapBesideTheGapIsThePanes() {
+        showPair()
+        for (x in listOf(186f, 196f, 204f, 214f)) touch(Offset(x, 300f))
+        assertEquals(listOf("a", "a", "b", "b"), fingers)
+        assertEquals(listOf("a", "a", "b", "b"), focused)
+        assertEquals(emptyList<String>(), resizes())
+    }
+
+    @Test fun aScrollThatBeginsBesideTheGapIsThePanes() {
+        for ((x, block) in listOf(188f to "a", 212f to "b")) {
+            if (x == 188f) showPair() else ShadowVeloCore.pans.clear()
+            touch(Offset(x, 400f), listOf(Offset(0f, -40f), Offset(0f, -60f), Offset(0f, -60f)))
+            assertEquals(listOf(block), panned())
+        }
+        assertEquals(emptyList<String>(), resizes())
+    }
+
+    @Test fun aDragAcrossTheDividerThatBeginsOnAPaneResizesAndScrollsNothing() {
+        showPair()
+        touch(Offset(188f, 300f), listOf(Offset(30f, 0f), Offset(30f, 0f)))
+        assertEquals(0.5f + 60f / 396f, ratioOf(resizes().single()), 1e-4f)
+        assertEquals(emptyList<String>(), panned())
+        // The pane saw its touch canceled: it was no tap.
+        assertEquals(emptyList<String>(), focused)
+    }
+
+    @Test fun aHeldTouchBesideTheGapStaysThePanes() {
+        showPair()
+        touch(Offset(188f, 300f), listOf(Offset(30f, 0f), Offset(30f, 0f)), hold = 1_000)
+        assertEquals(emptyList<String>(), resizes())
+    }
+
+    @Test fun aTouchInTheGapIsTheDividersAlone() {
+        showPair()
+        touch(Offset(200f, 300f))
+        touch(Offset(200f, 400f), listOf(Offset(0f, -60f), Offset(0f, -60f)))
+        assertEquals(emptyList<String>(), fingers)
+        assertEquals(emptyList<String>(), panned())
+        assertEquals(emptyList<String>(), resizes())
+        // Held first, it still drags.
+        touch(Offset(200f, 300f), listOf(Offset(30f, 0f), Offset(30f, 0f)), hold = 1_000)
+        assertEquals(1, resizes().size)
     }
 }

@@ -2022,7 +2022,8 @@ off, its dimmed tiled place and its picture take the touches that begin on them,
 picture has no handle and no grip: the new layer has no id before the state has it, so no
 `moveLayer` and no `resizeLayer` can follow the tear before a view shows the layer. (The
 band of a divider that does not name the pane, in a nested split, is the one touch that
-begins over the dimmed place and is not the place's: below.) The core
+begins over the dimmed place and is not the place's alone: a drag across that divider
+moves it, #1297.) The core
 keeps no asked box for it either (`Core.asked` is by layer id, and only for a layer the held
 view floats): the layer's first move or resize builds on the view that first shows it.
 

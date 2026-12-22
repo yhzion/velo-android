@@ -55,6 +55,19 @@ internal class SettingsSession(start: SettingsRoute, generation: Int) {
     var top by mutableStateOf<Any?>(null)
         private set
 
+    /**
+     * Terminal palette holds colors that were changed and not saved (#1313). The page keeps them while another page is
+     * open, so this is the session's: closing the settings would drop them ([requestClose]).
+     */
+    var unsavedColors = false
+    /** The question whether to drop them is open. */
+    var askingToDiscard by mutableStateOf(false)
+
+    /** Closes the settings with [close], or asks first where that would drop colors not saved. */
+    fun requestClose(close: () -> Unit) {
+        if (unsavedColors) askingToDiscard = true else close()
+    }
+
     /** The generation of the route the session last went to ([SettingsPanel]'s `startGeneration`). */
     var generation = generation
         internal set
@@ -151,7 +164,8 @@ internal class SettingsSession(start: SettingsRoute, generation: Int) {
                     session.category?.name, session.level?.name, session.license, session.remoteId, session.query, session.generation,
                 )
                 // The highlight can outlast the jump. Restore only a scroll still owed to the page.
-                session.shown.pendingTag?.let { saved + it } ?: saved
+                val pending = session.shown.pendingTag
+                if (session.unsavedColors) saved + pending + true else if (pending != null) saved + pending else saved
             },
             restore = { saved ->
                 // These are the original enum names, independent of the labels in the sidebar.
@@ -177,6 +191,7 @@ internal class SettingsSession(start: SettingsRoute, generation: Int) {
                 val route = SettingsRoute(parent, page, license, setting = pending, remoteId = remote)
                 SettingsSession(route, saved.getOrNull(5) as? Int ?: 0).apply {
                     query = saved.getOrNull(4) as? String ?: ""
+                    unsavedColors = saved.getOrNull(7) == true
                 }
             },
         )

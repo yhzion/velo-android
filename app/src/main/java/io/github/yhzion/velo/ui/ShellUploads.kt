@@ -399,6 +399,19 @@ internal class ShellUploadQueue(
         }
     }
 
+    /**
+     * Cancel All (#1300): what still waits is not uploaded and the item under way is canceled as its row's Cancel does.
+     * The run ends once that item did, and the dialog can be closed then. The list says how each item ended.
+     */
+    fun cancelAll() {
+        if (!running) return
+        for (item in items) if (item.state == UploadState.Queued) item.state = UploadState.Done(UploadResult.NotUploaded(UPLOAD_CANCELED))
+        inFlight?.let(::cancel)
+    }
+
+    /** Nothing waits any more and the item under way is being canceled: Cancel All has nothing left to do. */
+    val canceling get() = running && queued == 0 && items.any { (it.state as? UploadState.Sending)?.canceling == true }
+
     /** A read that will not be used: its late result is dropped, the item says why, and the run goes on. */
     private fun abandon(item: UploadItem, reason: String) {
         if (inFlight !== item || item.state !is UploadState.Reading) return
@@ -545,6 +558,9 @@ internal fun shellUploadQueue(host: ShellUploadHost, resolver: ContentResolver, 
         archiveUpload(name, root, read)
     }
 
+/** Why the dialog stays open during a run, and what ends it (#1300). */
+internal const val UPLOAD_RUNNING = "This stays open until the upload ends. To stop it, choose Cancel All."
+
 /** The dialog's title; the palette's item adds the ellipsis ([UploadToShellFolderCommand]). */
 internal const val UploadToShellFolderTitle = "Upload to Shell Folder"
 
@@ -559,19 +575,25 @@ internal fun uploadButtonLabel(queued: Int): String = when (queued) {
  * Upload to Shell Folder… of the palette (#1057), for the pane [target] names. Files are added
  * several at a time and folders one at a time; Upload sends them, one after another, each with its
  * row of reading and sent bytes, its end and its Cancel. The dialog stays until it is closed, so
- * what was uploaded is still there to read. Nothing closes it while a run goes on, and once the
- * pane is no longer the one the command was chosen for nothing more is sent from it.
+ * what was uploaded is still there to read. Nothing closes it while a run goes on: it says so, and
+ * Cancel All takes Close's place until the run ended (#1300). Once the pane is no longer the one
+ * the command was chosen for nothing more is sent from it. A launch that came meanwhile, as a
+ * notification tapped during a run, waits until the dialog closes, and [waiting] names it (#1311).
  */
 @Composable
 internal fun ShellUploadDialog(
     target: ShellUploadTarget, isCurrent: () -> Boolean, onClose: () -> Unit,
+    /** What opens once the dialog closes, as "notification"; null when nothing waits. */
+    waiting: String? = null,
     /** The connection as the queue sees it; a test gives its own. */
     host: ShellUploadHost? = null,
+    /** Hears the dialog's queue, for a test that adds items without a picker. */
+    onQueue: (ShellUploadQueue) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val resolver = LocalContext.current.applicationContext.contentResolver
     val uploadHost = host ?: remember(target) { TargetShellUploadHost(target) }
-    val queue = remember(target) { shellUploadQueue(uploadHost, resolver, scope) }
+    val queue = remember(target) { shellUploadQueue(uploadHost, resolver, scope).also(onQueue) }
     DisposableEffect(queue) { onDispose { queue.dispose() } }
     val current = isCurrent()
     if (!current) SideEffect { queue.stop() }
@@ -588,7 +610,7 @@ internal fun ShellUploadDialog(
             queue.notice = UPLOAD_NO_PICKER
         }
     }
-    // Back, the scrim and Close: nothing closes the dialog while a run goes on; a row's Cancel ends its item.
+    // Back, the scrim and Close: nothing closes the dialog while a run goes on; a row's Cancel ends its item, Cancel All the run.
     fun dismiss() { if (!queue.running) onClose() }
     val idle = current && !queue.running && !queue.naming
     val s = VeloTheme.sizes
@@ -606,6 +628,11 @@ internal fun ShellUploadDialog(
                         VeloButton("Add Files…", { pick(folder = false) }, Modifier.weight(1f), enabled = idle)
                         VeloButton("Add Folder…", { pick(folder = true) }, Modifier.weight(1f), enabled = idle)
                     }
+                    if (waiting != null) Text("The $waiting will open when you close this.",
+                        Modifier.padding(horizontal = s.menuPadding).semantics { liveRegion = LiveRegionMode.Polite },
+                        style = VeloTheme.type.caption, color = c.secondary)
+                    if (queue.running) Text(UPLOAD_RUNNING, Modifier.padding(horizontal = s.menuPadding).semantics { liveRegion = LiveRegionMode.Polite },
+                        style = VeloTheme.type.caption, color = c.secondary)
                     queue.notice?.let {
                         Text(it, Modifier.padding(horizontal = s.menuPadding).semantics { liveRegion = LiveRegionMode.Polite },
                             style = VeloTheme.type.caption, color = c.dangerText)
@@ -615,7 +642,9 @@ internal fun ShellUploadDialog(
                     }
                 }
                 Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(s.menuPadding)) {
-                    VeloButton("Close", ::dismiss, Modifier.weight(1f).fillMaxHeight(), enabled = !queue.running)
+                    if (queue.running) VeloButton(if (queue.canceling) "Canceling…" else "Cancel All", queue::cancelAll,
+                        Modifier.weight(1f).fillMaxHeight(), enabled = !queue.canceling)
+                    else VeloButton("Close", ::dismiss, Modifier.weight(1f).fillMaxHeight())
                     VeloButton(uploadButtonLabel(queue.queued), queue::start, Modifier.weight(1f).fillMaxHeight(), ButtonKind.Primary,
                         enabled = idle && !queue.stopped && queue.queued > 0)
                 }

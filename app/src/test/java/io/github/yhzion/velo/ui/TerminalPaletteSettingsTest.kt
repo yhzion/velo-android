@@ -1660,6 +1660,116 @@ class TerminalPaletteSettingsTest {
         compose.drawn("palette-section-dark").assertDoesNotExist()
         active("Server colors")
     }
+
+    // #1313: closing the settings asks first while colors were changed and not saved.
+
+    private val paletteStart = SettingsRoute(SettingsCategory.Terminal, SettingsLevel.TerminalPalette)
+
+    private fun openToClose(width: Int, inSheet: Boolean = false): () -> Int {
+        var closes = 0
+        val h = host()
+        compose.setContent {
+            SettingsShellFrame(h, fake, width, rememberSettingsSession(paletteStart), start = paletteStart, onClose = { closes++ }, inSheet = inSheet)
+        }
+        compose.waitForIdle()
+        return { closes }
+    }
+
+    private fun changeRed() {
+        compose.tapScrolled("palette-harbor")
+        compose.tap("palette-part-red")
+        compose.hexField("#FF5C5C")
+    }
+
+    private fun asks() = compose.onAllNodesWithTag("settings-discard-title", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    @Test fun theCloseButtonAsksBeforeItDropsChangedColorsAndDiscardCloses() {
+        val closes = openToClose(393)
+        changeRed()
+        compose.tap("settings-close")
+        assertTrue(asks())
+        assertEquals(0, closes())
+        compose.tap("settings-discard-cancel")
+        assertFalse(asks())
+        compose.drawn("palette-hex-field").assertTextContains("#FF5C5C")
+        compose.tap("settings-close")
+        compose.tap("settings-discard-confirm")
+        assertEquals(1, closes())
+        assertFalse(asks())
+    }
+
+    @Test fun nothingChangedOrCanceledClosesWithoutAQuestion() {
+        val closes = openToClose(393)
+        compose.tapScrolled("palette-harbor")
+        compose.tap("palette-part-red")
+        compose.tap("settings-close")
+        assertEquals(1, closes())
+        compose.hexField("#FF5C5C")
+        compose.tap("palette-cancel")
+        compose.tap("settings-close")
+        assertEquals(2, closes())
+        assertFalse(asks())
+    }
+
+    @Test fun changedColorsAreAskedAboutFromAnotherPageTooAndKeepEditingReturnsToThem() {
+        val closes = openToClose(393)
+        changeRed()
+        compose.onAllNodes(isRoot()).onFirst().pressEscape()
+        compose.waitForIdle()
+        compose.drawn("settings-page-title").assertTextEquals("Terminal")
+        assertFalse(asks())
+        compose.tap("settings-close")
+        assertTrue(asks())
+        assertEquals(0, closes())
+        compose.tap("settings-discard-cancel")
+        compose.drawn("settings-page-title").assertTextEquals("Terminal palette")
+        compose.drawn("palette-hex-field").assertTextContains("#FF5C5C")
+    }
+
+    @Test fun escapeAtTheTopOfTheSettingsAsksToo() {
+        var closes = 0
+        compose.setContent {
+            SettingsShellFrame(host(), fake, 393, rememberSettingsSession(SettingsRoute()).apply { unsavedColors = true }, onClose = { closes++ })
+        }
+        compose.waitForIdle()
+        compose.onAllNodes(isRoot()).onFirst().pressEscape()
+        compose.waitForIdle()
+        assertTrue(asks())
+        assertEquals(0, closes)
+        compose.tap("settings-discard-confirm")
+        assertEquals(1, closes)
+    }
+
+    @Config(qualifiers = "w900dp-h894dp-420dpi")
+    @Test fun aTapBesideTheSheetAndBackAtTheTopAskToo() {
+        val closes = openToClose(UnfoldedWidth, inSheet = true)
+        changeRed()
+        val sheet = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        // Back in a page goes to its category; at the top it would close.
+        repeat(2) { compose.runOnUiThread { (sheet as androidx.activity.ComponentDialog).onBackPressedDispatcher.onBackPressed() }; compose.waitForIdle() }
+        assertTrue(asks())
+        assertEquals(0, closes())
+        compose.tap("settings-discard-cancel")
+        compose.onNode(isRoot() and hasAnyDescendant(hasTestTag("settings-sheet"))).performTouchInput { click(androidx.compose.ui.geometry.Offset(4f, centerY)) }
+        compose.waitForIdle()
+        assertTrue(asks())
+        assertEquals(0, closes())
+    }
+
+    @Test fun aRestoredSettingsStillAsksWhileAnotherPageIsOpen() {
+        val restoration = StateRestorationTester(compose)
+        var closes = 0
+        val h = host()
+        restoration.setContent { SettingsShellFrame(h, fake, 393, rememberSettingsSession(paletteStart), start = paletteStart, onClose = { closes++ }) }
+        compose.waitForIdle()
+        changeRed()
+        compose.onAllNodes(isRoot()).onFirst().pressEscape()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        compose.tap("settings-close")
+        assertTrue(asks())
+        assertEquals(0, closes)
+    }
 }
 
 /** The approved mockup postures at 100%: adjust fits without scrolling; hit areas meet 24/48 dp. */

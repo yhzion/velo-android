@@ -263,6 +263,8 @@ internal fun Workspace(
     val openConfirm = confirm
     DisposableEffect(openConfirm) { onDispose { openConfirm?.end() } }
     var composer by remember { mutableStateOf<ComposerTarget?>(null) }
+    // The whole message of an error notice that was cut, once it was tapped (#1304).
+    var wholeError by remember(conn) { mutableStateOf<String?>(null) }
     // Upload to Shell Folder… of the palette (#1057): the focused pane it was chosen for, taken as Compose takes it.
     var shellUpload by remember { mutableStateOf<ShellUploadTarget?>(null) }
     fun openShellUpload(session: String, block: String) {
@@ -271,7 +273,11 @@ internal fun Workspace(
             !conn.state.showsComposerPane(session, block) || !conn.state.shellBlock(block)) return
         val epoch = conn.composerTarget(session, block)
         if (epoch == 0L) conn.error = "The pane is no longer available. Reopen the command here."
-        else shellUpload = ShellUploadTarget(conn, session, block, epoch, composerTargetLabel(app.activeRemote?.label, conn.state))
+        else {
+            // A notification opened meanwhile would make the workspace again and end the run (#1311): it waits, as behind a draft.
+            launches.draftOpened()
+            shellUpload = ShellUploadTarget(conn, session, block, epoch, composerTargetLabel(app.activeRemote?.label, conn.state))
+        }
     }
     fun openComposer(session: String, block: String) {
         // Compose types into a shell and sends its files to the shell's host (#1220): a pane of another creator takes neither.
@@ -986,7 +992,8 @@ internal fun Workspace(
     }
     shellUpload?.let { target ->
         key(target) {
-            ShellUploadDialog(target, isCurrent = {
+            DisposableEffect(target) { onDispose { launches.draftClosed() } }
+            ShellUploadDialog(target, waiting = launches.pending?.let { launches.pendingKind.said }, isCurrent = {
                 notification?.canUsePane() != false && app.active === target.conn && app.removed == null &&
                     target.conn.state.showsComposerPane(target.session, target.block)
             }, onClose = { if (shellUpload === target) shellUpload = null })
@@ -1400,7 +1407,7 @@ internal fun Workspace(
                         UndoCloseNotice(closeOffers, closeNotice, heard, onDismiss = ::dismissCloseNotice, holdSecs = s.undoCloseLasts.secs)
                         BalanceNotice(conn, heard, waits = true)
                         UploadToast(conn, heard, waits = true)
-                        ErrorNotice(conn, text = ::noticeText, heard = heard, waits = true)
+                        ErrorNotice(conn, text = ::noticeText, heard = heard, waits = true, onShowAll = { wholeError = it })
                     }
                 } else null,
                 // The folds are the app's: they outlive the sidebar's closing, and a restart (#668).
@@ -1836,7 +1843,7 @@ internal fun Workspace(
                 // The balance notice, the toast and the error wait behind newer notices where the row has no room (#192); the Undos never do.
                 BalanceNotice(conn, heard, waits = true)
                 UploadToast(conn, heard, waits = true)
-                ErrorNotice(conn, text = ::noticeText, heard = heard, waits = true)
+                ErrorNotice(conn, text = ::noticeText, heard = heard, waits = true, onShowAll = { wholeError = it })
             }
         }
         },
@@ -2275,6 +2282,8 @@ internal fun Workspace(
         else LaunchedEffect(asked) { remoteDetailsFor = null }
     }
     ErrorNoticeTimer(conn, heard)
+    // Here and not in the notice, which goes after its time: the message stays until it is closed (#1304).
+    wholeError?.let { ErrorDetailDialog(it) { wholeError = null } }
     BalanceNoticeTimer(conn, heard)
     // Beside the notice, wherever that is drawn: a move between the pane column and the sidebar does not start its wait
     // for the state again (#662).

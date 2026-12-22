@@ -229,6 +229,19 @@ internal class PaneNotifications(private val context: Context, store: HostStore,
         notify(target.tag, target.id, note)
     }
 
+    /**
+     * Rings for an answer to [target] that did not surely arrive (#1301): its notification is posted without a sound, as
+     * all are, so the app plays the one the person chose for a pane that waits. Silent where that kind's sound, the
+     * tab or Android's own settings are. True when a sound was asked for: the caller keeps the app up while it plays.
+     */
+    fun replyFailed(target: ReplyTarget, settings: io.github.yhzion.velo.Settings, ring: (PaneAlertKind, ActivitySound, Float) -> Unit = ::play): Boolean {
+        val kind = PaneAlertKind.Blocked
+        if (!settings.activitySounds || !settings.plays(kind) || !muted.shouldNotify(target.remote, target.address.window) ||
+            access(kind) != NotificationAccess.Allowed) return false
+        ring(kind, settings.soundFor(kind), settings.activityVolume)
+        return true
+    }
+
     private fun builder(kind: PaneAlertKind, token: String, title: String, text: String, expanded: String, program: String?): NotificationCompat.Builder {
         val intent = Intent(context, MainActivity::class.java).setAction(OPEN)
             .setData(Uri.Builder().scheme("velo-pane").authority("open").appendPath(token).build())

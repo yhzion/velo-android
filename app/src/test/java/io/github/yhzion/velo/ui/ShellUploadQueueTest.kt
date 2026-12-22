@@ -405,4 +405,39 @@ class ShellUploadQueueTest {
         }
         assertEquals(ShellUploadOutcome.Unconfirmed, HostConnection.shellUploadResult(null))
     }
+
+    @Test fun cancelAllEndsTheItemBeingSentAndTheOnesThatWaitAndGivesTheConnectionBack() {
+        val queue = queue("a.txt", "b.txt", "c.txt")
+        queue.start()
+        await { host.sends.size == 1 }
+        assertFalse(queue.canceling)
+        queue.cancelAll()
+        // The core is asked once to end the one under way; the others end here, and the run waits for the core's answer.
+        assertEquals(listOf(1L), host.canceled)
+        assertTrue(queue.running)
+        assertTrue(queue.canceling)
+        for (item in queue.items.drop(1)) assertEquals(UploadResult.NotUploaded(UPLOAD_CANCELED), item.done())
+        queue.cancelAll()
+        assertEquals(listOf(1L), host.canceled)
+        host.sends[0].done(ShellUploadOutcome.Refused("Canceled"))
+        assertFalse(queue.running)
+        assertFalse(queue.canceling)
+        assertEquals(1, host.sends.size)
+        assertNull(host.uploadOwner)
+        assertFalse("the list is not stopped: more can be added", queue.stopped)
+    }
+
+    @Test fun cancelAllDropsTheItemBeingReadAndEndsTheRunAtOnce() {
+        val held = HeldRead()
+        reading = { item, _ -> held.waitForRelease(); ShellArchive(item.name, ByteArray(1536), 1, 3) }
+        val queue = queue("a.txt", "b.txt")
+        queue.start()
+        assertTrue(held.entered.await(10, TimeUnit.SECONDS))
+        queue.cancelAll()
+        held.assertInterrupted()
+        assertFalse(queue.running)
+        for (item in queue.items) assertEquals(UploadResult.NotUploaded(UPLOAD_CANCELED), item.done())
+        assertTrue(host.sends.isEmpty())
+        assertNull(host.uploadOwner)
+    }
 }

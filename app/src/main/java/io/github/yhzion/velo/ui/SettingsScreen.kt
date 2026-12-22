@@ -64,6 +64,7 @@ import io.github.yhzion.velo.ui.theme.OverlayHost
 import io.github.yhzion.velo.ui.theme.SettingsPanelSurface
 import io.github.yhzion.velo.ui.theme.VeloSurface
 import io.github.yhzion.velo.ui.theme.VeloSwitch
+import io.github.yhzion.velo.ui.theme.VeloDialog
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.ui.draw.clip
@@ -215,8 +216,10 @@ internal fun SettingsSheet(host: SettingsHost, onClose: () -> Unit, start: Setti
     // The Dialog can keep its previous Configuration after a fold. Snapshot both dimensions
     // from the hosting activity before entering it, keeping the existing SettingsSession alive.
     val size = settingsWindowSize()
-    OverlayHost(onDismissRequest = onClose, shadeHiddenButtonBar = true) {
-        SettingsPanel(host, onClose, start, startGeneration, windowSize = size)
+    // Outside the window: a tap beside the sheet and Back at the top ask it too whether anything is unsaved (#1313).
+    val session = rememberSettingsSession(start, startGeneration)
+    OverlayHost(onDismissRequest = { session.requestClose(onClose) }, shadeHiddenButtonBar = true) {
+        SettingsPanel(host, onClose, start, startGeneration, session, windowSize = size)
     }
 }
 
@@ -247,6 +250,8 @@ internal fun SettingsPanel(
     session: SettingsSession = rememberSettingsSession(start, startGeneration),
     windowSize: DpSize = settingsWindowSize(),
 ) {
+    // Every way to close them asks first while the terminal palette holds colors not saved (#1313).
+    val close = { session.requestClose(onClose) }
     // The dialogs and menus open over the settings, opened by their pages ([OverlayHost]).
     val overlays = remember { OverlayCount() }
     LaunchedEffect(session, startGeneration) {
@@ -308,7 +313,7 @@ internal fun SettingsPanel(
     // A dialog the tests draw over the same window ([LocalOverlayLayer]) keeps Escape for itself, as its own window does.
     val layered = LocalOverlayLayer.current != null
     val escapes = escapeSteps(root, overlaid = { layered && overlays.open > 0 }) {
-        if (searching && session.query.isNotEmpty()) session.query = "" else if (back != null) back() else onClose()
+        if (searching && session.query.isNotEmpty()) session.query = "" else if (back != null) back() else close()
     }
     val open = OpenPage(
         title, above, back, shown, page, licensed, remote.takeIf { page == SettingsLevel.RemoteDetails },
@@ -326,10 +331,17 @@ internal fun SettingsPanel(
         LocalOverlayCount provides overlays, LocalSettingsWindowSize provides windowSize,
     ) {
         SettingsLayout(
-            onClose, nav, expanded, home, title, back, scrollStates, escapes,
+            close, nav, expanded, home, title, back, scrollStates, escapes,
             searchField = { SettingsSearchField(session, Modifier.fillMaxWidth()) },
             results = hits?.let { found -> { SettingsSearchResults(found, onPick = { session.go(it.route) }) } },
         ) { detail(host, expanded, open) }
+        if (session.askingToDiscard) VeloDialog("Discard unsaved colors?", onDismissRequest = {
+            // Back to what would have been lost, from whatever page the close was asked.
+            session.askingToDiscard = false
+            if (session.level != SettingsLevel.TerminalPalette) session.openLevel(SettingsLevel.TerminalPalette)
+        }, confirmText = "Discard", onConfirm = { session.askingToDiscard = false; onClose() },
+            text = "The colors you changed in Terminal palette are not saved.", cancelText = "Keep Editing", destructive = true,
+            tagPrefix = "settings-discard")
     }
 }
 

@@ -41,6 +41,8 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
@@ -1307,4 +1309,79 @@ class PaneSearchBarTest {
             conn.destroy()
         }
     }
+
+    private fun barAt(width: androidx.compose.ui.unit.Dp, fontScale: Float = 1f, options: Boolean = false, taps: MutableList<String> = mutableListOf()) {
+        compose.setContent {
+            val base = androidx.compose.ui.platform.LocalDensity.current
+            // Android's own scaling, which is not a straight line.
+            val density = remember(base) {
+                val context = ApplicationProvider.getApplicationContext<Application>()
+                val config = android.content.res.Configuration(context.resources.configuration).apply { this.fontScale = fontScale }
+                androidx.compose.ui.unit.Density(context.createConfigurationContext(config))
+            }
+            CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides density) {
+                VeloTheme {
+                    Box(Modifier.width(width)) {
+                        PaneSearchBarContent(query = "gy", state = PaneSearchState(query = "gy", lastTerminal = SearchTerminalState.Matches(2, 9)),
+                            label = "Pane 2", onQueryChange = {}, onPrev = { taps += "prev" }, onNext = { taps += "next" }, onClose = { taps += "close" },
+                            optionsExpanded = options, onOptionsExpandedChange = { taps += "tune" })
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private val barButtons = listOf("tune", "prev", "next", "close")
+
+    /** Each button takes the touches of its own place, up to the next one's, and no part of another's (#1309). */
+    private fun eachButtonHasItsPlace(width: androidx.compose.ui.unit.Dp, least: Float) {
+        val taps = mutableListOf<String>()
+        barAt(width, taps = taps)
+        for (name in barButtons) {
+            val b = compose.onNodeWithTag("pane-search-$name").getUnclippedBoundsInRoot()
+            assertTrue("$name takes ${b.width} at $width", b.width.value >= least - 0.5f)
+            val root = compose.onNodeWithTag("pane-search-bar")
+            val bar = root.getUnclippedBoundsInRoot()
+            for (x in listOf(b.left + 1.dp, b.right - 1.dp)) for (y in listOf(b.top + 1.dp, b.bottom - 1.dp)) {
+                taps.clear()
+                root.performTouchInput { click(androidx.compose.ui.geometry.Offset((x - bar.left).toPx(), (y - bar.top).toPx())) }
+                compose.waitForIdle()
+                assertEquals("$name at $x, $y of $width", listOf(name), taps)
+            }
+        }
+    }
+
+    @Test fun theButtonsTakeFortyEightDpEachInAWidePane() = eachButtonHasItsPlace(400.dp, 48f)
+    @Test fun theButtonsTakeWhatTheFieldLeavesInAPaneOf344Dp() = eachButtonHasItsPlace(344.dp, 42f)
+    @Test fun theButtonsKeepTheirOwnThirtySixDpInTheNarrowestPane() = eachButtonHasItsPlace(240.dp, 36f)
+
+    @Test fun theSlotGivesTheFieldItsWidthFirst() {
+        assertEquals(36.dp, searchButtonSlot(232.dp))
+        assertEquals(40.dp, searchButtonSlot(312.dp))
+        assertEquals(48.dp, searchButtonSlot(344.dp))
+        assertEquals(48.dp, searchButtonSlot(800.dp))
+    }
+
+    /** The words of the count, the query and the chips are as tall as their lines, and lie inside the bar (#1302). */
+    private fun nothingIsCut(width: androidx.compose.ui.unit.Dp, scale: Float) {
+        barAt(width, scale, options = true)
+        val bar = compose.onNodeWithTag("pane-search-bar").getUnclippedBoundsInRoot()
+        for (words in listOf("2 of 9", "gy", "Case", "Regex", "Word")) {
+            val node = compose.onNodeWithText(words, useUnmergedTree = true)
+            val results = mutableListOf<TextLayoutResult>()
+            compose.runOnIdle { node.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(results) }
+            val line = with(compose.density) { results.single().multiParagraph.height.toDp() }
+            val box = node.getUnclippedBoundsInRoot()
+            assertTrue("$words: a line of $line in ${box.height} at $width, scale $scale", box.height.value >= line.value - 0.6f)
+            val shown = node.fetchSemanticsNode().boundsInRoot.height
+            assertEquals("$words is clipped at $width, scale $scale", with(compose.density) { box.height.toPx() }, shown, 1f)
+            assertTrue("$words ends at ${box.bottom}, the bar at ${bar.bottom}", box.bottom <= bar.bottom)
+        }
+    }
+
+    @Test fun aNarrowPaneCutsNoWordsAtFontScale1_3() = nothingIsCut(240.dp, 1.3f)
+    @Test fun aNarrowPaneCutsNoWordsAtFontScale1_5() = nothingIsCut(240.dp, 1.5f)
+    @Test fun aNarrowPaneCutsNoWordsAtFontScale2() = nothingIsCut(240.dp, 2f)
+    @Test fun aWidePaneCutsNoWordsAtFontScale2() = nothingIsCut(400.dp, 2f)
 }

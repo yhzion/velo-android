@@ -416,7 +416,8 @@ class RailMoveSpeechTest {
         notification = null
         settle()
         assertTrue(compose.onAllNodesWithTag("rail-moved-note").fetchSemanticsNodes().isEmpty())
-        assertEquals(emptyList<List<String>>(), readOut(away))
+        // Only the notice's own words are read out (#1314), not the move again.
+        assertEquals(listOf(listOf("Opening the original pane…")), readOut(away))
     }
 
     @Test fun openingTheSidebarOrSettingsAfterAMoveDoesNotRepeatTheAnnouncement() {
