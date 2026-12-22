@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.57.0 - 2026-12-23
+
 ### Added
 
 - Upload to Shell Folder has Cancel All during a run, and says why it stays open until the upload ends.
