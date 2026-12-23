@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -158,7 +159,7 @@ private fun DefaultFolderRow(host: SettingsHost) {
     val tag = "terminal-default-folder"
     // The cursor at the end keeps the end of a long path in view, the part that tells folders apart.
     fun text(folder: String) = TextFieldValue(folder, TextRange(folder.length))
-    var typed by remember { mutableStateOf(text(s.newSessionFolder)) }
+    var typed by retain { mutableStateOf(text(s.newSessionFolder)) }
     var focused by remember { mutableStateOf(false) }
     fun refused(folder: String) = folder.isNotEmpty() && !host.fullPath(folder)
     fun save() {

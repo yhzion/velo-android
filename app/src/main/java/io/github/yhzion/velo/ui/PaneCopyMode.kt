@@ -12,12 +12,13 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.retain.RetainedEffect
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,8 +50,8 @@ internal fun PaneCopyMode(
 ) {
     val context = LocalContext.current
     val focus = remember { FocusRequester() }
-    var localSearching by remember { mutableStateOf(false) }
-    var localQuery by remember { mutableStateOf("") }
+    var localSearching by retain { mutableStateOf(false) }
+    var localQuery by retain { mutableStateOf("") }
     // The fallback bar (no workspace host) owns its options like the host does (#928).
     var localOptions by remember { mutableIntStateOf(0) }
     var localOptionsExpanded by remember { mutableStateOf(false) }
@@ -63,9 +64,10 @@ internal fun PaneCopyMode(
     var slashKey by remember { mutableIntStateOf(KeyEvent.KEYCODE_UNKNOWN) }
     fun copy() = copyToClipboard(context, conn.selectedText(block))
     fun selectAll() { conn.selectAll(block) }
-    DisposableEffect(conn, block) {
+    // An activity made again goes on in it: what is selected stays (#1367).
+    RetainedEffect(conn, block) {
         conn.copyModeKey(block, KeyEvent.KEYCODE_UNKNOWN, false)
-        onDispose { conn.copyModeKey(block, KeyEvent.KEYCODE_ESCAPE, false) }
+        onRetire { conn.copyModeKey(block, KeyEvent.KEYCODE_ESCAPE, false) }
     }
     if (isSearching) {
         if (!hosted) {

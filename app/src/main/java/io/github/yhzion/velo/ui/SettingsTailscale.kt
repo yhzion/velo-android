@@ -30,6 +30,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -335,9 +336,9 @@ internal fun DeviceSettings(host: SettingsHost) {
     val uri = LocalUriHandler.current
     val login = rememberTailnetLogin(host.tailnetLogin)
     // The name is kept with the question: the answer is for what was asked.
-    var asking by remember(s.tailnetControl.login) { mutableStateOf<Pair<TailnetAction, String>?>(null) }
-    var renaming by remember { mutableStateOf(false) }
-    var choosingIcon by remember { mutableStateOf(false) }
+    var asking by retain(s.tailnetControl.login) { mutableStateOf<Pair<TailnetAction, String>?>(null) }
+    var renaming by retain { mutableStateOf(false) }
+    var choosingIcon by retain { mutableStateOf(false) }
     val name = s.tailnetName.ifEmpty { (state as? TailnetState.Running)?.name.orEmpty() }
     val controlHost = remember(s.tailnetControlUrl) { controlHost(s.tailnetControlUrl) }
     // Only a change of role can move an active Control server mark. Yield to a real page scroll.
@@ -453,8 +454,8 @@ internal fun DeviceSettings(host: SettingsHost) {
 internal fun ControlLoginAction(
     saved: String, locked: Boolean, label: String, submit: (String) -> Unit, externalIcon: Boolean = false, marks: String? = null,
 ) {
-    var expanded by remember(saved) { mutableStateOf(false) }
-    var draft by remember(saved) { mutableStateOf(saved) }
+    var expanded by retain(saved) { mutableStateOf(false) }
+    var draft by retain(saved) { mutableStateOf(saved) }
     val origin = remember(draft) { controlOrigin(draft) }
     if (!locked) {
         NavigationRow("Advanced", { expanded = !expanded }, tag = "tailscale-advanced",

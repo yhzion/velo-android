@@ -5,6 +5,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -16,9 +17,10 @@ import kotlinx.coroutines.CoroutineScope
 /**
  * A kind of state a settings page keeps in the [SettingsSession] rather than in its own composition ([SettingsSession.slot]):
  * a controller whose work outlives the page, as a download does when the page is left. A page names its slot with a
- * value of its own ([name] says whose it is), so pages in different files never share one by accident.
+ * value of its own ([name] says whose it is), so pages in different files never share one by accident. A [retained] one
+ * is there in an activity made again too, as for a new system font size (#1367): what it keeps holds nothing of the activity.
  */
-internal class SettingsSlot<T : Any>(val name: String)
+internal class SettingsSlot<T : Any>(val name: String, val retained: Boolean = false)
 
 /**
  * Where the open settings are and what they hold while they are open (#918): the category, the page under it, the
@@ -80,13 +82,15 @@ internal class SettingsSession(start: SettingsRoute, generation: Int) {
         internal set
 
     private val slots = HashMap<SettingsSlot<*>, Any>()
+    /** The slots an activity made again has too ([SettingsSlot.retained]): [rememberSettingsSession] hands them on. */
+    internal var retained = HashMap<SettingsSlot<*>, Any>()
 
     init { place(start) }
 
     /** What the page keeps under [key]: made by [create] the first time it is asked for, then the same until the settings close. */
     fun <T : Any> slot(key: SettingsSlot<T>, create: () -> T): T {
         @Suppress("UNCHECKED_CAST")
-        return slots.getOrPut(key, create) as T
+        return (if (key.retained) retained else slots).getOrPut(key, create) as T
     }
 
     /**
@@ -204,6 +208,7 @@ internal fun rememberSettingsSession(start: SettingsRoute = SettingsRoute(), gen
     val session = rememberSaveable(saver = SettingsSession.Saver) { SettingsSession(start, generation) }
     val scope = rememberCoroutineScope()
     session.scope = scope
+    session.retained = retain { HashMap() }
     return session
 }
 

@@ -50,6 +50,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.retain.RetainedEffect
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
@@ -159,13 +161,14 @@ internal class PaneSearchHost {
 /**
  * Creates and owns a [PaneSearchHost] for [conn] (#911). Replacing [conn] (remote switch) or
  * leaving the owner (`Workspace` -> pairing/Tailscale screen) clears any active native search on
- * the old connection, while remounting `PaneCard` under the same host preserves it.
+ * the old connection, while remounting `PaneCard` under the same host preserves it, and so does an
+ * activity made again (#1367).
  */
 @Composable
 internal fun rememberPaneSearchHost(conn: HostConnection): PaneSearchHost {
-    val host = remember(conn) { PaneSearchHost() }
-    DisposableEffect(conn, host) {
-        onDispose {
+    val host = retain(conn) { PaneSearchHost() }
+    RetainedEffect(conn, host) {
+        onRetire {
             val block = host.targetBlock
             host.disposed = true
             host.targetBlock = null

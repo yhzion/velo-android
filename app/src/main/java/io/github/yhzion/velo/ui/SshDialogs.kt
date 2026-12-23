@@ -39,6 +39,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -506,9 +507,9 @@ private fun HostKeyDialog(q: SshQuestion, send: (SshAnswer) -> Unit) {
 private fun AnswerDialog(q: SshQuestion, send: (SshAnswer) -> Unit) {
     val text = answerText(q)
     val s = VeloTheme.sizes
-    // Memory only: an answer is never saved with the screen's state.
-    var answer by remember { mutableStateOf("") }
-    var useKey by remember { mutableStateOf(true) }
+    // Memory only: an answer is never saved with the screen's state. An activity made again has it, and so its choice (#1367).
+    var answer by retain { mutableStateOf("") }
+    var useKey by retain { mutableStateOf(true) }
     val usable = canLogIn(q, answer)
     fun logIn() {
         if (usable) send(sshAnswer(q, answer, ok = true, useKey = useKey))

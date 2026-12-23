@@ -1,0 +1,235 @@
+package io.github.yhzion.velo.ui
+
+import android.content.Context
+import android.os.Bundle
+import android.os.Looper
+import android.os.Parcel
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleCallback
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import io.github.yhzion.velo.AppController
+import io.github.yhzion.velo.FakeKeySoundCore
+import io.github.yhzion.velo.FakeKeys
+import io.github.yhzion.velo.FakePrefs
+import io.github.yhzion.velo.FakeSealer
+import io.github.yhzion.velo.SshPool
+import io.github.yhzion.velo.SshQuestion
+import io.github.yhzion.velo.SshQuestions
+import io.github.yhzion.velo.SshSecrets
+import io.github.yhzion.velo.fidelity.CorePackage
+import io.github.yhzion.velo.fidelity.FakeSettingsHost
+import io.github.yhzion.velo.fidelity.HostActivityRule
+import io.github.yhzion.velo.fidelity.ShadowVeloCore
+import io.github.yhzion.velo.ui.theme.UiSize
+import io.github.yhzion.velo.ui.theme.VeloTheme
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.time.Duration
+
+/**
+ * What is typed in a question or a page of the settings as Android makes the activity again (#1367): the new one has it,
+ * and a question or page that was left forgets it as before.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w475dp-h751dp-420dpi", shadows = [ShadowVeloCore::class], instrumentedPackages = [CorePackage])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class RecreatedDraftsTest {
+    private val compose = createEmptyComposeRule()
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
+    private lateinit var scenario: ActivityScenario<ComponentActivity>
+    private lateinit var content: @Composable () -> Unit
+    private val shows = ActivityLifecycleCallback { activity, stage ->
+        if (stage == Stage.CREATED) (activity as ComponentActivity).setContent { VeloTheme(UiSize.Medium) { content() } }
+    }
+
+    private fun show(what: @Composable () -> Unit) {
+        content = what
+        ActivityLifecycleMonitorRegistry.getInstance().addLifecycleCallback(shows)
+        scenario = ActivityScenario.launch(ComponentActivity::class.java)
+        settle()
+    }
+
+    @After fun close() {
+        scenario.close()
+        ActivityLifecycleMonitorRegistry.getInstance().removeLifecycleCallback(shows)
+    }
+
+    private fun settle() {
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(700)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(700))
+        compose.waitForIdle()
+    }
+
+    /** Android makes the activity again, after what was typed was drawn. */
+    private fun makeAgain() {
+        settle()
+        scenario.recreate()
+        settle()
+    }
+
+    /** The text input of the field whose parts are named by [prefix]. */
+    private fun input(prefix: String) = compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("$prefix-field")))
+
+    /** Whether [text] is in what Android keeps of the activity outside the app's memory. */
+    private fun savedByAndroid(text: String): Boolean {
+        val state = Bundle()
+        scenario.onActivity { InstrumentationRegistry.getInstrumentation().callActivityOnSaveInstanceState(it, state) }
+        val parcel = Parcel.obtain()
+        try {
+            parcel.writeBundle(state)
+            val bytes = String(parcel.marshall(), Charsets.ISO_8859_1)
+            return listOf(Charsets.UTF_8, Charsets.UTF_16LE).any { String(text.toByteArray(it), Charsets.ISO_8859_1) in bytes }
+        } finally {
+            parcel.recycle()
+        }
+    }
+
+    private fun field(text: String) = compose.onNode(hasSetTextAction() and hasText(text))
+
+    @Test fun theAnswerToAnSshQuestionStaysAndTheNextQuestionStartsEmpty() {
+        val answers = mutableListOf<Pair<Long, String>>()
+        val pool = object : SshPool {
+            override fun questions(): String? = null
+            override fun answer(id: Long, answer: String, ok: Boolean): Boolean { answers += id to answer; return true }
+            override fun installKeyForLogin(target: String, loginId: Long, publicLine: String, timeoutMs: Int): Int = 0
+        }
+        val questions = SshQuestions(pool, SshSecrets(FakePrefs(), FakeSealer(), FakeKeys()))
+        questions.handle(listOf(SshQuestion(1, "prompt", "ssh://alice@studio", "Code:", echo = true)))
+        show {
+            rememberSaveable { "kept by Android" }
+            SshQuestionDialog(questions)
+        }
+        compose.onNode(hasSetTextAction()).performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("4711")
+        settle()
+        assertTrue("the look into the saved state finds what is there", savedByAndroid("kept by Android"))
+        assertFalse("an answer is kept in memory only", savedByAndroid("4711"))
+        makeAgain()
+        field("4711").assertIsDisplayed()
+        questions.handle(listOf(SshQuestion(2, "prompt", "ssh://alice@studio", "Next code:", echo = true)))
+        settle()
+        field("4711").assertDoesNotExist()
+        assertEquals("nothing is answered by itself", emptyList<Pair<Long, String>>(), answers)
+    }
+
+    @Test fun theAnswerToAScriptsQuestionStays() {
+        val answers = mutableListOf<PromptAnswer>()
+        show { ScriptPromptPalette(ScriptPrompt("1", action = "prompt", kind = "input", title = "Branch", value = "main")) { answers += it } }
+        compose.onNode(hasSetTextAction()).performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement("topic")
+        makeAgain()
+        field("topic").assertIsDisplayed()
+        assertEquals(emptyList<PromptAnswer>(), answers)
+    }
+
+    @Test fun thePortTypedForAForwardStays() {
+        val target = ForwardTarget(1, "s", "pane")
+        show { ForwardPortDialog(target, { _, done -> done(PortsAnswer("ok")) }, { true }, {}, { _, _ -> }, {}) }
+        input("forward-port-port").performTextInput("8080")
+        makeAgain()
+        field("8080").assertIsDisplayed()
+    }
+
+    @Test fun theSettingsKeepARemoteBeingAddedUntilTheyClose() {
+        val host = FakeSettingsHost(ApplicationProvider.getApplicationContext<Context>())
+        show { SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Remotes)) }
+        compose.onNodeWithTag("remotes-add-remote-row").performScrollTo().performClick()
+        settle()
+        input("add-remote-label").performTextInput("Attic")
+        makeAgain()
+        field("Attic").assertIsDisplayed()
+    }
+
+    @Test fun aFolderTypedThatCannotBeKeptStaysToBeMended() {
+        val host = FakeSettingsHost(ApplicationProvider.getApplicationContext<Context>())
+        show { SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Terminal)) }
+        input("terminal-default-folder").performScrollTo().performTextInput("half a path")
+        makeAgain()
+        field("half a path").assertExists()
+        assertEquals("", host.settings.newSessionFolder)
+    }
+
+    @Test fun theControlServerBeingTypedStays() {
+        show { Column { ControlLoginAction(saved = "", locked = false, label = "Log in", submit = {}) } }
+        compose.onNodeWithTag("tailscale-advanced-row").performClick()
+        input("tailscale-control-server").performTextInput("https://control.example")
+        makeAgain()
+        field("https://control.example").assertIsDisplayed()
+    }
+
+    @Test fun theJumpHostBeingTypedStays() {
+        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make,
+            FakeRailShake(), FakeKeySoundCore(), FakeGlobalTabRules())
+        try {
+            app.addRemote("Studio", "ssh://alice@studio")
+            show { Column(Modifier.verticalScroll(rememberScrollState())) { SshRouteSetting(app, app.saved.single()) } }
+            compose.onNodeWithTag("remote-details-advanced-row").performClick()
+            settle()
+            input("remote-details-jump-host").performTextInput("bastion")
+            makeAgain()
+            field("bastion").assertExists()
+        } finally {
+            app.destroy()
+        }
+    }
+
+    @Test fun thePassphraseOfAKeyBeingImportedStaysInMemoryOnly() {
+        val secrets = SshSecrets(FakePrefs(), FakeSealer(), FakeKeys())
+        lateinit var session: SettingsSession
+        lateinit var form: KeyForm
+        show {
+            session = rememberSettingsSession()
+            form = session.slot(KeyFormSlot) { KeyForm() }
+            CompositionLocalProvider(LocalSettingsSession provides session) {
+                Column(Modifier.verticalScroll(rememberScrollState())) { SshKeySettings(secrets) }
+            }
+        }
+        compose.runOnIdle { form.locked = "a locked key" }
+        settle()
+        compose.onNode(hasSetTextAction()).performTextInput("secret")
+        settle()
+        assertFalse(savedByAndroid("secret"))
+        assertFalse(savedByAndroid("a locked key"))
+        val first = session
+        makeAgain()
+        assertNotSame("the settings' session is a new one", first, session)
+        assertEquals("••••••", compose.onNode(hasSetTextAction()).fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text)
+    }
+}

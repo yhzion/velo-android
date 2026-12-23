@@ -6,6 +6,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.retain.retain
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -41,7 +42,7 @@ import kotlinx.coroutines.flow.first
  * Its question is read from that connection's state while it is open ([closeQuestion]).
  * [onEnd] hears once, when the dialog has gone however it went, whether it closed its target.
  */
-internal class Confirm(val conn: HostConnection, val target: CloseTarget, private val onEnd: (closed: Boolean) -> Unit = {}) {
+internal class Confirm(val conn: HostConnection, val target: CloseTarget, private var onEnd: (closed: Boolean) -> Unit = {}) {
     private var closed = false
     private var ended = false
 
@@ -50,11 +51,12 @@ internal class Confirm(val conn: HostConnection, val target: CloseTarget, privat
         closed = true
     }
 
-    /** It is gone from the screen. */
+    /** It is gone from the screen, or the activity it was asked in is: whoever asked went with that, and hears no more. */
     fun end() {
         if (ended) return
         ended = true
         onEnd(closed)
+        onEnd = {}
     }
 }
 
@@ -73,7 +75,7 @@ internal fun ConfirmDialog(question: String, action: String, onConfirm: () -> Un
  */
 @Composable
 internal fun RenameDialog(title: String, initial: String, allowEmpty: Boolean, onRename: (String) -> Unit, onDismiss: () -> Unit) {
-    var name by remember { mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length))) }
+    var name by retain { mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length))) }
     val focus = remember { FocusRequester() }
     val usable = allowEmpty || name.text.isNotBlank()
     fun rename() { if (usable) { onRename(name.text.trim()); onDismiss() } }

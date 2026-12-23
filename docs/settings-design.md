@@ -22,7 +22,7 @@ A result or `rex://settings` link opens the destination before scrolling. `Modif
 
 `SettingsSession` owns the category, level, license and remote IDs, search and pending jumps above the layout split. Its saver restores the route, query and link generation on activity recreation. The saved names `Workspace`, `Remotes` and `About` identify Interface, Remote Hosts and General. An old `Appearance` category restores to Interface. A recognized subpage takes precedence, so Terminal font and Cursor restore under Terminal. A saved Highlight color page or an old `highlight-color` link opens Interface.
 
-The same detail composition moves across the fold. The Tailscale control-server draft, for example, stays with the page. Manual navigation preserves page scroll positions. Session slots keep the Add Remote draft, SSH key form and update controller across page changes. The session scope lets key work and downloads continue off-page, not beyond closing Settings. Slots are not restored by the route saver.
+The same detail composition moves across the fold. The Tailscale control-server draft, for example, stays with the page. Manual navigation preserves page scroll positions. Session slots keep the Add Remote draft, SSH key form and update controller across page changes. The session scope lets key work and downloads continue off-page, not beyond closing Settings. Slots are not restored by the route saver. A slot made with `retained = true` (the Add Remote draft and the SSH key form) also goes on in the activity Android makes again, in memory only (#1367), and so does what is typed in a page: the control server, a jump host, the default folder.
 
 ## Shared controls
 

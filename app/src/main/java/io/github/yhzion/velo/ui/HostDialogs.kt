@@ -22,6 +22,7 @@ import androidx.compose.material3.*
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.*
+import androidx.compose.runtime.retain.retain
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -113,12 +114,12 @@ internal fun AddRemoteDialog(
     add: (label: String, url: String, route: SshRouteDraft) -> String?, onDismiss: () -> Unit, label: String = "", address: String = "",
     saved: List<Remote>,
     tailnetState: TailnetState = Tailnet.state,
-    draft: AddRemoteDraft = remember { AddRemoteDraft(label, address) },
+    draft: AddRemoteDraft = retain { AddRemoteDraft(label, address) },
     scanner: @Composable (onUnavailable: () -> Unit, onCodes: (List<String>) -> Unit) -> Unit = { onUnavailable, onCodes -> QrScanner(onUnavailable, onCodes) },
 ) {
     val context = LocalContext.current
     var taken by remember { mutableStateOf<String?>(null) }
-    var discarding by remember { mutableStateOf(false) }
+    var discarding by retain { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
     // What the running scan started under ([AddRemoteDraft.scanToken]): another draft, or a close, clear or opening since, ends its say.
     var scanStartedUnder by remember { mutableStateOf<Any?>(null) }

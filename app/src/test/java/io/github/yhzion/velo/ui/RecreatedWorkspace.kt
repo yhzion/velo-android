@@ -60,7 +60,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * A workspace in an activity that Android makes again ([makeAgain]), as it does for a new system font size: what a person
- * had open is there in the new one (#1312, #1359).
+ * had open is there in the new one (#1312, #1359, #1367).
  */
 abstract class RecreatedWorkspace {
     protected val compose = createEmptyComposeRule()
@@ -69,7 +69,7 @@ abstract class RecreatedWorkspace {
     internal lateinit var app: AppController
     internal lateinit var conn: HostConnection
     internal lateinit var launches: PaneNotificationLaunches
-    private lateinit var input: TerminalInputView
+    internal lateinit var input: TerminalInputView
     protected var workspaceShown by mutableStateOf(true)
     protected val file = Uri.parse("content://test.files/document/notes")
 
@@ -158,10 +158,14 @@ abstract class RecreatedWorkspace {
         }
     }
 
-    /** Runs the command palette's [command]. */
-    protected fun palette(command: String) {
+    protected fun openPalette() {
         compose.runOnIdle { input.onPaletteShortcut!!.invoke() }
         settle()
+    }
+
+    /** Runs the command palette's [command]. */
+    protected fun palette(command: String) {
+        openPalette()
         compose.onNode(hasSetTextAction() and hasContentDescription("Command Palette")).performTextInput(command)
         settle()
         compose.onNodeWithTag(paletteRowTag(command)).performClick()

@@ -27,6 +27,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -142,7 +143,7 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
     var renamingId by rememberSaveable { mutableStateOf<String?>(null) }
     var iconId by rememberSaveable { mutableStateOf<String?>(null) }
     // The forwarded port waiting for the answer to its question: its remote's id and its block.
-    var stopping by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var stopping by retain { mutableStateOf<Pair<String, String>?>(null) }
     val c = VeloTheme.surface
     val state = host.tailnetState
     // Reading the phone key is Keystore work: off the main thread, as the key page reads it.
@@ -274,7 +275,7 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
 }
 
 /** The slot the settings keep Add Remote…'s draft in ([AddRemoteDraft]). */
-private val AddRemoteSlot = SettingsSlot<AddRemoteDraft>("remotes-add-remote")
+private val AddRemoteSlot = SettingsSlot<AddRemoteDraft>("remotes-add-remote", retained = true)
 
 /** A draft for Add Remote…, open and filled when the settings were opened at it ([SettingsOpen.addingRemote]). */
 private fun newAddDraft(start: RemoteDraft?) = AddRemoteDraft(start?.label.orEmpty(), start?.address.orEmpty()).apply { open = start != null }

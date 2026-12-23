@@ -65,6 +65,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -368,7 +369,7 @@ internal class KeyForm {
     var reads by mutableIntStateOf(0)
 }
 
-internal val KeyFormSlot = SettingsSlot<KeyForm>("ssh-key")
+internal val KeyFormSlot = SettingsSlot<KeyForm>("ssh-key", retained = true)
 
 /** What the page says while a key is worked on: opening a key with a passphrase takes a few seconds. */
 internal const val KEY_BUSY = "Working on the key. A passphrase can take a few seconds."
@@ -622,8 +623,8 @@ internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatch
     }
 
     locked?.let { pem ->
-        // Memory only, and gone with the dialog.
-        var passphrase by remember(pem) { mutableStateOf("") }
+        // Memory only, and gone with the dialog; an activity made again has the dialog, and so what was typed (#1367).
+        var passphrase by retain(pem) { mutableStateOf("") }
         val focus = remember { FocusRequester() }
         val controls = passphraseControls(busy, passphrase)
         fun unlock() {

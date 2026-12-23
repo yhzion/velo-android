@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -748,7 +749,7 @@ private fun SshDetails(app: AppController, remote: Remote, attempt: SshDetailsRe
     }
     var forgetting by remember(remote.id, remote.url) { mutableStateOf(false) }
     // The host key's Forget, waiting for its question's answer ([hostKeyForgetQuestion]): of the remote and the host it was asked about.
-    var asking by remember(remote.id, remote.url) { mutableStateOf<HostKeyAsk?>(null) }
+    var asking by retain(remote.id, remote.url) { mutableStateOf<HostKeyAsk?>(null) }
     // The question stands only while it is about what the row forgets now: another remote or host (the changed key moved to or from a jump host) closes it.
     val question = asking?.takeIf { it.stands(remote, keyHost) }
     if (asking != null && question == null) SideEffect { asking = null }

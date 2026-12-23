@@ -4,6 +4,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.retain.retain
 import androidx.compose.ui.Modifier
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.ui.theme.PaletteRow
@@ -54,8 +55,8 @@ internal fun CommandPalette(
     onNewSessionOn: (Remote) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var choosingRemote by remember { mutableStateOf(false) }
-    var remoteQuery by remember { mutableStateOf("") }
+    var choosingRemote by retain { mutableStateOf(false) }
+    var remoteQuery by retain { mutableStateOf("") }
     val orderedRemotes = orderedConnectedRemotes(connectedRemotes)
     val search = PaletteQuery(query)
 

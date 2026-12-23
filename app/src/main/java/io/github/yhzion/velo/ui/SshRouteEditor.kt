@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -209,14 +210,14 @@ internal fun SshRouteRows(
 /**
  * The Advanced rows in an ssh remote's details (#886): what the phone keeps for its login, kept at once, as New Tab with's are: a
  * change is kept when it changes what the rows would keep. A change that cannot be kept (a refused hop or proxy field, a proxy
- * without its host or port) shows what is wrong with it and leaves what was kept before. The draft is remembered, not saved with the
- * screen's state.
+ * without its host or port) shows what is wrong with it and leaves what was kept before. The draft is retained, not saved with the
+ * screen's state: an activity made again has it (#1367).
  */
 @Composable
 internal fun SshRouteSetting(app: AppController, remote: Remote) {
-    var draft by remember(remote.url) { mutableStateOf(app.store.sshRoute(remote.url)?.draft() ?: SshRouteDraft()) }
+    var draft by retain(remote.url) { mutableStateOf(app.store.sshRoute(remote.url)?.draft() ?: SshRouteDraft()) }
     // Open on what is kept, so the rows are seen at once; closed while there is nothing to show.
-    var expanded by remember(remote.url) { mutableStateOf(draft.jumps.isNotEmpty() || draft.scheme != null) }
+    var expanded by retain(remote.url) { mutableStateOf(draft.jumps.isNotEmpty() || draft.scheme != null) }
     SshRouteRows(expanded, { expanded = !expanded }, draft, { next ->
         val before = draft.route()
         draft = next

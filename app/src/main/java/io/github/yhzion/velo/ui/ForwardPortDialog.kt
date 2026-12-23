@@ -9,6 +9,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -231,7 +232,7 @@ internal fun ForwardPortDialog(
 ) {
     // Null until the remote answered: the rows and what is said of them follow the answer.
     var answer by remember(target) { mutableStateOf<PortsAnswer?>(null) }
-    var typed by remember(target) { mutableStateOf("") }
+    var typed by retain(target) { mutableStateOf("") }
     val field = remember { FocusRequester() }
     // Before the work: the pane, its session and the link are still the picker's, or the picker closes without asking.
     LaunchedEffect(target) {

@@ -102,7 +102,7 @@ private data class TabTransfer(val remote: Remote, val conn: HostConnection, val
 
 @Composable
 internal fun TransferTabDialog(tabName: String, destinations: List<SessionInfo>, onDismiss: () -> Unit, onMove: (String) -> Unit) {
-    var picked by remember { mutableStateOf<String?>(null) }
+    var picked by retain { mutableStateOf<String?>(null) }
     val target = destinations.firstOrNull { it.id == picked }
     VeloDialog(title = "Move Tab to Session", onDismissRequest = onDismiss, confirmText = "Move",
         confirmEnabled = target != null, focusCancel = true, onConfirm = { target?.let { onMove(it.id) } },
@@ -157,11 +157,14 @@ internal fun Workspace(
     val state = conn.steady
     val s = app.settings
     val view = LocalView.current
-    var sidebar by remember { mutableStateOf(false) }
-    var fullScreen by remember(app) { mutableStateOf(false) }
+    // What is open and holds what the person typed or chose, or asks something, is retained: an activity made again, as for
+    // a new system font size, has it as it was (#1367). A retained value must hold nothing of the activity: the question of
+    // a link acts through it, so that one goes and a tap on the link asks it again.
+    var sidebar by retain { mutableStateOf(false) }
+    var fullScreen by retain(app) { mutableStateOf(false) }
     val sidebarShown = sidebar && !fullScreen
     val terminalKeyboardAllowed = !fullScreen || s.fullScreenKeyboard
-    var keyboardBeforeFullScreen by remember(app) { mutableStateOf<FullScreenImeTarget?>(null) }
+    var keyboardBeforeFullScreen by retain(app) { mutableStateOf<FullScreenImeTarget?>(null) }
     // An Activity row's pane opens in steps, each once the remote's state shows the last (#642): that outlives the tap
     // and the sidebar closing over it. A row chosen meanwhile ends it, so does the person asking the remote to show
     // anything else ([HostConnection.navigations]), and so does another remote becoming the one drawn, by a row, a
@@ -244,10 +247,10 @@ internal fun Workspace(
     // An input method's inset that covers the whole window takes no room (#325); whether one is shown is read as it is.
     val imeInsets = WindowInsets.screenIme
     val keyboard = WindowInsets.isImeVisible
-    var palette by remember(conn) { mutableStateOf(false) }
+    var palette by retain(conn) { mutableStateOf(false) }
     // The search field owns a separate IME while the palette is open.
-    var terminalImeOccupiedSpace by remember(conn) { mutableStateOf(false) }
-    var terminalKeyboardBeforePalette by remember(conn) { mutableStateOf(false) }
+    var terminalImeOccupiedSpace by retain(conn) { mutableStateOf(false) }
+    var terminalKeyboardBeforePalette by retain(conn) { mutableStateOf(false) }
     /** Open the palette, from the sidebar or the hardware shortcut: both remember whether the terminal's keyboard was up. */
     fun openPalette() {
         terminalKeyboardBeforePalette = keyboard && input.hasFocus()
@@ -255,16 +258,16 @@ internal fun Workspace(
         terminalImeOccupiedSpace = imeInsets.getBottom(density) > 0 && input.hasFocus()
         palette = true
     }
-    var confirm by remember(conn) { mutableStateOf<Confirm?>(null) }
+    var confirm by retain(conn) { mutableStateOf<Confirm?>(null) }
     // The pane Reset Terminal was chosen for in the palette; the question is asked while it is set.
-    var resetting by remember(conn) { mutableStateOf<String?>(null) }
+    var resetting by retain(conn) { mutableStateOf<String?>(null) }
     // However a close dialog ends (Cancel, Back, another dialog, its target gone, another host), it
     // tells whoever asked. Watched here and not where it is drawn: a screen that covers the panes
     // (a notification) leaves the dialog out for a while, and it is still open.
     val openConfirm = confirm
     DisposableEffect(openConfirm) { onDispose { openConfirm?.end() } }
     // The whole message of an error notice that was cut, once it was tapped (#1304).
-    var wholeError by remember(conn) { mutableStateOf<String?>(null) }
+    var wholeError by retain(conn) { mutableStateOf<String?>(null) }
     // Upload to Shell Folder… of the palette (#1057): the focused pane it was chosen for, taken as Compose takes it.
     fun openShellUpload(session: String, block: String) {
         // A shell's folder alone takes an upload (#1220): a pane of another creator has none.
@@ -315,16 +318,16 @@ internal fun Workspace(
             conn.error = "No document picker is available."
         }
     }
-    var renaming by remember { mutableStateOf<Renaming?>(null) }
-    var transferring by remember { mutableStateOf<TabTransfer?>(null) }
+    var renaming by retain { mutableStateOf<Renaming?>(null) }
+    var transferring by retain { mutableStateOf<TabTransfer?>(null) }
     // A paste from the keyboard that waits for its question ([TerminalInputView.onPasteQuestion]).
-    var keyboardPaste by remember(conn) { mutableStateOf<KeyboardPaste?>(null) }
+    var keyboardPaste by retain(conn) { mutableStateOf<KeyboardPaste?>(null) }
     // A link a pane printed that launches another app ([LinkTap.Ask]), one a program set under
     // other text ([LinkTap.Hidden]) or one that needs a new forward ([LinkTap.Forward]), waiting for its question.
     var linkQuestion by remember(conn) { mutableStateOf<LinkQuestion?>(null) }
     // The Forward Port picker (#633) and its question act on the connection, the link, the session and the pane they
     // opened on, and end when any of those goes. A port chosen there goes on to the forward question, as a tapped link does.
-    var forwardPort by remember(conn) { mutableStateOf<ForwardTarget?>(null) }
+    var forwardPort by retain(conn) { mutableStateOf<ForwardTarget?>(null) }
     // Retained: an activity made again, as for a new system font size, shows the page that was open (#1359).
     var blocks by retain(conn, state.session, conn.linkGeneration) { mutableStateOf<RexPanel?>(null) }
     // The Rex audio streams outlive the Rex Blocks dialog that starts them: they belong to this remote's
@@ -492,10 +495,10 @@ internal fun Workspace(
             input.onStickyConsumed = {}
         }
     }
-    var adding by remember { mutableStateOf(false) }
-    var removing by remember { mutableStateOf<Remote?>(null) }
+    var adding by retain { mutableStateOf(false) }
+    var removing by retain { mutableStateOf<Remote?>(null) }
     // The remote whose details are open ([RemoteDetailsPanel]).
-    var remoteDetailsFor by remember { mutableStateOf<Remote?>(null) }
+    var remoteDetailsFor by retain { mutableStateOf<Remote?>(null) }
     // Opening the sidebar sweeps the tailnet for Rex servers (at most every few seconds).
     LaunchedEffect(sidebarShown) { if (sidebarShown) Tailnet.sweepSoon() }
     val config = LocalConfiguration.current
@@ -598,7 +601,7 @@ internal fun Workspace(
     }
 
     val closeOffers = app.closeOffers
-    var closeNotice by remember { mutableStateOf<ClosedNotice<HostConnection>?>(null) }
+    var closeNotice by retain { mutableStateOf<ClosedNotice<HostConnection>?>(null) }
 
     /**
      * Close [target] on [c] now. The server keeps what was closed for Undo Close, which [closeOffers] offers while
@@ -783,14 +786,14 @@ internal fun Workspace(
     // it again shows them by the usual rules. A screen that covers the workspace (Settings)
     // leaves the remote active, and its cover stays.
     DisposableEffect(conn) { onDispose { if (app.active !== conn) conn.cover.forget() } }
-    var alertTarget by remember(conn) { mutableStateOf<PaneAddress?>(null) }
+    var alertTarget by retain(conn) { mutableStateOf<PaneAddress?>(null) }
     fun editAlerts(block: String) {
         val session = state.session ?: return
         // A pane's notifications follow what Rex's terminal reports of its programs (#1220).
         if (window != null && block in tabBlocks(window) && conn.state.shellBlock(block)) alertTarget = PaneAddress(session, window.id, block)
     }
     var menuFor by remember(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
-    var copyModeFor by remember(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
+    var copyModeFor by retain(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
     // The last pane move, kept until its notice is done; not keyed by the tab, because a move changes the active tab.
     var moveNotice by remember(conn, state.session) { mutableStateOf<MoveNotice?>(null) }
     // A pane move was sent while the tabs were [before]: from the overview or from the pane menu, it is told alike.
@@ -835,14 +838,14 @@ internal fun Workspace(
         pendingMove = PendingMove(block, place, before, SystemClock.uptimeMillis())
         return true
     }
-    var localView by remember(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
+    var localView by retain(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
     val minimizedTerminals = if (window == null || window.minimizedBlocks.isEmpty()) emptyList() else {
         val terminals = state.sessions.firstOrNull { it.id == state.session }?.tabs?.firstOrNull { it.id == window.id }?.terminalBlocks.orEmpty()
         window.minimizedBlocks.filter { it in terminals }
     }
     val openLocalView = localView?.takeIf { connected && it in minimizedTerminals }
     LaunchedEffect(openLocalView) { if (openLocalView == null) localView = null }
-    var pickingPane by remember(conn, state.session, window?.id) { mutableStateOf(false) }
+    var pickingPane by retain(conn, state.session, window?.id) { mutableStateOf(false) }
     val visiblePanes = window?.let(::keyboardPaneBlocks).orEmpty()
     val focused = state.focused?.takeIf { it in visiblePanes } ?: visiblePanes.firstOrNull()
     var autoSplitTarget by remember(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
@@ -883,11 +886,11 @@ internal fun Workspace(
         autoSplitTarget = null
         if (room.side != null) conn.op("split", "block" to block, "dir" to room.side.wireName) else conn.error = room.refusal
     }
-    var searchFor by remember(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
-    var pendingSearch by remember(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
+    var searchFor by retain(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
+    var pendingSearch by retain(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
     val paneSearch = rememberPaneSearchHost(conn)
-    var copyModeSearching by remember(conn, copyModeFor) { mutableStateOf(false) }
-    var restoreSearchKeyboard by remember { mutableStateOf(false) }
+    var copyModeSearching by retain(conn, copyModeFor) { mutableStateOf(false) }
+    var restoreSearchKeyboard by retain { mutableStateOf(false) }
     fun openSearch(block: String) {
         restoreSearchKeyboard = keyboard && input.hasFocus()
         if (block == focused) searchFor = block
@@ -1439,7 +1442,7 @@ internal fun Workspace(
                     }
                 } else null,
                 // The folds are the app's: they outlive the sidebar's closing, and a restart (#668).
-                state = remember(s) { SidebarState(s.sidebarFolds) }, made = app.madeSession)
+                state = retain(s) { SidebarState(s.sidebarFolds) }, made = app.madeSession)
             if (!covers) Spacer(Modifier.width(gap))
         }
         if (!panesHidden) Box(paneColumnSlot()) {
@@ -1976,7 +1979,7 @@ internal fun Workspace(
     }
 
     if (palette) {
-        var paletteQuery by remember { mutableStateOf("") }
+        var paletteQuery by retain { mutableStateOf("") }
         val connectedPaletteRemotes = app.saved.mapNotNull { remote ->
             val c = app.ownConnection(remote)?.takeIf { it.connected } ?: return@mapNotNull null
             PaletteRemote(remote, UiState(status = "connected"), active = c === conn, connected = true)

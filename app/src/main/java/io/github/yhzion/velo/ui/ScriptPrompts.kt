@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.retain.retain
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
@@ -843,8 +844,9 @@ internal fun ScriptPromptPalette(prompt: ScriptPrompt, remote: String? = null, o
     val keys = rememberUninvitedKeys()
     val gate = Modifier.keyFocusAfterTouch(keys.canFocus).then(PromptRowTouch)
     // The same field edits an input's initial text or a pick's initial filter.
-    val state = remember { TextFieldState(prompt.value.orEmpty(), TextRange.Zero) }
-    val chosen = remember { mutableStateListOf<String>().apply { addAll(prompt.items.filter { it.selected }.map { it.id }) } }
+    // An activity made again has what was typed and chosen (#1367).
+    val state = retain { TextFieldState(prompt.value.orEmpty(), TextRange.Zero) }
+    val chosen = retain { mutableStateListOf<String>().apply { addAll(prompt.items.filter { it.selected }.map { it.id }) } }
     val confirm = prompt.confirm?.ifBlank { null } ?: "Done"
     // An IME can commit text and send Go before the next composition. Read the same filter at both sites.
     val filter by remember(prompt) { derivedStateOf { PickFilter(prompt, state.text.toString()) } }
