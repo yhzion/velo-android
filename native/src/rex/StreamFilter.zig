@@ -77,7 +77,13 @@ pub const StreamFilter = struct {
         var i: usize = 0;
         while (i < data.len) switch (self.state) {
             .ground => {
-                const at = std.mem.findScalarPos(u8, data, i, esc) orelse {
+                // An ESC followed by another byte than `_` starts no message: it stays in the
+                // span around it, so one span of program output is one `bytes` call.
+                var from = i;
+                const at = while (std.mem.findScalarPos(u8, data, from, esc)) |found| {
+                    if (found + 1 == data.len or data[found + 1] == intro[1]) break found;
+                    from = found + 1;
+                } else {
                     sink.bytes(sink.ctx, data[i..]);
                     return;
                 };

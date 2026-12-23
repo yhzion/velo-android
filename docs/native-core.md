@@ -860,7 +860,8 @@ pub const RexMessage = union(enum) {
 };
 pub const Sink = struct {
     ctx: *anyopaque,
-    /// Bytes of program output (Rex APCs with the channel nonce removed).
+    /// Bytes of program output (Rex APCs with the channel nonce removed). The output of one
+    /// chunk between two messages comes in one call, whatever escape sequences are in it.
     bytes: *const fn (ctx: *anyopaque, data: []const u8) void,
     message: *const fn (ctx: *anyopaque, msg: RexMessage) void,
 };
@@ -1027,7 +1028,7 @@ Behaviour:
   found missing, drawn without the pane lock), `Renderer.findGlyph` (one missing glyph
   looked for in the glyph cache the panes share), `Renderer.rasterizeGlyph` (one glyph the
   cache lacked, drawn by the app), `DataStream.feed` (one received message: its `Pane.write`s and their waits for
-  the pane lock; not one section per write, which a flood makes once a line),
+  the pane lock; not one section per write),
   `Pane.restoreSnapshot`, `Core.stateSnapshot` and `Core.publishState`. A thread the
   core named keeps its name when it calls into Java (`jni.attach` attaches it under it).
 - Android key actions: 0 down, 1 up, 2 multiple→treat as repeat. `key` encodes with

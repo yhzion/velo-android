@@ -44,6 +44,7 @@ Each scene starts from a cold start of the app, so the glyph atlases start empty
 | `ko2350` | 8 s of random common Hangul, 30 lines a second | glyph atlas misses |
 | `prose` | 8 s of Korean text, 30 lines a second | misses as a document has them |
 | `ascii` | 8 s of random ASCII, 30 lines a second | the steady state |
+| `ansi` | 4 s of words in colors of their own, 30 lines a second, then 4 s of the whole screen painted again, 10 times a second | output full of escape sequences |
 | `textsize` | Text Size Larger, then Reset | every glyph drawn again |
 | `title` | 30 title changes a second for 8 s | state delivery and Compose |
 | `overview` | the tab overview, four swipes each way | the overview's frames |
@@ -461,6 +462,32 @@ change's.
   phone: the backdrop between the dots, each dot lit and at rest over a cycle, the colours changed
   under the drawing, and no frame after `DotsNative.stop`. Put to background and back three
   times, the app had one `velo-dots` thread in front and none behind.
+
+### 2026-12-23: colored output is written in one piece
+
+The stream filter looks for Rex's own messages (`ESC _`). It stopped at every escape sequence and
+gave the bytes before it, the `ESC` and the bytes after it to the pane one by one, and each piece
+took the pane lock and woke the render thread (#1318). It now stops only where a message may
+start. Release builds of `1bb97038` with and without the change, on the LG Velvet on AC, four runs
+each in turn, a pane of 95 columns and 14 rows, the server reached over HTTP through
+`adb reverse`. Mean values, and the least and the most of the four runs:
+
+| `ansi` | Before | After |
+|---|---:|---:|
+| Data thread waited for the lock, total | 52.8 ms (47.6–61.8) | 2.3 ms (0.5–6.2) |
+| Data thread waited, longest | 2.0 ms (1.4–3.4) | 1.2 ms (0.3–3.3) |
+| Lock held by a build, longest | 7.0 ms (4.5–8.7) | 5.9 ms (4.4–8.0) |
+| `DataStream.feed`, total | 179 ms (163–197) | 73 ms (48–85) |
+| Data thread CPU | 174 ms (168–180) | 132 ms (93–148) |
+| Render thread CPU | 1784 ms (1727–1811) | 1272 ms (900–1427) |
+| Render frame, longest | 27.0 ms (25.1–29.0) | 22.1 ms (20.4–23.7) |
+| Main-thread frames over 16.7 ms | 2, 2, 2, 2 | 2, 2, 2, 2 |
+
+- `ascii`, which has no escape sequences, is the control: data thread CPU 106 and 106 ms, render
+  thread CPU 1839 and 1801 ms.
+- The saving is processor time. The main thread's frames did not change, and the longest waits and
+  locks of the two builds overlap from run to run.
+- A TLS connection was not measured.
 
 
 ## Key press feel

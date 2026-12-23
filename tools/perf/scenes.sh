@@ -7,6 +7,8 @@
 #   ko2350        8 s of random common Hangul, 30 lines a second (glyph atlas misses)
 #   prose         8 s of Korean text, 30 lines a second ($VELO_PERF_TEXT, or `load.py prose`)
 #   ascii         8 s of random ASCII, 30 lines a second (the atlas has it after a few lines)
+#   ansi          4 s of colored words, 30 lines a second, then 4 s of the whole screen painted
+#                 again 10 times a second (output full of escape sequences)
 #   textsize      Text Size Larger, then Reset, from the pane menu (every glyph drawn again)
 #   title         30 title changes a second for 8 s and nothing else (state and redraw path)
 #   overview      the tab overview: four swipes each way, then back to a tab
@@ -33,11 +35,11 @@ export PERF_COLS PERF_TAP_PANE_MENU PERF_SWIPE_MENU PERF_TAP_LARGER PERF_TAP_RES
   PERF_TAP_OVERVIEW PERF_TAP_CARD PERF_SWIPE_NEXT PERF_SWIPE_BACK PERF_DIR ADB
 export -f perf_send
 
-[ $# -ge 1 ] || { sed -n '2,20p' "$0"; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,22p' "$0"; exit 2; }
 PREFIX=$1
 shift
 SCENES=("$@")
-[ ${#SCENES[@]} -gt 0 ] || SCENES=(ko2350 prose ascii textsize title overview overview-out tabs)
+[ ${#SCENES[@]} -gt 0 ] || SCENES=(ko2350 prose ascii ansi textsize title overview overview-out tabs)
 
 LOAD="python3 $PERF_DIR/load.py"
 # What the prose scenes print: SECONDS RATE.
@@ -140,6 +142,7 @@ for scene in "${SCENES[@]}"; do
     ko2350) "$PERF_DIR/trace.sh" "$PREFIX-$scene" 11 send1 "$LOAD ko 8 30 $PERF_COLS" ;;
     prose) "$PERF_DIR/trace.sh" "$PREFIX-$scene" 11 send1 "$(prose 8 30)" ;;
     ascii) "$PERF_DIR/trace.sh" "$PREFIX-$scene" 11 send1 "$LOAD ascii 8 30 $PERF_COLS" ;;
+    ansi) "$PERF_DIR/trace.sh" "$PREFIX-$scene" 11 send1 "$LOAD ansi 8 30 $PERF_COLS" ;;
     textsize)
       send1 "$(prose 1 60)"
       sleep 4

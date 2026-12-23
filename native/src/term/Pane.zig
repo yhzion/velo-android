@@ -1033,10 +1033,10 @@ pub const Pane = struct {
         c.ghostty_terminal_vt_write(self.term, bytes.ptr, bytes.len);
         const screen_changed = self.activeScreenLocked() != screen;
         // Ghostty applies a default cursor shape to the active screen only, and a screen that
-        // becomes active (`CSI ?1049 h`/`l`) keeps the shape it had. Apply it again there: a
-        // shape the program chose stays, because Ghostty applies the default only while the
-        // cursor follows it.
-        if (screen_changed) self.applyCursorStyleLocked();
+        // becomes active (`CSI ?1049 h`/`l`) keeps the shape it had. One write may switch the
+        // screen and back, so apply it after every write: a shape the program chose stays,
+        // because Ghostty applies the default only while the cursor follows it.
+        self.applyCursorStyleLocked();
         self.bump();
         // Refresh a live search immediately on alternate-screen switch, else throttled to at most
         // every `search_sync_interval_ns` so eviction or in-place overwrites do not paint stale cells.
