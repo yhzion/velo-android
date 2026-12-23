@@ -116,6 +116,34 @@ test "a cursor shape the program chose stays after a screen switch with a new ch
     try std.testing.expectEqual(@as(c.GhosttyCursorStyle, c.GHOSTTY_CURSOR_STYLE_BLOCK), try drawnCursorStyle(p));
 }
 
+test "one write that leaves the alternate screen and enters it again shows the chosen cursor style (#1318)" {
+    const p = try newPane();
+    defer p.destroy();
+    p.write("\x1b[?1049h");
+    p.setCursorStyle(.bar, false);
+    p.write("\x1b[?1049l\x1b[?1049h");
+    try std.testing.expectEqual(@as(c.GhosttyCursorStyle, c.GHOSTTY_CURSOR_STYLE_BAR), try drawnCursorStyle(p));
+}
+
+test "a restored alternate screen left and entered again in one write shows the chosen cursor style (#1318)" {
+    // The restore gives the chosen style to the active screen alone, here the alternate one.
+    var snapshot: [*c]u8 = null;
+    var len: usize = 0;
+    {
+        const other = try newPane();
+        defer other.destroy();
+        other.write("\x1b[?1049h");
+        try std.testing.expectEqual(c.GHOSTTY_SUCCESS, c.ghostty_snapshot_encode_alloc(other.term, null, &snapshot, &len));
+    }
+    defer c.ghostty_free(null, snapshot, len);
+    const restored = try newPane();
+    defer restored.destroy();
+    restored.setCursorStyle(.bar, false);
+    _ = try restored.restoreSnapshot(snapshot[0..len]);
+    restored.write("\x1b[?1049l\x1b[?1049h");
+    try std.testing.expectEqual(@as(c.GhosttyCursorStyle, c.GHOSTTY_CURSOR_STYLE_BAR), try drawnCursorStyle(restored));
+}
+
 test "write after restore, title, copyText" {
     const p = try newPane();
     defer p.destroy();
@@ -3437,6 +3465,41 @@ test "find refreshes hit coordinates on resize, alt-screen switch, and throttled
     pane.write("\rplain     ");
     try std.testing.expect(pane.search_hit == null);
     try std.testing.expectEqual(@as(usize, 0), pane.search_hits.items.len);
+}
+
+test "find counts what each screen holds after one write that switched the screen and back (#1318)" {
+    for ([_]u32{ 0, P.search_opt_case }) |options| {
+        const pane = try newPane();
+        defer pane.destroy();
+        pane.resize(20, 6, 6, 12);
+        pane.write("needle");
+        try std.testing.expectEqual(@as(u32, 1), (try findCompleteOpts(pane, "needle", 0, 0, options)).count);
+
+        // To the alternate screen and back: the primary screen's match stays found and shown.
+        pane.write("\x1b[?1049hneedle needle\x1b[?1049l");
+        try std.testing.expect(pane.search_hit != null);
+        try std.testing.expectEqual(@as(usize, 1), pane.search_hits.items.len);
+        try std.testing.expectEqual(@as(u32, 1), (try findCompleteOpts(pane, "needle", 0, 0, options)).count);
+
+        // From the alternate screen to the primary, which gets a second match, and back. The old
+        // highlight may stay until this `find`, as after any overwrite.
+        pane.write("\x1b[?1049h\x1b[Hneedle needle");
+        try std.testing.expectEqual(@as(u32, 2), (try findCompleteOpts(pane, "needle", 0, 0, options)).count);
+        pane.write("\x1b[?1049l\r\nneedle\x1b[?1049h");
+        try std.testing.expectEqual(@as(u32, 0), (try findCompleteOpts(pane, "needle", 0, 0, options)).count);
+        try std.testing.expect(pane.search_hit == null and pane.search_hits.items.len == 0);
+        pane.write("\x1b[?1049l");
+        try std.testing.expectEqual(@as(u32, 2), (try findCompleteOpts(pane, "needle", 0, 0, options)).count);
+        try std.testing.expectEqual(@as(usize, 2), pane.search_hits.items.len);
+
+        // A full reset drops the alternate screen; the same write makes a new one.
+        pane.write("\x1b[?1049h\x1b[Hneedle");
+        try std.testing.expectEqual(@as(u32, 1), (try findCompleteOpts(pane, "needle", 0, 0, options)).count);
+        pane.write("\x1bcneedle\x1b[?1049h");
+        try std.testing.expectEqual(@as(u32, 0), (try findCompleteOpts(pane, "needle", 0, 0, options)).count);
+        pane.write("\x1b[?1049l");
+        try std.testing.expectEqual(@as(u32, 1), (try findCompleteOpts(pane, "needle", 0, 0, options)).count);
+    }
 }
 
 test "background search sync leaves selection null so find still navigates and reveals the first match (#911)" {

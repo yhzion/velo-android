@@ -20,7 +20,8 @@ pub const RexMessage = union(enum) {
 
 pub const Sink = struct {
     ctx: *anyopaque,
-    /// Bytes of program output (Rex APCs with the channel nonce removed).
+    /// Bytes of program output (Rex APCs with the channel nonce removed). One chunk's output
+    /// comes in one call, split only at a Rex message, at another `ESC _` and at a last ESC.
     bytes: *const fn (ctx: *anyopaque, data: []const u8) void,
     message: *const fn (ctx: *anyopaque, msg: RexMessage) void,
 };
@@ -77,7 +78,13 @@ pub const StreamFilter = struct {
         var i: usize = 0;
         while (i < data.len) switch (self.state) {
             .ground => {
-                const at = std.mem.findScalarPos(u8, data, i, esc) orelse {
+                // An ESC followed by another byte than `_` starts no message: it stays in the
+                // span around it, and goes out with it in one `bytes` call.
+                var from = i;
+                const at = while (std.mem.findScalarPos(u8, data, from, esc)) |found| {
+                    if (found + 1 == data.len or data[found + 1] == intro[1]) break found;
+                    from = found + 1;
+                } else {
                     sink.bytes(sink.ctx, data[i..]);
                     return;
                 };

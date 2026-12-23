@@ -1715,6 +1715,8 @@ const Collector = struct {
     messages: std.ArrayList(StreamFilter.RexMessage) = .empty,
     /// Position in `bytes` at which each message arrived.
     offsets: std.ArrayList(usize) = .empty,
+    /// How often `Sink.bytes` was called: each call is one `Pane.write` in the app.
+    calls: usize = 0,
 
     fn deinit(self: *Collector) void {
         for (self.messages.items) |m| switch (m) {
@@ -1732,6 +1734,7 @@ const Collector = struct {
 
     fn onBytes(ctx: *anyopaque, data: []const u8) void {
         const self: *Collector = @ptrCast(@alignCast(ctx));
+        self.calls += 1;
         self.bytes.appendSlice(self.gpa, data) catch @panic("out of memory");
     }
 
@@ -1928,6 +1931,40 @@ test "StreamFilter: no byte is lost when the message cannot be buffered" {
 
     try testing.expectEqual(@as(usize, 0), out.messages.items.len);
     try testing.expectEqualStrings(data, out.bytes.items);
+}
+
+test "StreamFilter: a chunk's program output between two messages is one call (#1318)" {
+    const p = "\x1b_rex1;7;";
+    const resize = p ++ "{\"type\":\"resize\",\"cols\":80,\"rows\":24}\x1b\\";
+    const row = "\x1b[38;5;12mword\x1b[0m \x1b[1mbold\x1b[0m\r\n";
+    const colored = "\x1b[?25l\x1b[H" ++ row ++ row ++ row ++ "\x1b[?25h";
+
+    var out: Collector = .{ .gpa = testing.allocator };
+    defer out.deinit();
+    run(&out, 7, colored ++ resize ++ colored, 0);
+    try testing.expectEqual(@as(usize, 2), out.calls);
+    try testing.expectEqualStrings(colored ++ colored, out.bytes.items);
+    try testing.expectEqualSlices(usize, &.{colored.len}, out.offsets.items);
+
+    // An ESC right before a message is output; the one after it starts the message.
+    var lone: Collector = .{ .gpa = testing.allocator };
+    defer lone.deinit();
+    run(&lone, 7, "\x1b[31ma\x1b" ++ resize ++ "b\x1b[0mc", 0);
+    try testing.expectEqual(@as(usize, 2), lone.calls);
+    try testing.expectEqualStrings("\x1b[31ma\x1bb\x1b[0mc", lone.bytes.items);
+    try testing.expectEqual(@as(usize, 1), lone.messages.items.len);
+    try testing.expectEqualSlices(usize, &.{"\x1b[31ma\x1b".len}, lone.offsets.items);
+
+    // An ESC that ends a chunk waits for the next one: the message it starts is still one.
+    var split: Collector = .{ .gpa = testing.allocator };
+    defer split.deinit();
+    var filter: StreamFilter.StreamFilter = .init(testing.allocator, 7);
+    defer filter.deinit();
+    filter.feed("\x1b[31ma" ++ resize[0..1], split.sink());
+    filter.feed(resize[1..], split.sink());
+    try testing.expectEqual(@as(usize, 1), split.calls);
+    try testing.expectEqualStrings("\x1b[31ma", split.bytes.items);
+    try testing.expectEqual(@as(usize, 1), split.messages.items.len);
 }
 
 test "stateJson: a forward is listed with the phone's port among the scalars" {

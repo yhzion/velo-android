@@ -10,8 +10,11 @@
                                             another part of the same document
   load.py file PATH SECONDS LINES_PER_S     the lines of a text file, looped
   load.py title SECONDS HZ                  OSC 0 title changes and nothing else
+  load.py ansi SECONDS LINES_PER_S COLS     half the time words in colors of their own, half the
+                                            time every row but the last painted again 10 times a second
 """
 import random
+import shutil
 import sys
 import time
 
@@ -69,6 +72,25 @@ class Prose:
             used += width
 
 
+def colored(cols):
+    """A line of words of 1 to 8 ASCII letters, each with an SGR of its own before and after."""
+    parts, used = [], 0
+    while True:
+        n = random.randint(1, 8)
+        if used + n + 1 > cols - 1:
+            return " ".join(parts)
+        word = "".join(random.choice(ASCII) for _ in range(n))
+        parts.append(f"\x1b[38;5;{random.randint(1, 255)}m{word}\x1b[0m")
+        used += n + 1
+
+
+def repaint(cols, rows):
+    """Every row but the last painted again, as a full-screen program does it. The line break that
+    `paced` adds would scroll the screen from the last row."""
+    body = "\r\n".join(f"\x1b[K{colored(cols)}" for _ in range(rows - 1))
+    return f"\x1b[?25l\x1b[H{body}\x1b[?25h"
+
+
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
     if mode in ("ko", "ascii"):
@@ -98,6 +120,11 @@ def main():
             n += 1
             time.sleep(1.0 / hz)
         sys.stdout.write(f"\n[done {n} titles]\n")
+    elif mode == "ansi":
+        seconds, rate, cols = float(sys.argv[2]), float(sys.argv[3]), int(sys.argv[4])
+        paced(lambda: colored(cols), seconds / 2, rate)
+        rows = shutil.get_terminal_size().lines
+        paced(lambda: repaint(cols, rows), seconds / 2, 10)
     else:
         raise SystemExit(__doc__)
     sys.stdout.flush()

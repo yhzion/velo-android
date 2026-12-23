@@ -407,7 +407,8 @@ pub const OptionsSearch = struct {
         self.clearTrackedSelection();
     }
 
-    /// Called by `Pane.write` when `CSI ?1049 h/l` switches between primary and alternate screens.
+    /// Called by `Pane.write` when a write that switched screens (`CSI ?1049 h/l`) ends on the
+    /// other one. A write that switches and comes back calls `markDirty` instead.
     /// Preserves primary screen results across an alternate-screen visit and returns any restored
     /// selected hit so `Pane` can update `search_hit` immediately.
     pub fn onScreenSwitch(self: *OptionsSearch, gpa: std.mem.Allocator, new_screen: c.GhosttyTerminalScreen) ?SearchHit {

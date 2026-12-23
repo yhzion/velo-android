@@ -189,9 +189,9 @@ pub const Consumer = struct {
 
     /// Stream bytes in arrival order, in any chunking.
     pub fn feed(self: *Consumer, data: []const u8) !void {
-        // One section per received message, not per `Pane.write`: a flood writes once a line,
-        // and a section each (96k in a 5 MB flood) cost 6 % of the thread while traced. The
-        // writes' waits for the pane lock are in it.
+        // One section per received message, not per `Pane.write`: when each escape sequence was
+        // a write of its own (before #1318), a section each (96k in a 5 MB flood) cost 6 % of
+        // the thread while traced. The writes' waits for the pane lock are in it.
         pane.Trace.begin("DataStream.feed");
         defer pane.Trace.end();
         const filter = if (self.filter) |*f| f else return error.StreamNotStarted;
