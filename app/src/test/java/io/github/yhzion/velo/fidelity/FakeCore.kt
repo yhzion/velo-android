@@ -432,7 +432,11 @@ class ShadowVeloCore {
         /** What [command] answers for each command, as the core's receipt of it: 0 (none) unless a test sets it and puts it back. */
         var receipt: (json: String) -> Long = { 0 }
 
+        /** Runs as a command comes, before anything else is known of it: a test sees what was sent ahead of it. */
+        var onCommand: (() -> Unit)? = null
+
         @JvmStatic @Implementation fun command(core: Long, json: String): Long {
+            onCommand?.invoke()
             commands += json
             commandsByCore.getOrPut(core) { mutableListOf() }.add(json)
             if (json.contains("\"op\":\"fit\"")) json.substringAfter("\"block\":\"").substringBefore('"')
@@ -453,6 +457,23 @@ class ShadowVeloCore {
         @JvmStatic @Implementation fun sendText(core: Long, block: String, text: String): Boolean {
             texts += block to text
             return true
+        }
+
+        /** The pane the core says got what was typed since the person asked for it, as (the pane before, the new one). */
+        var wentOn: Pair<String, String>? = null
+
+        @JvmStatic @Implementation fun inputWentOn(core: Long, before: String, after: String) = wentOn == before to after
+
+        /** The pane whose typing the core holds for a new one. */
+        var heldPane: String? = null
+
+        @JvmStatic @Implementation fun heldPane(core: Long): String? = heldPane
+
+        /** Each composition a pane was given to show, as (block, text), since a test last cleared it. */
+        val preedits = mutableListOf<Pair<String, String>>()
+
+        @JvmStatic @Implementation fun panePreedit(core: Long, block: String, text: String) {
+            preedits += block to text
         }
 
         /** This core has bracketed paste off. Only record multiline input once confirmed. */

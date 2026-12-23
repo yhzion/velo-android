@@ -32,6 +32,17 @@ class TerminalInputView(context: Context) : View(context) {
     var target: () -> String? = { null }
     /** The connection that owns [target]'s block; set together with it by the workspace drawing that connection. */
     var connection: HostConnection? = null
+        set(value) {
+            if (field === value) return
+            field?.let { if (it.finishTyping === finishTyping) it.finishTyping = null }
+            value?.finishTyping = finishTyping
+            field = value
+        }
+    /**
+     * What the keyboard composes, and the character before its cursor, are the pane's that has the focus as a new one is
+     * asked for ([HostConnection.finishTyping], #1362). All it types from there on is the new one's.
+     */
+    private val finishTyping: () -> Unit = { if (!finishBarComposition()) forgetImeContext() }
     /** Whether panes of [connection] are on screen while their input is paused ([io.github.yhzion.velo.ui.panesPaused]): a hardware key then goes nowhere. */
     var panesPaused: () -> Boolean = { false }
     /** Sticky modifier meta state from the key bar (e.g. Ctrl); consumed by the next key. */
@@ -292,18 +303,28 @@ class TerminalInputView(context: Context) : View(context) {
      * Binds the editors to the pane that takes the keys now, or to none: as the workspace is drawn,
      * and before an editor writes. The editors stay open
      * and follow it: Android's connections to them are kept, and write to nothing while no pane
-     * is bound. A composition was for the pane before: it is retired ([retireComposition]).
+     * is bound. A composition was for the pane before: it is retired ([retireComposition]), unless
+     * the pane is a new one that got what was typed for it ([HostConnection.inputWentOn]). There it
+     * goes on, and the keyboard is told nothing: told of a cursor that moved, Gboard drops a
+     * composition it has just started.
      */
     internal fun refreshEditorTarget() {
         val block = if (workspaceAcceptsInput) target() else null
         if (editorConnection === connection && editorBlock == block) return
-        hardwareDeadKey.clear()
+        // A new tab or pane the person asked for, which got what they typed meanwhile (#1362).
+        val before = editorBlock
+        val wentOn = editorConnection === connection && before != null && block != null && connection?.inputWentOn(before, block) == true
         // The workspace has taken the keys, or the pane that asked is left: the question holds the paste now.
         pasteAsking = false
-        // Before the binding changes: the pane before still shows the composition that is dropped here.
-        retireComposition()
+        // Before the binding changes: the pane before still shows the composition that goes on or is dropped here.
+        if (wentOn) editors?.leavePane()
+        else {
+            hardwareDeadKey.clear()
+            retireComposition()
+        }
         editorConnection = connection
         editorBlock = block
+        editors?.showPreedit()
         accessibleEditor.invalidateTarget()
     }
 

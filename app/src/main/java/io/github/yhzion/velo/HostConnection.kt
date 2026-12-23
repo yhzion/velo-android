@@ -560,6 +560,7 @@ open class HostConnection(
     fun op(op: String, vararg args: Pair<String, Any?>): Long {
         if (destroyed) return 0
         if (op in SHOWN_OPS) navigated()
+        if (op in MAKING_OPS) finishTyping?.invoke()
         // A tab, a new tab or a new session the person went to: the history of the places visited is told (#634). A new
         // tab, or a new session, is sent with a number of its own, which the core's answer names again.
         val visits = placeVisits?.takeIf { op == "selectWindow" || op == "newWindow" || op == "newSession" }
@@ -928,6 +929,22 @@ open class HostConnection(
     fun clearSelection(block: String) { if (!destroyed) VeloCore.paneClearSelection(core, block) }
     /** The keyboard's composition, drawn at the pane's cursor until committed ("" clears it). Nothing is sent. */
     fun preedit(block: String, text: String) { if (!destroyed) VeloCore.panePreedit(core, block, text) }
+    /**
+     * Whether the pane [after], which has the focus now, is the one the person asked for while [before] had it
+     * (`HeldInput.zig`): what the keyboard still composes goes on there (#1362).
+     */
+    fun inputWentOn(before: String, after: String) = !destroyed && VeloCore.inputWentOn(core, before, after)
+    /**
+     * Where to type while this remote shows no pane: the pane before a new one the person asked for, while the core holds
+     * what is typed into it for the new one. A new session is shown a moment before its first pane is known (#1362). Null
+     * when nothing is held.
+     */
+    fun heldPane(): String? = if (destroyed) null else VeloCore.heldPane(core)
+    /**
+     * Sends what the keyboard composes to the pane that has the focus. Set by the view that types into this remote, and
+     * called before an op of [MAKING_OPS]: from the op on, what is typed is for what the op makes.
+     */
+    internal var finishTyping: (() -> Unit)? = null
     /** Text typed into the pane's terminal, as from a keyboard: sent as it is, with no command built for it. */
     open fun sendText(block: String, text: String) = !destroyed && VeloCore.sendText(core, block, text)
     /** True when the pane's terminal has bracketed paste on: its program takes a paste as one text and runs nothing by itself. */
@@ -1551,6 +1568,9 @@ open class HostConnection(
             "selectWindow", "newWindow", "newSession", "restorePane", "focus", "zoom", "unzoom",
             "movePane", "swapPanes", "moveToNewTab", "restoreInNewTab", "undoMove", "split", "newFloating", "undoClose",
         )
+
+        /** The ops that make a pane and show it: the core holds what is typed until it is there (`HeldInput.zig`, #1353, #1361). */
+        private val MAKING_OPS = setOf("newWindow", "newSession", "split", "newFloating")
 
         /**
          * The failure that an answer of [VeloCore.sendComposer] stands for; null for "OK". A failure

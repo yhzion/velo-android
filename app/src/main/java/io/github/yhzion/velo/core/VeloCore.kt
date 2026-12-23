@@ -147,6 +147,10 @@ object VeloCore {
     @JvmStatic external fun key(core: Long, block: String, keyCode: Int, metaState: Int, unicode: Int, action: Int, plain: Int)
     @JvmStatic external fun sendText(core: Long, block: String, text: String): Boolean
     @JvmStatic external fun paste(core: Long, block: String, text: String, confirmed: Boolean): Boolean
+    /** Whether what is typed into [before] is for the pane [after]: the new one asked for while [before] had the focus (#1362). */
+    @JvmStatic external fun inputWentOn(core: Long, before: String, after: String): Boolean
+    /** The pane that had the focus when a new one was asked for, while what is typed into it is held for that one; else null (#1362). */
+    @JvmStatic external fun heldPane(core: Long): String?
     @JvmStatic external fun paneSurface(core: Long, block: String, surface: Surface?, widthPx: Int, heightPx: Int)
     @JvmStatic external fun panePreview(core: Long, block: String, surface: Surface?, widthPx: Int, heightPx: Int, minimized: Boolean)
     @JvmStatic external fun paneResume(core: Long, block: String, surface: Surface?, widthPx: Int, heightPx: Int)

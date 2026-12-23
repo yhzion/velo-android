@@ -1498,28 +1498,35 @@ Behaviour:
   session while no view is held, and it stays selected; nothing for one that is not shown.
   One notice at most a turn: an attach and a view request lost at once say it once.
 
-### Input for a tab on its way (#1353)
+### Input for a tab, a pane or a session on its way (#1353, #1361)
 
-Until the server has made the tab `newWindow` asked for, the tab before is on screen and has the focus. A letter typed at once
-ran in that tab's shell, and the rest in the new one. So the core holds what is typed from the intent on (`Core.held_input`, the
-rules in `rex/HeldInput.zig`) and sends it to the new tab.
+Until the server has made what `newWindow`, `split`, `newFloating` or `newSession` asked for, the pane before is on screen and has
+the focus. A letter typed at once ran in that pane's shell, and the rest in the new one. So the core holds what is typed from the
+intent on (`Core.held_input`, the rules in `rex/HeldInput.zig`) and sends it to the new pane.
 
-- Held are `key`, `sendText` and `paste` for the pane that had the focus when the tab was asked for, and for the pane that has it
-  now: the new tab's own may be shown before the answer names the tab, and what the app types there must not pass what is held.
+- Held are `key`, `sendText` and `paste` for the pane that had the focus when the new one was asked for, and for the pane that has it
+  now: the new one may be shown before the answer names it, and what the app types there must not pass what is held.
   Input for another pane goes at once. So does a key let go whose press came before the intent.
-- It goes to the tab whose id the answer named, once a view shows it, in the order it was typed and before anything the app sends
-  there itself (`settleHeldInput`). It is kept as events, not bytes: the new terminal's modes decide how each is written, and a
-  paste of several lines it does not take as a paste is refused with `paste_needs_confirm`, as any other.
-- The app gets the state that names the tab a moment after the core has it, and sends what is typed meanwhile to the pane before.
+- It goes to the pane the answer named, or to the focused pane of the session it named, once a view shows it, in the order it was
+  typed and before anything the app sends there itself (`settleHeldInput`). It is kept as events, not bytes: the new terminal's
+  modes decide how each is written, and a paste of several lines it does not take as a paste is refused with
+  `paste_needs_confirm`, as any other.
+- The app gets the state that names the new pane a moment after the core has it, and sends what is typed meanwhile to the pane before.
   Until `hold_ms` is over that goes to the new pane as well, while the new pane has the focus (`HeldInput.arrived`).
-- It never goes to the tab before. When the tab is not there within `HeldInput.hold_ms` (two seconds) of the intent, when the link
-  ends, or when another new tab is asked for first, it is dropped and an error says so. With nothing held nothing is said. After
-  that the pane on screen takes its input again.
+- It never goes to the pane before. When the new one is not there within `HeldInput.hold_ms` (two seconds) of the intent, when the
+  link ends, or when another new tab, pane or session is asked for first, it is dropped and an error says so. With nothing held
+  nothing is said. After that the pane on screen takes its input again.
 - A refusal is told at once, but comes before anyone can have seen it: what is typed goes on being held until the two seconds are
   over, and is dropped then with the server's reason (`HeldInput.refused`).
 - Picking a tab, a pane or a session, and every intent that makes or closes one, ends the holding (`leaveHeldInput`): input from
-  there on goes where it is addressed. What is held already still waits for its tab.
-- Only `newWindow` holds input. A split, a floating pane and a new session do not.
+  there on goes where it is addressed. What is held already still waits for its pane.
+- What the keyboard composes, as a Hangul syllable, is in the app until it is committed (`TerminalEditorState.preedit`). The app
+  sends it before each of the four intents (`HostConnection.finishTyping`): it is the pane before's. A syllable begun after the
+  intent goes on when the new pane gets the focus (#1362): `inputWentOn` says that the new pane is the one asked for, and
+  `TerminalInputView.refreshEditorTarget` then binds the editors to it and tells the keyboard nothing, for told of a cursor that
+  moved, Gboard starts its composition over. In a pane the person picked, the composition is dropped as before.
+- A new session is shown a moment before its first pane is known. The app then goes on typing into the pane before (`heldPane`),
+  as long as the core holds that for the new one. Without a held pane a workspace that shows none takes no input.
 
 ### Creates and their keys (#796)
 

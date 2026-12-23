@@ -32017,7 +32017,11 @@ test "Core: a pane or tab picked while a new tab is on its way takes the keys fr
     // A pane that did not have the focus is written to at once: only what the focused pane gets waits.
     try testing.expect(core.sendText("block:u", "u"));
     try testing.expectEqualStrings("u", try typedInto(core, a, "block:u"));
+    try testing.expectEqualStrings(term_block, (try core.heldPane(a)).?);
     core.command("{\"op\":\"focus\",\"block\":\"" ++ term_block ++ "\"}");
+    // Nor does what the keyboard composes go on in the new one (#1362).
+    try testing.expectEqual(null, try core.heldPane(a));
+    try testing.expect(!core.inputWentOn(term_block, "block:n"));
     try testing.expect(core.sendText(term_block, "a"));
     try testing.expectEqualStrings("a", try typedInto(core, a, term_block));
 
@@ -32086,4 +32090,158 @@ test "Core: a paste for a new tab goes by the paste rule of its own terminal (#1
     try testing.expectEqualStrings("one", try typedInto(core, a, "block:n"));
     try testing.expectEqualStrings("", try typedInto(core, a, term_block));
     try testing.expectEqualStrings("paste_needs_confirm", recorder.errors.items[0]);
+}
+
+// ------------------------------------------- what is typed for a split, a floating pane or a session on its way (#1361)
+
+const split_tab: Tab = .{ .window = "window:w", .blocks = &.{ term_block, "block:n" }, .focused = "block:n" };
+
+/// `intent` of a core that shows `block:t`, whose shell said where it is: the id of the create it sends by `method`.
+fn askPane(core: *Core, intent: []const u8, method: []const u8) !u64 {
+    core.command(intent);
+    try answer(core, try requestId(core, pwd_method, "\"" ++ term_block ++ "\""), "{}");
+    return requestId(core, method, "\"session:a\"");
+}
+
+test "Core: what is typed for a split or a floating pane goes to it once it is there, in order (#1361)" {
+    const asks = [_]struct { intent: []const u8, method: []const u8, made: []const u8 }{
+        .{ .intent = "{\"op\":\"split\",\"block\":\"" ++ term_block ++ "\",\"dir\":\"right\"}", .method = protocol.methods.newSplit, .made = "{\"anchor_id\":\"" ++ term_block ++ "\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":2}" },
+        .{ .intent = "{\"op\":\"newFloating\"}", .method = protocol.methods.newLayer, .made = "{\"layer_id\":\"layer:n\",\"block_ids\":[\"block:n\"],\"revision\":2}" },
+    };
+    // The answer that names the pane and the view that shows it come in either order.
+    for (asks) |ask| for ([_]bool{ true, false }) |answer_first| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const core = try withTerminal(&recorder, me);
+        defer core.destroy();
+        core.new_layer_offered = true;
+
+        core.command(ask.intent);
+        // Before the pane said where it is, before the new one is asked for, and before it is there.
+        try testing.expect(core.sendText(term_block, "l"));
+        try answer(core, try requestId(core, pwd_method, "\"" ++ term_block ++ "\""), "{}");
+        const made = try requestId(core, ask.method, "\"session:a\"");
+        try testing.expect(core.sendText(term_block, "s"));
+        if (answer_first) try answer(core, made, ask.made);
+        core.key(term_block, 66, 0, 0, 0, 0); // KEYCODE_ENTER
+        try testing.expectEqual(@as(usize, 0), queued(core, terminal_write));
+
+        try tabsChanged(core, a, 2, "window:w", &.{split_tab});
+        // The app types to the new pane as soon as the state names it: after what was held.
+        try testing.expect(core.sendText("block:n", "p"));
+        if (!answer_first) try answer(core, made, ask.made);
+        // And to the one before until then, where a syllable the keyboard composes goes on in the new one (#1362).
+        try testing.expect(core.inputWentOn(term_block, "block:n"));
+        try testing.expect(!core.inputWentOn("block:beside", "block:n"));
+        try testing.expect(core.sendText(term_block, "w"));
+        try testing.expect(core.sendText("block:n", "d"));
+        try testing.expectEqualStrings("ls\\rpwd", try typedInto(core, a, "block:n"));
+        try testing.expectEqualStrings("", try typedInto(core, a, term_block));
+        try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+        // Gone back to, the pane before takes its own input again.
+        core.command("{\"op\":\"focus\",\"block\":\"" ++ term_block ++ "\"}");
+        try testing.expect(core.sendText(term_block, "q"));
+        try testing.expectEqualStrings("q", try typedInto(core, a, term_block));
+    };
+}
+
+test "Core: a split of a pane the core does not know, asked for at once, gets what is typed too (#1361)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+
+    core.command("{\"op\":\"split\",\"block\":\"block:never-seen\",\"dir\":\"below\"}");
+    try testing.expect(core.sendText(term_block, "ls"));
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:never-seen\""), "{\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":2}");
+    try tabsChanged(core, a, 2, "window:w", &.{split_tab});
+    try testing.expectEqualStrings("ls", try typedInto(core, a, "block:n"));
+}
+
+test "Core: what is typed after New Session goes to the session once it is shown (#1361)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+
+    core.command("{\"op\":\"newSession\"}");
+    try testing.expect(core.sendText(term_block, "l"));
+    try answer(core, try requestId(core, protocol.methods.createSession, ""), "{\"session_id\":\"session:n\"}");
+    // Named and asked for, not there yet: the app shows no pane, and types where it did (#1362).
+    try testing.expect(core.view == null);
+    try testing.expectEqualStrings(term_block, (try core.heldPane(a)).?);
+    try testing.expect(core.sendText(term_block, "s"));
+    try testing.expectEqual(@as(usize, 0), queued(core, terminal_write));
+    try answerAttach(core, try tabsView(a, "session:n", 1, "window:n", &.{new_tab}, true));
+    try testing.expect(core.inputWentOn(term_block, "block:n"));
+    try testing.expect(core.sendText("block:n", "!"));
+    try testing.expectEqualStrings("ls!", try typedInto(core, a, "block:n"));
+    try testing.expectEqualStrings("", try typedInto(core, a, term_block));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a split, a floating pane or a session that does not come gets nothing typed for it, and the person is told of which (#1361)" {
+    const asks = [_]struct { intent: []const u8, method: []const u8, needle: []const u8, asks_pwd: bool, code: []const u8, late: []const u8, refused: []const u8 }{
+        .{ .intent = "{\"op\":\"split\",\"block\":\"" ++ term_block ++ "\",\"dir\":\"right\"}", .method = protocol.methods.newSplit, .needle = "session:a", .asks_pwd = true, .code = "new_pane_late", .late = "the new pane did not open in time; what you typed for the new pane was not sent", .refused = "no; what you typed for the new pane was not sent" },
+        .{ .intent = "{\"op\":\"newFloating\"}", .method = protocol.methods.newLayer, .needle = "session:a", .asks_pwd = true, .code = "new_pane_late", .late = "the new pane did not open in time; what you typed for the new pane was not sent", .refused = "no; what you typed for the new pane was not sent" },
+        .{ .intent = "{\"op\":\"newSession\"}", .method = protocol.methods.createSession, .needle = "", .asks_pwd = false, .code = "new_session_late", .late = "the new session did not open in time; what you typed for the new session was not sent", .refused = "no; what you typed for the new session was not sent" },
+    };
+    for (asks) |ask| for ([_]bool{ true, false }) |refused| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const core = try withTerminal(&recorder, me);
+        defer core.destroy();
+        core.new_layer_offered = true;
+
+        const made = if (ask.asks_pwd) try askPane(core, ask.intent, ask.method) else made: {
+            core.command(ask.intent);
+            break :made try requestId(core, ask.method, ask.needle);
+        };
+        try testing.expect(core.sendText(term_block, "rm "));
+        if (refused) try answerError(core, made, "internal");
+        try testing.expect(core.sendText(term_block, "x"));
+        try testing.expectEqual(@as(usize, 0), queued(core, terminal_write));
+        try testing.expect(core.watchLink(ds.nowMs(core.io) + 2_000) == .deliver);
+        // The next letter is for the pane on screen again.
+        try testing.expect(core.sendText(term_block, "a"));
+        try testing.expectEqualStrings("a", try typedInto(core, arena.allocator(), term_block));
+        const last = recorder.errors.items.len - 1;
+        try testing.expectEqual(@as(usize, if (refused) 1 else 0), last);
+        try testing.expectEqualStrings(if (refused) "internal" else ask.code, recorder.errors.items[last]);
+        try testing.expectEqualStrings(if (refused) ask.refused else ask.late, recorder.messages.items[last]);
+    };
+}
+
+test "Core: a split asked for while a new tab is on its way takes what is typed from there on (#1361)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+
+    const tab = try askTab(core);
+    try testing.expect(core.sendText(term_block, "one"));
+    const split = try askPane(core, "{\"op\":\"split\",\"block\":\"" ++ term_block ++ "\",\"dir\":\"right\"}", protocol.methods.newSplit);
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try testing.expectEqualStrings("a new pane was asked for after it; what you typed for the new tab was not sent", recorder.messages.items[0]);
+    try testing.expect(core.sendText(term_block, "two"));
+    try answer(core, tab, "{\"window_id\":\"window:x\",\"block_ids\":[\"block:x\"]}");
+    try answer(core, split, "{\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":3}");
+    const x: Tab = .{ .window = "window:x", .blocks = &.{"block:x"}, .focused = "block:x" };
+    try tabsChanged(core, a, 3, "window:w", &.{ split_tab, x });
+    try testing.expectEqualStrings("two", try typedInto(core, a, "block:n"));
+    try testing.expectEqualStrings("", try typedInto(core, a, "block:x"));
 }

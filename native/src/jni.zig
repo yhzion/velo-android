@@ -1017,6 +1017,30 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneBracketedPaste(
     return @intFromBool(self.core.paneBracketedPaste(block_text.bytes));
 }
 
+/// inputWentOn(core: Long, before: String, after: String): Boolean
+export fn Java_io_github_yhzion_velo_core_VeloCore_inputWentOn(
+    env: Env,
+    _: c.jclass,
+    core: c.jlong,
+    before: c.jstring,
+    after: c.jstring,
+) callconv(.c) c.jboolean {
+    const self = handleFrom(core) orelse return 0;
+    const before_text = Text.init(env, before) orelse return 0;
+    defer before_text.deinit();
+    const after_text = Text.init(env, after) orelse return 0;
+    defer after_text.deinit();
+    return @intFromBool(self.core.inputWentOn(before_text.bytes, after_text.bytes));
+}
+
+/// heldPane(core: Long): String?
+export fn Java_io_github_yhzion_velo_core_VeloCore_heldPane(env: Env, _: c.jclass, core: c.jlong) callconv(.c) c.jstring {
+    const self = handleFrom(core) orelse return null;
+    const block = (self.core.heldPane(gpa) catch null) orelse return null;
+    defer gpa.free(block);
+    return jni.newString(gpa, env, block);
+}
+
 /// paneLink(core: Long, block: String, x: Float, y: Float): String?
 /// The link under the surface point as JSON (`Core.paneLink`), or null when there is none.
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneLink(

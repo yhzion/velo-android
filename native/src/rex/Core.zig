@@ -2135,7 +2135,7 @@ pub const Core = struct {
     /// the writer gives a lost one up by its rule (`loseAwaited`). An entry goes with its
     /// answer, its giving up, the link, and the mark it timed (`unawait`): none outlives it.
     awaited: std.AutoArrayHashMapUnmanaged(u64, Awaited) = .empty,
-    /// What is typed for the tab the person asked for last, while it is on its way (#1353).
+    /// What is typed for the tab, pane or session the person asked for last, while it is on its way (#1353, #1361).
     held_input: ?HeldInput = null,
     /// The creates on their way, by request id (#796): what is sent again when a connection
     /// ends without its answer (`CreateAgain`).
@@ -2810,6 +2810,7 @@ pub const Core = struct {
             .split => |s| if (self.sessionForCommand()) |session| {
                 const rex_host = self.shellHost(session, s.block) catch return;
                 defer if (rex_host) |record| gpa.free(record);
+                const request = self.next_id;
                 // A block of another creator has no directory to ask: split at once, as below (#1220).
                 if (self.shellEntry(s.block) != null or (self.stashed.contains(s.block) and !self.knownUnavailable(s.block))) {
                     var buf: [2 * (std.fs.max_path_bytes + 1)]u8 = undefined;
@@ -2817,12 +2818,12 @@ pub const Core = struct {
                     self.askNewSplit(session, s.block, rex_host, s.direction, cwd);
                 } else {
                     // A pane the core does not know gets its split at once, in the home directory.
-                    const request = self.next_id;
                     const asked = self.splitAsked(session);
                     const payload = protocol.newSplit(gpa, session, rex_host, s.block, s.direction, null, &self.createKey());
                     if (!self.sendCreate(protocol.methods.newSplit, payload, asked)) freePending(gpa, asked);
                     self.expectBalance(request, s.block, true);
                 }
+                if (self.next_id != request) self.holdInput(request, .pane);
             },
             // With a place, the pane was torn off its layout by its handle (#573): its box starts
             // there, fitted as a move's is (`FloatMove.tornTo`). Without, the usual place.
@@ -2875,7 +2876,8 @@ pub const Core = struct {
                 if (!self.ready) return self.noteError("not_connected", "not connected to the server");
                 const folder: ?[]const u8 = if (self.new_session_folder.len > 0) self.new_session_folder else null;
                 const payload = protocol.createSession(gpa, s.label, folder, &self.createKey()) catch return;
-                _ = self.sendCreate(protocol.methods.createSession, payload, .{ .create_session = .{ .show = true, .tag = s.tag } });
+                const request = self.next_id;
+                if (self.sendCreate(protocol.methods.createSession, payload, .{ .create_session = .{ .show = true, .tag = s.tag } })) self.holdInput(request, .session);
             },
             .new_window => |n| {
                 // Read first: selecting a followed session ends its follow and its leads.
@@ -2888,7 +2890,7 @@ pub const Core = struct {
                     const request = self.next_id;
                     // A pane the core does not know gets its tab at once, in the home directory.
                     if (focused) |block| self.askNewTab(session, block, rex_host, cwd, n.tag, false, null, n.start) else self.sendNewTab(session, rex_host, null, n.tag, n.start);
-                    if (self.next_id != request) self.holdInput(request);
+                    if (self.next_id != request) self.holdInput(request, .tab);
                 }
             },
             .new_floating => |named| {
@@ -2900,11 +2902,13 @@ pub const Core = struct {
                 defer if (rex_host) |record| gpa.free(record);
                 // The tab is named now: one picked before the pane answers does not get the layer.
                 const tab = self.floatingTab(session, asked);
+                const request = self.next_id;
                 // Without a pane the core knows, the floating pane comes at once, in the home directory.
                 if (asked) |block|
                     self.askNewTab(session, block, rex_host, self.newTabCwd(block, &buf), null, true, tab, null)
                 else
                     _ = self.sendCreate(protocol.methods.newLayer, protocol.newLayer(gpa, session, rex_host, tab, float_move.floated, null, &self.createKey()), .command);
+                if (self.next_id != request) self.holdInput(request, .pane);
             },
             // Sent with the `session.view` that showing another session asks, not after its
             // answer: whichever the server runs first, the view this core ends on is the one
@@ -4176,7 +4180,7 @@ pub const Core = struct {
         return true;
     }
 
-    /// True once the core has queued the paste, or holds it for a tab on its way (`held_input`), not merely because the UI requested it.
+    /// True once the core has queued the paste, or holds it for a pane on its way (`held_input`), not merely because the UI requested it.
     pub fn paste(self: *Core, block: []const u8, text: []const u8, confirmed: bool) bool {
         self.lock.lock();
         defer self.release();
@@ -4236,14 +4240,37 @@ pub const Core = struct {
         if (bytes.len > 0) _ = self.queueInput(entry, bytes);
     }
 
-    // ------------------------------------- what is typed for a tab on its way (#1353, `HeldInput`)
+    // ------------------------------------- what is typed for a pane on its way (#1353, #1361, `HeldInput`)
 
-    /// New Tab was asked for by `request`: what the focused pane gets from here on is for the new tab.
-    fn holdInput(self: *Core, request: u64) void {
-        self.dropHeldInput("conflict", "another new tab was asked for");
+    /// A new tab, pane or session was asked for by `request`: what the focused pane gets from here on is for it.
+    fn holdInput(self: *Core, request: u64, what: HeldInput.What) void {
+        self.dropHeldInput("conflict", switch (what) {
+            inline else => |w| "a new " ++ @tagName(w) ++ " was asked for after it",
+        });
         const focused = focusedBlock(self.view) orelse return;
         const copy = self.gpa.dupe(u8, focused) catch return;
-        self.held_input = .{ .request = request, .pane = copy, .asked_ms = ds.nowMs(self.io) };
+        self.held_input = .{ .what = what, .request = request, .pane = copy, .asked_ms = ds.nowMs(self.io) };
+    }
+
+    /// The pane said where its shell is, asked by `question`: the create goes out next, and what is held waits for that.
+    fn heldInputFollows(self: *Core, question: u64) void {
+        if (self.held_input) |*held| if (held.request == question) {
+            held.request = self.next_id;
+        };
+    }
+
+    /// The answer to the create `request`, which may be the one input is held for: what it made, or why it made nothing.
+    fn heldInputAnswered(self: *Core, request: u64, payload: ?json.Value, err: ?protocol.ResponseError) void {
+        const held = if (self.held_input) |*h| h else return;
+        if (held.request != request or held.made != null) return;
+        if (err) |e| return held.refuse(self.gpa, e.code, e.message);
+        const answer = payload orelse .null;
+        const made = if (held.what == .session) model.get(answer, "session_id") else made: {
+            const blocks = model.items(model.get(answer, "block_ids"));
+            break :made if (blocks.len > 0) blocks[0] else null;
+        };
+        held.made = self.gpa.dupe(u8, model.str(made) orelse return) catch return;
+        self.settleHeldInput();
     }
 
     /// What takes the input for `block` in its place now, if anything does.
@@ -4252,25 +4279,41 @@ pub const Core = struct {
         return if (held.takes(block, focusedBlock(self.view))) held else null;
     }
 
+    /// Whether what is typed into `before` is for the same pane as what is typed into `after`, which has the focus now: the one
+    /// asked for while `before` had it (#1362). Text the keyboard still composes goes on there. False once the person picked
+    /// another pane, or the hold is over.
+    pub fn inputWentOn(self: *Core, before: []const u8, after: []const u8) bool {
+        self.lock.lock();
+        defer self.lock.unlock();
+        return if (self.held_input) |*held| held.takes(before, after) else false;
+    }
+
+    /// The pane that had the focus when a new one was asked for, while what is typed into it is held for that one: where the
+    /// app types while it shows no pane, as from the moment a new session is shown until its first pane is known (#1362).
+    pub fn heldPane(self: *Core, gpa: Allocator) !?[]u8 {
+        self.lock.lock();
+        defer self.lock.unlock();
+        const held = if (self.held_input) |*h| h else return null;
+        return if (held.takes(held.pane, focusedBlock(self.view))) try gpa.dupe(u8, held.pane) else null;
+    }
+
     /// The person went to another tab or pane: what is typed from here on is for that one. What
-    /// is held already is still the new tab's.
+    /// is held already is still the new pane's.
     fn leaveHeldInput(self: *Core) void {
         if (self.held_input) |*held| held.taking = false;
     }
 
-    /// The new tab is known and a view shows it: its pane gets what was held for it, before
-    /// anything the app sends there itself. What the app still sends to the pane before, until it
-    /// has the state that names the tab, follows (`holdFor`).
+    /// The new pane is known and a view shows it: it gets what was held for it, before anything
+    /// the app sends there itself. What the app still sends to the pane before, until it has the
+    /// state that names the new one, follows (`holdFor`).
     fn settleHeldInput(self: *Core) void {
         const held = if (self.held_input) |*h| h else return;
         if (held.arrived != null) return;
-        const window = held.window orelse return;
+        const made = held.made orelse return;
         const view = self.view orelse return;
         if (!self.isSelected(view.session)) return;
-        const block = for (view.windows) |w| {
-            if (std.mem.eql(u8, w.id, window)) break windowPane(w) orelse return;
-        } else return;
-        if (!self.entries.contains(block)) return;
+        const block = if (held.what != .session) made else if (std.mem.eql(u8, view.session, made)) focusedBlock(view) orelse return else return;
+        if (!placed(&view, block) or !self.entries.contains(block)) return;
         held.arrived = self.gpa.dupe(u8, block) catch return;
         for (held.items.items) |item| switch (item) {
             .key => |k| self.keyLocked(block, k),
@@ -4279,23 +4322,25 @@ pub const Core = struct {
         };
     }
 
-    /// No tab comes for what is held, for `reason`, or for the one the server refused it with: it
-    /// is dropped, never typed into the tab before, and the person is told. With none nothing is said.
+    /// Nothing comes for what is held, for `reason`, or for the one the server refused it with: it
+    /// is dropped, never typed into the pane before, and the person is told. With none nothing is said.
     fn dropHeldInput(self: *Core, code: []const u8, reason: []const u8) void {
         var held = self.held_input orelse return;
         self.held_input = null;
         defer held.deinit(self.gpa);
         if (held.items.items.len == 0 or held.arrived != null) return;
-        const message = std.fmt.allocPrint(self.gpa, "{s}; what you typed for the new tab was not sent", .{if (held.refused) |e| e.message else reason}) catch return;
+        const message = std.fmt.allocPrint(self.gpa, "{s}; what you typed for the new {t} was not sent", .{ if (held.refused) |e| e.message else reason, held.what }) catch return;
         defer self.gpa.free(message);
         self.noteError(if (held.refused) |e| e.code else code, message);
     }
 
-    /// Whether the hold ended at `now`, the tab not being there in time.
+    /// Whether the hold ended at `now`, the new pane not being there in time.
     fn heldInputOver(self: *Core, now: i64) bool {
         const held = if (self.held_input) |*h| h else return false;
         if (held.left(now) > 0) return false;
-        self.dropHeldInput("new_tab_late", "the new tab did not open in time");
+        switch (held.what) {
+            inline else => |w| self.dropHeldInput("new_" ++ @tagName(w) ++ "_late", "the new " ++ @tagName(w) ++ " did not open in time"),
+        }
         return true;
     }
 
@@ -8798,6 +8843,7 @@ pub const Core = struct {
                 }
             },
             .create_session => |asked| {
+                self.heldInputAnswered(request_id, payload, err);
                 if (err) |e| return self.noteResponseError(e);
                 const id = model.str(model.get(payload orelse .null, "session_id")) orelse
                     return self.noteError("bad_response", "session.create named no session");
@@ -9065,6 +9111,7 @@ pub const Core = struct {
             .close, .command, .split_asked => {
                 self.closeAnswered(request_id, err == null);
                 self.balanceAnswered(request_id, payload, err != null);
+                self.heldInputAnswered(request_id, payload, err);
                 if (err) |e| {
                     if (pending == .close) self.noteCloseError(e) else self.noteResponseError(e);
                 }
@@ -9093,17 +9140,13 @@ pub const Core = struct {
             },
             // The tab the `newWindow` intent asked for: the app is told the id its answer named (#634).
             .new_tab => |asked| {
-                const held = if (self.held_input) |*h| (if (h.request == request_id) h else null) else null;
                 if (err) |e| {
-                    if (held) |h| h.refuse(gpa, e.code, e.message);
+                    self.heldInputAnswered(request_id, null, e);
                     return self.noteResponseError(e);
                 }
                 const window = model.str(model.get(payload orelse .null, "window_id")) orelse return;
                 self.noteCreated(asked.session, window, asked.tag);
-                if (held) |h| {
-                    h.window = gpa.dupe(u8, window) catch return;
-                    self.settleHeldInput();
-                }
+                self.heldInputAnswered(request_id, payload, null);
             },
             .layer_box => {
                 self.layerBoxAnswered(request_id, payload);
@@ -9140,13 +9183,11 @@ pub const Core = struct {
                 const there = self.stillThere(question.block, question.rex_host, err);
                 const rex_host = if (there) hostNamed(question.rex_host) else null;
                 const cwd = if (there) reported orelse (if (question.cwd.len > 0) question.cwd else null) else null;
+                self.heldInputFollows(request_id);
                 if (question.floating) {
                     const tab = if (question.window.len > 0) question.window else null;
                     self.sendCreateFor(question.session, protocol.methods.newLayer, protocol.newLayer(gpa, question.session, rex_host, tab, float_move.floated, cwd, &self.createKey()), .command);
                 } else {
-                    if (self.held_input) |*held| if (held.request == request_id) {
-                        held.request = self.next_id;
-                    };
                     self.sendNewTab(question.session, rex_host, cwd, question.tag, question.start);
                 }
             },
@@ -9160,6 +9201,7 @@ pub const Core = struct {
                 const there = self.stillThere(question.anchor, question.rex_host, err);
                 const rex_host = if (there) hostNamed(question.rex_host) else null;
                 const cwd = if (there) reported orelse (if (question.cwd.len > 0) question.cwd else null) else null;
+                self.heldInputFollows(request_id);
                 const request = self.next_id;
                 const split = protocol.newSplit(gpa, question.session, rex_host, question.anchor, question.direction, cwd, &self.createKey());
                 self.sendCreateFor(question.session, protocol.methods.newSplit, split, self.splitAsked(question.session));

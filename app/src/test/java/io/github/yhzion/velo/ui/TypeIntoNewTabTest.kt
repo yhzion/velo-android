@@ -76,6 +76,8 @@ class TypeIntoNewTabTest {
         ShadowVeloCore.commands.clear()
         ShadowVeloCore.keys.clear()
         ShadowVeloCore.texts.clear()
+        ShadowVeloCore.heldPane = null
+        ShadowVeloCore.wentOn = null
     }
 
     private fun workspace() {
@@ -169,6 +171,40 @@ class TypeIntoNewTabTest {
         }
         assertEquals(listOf("first-pane" to "a"), ShadowVeloCore.texts)
         assertEquals(listOf("first-pane", "first-pane"), ShadowVeloCore.keys.map { it.first })
+    }
+
+    /** A new session is shown a moment before its first pane is known: the core holds what is typed until then (#1362). */
+    @Test fun aSyllableGoesOnThroughANewSessionThatHasNoPaneYet() {
+        workspace()
+        val editor = compose.runOnUiThread { input.onCreateInputConnection(EditorInfo()).also { assertTrue(it.setComposingText("하", 1)) } }
+        ShadowVeloCore.heldPane = "old-pane"
+        compose.runOnUiThread { conn.publish(UiState(status = "connected", server = "studio", session = "t", sessions = listOf(SessionInfo("t", "t")))) }
+        settle()
+        compose.runOnUiThread {
+            assertTrue(editor.setComposingText("한", 1))
+            assertTrue(editor.commitText("한", 1))
+            press(KeyEvent.KEYCODE_ENTER)
+            assertTrue(editor.setComposingText("그", 1))
+        }
+        ShadowVeloCore.heldPane = null
+        ShadowVeloCore.wentOn = "old-pane" to "first-pane"
+        beforeItIsDrawn(state("first", "first-pane", tab("first", "first-pane"), session = "t")) { assertTrue(editor.commitText("글", 1)) }
+        assertEquals(listOf("old-pane" to "한", "first-pane" to "글"), ShadowVeloCore.texts)
+        assertEquals(listOf("old-pane", "old-pane"), ShadowVeloCore.keys.map { it.first })
+    }
+
+    @Test fun behindTheSidebarASessionWithNoPaneYetGetsNothing() {
+        workspace()
+        val editor = compose.runOnUiThread { input.onCreateInputConnection(EditorInfo()) }
+        compose.onNodeWithTag("rail-sidebar").performClick()
+        settle()
+        ShadowVeloCore.heldPane = "old-pane"
+        beforeItIsDrawn(UiState(status = "connected", server = "studio", session = "t", sessions = listOf(SessionInfo("t", "t")))) {}
+        compose.runOnUiThread {
+            assertFalse(editor.commitText("a", 1))
+            assertFalse("a hardware key is the sidebar's", input.acceptsFocusedInput)
+        }
+        assertEquals(emptyList<Pair<String, String>>(), ShadowVeloCore.texts)
     }
 
     @Test fun aSyllableBegunInTheOldTabGoesToNeither() {

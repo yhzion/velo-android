@@ -165,6 +165,12 @@ internal class TerminalEditorState(
         preeditShown(now)
     }
 
+    /** The composition goes on in another pane (#1362): the pane before shows it no longer, and the next [showPreedit] is the new one's. */
+    fun leavePane() {
+        if (shown.isNotEmpty()) preeditShown("")
+        shown = ""
+    }
+
     fun defer(source: TerminalEditor, send: () -> Unit) { pending.addLast(Pending(source, send)) }
 
     fun flushDeferred() {

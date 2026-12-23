@@ -1098,6 +1098,9 @@ internal fun Workspace(
         resetting != null ||
         linkQuestion != null || forwardPort != null || files.download?.shown == true || files.question != null || overview.paneMove != null
     val canAcceptInput = keyboardPanes.isNotEmpty() && !overlayOpen
+    // Also without a pane, while what is typed is held for the first one of a session the person asked for (#1362). Read
+    // again at each key, by the input's target below.
+    val takesTyping = canAcceptInput || !overlayOpen && !panesHidden && terminalPanes.isEmpty() && conn.heldPane() != null
     // Whether a finger is down anywhere in the workspace's window: every pointer of the workspace passes the
     // root's view, so pressedNow follows them all (#384). It also sees the system bars, the cut-out and the
     // outer margin, where a thumb rests as a hand holds the phone. Nothing in composition reads pressedNow,
@@ -1137,7 +1140,7 @@ internal fun Workspace(
             // The state now, not the one drawn: a new tab is in it a frame or more before the workspace has drawn it, and
             // a key that comes between the two is for that tab, as it is once drawn (#1351).
             val live = conn.state
-            val pane = keyedPane(live)?.takeIf {
+            val pane = (keyedPane(live) ?: conn.heldPane())?.takeIf {
                 (!fullScreen || !overview.isOpen && !overview.showing && !overview.pinching) &&
                     !overview.awaitingPage && notification?.canUsePane() != false && app.active === conn
             }
@@ -1158,9 +1161,9 @@ internal fun Workspace(
             modifiers.used()
             input.stickyMeta = stickyMeta(modifiers.latched)
         }
-        input.workspaceAcceptsInput = canAcceptInput
+        input.workspaceAcceptsInput = takesTyping
         input.refreshEditorTarget()
-        input.onPaneMenuShortcut = if (input.workspaceAcceptsInput) ({ pickingPane = true }) else null
+        input.onPaneMenuShortcut = if (canAcceptInput) ({ pickingPane = true }) else null
         // The palette also has commands for a workspace without panes or a connection, so it needs neither.
         input.onPaletteShortcut = if (!overlayOpen) ({ openPalette() }) else null
         // Ctrl+Shift+comma and Ctrl+Shift+period go to the previous and the next place visited (#634), as the palette's
