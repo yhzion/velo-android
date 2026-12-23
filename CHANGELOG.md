@@ -4,6 +4,12 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- With TalkBack, a pane's handle is read as the pane's menu, which is what a double tap opens. Before, it was read as Move Pane.
+- With TalkBack, the reason a path or port in Rex Blocks is refused is read once when it appears, not again after every letter.
+- Buttons keep all their words in a very narrow window with the largest text, such as Start microphone in Rex Audio.
+
 ## 2.58.3 - 2026-12-24
 
 ### Fixed

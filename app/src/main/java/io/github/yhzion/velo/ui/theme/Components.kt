@@ -709,8 +709,9 @@ fun VeloButton(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null && !iconAtEnd) Icon(icon, null, Modifier.size(VeloTheme.sizes.iconInline), tint = label)
-        // Large text wraps to a second line instead of losing its end; the button grows to hold it.
-        Text(text, Modifier.saidBy(contentDescription), style = style, color = label, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
+        // Large text wraps instead of losing its end; the button grows to hold it. A word longer than the button is
+        // cut in two, so two words can need three lines (Start microphone at 220 dp with text at 200 %, #1360).
+        Text(text, Modifier.saidBy(contentDescription), style = style, color = label, maxLines = 3, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
         if (icon != null && iconAtEnd) Icon(icon, null, Modifier.size(VeloTheme.space.s16), tint = label)
     }
 }

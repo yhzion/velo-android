@@ -237,9 +237,9 @@ class PaneDividerOrderTest {
         order.map { labels[it] ?: "#$it" }
     }
 
-    /** The pane, Move-handle, and resize-divider stops from [order], preserving their relative order. */
+    /** The pane, handle, and resize-divider stops from [order], preserving their relative order. */
     private fun paneStops(order: List<String>): List<String> =
-        order.filter { it.matches(Regex("(Move )?Pane \\d.*")) || it.startsWith("Resize panes ") }
+        order.filter { it.matches(Regex("Pane \\d.*")) || it.startsWith("Resize panes ") }
 
     private fun assertAllDividersFocusable(expectedCount: Int) {
         val dividers = dividerNodes()
@@ -255,7 +255,7 @@ class PaneDividerOrderTest {
         val order = readingOrder()
         assertEquals("first item is Pane 1, not the divider or the rail:\n${order.joinToString("\n")}",
             "Pane 1, input target", order.first())
-        val expectedPanes = listOf("Pane 1, input target", "Move Pane 1", LeftRight, "Pane 2", "Move Pane 2")
+        val expectedPanes = listOf("Pane 1, input target", "Pane 1 menu", LeftRight, "Pane 2", "Pane 2 menu")
         assertEquals("panes and divider lead the window:\n${order.joinToString("\n")}",
             expectedPanes, order.take(expectedPanes.size))
         assertEquals("rail reads after panes, caption and key bar:\n${order.joinToString("\n")}",
@@ -270,7 +270,7 @@ class PaneDividerOrderTest {
             order.first().matches(Regex("\\d{1,2}:\\d{2}")))
         val railEndAt = order.indexOf("Keyboard")
         assertTrue("rail ends at Keyboard before panes:\n${order.joinToString("\n")}", railEndAt > 0)
-        val expectedPanes = listOf("Pane 1, input target", "Move Pane 1", LeftRight, "Pane 2", "Move Pane 2")
+        val expectedPanes = listOf("Pane 1, input target", "Pane 1 menu", LeftRight, "Pane 2", "Pane 2 menu")
         assertEquals("panes and divider follow the rail:\n${order.joinToString("\n")}",
             expectedPanes, order.subList(railEndAt + 1, railEndAt + 1 + expectedPanes.size))
         assertAllDividersFocusable(1)
@@ -279,7 +279,7 @@ class PaneDividerOrderTest {
     @Test fun topBottomDividerReadsBetweenItsPanesWithRailOnRight() {
         workspace(column(leaf("a"), leaf("b")), railOnLeft = false)
         val rightOrder = readingOrder()
-        val expected = listOf("Pane 1, input target", "Move Pane 1", AboveBelow, "Pane 2", "Move Pane 2")
+        val expected = listOf("Pane 1, input target", "Pane 1 menu", AboveBelow, "Pane 2", "Pane 2 menu")
         assertEquals("rail on right:\n${rightOrder.joinToString("\n")}", expected, rightOrder.take(expected.size))
         assertAllDividersFocusable(1)
     }
@@ -288,18 +288,18 @@ class PaneDividerOrderTest {
         workspace(column(leaf("a"), leaf("b")), railOnLeft = true)
         val order = readingOrder()
         val railEndAt = order.indexOf("Keyboard")
-        val expected = listOf("Pane 1, input target", "Move Pane 1", AboveBelow, "Pane 2", "Move Pane 2")
+        val expected = listOf("Pane 1, input target", "Pane 1 menu", AboveBelow, "Pane 2", "Pane 2 menu")
         assertEquals("rail on left:\n${order.joinToString("\n")}",
             expected, order.subList(railEndAt + 1, railEndAt + 1 + expected.size))
         assertAllDividersFocusable(1)
     }
 
     @Test fun topBottomDividerStaysAfterMoveButtonWhenTopPaneIsShort() {
-        // Short top pane: the divider's 32dp hit area overlaps Move Pane 1 vertically.
+        // Short top pane: the divider's 32dp hit area overlaps the handle of Pane 1 vertically.
         workspace(column(leaf("a"), leaf("b"), ratio = 0.08f), railOnLeft = false)
         val order = readingOrder()
         assertEquals("short top pane:\n${order.joinToString("\n")}",
-            listOf("Pane 1, input target", "Move Pane 1", AboveBelow, "Pane 2", "Move Pane 2"),
+            listOf("Pane 1, input target", "Pane 1 menu", AboveBelow, "Pane 2", "Pane 2 menu"),
             paneStops(order))
         assertAllDividersFocusable(1)
     }
@@ -309,11 +309,11 @@ class PaneDividerOrderTest {
         val order = readingOrder()
         assertEquals("row(column(1, 2), 3):\n${order.joinToString("\n")}",
             listOf(
-                "Pane 1, input target", "Move Pane 1",
+                "Pane 1, input target", "Pane 1 menu",
                 AboveBelow,
-                "Pane 2", "Move Pane 2",
+                "Pane 2", "Pane 2 menu",
                 LeftRight,
-                "Pane 3", "Move Pane 3",
+                "Pane 3", "Pane 3 menu",
             ),
             paneStops(order))
         assertAllDividersFocusable(2)
@@ -324,11 +324,11 @@ class PaneDividerOrderTest {
         val order = readingOrder()
         assertEquals("row(1, column(2, 3)):\n${order.joinToString("\n")}",
             listOf(
-                "Pane 1, input target", "Move Pane 1",
+                "Pane 1, input target", "Pane 1 menu",
                 LeftRight,
-                "Pane 2", "Move Pane 2",
+                "Pane 2", "Pane 2 menu",
                 AboveBelow,
-                "Pane 3", "Move Pane 3",
+                "Pane 3", "Pane 3 menu",
             ),
             paneStops(order))
         assertAllDividersFocusable(2)
@@ -339,11 +339,11 @@ class PaneDividerOrderTest {
         val order = readingOrder()
         assertEquals("column(row(1, 2), 3) with short top row:\n${order.joinToString("\n")}",
             listOf(
-                "Pane 1, input target", "Move Pane 1",
+                "Pane 1, input target", "Pane 1 menu",
                 LeftRight,
-                "Pane 2", "Move Pane 2",
+                "Pane 2", "Pane 2 menu",
                 AboveBelow,
-                "Pane 3", "Move Pane 3",
+                "Pane 3", "Pane 3 menu",
             ),
             paneStops(order))
         assertAllDividersFocusable(2)
@@ -354,11 +354,11 @@ class PaneDividerOrderTest {
         val order = readingOrder()
         assertEquals("column(1, row(2, 3)):\n${order.joinToString("\n")}",
             listOf(
-                "Pane 1, input target", "Move Pane 1",
+                "Pane 1, input target", "Pane 1 menu",
                 AboveBelow,
-                "Pane 2", "Move Pane 2",
+                "Pane 2", "Pane 2 menu",
                 LeftRight,
-                "Pane 3", "Move Pane 3",
+                "Pane 3", "Pane 3 menu",
             ),
             paneStops(order))
         assertAllDividersFocusable(2)
@@ -369,13 +369,13 @@ class PaneDividerOrderTest {
         val order = readingOrder()
         assertEquals("2x2 grid:\n${order.joinToString("\n")}",
             listOf(
-                "Pane 1, input target", "Move Pane 1",
+                "Pane 1, input target", "Pane 1 menu",
                 AboveBelow,
-                "Pane 2", "Move Pane 2",
+                "Pane 2", "Pane 2 menu",
                 LeftRight,
-                "Pane 3", "Move Pane 3",
+                "Pane 3", "Pane 3 menu",
                 AboveBelow,
-                "Pane 4", "Move Pane 4",
+                "Pane 4", "Pane 4 menu",
             ),
             paneStops(order))
         assertAllDividersFocusable(3)
@@ -385,7 +385,7 @@ class PaneDividerOrderTest {
         workspace(row(leaf("a"), leaf("b")), railOnLeft = false, direction = LayoutDirection.Rtl)
         val order = readingOrder()
         assertEquals("RTL left-right:\n${order.joinToString("\n")}",
-            listOf("Pane 1, input target", "Move Pane 1", LeftRight, "Pane 2", "Move Pane 2"),
+            listOf("Pane 1, input target", "Pane 1 menu", LeftRight, "Pane 2", "Pane 2 menu"),
             paneStops(order))
         assertAllDividersFocusable(1)
     }
@@ -395,7 +395,7 @@ class PaneDividerOrderTest {
         val order = readingOrder()
         val railEndAt = order.indexOf("Keyboard")
         assertTrue("rail precedes panes in RTL when rail is on left:\n${order.joinToString("\n")}", railEndAt > 0)
-        val expected = listOf("Pane 1, input target", "Move Pane 1", LeftRight, "Pane 2", "Move Pane 2")
+        val expected = listOf("Pane 1, input target", "Pane 1 menu", LeftRight, "Pane 2", "Pane 2 menu")
         assertEquals("RTL rail on left:\n${order.joinToString("\n")}",
             expected, order.subList(railEndAt + 1, railEndAt + 1 + expected.size))
         assertAllDividersFocusable(1)
@@ -406,7 +406,7 @@ class PaneDividerOrderTest {
         workspace(row(leaf("a"), leaf("b"), ratio = 0.05f), railOnLeft = false)
         val order = readingOrder()
         assertEquals("narrow left pane:\n${order.joinToString("\n")}",
-            listOf("Pane 1, input target", "Move Pane 1", LeftRight, "Pane 2", "Move Pane 2"),
+            listOf("Pane 1, input target", "Pane 1 menu", LeftRight, "Pane 2", "Pane 2 menu"),
             paneStops(order))
         assertAllDividersFocusable(1)
         val bounds = Rect().also(dividerNodes().single()::getBoundsInScreen)
@@ -419,7 +419,7 @@ class PaneDividerOrderTest {
         workspace(row(leaf("a"), leaf("b"), ratio = 0.12f), railOnLeft = false)
         val order = readingOrder()
         assertEquals("narrow left pane (non-gapOnly):\n${order.joinToString("\n")}",
-            listOf("Pane 1, input target", "Move Pane 1", LeftRight, "Pane 2", "Move Pane 2"),
+            listOf("Pane 1, input target", "Pane 1 menu", LeftRight, "Pane 2", "Pane 2 menu"),
             paneStops(order))
         assertAllDividersFocusable(1)
         val bounds = Rect().also(dividerNodes().single()::getBoundsInScreen)
@@ -479,13 +479,13 @@ class PaneDividerOrderTest {
         val stops = paneStops(order).map { if (it.startsWith("Pane 1, input target")) "Pane 1, input target" else it }
         assertEquals("squeezed under keyboard:\n${order.joinToString("\n")}",
             listOf(
-                "Pane 1, input target", "Move Pane 1",
+                "Pane 1, input target", "Pane 1 menu",
                 LeftRight,
-                "Pane 2", "Move Pane 2",
+                "Pane 2", "Pane 2 menu",
                 AboveBelow,
-                "Pane 3", "Move Pane 3",
+                "Pane 3", "Pane 3 menu",
                 AboveBelow,
-                "Pane 4", "Move Pane 4",
+                "Pane 4", "Pane 4 menu",
             ),
             stops)
         assertAllDividersFocusable(3)

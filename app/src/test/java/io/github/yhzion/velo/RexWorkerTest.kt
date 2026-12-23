@@ -11,6 +11,7 @@ import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.publish
 import io.github.yhzion.velo.ui.PortsAnswer
 import io.github.yhzion.velo.ui.RexAction
+import io.github.yhzion.velo.ui.RexAudioRuns
 import io.github.yhzion.velo.ui.RexPanel
 import io.github.yhzion.velo.ui.rexFailure
 import org.junit.After
@@ -27,6 +28,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlinx.coroutines.runBlocking
 
 /**
  * A Rex block's start that gets no thread (#1241). [HostConnection.runRexBlock] reserves its
@@ -144,6 +146,36 @@ class RexWorkerTest {
             assertEquals(shown, action.message)
             ShadowVeloCore.rexRunning.clear()
         }
+    }
+
+    /** The page says that its scope went from the watch's own look on, not first when the core has answered the stop (#1261). */
+    @Test
+    fun theWatchOfARunSaysThatItsScopeWentBeforeTheCoreAnswers() {
+        val conn = connected()
+        ShadowVeloCore.rexHold = { _, _ -> true }
+        ShadowVeloCore.rexScopeEndsHeld = false
+        val panel = RexPanel(conn, "s", "Laptop") { true }
+        val action = RexAction(panel)
+        action.start("listen")
+        await { ShadowVeloCore.rexRunning.size == 1 }
+        ShadowVeloCore.rexScope = 20L
+        assertFalse(panel.replaced.value)
+        runBlocking { action.observe() }
+        assertTrue("the answer is still to come", action.running)
+        assertTrue(panel.replaced.value)
+    }
+
+    /** An audio stream has no watch of the dialog's: a start that finds the scope gone is what tells its page (#1261). */
+    @Test
+    fun aSpeakerStartedOnAPageWhoseScopeWentTellsThePage() {
+        val conn = connected()
+        val panel = RexPanel(conn, "s", "Laptop") { true }
+        val speaker = RexAudioRuns(conn, context).speaker
+        ShadowVeloCore.rexScope = 20L
+        speaker.start(panel)
+        assertFalse(speaker.running)
+        assertEquals(rexFailure("TargetChanged"), speaker.message)
+        assertTrue(panel.replaced.value)
     }
 
     @Test

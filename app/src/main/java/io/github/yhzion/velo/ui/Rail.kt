@@ -245,7 +245,7 @@ private fun ConnectionStatus(mark: ConnectionMark, icon: String, remote: String,
     Box {
         // The mark at the Rail board's 22; the touch target reaches the least size around it, over the gauge
         // above, which takes no tap ([androidx.compose.ui.platform.ViewConfiguration.minimumTouchTargetSize]).
-        Box(Modifier.testTag("rail-connection").size(22.rd).clickable(role = Role.Button, onClickLabel = "Connection") { open = true },
+        Box(Modifier.testTag("rail-connection").size(22.rd).clickable(role = Role.Button, onClickLabel = "Show connection") { open = true },
             contentAlignment = Alignment.Center) {
             ConnectionMarkIcon(mark, icon, size = 22.rd)
         }

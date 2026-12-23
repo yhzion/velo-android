@@ -14,7 +14,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
@@ -106,9 +105,6 @@ internal fun scopeReplaced(panel: RexPanel): Boolean {
         if (panel.expired()) panel.replaced.value = true
         onPauseOrDispose { }
     }
-    // The keys leave the page once its scope is replaced: what is typed in it can no longer run.
-    val focus = LocalFocusManager.current
-    LaunchedEffect(panel.replaced.value) { if (panel.replaced.value) focus.clearFocus() }
     return panel.replaced.value
 }
 
@@ -441,7 +437,7 @@ private fun BrowserPanel(panel: RexPanel, back: () -> Unit, close: () -> Unit) {
                     folder = it
                     action.message = null
                 }
-            }, label = "Starting folder", placeholder = "Home folder",
+            }, label = "Starting folder", placeholder = "Home folder", compactHint = "Home",
             // A refused folder is named by the field, in place of its label. A page whose scope was
             // replaced takes no fix: there the field keeps its name.
             error = if (replaced) null else browserProblem(folder),

@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
@@ -534,18 +535,23 @@ class RexFilesTest {
         assertFalse("nothing is wrong with an empty folder", redAboveInput("send-folder"))
         field.performTextInput("/tmp/")
         compose.waitForIdle()
-        // The field's own label says why, in the red, and nothing else on the page does. A screen reader gets the
-        // same reason from the field.
-        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, "Omit the trailing slash."))
-        compose.onNodeWithTag("send-folder-caption:Omit the trailing slash.", useUnmergedTree = true).assertExists()
+        // The field's own label says why, in the red, and nothing else on the page does. A screen reader hears it when it
+        // appears, and with the field on coming back to it. No `error` value: TalkBack says one after every letter (#1260).
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Omit the trailing slash."))
+        field.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+        compose.onNodeWithTag("send-folder-caption:Omit the trailing slash.", useUnmergedTree = true)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         compose.onNodeWithTag("send-folder-caption:Remote folder", useUnmergedTree = true).assertDoesNotExist()
         assertTrue("the label is drawn in the red", redAboveInput("send-folder"))
-        compose.onAllNodesWithText("Omit the trailing slash.").assertCountEquals(0)
+        compose.onAllNodesWithText("Omit the trailing slash.").assertCountEquals(1)
         compose.onNodeWithText("Send").assertIsNotEnabled()
         field.performTextReplacement("/tmp")
         waitFor("Destination: /tmp/notes.txt")
         compose.onNodeWithText("Send").assertIsEnabled()
-        field.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+        field.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+        // The label itself is the input's name: it is no text of its own to a screen reader, and announces nothing.
+        compose.onNodeWithTag("send-folder-caption:Remote folder", useUnmergedTree = true)
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion)).assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Text))
         assertFalse("the label is the label again", redAboveInput("send-folder"))
     }
 
@@ -557,7 +563,7 @@ class RexFilesTest {
         val field = compose.onNode(hasSetTextAction())
         field.performTextInput("/tmp/")
         compose.waitForIdle()
-        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, "Omit the trailing slash."))
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Omit the trailing slash."))
         compose.onNodeWithText("Send").assertIsNotEnabled()
         // The approval waits behind an allowed folder. Named here, it would point at a control this page does not show.
         compose.onAllNodesWithText("Allow replacement before you send.").assertCountEquals(0)
@@ -753,15 +759,15 @@ class RexFilesTest {
         for ((path, reason) in cases) {
             field.performTextReplacement(path)
             compose.waitForIdle()
-            field.assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, reason))
+            field.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, reason))
             compose.onNodeWithTag("receive-path-caption:$reason", useUnmergedTree = true).assertExists()
             assertTrue(path, redAboveInput("receive-path"))
-            compose.onAllNodesWithText(reason).assertCountEquals(0)
+            compose.onAllNodesWithText(reason).assertCountEquals(1)
             compose.onNodeWithText("Receive").assertIsNotEnabled()
         }
         field.performTextReplacement("/tmp/notes.txt")
         compose.waitForIdle()
-        field.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+        field.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
         assertFalse(redAboveInput("receive-path"))
     }
 
@@ -1129,7 +1135,7 @@ class RexFilesTest {
         compose.onNodeWithTag("receive-path-caption:Remote file or folder", useUnmergedTree = true).assertExists()
         compose.onAllNodesWithText("Omit the trailing slash.").assertCountEquals(0)
         compose.onNodeWithTag("receive-path-input", useUnmergedTree = true)
-            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
         fieldOff("receive-path").assertExists()
         assertSaidFirst(rexFailure("TargetChanged"), "Rex sends a .tar archive", "Back")
     }
@@ -1201,7 +1207,7 @@ class RexFilesTest {
         field.performTextInput("/tmp/")
         // A refused folder is named in place of the label, and the field is on and focused.
         compose.onNodeWithTag("send-folder-caption:Omit the trailing slash.", useUnmergedTree = true).assertExists()
-        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, "Omit the trailing slash."))
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Omit the trailing slash."))
         assertTrue(
             "typed in the field's own ink: ${inkOf("send-folder", "/tmp/")}",
             drawnIn("send-folder", "/tmp/", onGlass)
@@ -1231,7 +1237,7 @@ class RexFilesTest {
             useUnmergedTree = true,
         )
         back.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("/tmp/")))
-        back.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+        back.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
         back.assert(SemanticsMatcher("no longer focused") { it.config.getOrNull(SemanticsProperties.Focused) != true })
         assertTrue(
             "what was typed is grey: ${inkOf("send-folder", "/tmp/")}, disabled is $disabled",
@@ -1260,7 +1266,7 @@ class RexFilesTest {
         compose.onNodeWithTag("$tag-caption:$label", useUnmergedTree = true).assertExists()
         compose.onAllNodesWithText(reason).assertCountEquals(0)
         compose.onNodeWithTag("$tag-input", useUnmergedTree = true)
-            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
         assertSaidFirst(rexFailure("TargetChanged"), "Back")
     }
 

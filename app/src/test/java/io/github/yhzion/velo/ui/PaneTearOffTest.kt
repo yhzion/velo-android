@@ -129,7 +129,7 @@ class PaneTearOffTest {
         compose.waitForIdle()
     }
 
-    private fun handle(pane: Int) = compose.onNodeWithContentDescription("Move Pane $pane")
+    private fun handle(pane: Int) = compose.onNodeWithContentDescription("Pane $pane menu")
     private fun ops(op: String) = ShadowVeloCore.commands.filter { "\"op\":\"$op\"" in it }
     /** Every command sent but the settings a connection tells its core as it starts. */
     private fun sent() = ShadowVeloCore.commands.filter { "\"op\":\"setting\"" !in it }

@@ -44,10 +44,12 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.TextStyle
@@ -171,14 +173,19 @@ private fun FieldFrame(
     val textStyle = if (mono) monoAt(15f) else type.body
     fun Modifier.part(name: String) = if (tagPrefix != null) testTag("$tagPrefix-$name") else this
     Column(modifier.part("field"), verticalArrangement = Arrangement.spacedBy(VeloTheme.space.s6)) {
-        // The input says the label itself ([fieldDescription]): drawn text only, so it is not read twice.
-        // A reason said as the label is drawn text only as well: the input carries it for a screen reader.
+        // The input says the label itself ([fieldDescription]): drawn text only, so it is not read twice, and a test
+        // finds it by a tag that says what was drawn. A reason that stands in its place is said once, when it appears
+        // or changes. As the input's `error` value TalkBack said it again after every letter typed (#1260).
         if (label != null) {
-            val said = if (errorAsLabel) error ?: label else label
-            // It is drawn text only, so a test finds it by a tag that says what was drawn.
+            val reason = error.takeIf { errorAsLabel }
+            val said = reason ?: label
             Text(
                 said, Modifier.padding(start = VeloTheme.space.s4).clearAndSetSemantics {
                     if (tagPrefix != null) testTag = "$tagPrefix-caption:$said"
+                    if (reason != null) {
+                        text = AnnotatedString(reason)
+                        liveRegion = LiveRegionMode.Polite
+                    }
                 },
                 style = type.caption, color = if (errorAsLabel and (error != null)) c.dangerText else c.secondary,
             )
@@ -187,8 +194,8 @@ private fun FieldFrame(
             textStyle.copy(color = if (enabled) c.onGlass else c.disabled), SolidColor(focusColor), interaction,
             Modifier.fillMaxWidth().semantics {
                 description?.let { contentDescription = it }
-                // A reason said elsewhere reaches a screen reader with the field itself.
-                if (errorAsLabel) error?.let { this.error(it) }
+                // Read with the field whenever the person comes back to it.
+                if (errorAsLabel) error?.let { stateDescription = it }
             },
         ) { field ->
             val bare = icon == null && trailing == null

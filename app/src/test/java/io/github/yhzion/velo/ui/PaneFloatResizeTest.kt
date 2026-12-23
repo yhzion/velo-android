@@ -128,7 +128,7 @@ class PaneFloatResizeTest {
     }
 
     private fun grip(pane: Int) = compose.onNodeWithContentDescription("Resize Pane $pane")
-    private fun handle(pane: Int) = compose.onNodeWithContentDescription("Move Pane $pane")
+    private fun handle(pane: Int) = compose.onNodeWithContentDescription("Pane $pane menu")
     private fun grips() = compose.onAllNodesWithTag("pane-grip", useUnmergedTree = true).fetchSemanticsNodes().size
     private fun resizes() = ShadowVeloCore.commands.filter { "\"op\":\"resizeLayer\"" in it }
     private fun layerOps() = ShadowVeloCore.commands.filter { "Layer\"" in it }

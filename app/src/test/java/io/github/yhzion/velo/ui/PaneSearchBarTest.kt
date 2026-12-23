@@ -1020,7 +1020,9 @@ class PaneSearchBarTest {
         compose.onNodeWithText("Invalid").assertIsDisplayed().assert(isPoliteLive)
         compose.onNodeWithContentDescription("Invalid regular expression").assertIsDisplayed().assert(isPoliteLive)
         val field = compose.onNode(hasSetTextAction())
-        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, "Invalid regular expression"))
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Invalid regular expression"))
+        // TalkBack says an `error` value again after every letter typed (#1260).
+        field.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
         compose.onNodeWithContentDescription("Previous match").assertIsNotEnabled()
         compose.onNodeWithContentDescription("Next match").assertIsNotEnabled()
 
@@ -1028,7 +1030,7 @@ class PaneSearchBarTest {
         state = PaneSearchState(query = "err", lastTerminal = SearchTerminalState.Matches(2, 9))
         compose.waitForIdle()
         compose.onNodeWithText("2 of 9").assertIsDisplayed()
-        field.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+        field.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
         compose.onNodeWithContentDescription("Previous match").assertIsEnabled()
     }
 
