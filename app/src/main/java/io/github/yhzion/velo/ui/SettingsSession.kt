@@ -11,8 +11,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.retain.RetainedEffect
 import io.github.yhzion.velo.ui.theme.ShownSetting
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 
 /**
  * A kind of state a settings page keeps in the [SettingsSession] rather than in its own composition ([SettingsSession.slot]):
@@ -82,15 +85,15 @@ internal class SettingsSession(start: SettingsRoute, generation: Int) {
         internal set
 
     private val slots = HashMap<SettingsSlot<*>, Any>()
-    /** The slots an activity made again has too ([SettingsSlot.retained]): [rememberSettingsSession] hands them on. */
-    internal var retained = HashMap<SettingsSlot<*>, Any>()
+    /** What an activity made again has too: [rememberSettingsSession] hands it on. */
+    internal var retained = RetainedSettings()
 
     init { place(start) }
 
     /** What the page keeps under [key]: made by [create] the first time it is asked for, then the same until the settings close. */
     fun <T : Any> slot(key: SettingsSlot<T>, create: () -> T): T {
         @Suppress("UNCHECKED_CAST")
-        return (if (key.retained) retained else slots).getOrPut(key, create) as T
+        return (if (key.retained) retained.slots else slots).getOrPut(key, create) as T
     }
 
     /**
@@ -202,13 +205,24 @@ internal class SettingsSession(start: SettingsRoute, generation: Int) {
     }
 }
 
+/**
+ * What the open settings hand on to an activity made again: the [slots] that are [SettingsSlot.retained], and the [scope]
+ * of the work on them, which goes on meanwhile and stops when the settings close (#1373).
+ */
+internal class RetainedSettings {
+    val slots = HashMap<SettingsSlot<*>, Any>()
+    val scope: CoroutineScope = MainScope()
+}
+
 /** The session of the settings opened at [start] ([SettingsSession]), kept while they are open and across the activity. */
 @Composable
 internal fun rememberSettingsSession(start: SettingsRoute = SettingsRoute(), generation: Int = 0): SettingsSession {
     val session = rememberSaveable(saver = SettingsSession.Saver) { SettingsSession(start, generation) }
     val scope = rememberCoroutineScope()
     session.scope = scope
-    session.retained = retain { HashMap() }
+    val retained = retain { RetainedSettings() }
+    RetainedEffect(retained) { onRetire { retained.scope.cancel() } }
+    session.retained = retained
     return session
 }
 

@@ -1,5 +1,7 @@
 package io.github.yhzion.velo.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
@@ -26,6 +28,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -160,6 +163,45 @@ class RecreatedWindowsTest : RecreatedWorkspace() {
         settle()
         assertEquals(listOf("one\ntwo"), ShadowVeloCore.texts.drop(before).map { it.second })
         compose.onNodeWithText("Paste").assertDoesNotExist()
+    }
+
+    @Test fun aQuestionBeforeAPasteFromThePaneMenuStaysAndPastesOnceOnlyWhenAnswered() {
+        val before = ShadowVeloCore.texts.size
+        val clipboard = RuntimeEnvironment.getApplication().getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(ClipData.newPlainText("Velo", "make\nmake test"))
+        compose.onNodeWithTag("rail-pane-menu").performClick()
+        settle()
+        compose.onNodeWithText("Paste").performClick()
+        settle()
+        compose.onNodeWithText(PasteRunsLinesText).assertIsDisplayed()
+        makeAgain()
+        compose.onNodeWithText(PasteRunsLinesText).assertIsDisplayed()
+        assertEquals(before, ShadowVeloCore.texts.size)
+        compose.onNodeWithText("Paste").performClick()
+        settle()
+        assertEquals(listOf("make\nmake test"), ShadowVeloCore.texts.drop(before).map { it.second })
+        compose.onNodeWithText(PasteRunsLinesText).assertDoesNotExist()
+    }
+
+    @Test fun aScriptsQuestionStaysWithWhatWasTypedAndIsDeclinedWithTheWorkspace() {
+        val said = mutableListOf<String>()
+        val link = object : PromptLink {
+            override val live = true
+            override fun answered(call: String, answer: PromptAnswer) { said += "answered $call $answer" }
+            override fun declined(call: String, busy: Boolean) { said += "declined $call" }
+        }
+        compose.runOnIdle { app.scriptPrompt = HeldPrompt(link, ScriptPrompt("1", action = "prompt", kind = "input", title = "Branch", value = "main"), "Studio") }
+        settle()
+        field("main").performTextReplacement("topic")
+        settle()
+        makeAgain()
+        field("topic").assertIsDisplayed()
+        assertEquals("the script still waits", emptyList<String>(), said)
+        assertEquals("one workspace shows questions", 1, app.promptHosts)
+        workspaceShown = false
+        settle()
+        assertEquals(listOf("declined 1"), said)
+        assertEquals(0, app.promptHosts)
     }
 
     @Test fun theSidebarStaysWithItsFilter() {

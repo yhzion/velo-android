@@ -15,6 +15,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - With TalkBack, the reason a path or port in Rex Blocks is refused is read once when it appears, not again after every letter.
 - Buttons keep all their words in a very narrow window with the largest text, such as Start microphone in Rex Audio.
 - With the largest text, a menu's commands go on to a second line instead of being cut, and the notice after a close says what was closed.
+- An SSH key being imported is still imported when Android restarts the screen, and a wrong passphrase is still said. Before, the window closed without a word.
 
 ## 2.58.3 - 2026-12-24
 

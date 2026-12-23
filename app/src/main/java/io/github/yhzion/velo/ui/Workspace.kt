@@ -792,7 +792,7 @@ internal fun Workspace(
         // A pane's notifications follow what Rex's terminal reports of its programs (#1220).
         if (window != null && block in tabBlocks(window) && conn.state.shellBlock(block)) alertTarget = PaneAddress(session, window.id, block)
     }
-    var menuFor by remember(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
+    var menuFor by retain(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
     var copyModeFor by retain(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
     // The last pane move, kept until its notice is done; not keyed by the tab, because a move changes the active tab.
     var moveNotice by remember(conn, state.session) { mutableStateOf<MoveNotice?>(null) }
@@ -909,7 +909,7 @@ internal fun Workspace(
         pendingSearch = null
     }
     // A focus update while the menu is open must not retarget its commands.
-    var railMenuFor by remember(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
+    var railMenuFor by retain(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
     val tabPanes = window?.let(::tabBlocks).orEmpty()
     // A tap opens the pane's menu as the rail's `…` does, for that pane and without focusing it: the menu's
     // commands carry the block. The long press drags the pane across the overview (#217); Move Pane to Tab…, from

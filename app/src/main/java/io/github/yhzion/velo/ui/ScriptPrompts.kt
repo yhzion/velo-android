@@ -22,12 +22,12 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.retain.RetainedEffect
 import androidx.compose.runtime.retain.retain
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -171,14 +171,15 @@ internal fun promptStep(prompt: ScriptPrompt, link: PromptLink, held: HeldPrompt
 /**
  * Shows the question a Rex action asks ([AppController.scriptPrompt]) over the workspace on screen, in the command
  * palette. While no workspace is on screen the app declines a question ([AppController.promptHosts]), and one this
- * workspace held is declined when it leaves the screen: it would not be seen. The core closes a question whose time
- * is over. With more than one remote connected, the palette names the remote that asks.
+ * workspace held is declined when it leaves the screen: it would not be seen. An activity made again, as for a new font
+ * size, shows it on (#1373). The core closes a question whose time is over. With more than one remote connected, the
+ * palette names the remote that asks.
  */
 @Composable
 internal fun ScriptPromptHost(app: AppController) {
-    DisposableEffect(app) {
+    RetainedEffect(app) {
         app.promptHosts++
-        onDispose {
+        onRetire {
             app.promptHosts--
             if (app.promptHosts == 0) app.scriptPrompt?.let { held ->
                 app.scriptPrompt = null

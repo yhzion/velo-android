@@ -403,9 +403,10 @@ internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatch
     val context = LocalContext.current
     val session = LocalSettingsSession.current
     val ownScope = rememberCoroutineScope()
-    // A change of the keys runs in the settings' scope and its state is the settings' too (H1): leaving the page or folding the
-    // screen keeps a key being opened (its bcrypt work takes seconds) and the question waiting for its passphrase.
-    val scope = session?.scope ?: ownScope
+    // A change of the keys runs in the settings' scope and its state is the settings' too (H1): leaving the page, folding the
+    // screen or a new font size (#1373) keeps a key being opened (its bcrypt work takes seconds) and the question waiting for
+    // its passphrase.
+    val scope = session?.retained?.scope ?: ownScope
     val form = session?.slot(KeyFormSlot) { KeyForm() } ?: remember { KeyForm() }
     val feedback = rememberCopyFeedback()
     val c = VeloTheme.surface
@@ -493,7 +494,7 @@ internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatch
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         // Reading the file and opening the key are one change: the page is busy from the pick to the last step.
         if (uri != null) working {
-            val pem = offMain(io) { readKeyFile(context, uri) }
+            val pem = offMain(io) { readKeyFile(context.applicationContext, uri) }
             if (pem == null) problem = KeyPageProblem(SshSecrets.NOT_A_KEY, KeyChange.Import) else importKey(pem, null)
         }
     }
@@ -720,7 +721,7 @@ private fun ImportedKeyRow(row: KeyRow, place: String, busy: Boolean, copied: St
                     for (action in row.actions - KeyAction.Remove) MenuItem(action.label, {
                         menu = false
                         onAction(row, action)
-                    }, contentDescription = keyActionDescription(action, row), wrapLabel = true)
+                    }, contentDescription = keyActionDescription(action, row))
                 }
             }
         },

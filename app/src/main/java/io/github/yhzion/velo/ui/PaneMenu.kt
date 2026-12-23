@@ -13,6 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,7 +83,7 @@ internal fun PaneMenu(
     val paneRow = if (expanded && session != null) window.paneRow(conn.steady, session, block) else null
     val shell = conn.steady.shellBlock(block)
     // Kept by the menu, which stays open (unseen) while it asks; closing the menu, or another pane, ends the question.
-    var pasteAsked by remember(block, expanded) { mutableStateOf<PasteAsked?>(null) }
+    var pasteAsked by retain(block, expanded) { mutableStateOf<PasteAsked?>(null) }
     // Every action changes or reads the panes, so it follows the compact rule; Close may open its dialog first.
     fun act(f: () -> Unit) = showing { onDismiss(); f() }()
     fun perform(action: PaneAction) = when (action) {
