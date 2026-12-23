@@ -31,6 +31,7 @@ on:
       - 'native/src/rex/FloatMove.zig'
       - 'native/src/rex/FloatResize.zig'
       - 'native/src/rex/HostLinks.zig'
+      - 'native/src/rex/test_model.zig'
       - 'native/src/rex/PaneOpen.zig'
       - 'native/src/rex/Shortcut.zig'
       - 'native/src/rex/ServerVersion.zig'

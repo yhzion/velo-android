@@ -1552,8 +1552,8 @@ test "Core: an ssh failure retrying cannot fix is reported after a first connect
 
 test "Core: the ssh failures retrying cannot fix" {
     for ([_][]const u8{
-        "declined",  "host_key_changed", "password_refused", "key_refused",         "not_installed",
-        "malformed", "no_user",          "ssh_unavailable",  "no_common_algorithm", "login_refused",
+        "declined",       "host_key_changed", "password_refused", "key_refused",         "not_installed",
+        "malformed",      "no_user",          "ssh_unavailable",  "no_common_algorithm", "login_refused",
         "answer_stalled",
     }) |code| try testing.expect(core_mod.permanentFailure(code));
     for ([_][]const u8{ "unreachable", "not_ssh", "closed_before_login", "ssh_not_ready", "internal", "" }) |code| {
@@ -6848,7 +6848,7 @@ fn expectRequest(core: *Core, comptime method: []const u8, comptime payload: []c
 fn isCreate(method: []const u8) bool {
     for ([_][]const u8{
         protocol.methods.createSession, protocol.methods.newWindow, protocol.methods.newSplit,
-        protocol.methods.newLayer,                     protocol.methods.newBlock,
+        protocol.methods.newLayer,      protocol.methods.newBlock,
     }) |m| if (std.mem.eql(u8, method, m)) return true;
     return false;
 }
@@ -16682,15 +16682,27 @@ test "Core: selecting another session keeps a running speaker and ends the micro
     const page = core.services.begin();
     try testing.expect(speaker != 0 and mic != 0 and page != 0);
     var voice = Blocks.Run{
-        .core = core, .slot = &core.services.slots[0], .session = "session:a", .action = .speaker, .ready = true,
+        .core = core,
+        .slot = &core.services.slots[0],
+        .session = "session:a",
+        .action = .speaker,
+        .ready = true,
         .link = core.services.link,
     };
     var input = Blocks.Run{
-        .core = core, .slot = &core.services.slots[1], .session = "session:a", .action = .microphone, .ready = true,
+        .core = core,
+        .slot = &core.services.slots[1],
+        .session = "session:a",
+        .action = .microphone,
+        .ready = true,
         .link = core.services.link,
     };
     var browser = Blocks.Run{
-        .core = core, .slot = &core.services.slots[2], .session = "session:a", .action = .browser, .ready = true,
+        .core = core,
+        .slot = &core.services.slots[2],
+        .session = "session:a",
+        .action = .browser,
+        .ready = true,
         .link = core.services.link,
     };
     voice.slot.run = &voice;
@@ -17752,6 +17764,97 @@ test "Core: a followed pane whose read was lost is at no prompt (#1333)" {
     const tab = (try tabsOf(&recorder, a, "session:b"))[0];
     try testing.expect(!try atPrompt(tab));
     try testing.expectEqualStrings("zsh", field(tab, "program"));
+}
+
+test "Core: a pane whose program changed is at no prompt until a read asked after the change has answered (#1333)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withStashed(&recorder, true);
+    defer core.destroy();
+    try answerAttach(core, try tabsView(a, "session:b", 7, "window:b1", &.{
+        .{ .window = "window:b1", .blocks = &.{ "block:b1", "block:b2" }, .focused = "block:b1" },
+    }, true));
+    inline for (.{ "block:t", "block:m", "block:b1", "block:b2" }) |block| try answerProcess(core, block, at_its_prompt);
+    const Told = struct {
+        /// The shown pane, the minimized one, and the tab of the followed session.
+        fn expect(r: *Recorder, gpa: std.mem.Allocator, want: [3]bool) !void {
+            try testing.expectEqual(want, [3]bool{
+                try atPrompt(try blockOf(r, gpa, "block:t")),       try atPrompt(try blockOf(r, gpa, "block:m")),
+                try atPrompt((try tabsOf(r, gpa, "session:b"))[0]),
+            });
+        }
+    };
+    try Told.expect(&recorder, a, .{ true, true, true });
+
+    // The event alone is enough, for each of the four, and the answer to a read from before a second one is not.
+    inline for (.{
+        .{ "session:a", "block:t", [3]bool{ false, true, true } },  .{ "session:a", "block:m", [3]bool{ true, false, true } },
+        .{ "session:b", "block:b1", [3]bool{ true, true, false } }, .{ "session:b", "block:b2", [3]bool{ true, true, false } },
+    }) |case| {
+        try blockEvent(core, case[0], case[1], "process_changed", "{\"generation\":2}");
+        core.requestState();
+        try Told.expect(&recorder, a, case[2]);
+        const first = try requestId(core, process_method, "\"" ++ case[1] ++ "\"");
+        try blockEvent(core, case[0], case[1], "process_changed", "{\"generation\":3}");
+        try answer(core, first, at_its_prompt);
+        core.requestState();
+        try Told.expect(&recorder, a, case[2]);
+        try testing.expect(try requestId(core, process_method, "\"" ++ case[1] ++ "\"") > first);
+        try answerProcess(core, case[1], at_its_prompt);
+        try Told.expect(&recorder, a, .{ true, true, true });
+    }
+}
+
+test "Core: a change of a shown pane that the server dropped has its program or its reports read again (#1333)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    try answerProcess(core, term_block, at_its_prompt);
+    const reads = queued(core, process_method);
+    try droppedBlockEvent(core, term_block, "process_changed");
+    core.requestState();
+    try testing.expect(!try atPrompt(try blockOf(&recorder, a, term_block)));
+    try testing.expectEqual(reads + 1, queued(core, process_method));
+    try answerProcess(core, term_block, at_its_prompt);
+    try testing.expect(try atPrompt(try blockOf(&recorder, a, term_block)));
+    for ([_][]const u8{ "program_status_changed", "program_status_removed" }) |name| {
+        const before = queued(core, read_status);
+        try droppedBlockEvent(core, term_block, name);
+        try testing.expectEqual(before + 1, queued(core, read_status));
+    }
+    // One of another kind reads neither.
+    const asked = .{ queued(core, process_method), queued(core, read_status) };
+    try droppedBlockEvent(core, term_block, "title_changed");
+    try testing.expectEqual(asked, .{ queued(core, process_method), queued(core, read_status) });
+}
+
+test "Core: a pane of a session that is not attached is at no prompt, since nothing would tell of a change (#1333)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    try answerAttach(core, try tabsView(a, "session:a", 1, "window:a1", &.{
+        .{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" },
+    }, false));
+    try answerError(core, try requestId(core, attach_method, "\"session:b\""), "internal");
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try tabsView(a, "session:b", 7, "window:b1", &.{
+        .{ .window = "window:b1", .blocks = &.{"block:b1"}, .focused = "block:b1" },
+    }, true));
+    try answerProcess(core, "block:b1", at_its_prompt);
+    core.requestState();
+    const tab = (try tabsOf(&recorder, a, "session:b"))[0];
+    try testing.expectEqualStrings("zsh", field(tab, "program"));
+    try testing.expect(!try atPrompt(tab));
 }
 
 test "Core: a terminal that stopped is at no prompt until its new shell has answered (#1333)" {
@@ -19484,8 +19587,7 @@ test "OAuth callback consent expires when Rex reports that its caller stopped wa
     try testing.expect(core.callbackReady("callback-request"));
     try performEnded(core, "client:me", "client:cli", "timeout");
     try testing.expect(!core.callbackReady("callback-request"));
-    try testing.expectError(error.Canceled, core.callbackForward(testing.allocator, "callback-request", term_block,
-        .{ .host = "127.0.0.1", .port = 4567, .address = "127.0.0.1", .pid = 77 }));
+    try testing.expectError(error.Canceled, core.callbackForward(testing.allocator, "callback-request", term_block, .{ .host = "127.0.0.1", .port = 4567, .address = "127.0.0.1", .pid = 77 }));
     try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.newBlock));
 }
 
@@ -22797,10 +22899,10 @@ fn deedAsked(core: *Core, call: []const u8, name: []const u8, args: []const u8) 
 }
 
 const deed_names = [_][]const u8{
-    client_actions.select_session,  client_actions.show_keyboard, client_actions.hide_keyboard,
-    client_actions.tab_unread,      client_actions.tab_mute,      client_actions.navigate_back,
-    client_actions.navigate_forward, client_actions.scroll_top,   client_actions.scroll_bottom,
-    client_actions.shells_list,     client_actions.tab_new_shell, client_actions.host_disconnect,
+    client_actions.select_session,   client_actions.show_keyboard, client_actions.hide_keyboard,
+    client_actions.tab_unread,       client_actions.tab_mute,      client_actions.navigate_back,
+    client_actions.navigate_forward, client_actions.scroll_top,    client_actions.scroll_bottom,
+    client_actions.shells_list,      client_actions.tab_new_shell, client_actions.host_disconnect,
 };
 
 /// Args each action's own rule accepts, as the tests ask them: a session for
@@ -23823,8 +23925,7 @@ test "composer: from revision 35, Send and submit goes as one terminal.input and
         const t = try std.Thread.spawn(.{}, ComposerWorker.send, .{ &worker, core, core.composerTarget("session:a", term_block, false) });
         {
             defer t.join();
-            const input = try composerAsks(core, 0, protocol.methods.terminalInput,
-                "\"parts\":[{\"text\":\"\\u001b[200~line\\ntwo\\u001b[201~\"},{\"key\":\"enter\"}]");
+            const input = try composerAsks(core, 0, protocol.methods.terminalInput, "\"parts\":[{\"text\":\"\\u001b[200~line\\ntwo\\u001b[201~\"},{\"key\":\"enter\"}]");
             // 6 + 8 + 6 bytes of text, and Return's one.
             try answer(core, input, "{\"bytes_written\":21}");
         }
@@ -24282,8 +24383,7 @@ test "Core: autoBalanceSplits on: a split that came with a ratio of its own is t
     // follows moves the same border again, still at its own ratio.
     try answerChangedView(core, 3, "window:w", own_ratio_kept_layout);
     core.command("{\"op\":\"split\",\"block\":\"block:b\",\"dir\":\"right\"}");
-    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:b\""),
-        "{\"anchor_id\":\"block:b\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:new\"],\"revision\":4}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:b\""), "{\"anchor_id\":\"block:b\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:new\"],\"revision\":4}");
     try answerChangedView(core, 4, "window:w", split_again_layout);
     try testing.expectEqual(@as(usize, 2), queued(core, protocol.methods.resizePane));
     try testing.expectEqual(@as(i64, 1), try balanceNotices(&recorder, a));
@@ -24299,15 +24399,13 @@ test "Core: autoBalanceSplits on: a split this phone made itself is not told of 
     defer core.destroy();
     core.command(auto_balance_on);
     core.command("{\"op\":\"split\",\"block\":\"block:a\",\"dir\":\"right\"}");
-    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:a\""),
-        "{\"anchor_id\":\"block:a\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":2}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:a\""), "{\"anchor_id\":\"block:a\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":2}");
     // Halves: nothing to move.
     try answerChangedView(core, 2, "window:w", made_halves_layout);
     try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
 
     core.command("{\"op\":\"split\",\"block\":\"block:n\",\"dir\":\"right\"}");
-    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:n\""),
-        "{\"anchor_id\":\"block:n\",\"block_ids\":[\"block:m\"],\"split_ids\":[\"split:m\"],\"revision\":3}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:n\""), "{\"anchor_id\":\"block:n\",\"block_ids\":[\"block:m\"],\"split_ids\":[\"split:m\"],\"revision\":3}");
     // The balance gives the three panes a third each: the split this phone made moves off its half.
     try answerChangedView(core, 3, "window:w", made_thirds_layout);
     const sent_now = try sentResizes(core, a);
@@ -24428,11 +24526,9 @@ fn splitTwiceAndFloatM(recorder: *Recorder) !*Core {
     errdefer core.destroy();
     core.command(auto_balance_on);
     core.command("{\"op\":\"split\",\"block\":\"block:a\",\"dir\":\"right\"}");
-    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:a\""),
-        "{\"anchor_id\":\"block:a\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":2}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:a\""), "{\"anchor_id\":\"block:a\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":2}");
     core.command("{\"op\":\"split\",\"block\":\"block:n\",\"dir\":\"right\"}");
-    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:n\""),
-        "{\"anchor_id\":\"block:n\",\"block_ids\":[\"block:m\"],\"split_ids\":[\"split:m\"],\"revision\":3}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:n\""), "{\"anchor_id\":\"block:n\",\"block_ids\":[\"block:m\"],\"split_ids\":[\"split:m\"],\"revision\":3}");
     try answerChangedView(core, 3, "window:w", made_thirds_layout);
     core.command("{\"op\":\"float\",\"block\":\"block:m\"}");
     try answer(core, try requestId(core, protocol.methods.floatBlock, "\"block:m\""), "{\"layer_id\":\"layer:f\",\"revision\":4}");
@@ -24454,8 +24550,7 @@ test "Core: autoBalanceSplits on: a split this phone made is not told of after a
 
     // A is split again: the balance moves the first split off the third. It is this phone's own, remembered over the switch, and nothing is told.
     core.command("{\"op\":\"split\",\"block\":\"block:a\",\"dir\":\"right\"}");
-    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:a\""),
-        "{\"anchor_id\":\"block:a\",\"block_ids\":[\"block:k\"],\"split_ids\":[\"split:k\"],\"revision\":5}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:a\""), "{\"anchor_id\":\"block:a\",\"block_ids\":[\"block:k\"],\"split_ids\":[\"split:k\"],\"revision\":5}");
     try answerChangedViewLayers(core, 5, "window:w", made_split_again_layout, floated_m);
     try expectBalanceResize(core, a, 2, "block:k", "block:n", 2.0 / 3.0);
     try testing.expectEqual(@as(i64, 0), try balanceNotices(&recorder, a));
@@ -24482,8 +24577,7 @@ test "Core: autoBalanceSplits on: a split this phone made is not told of after t
 
     // A is split again: the balance moves the first split off the third. It is this phone's own, remembered over the lost link, and nothing is told.
     core.command("{\"op\":\"split\",\"block\":\"block:a\",\"dir\":\"right\"}");
-    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:a\""),
-        "{\"anchor_id\":\"block:a\",\"block_ids\":[\"block:k\"],\"split_ids\":[\"split:k\"],\"revision\":5}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:a\""), "{\"anchor_id\":\"block:a\",\"block_ids\":[\"block:k\"],\"split_ids\":[\"split:k\"],\"revision\":5}");
     try answerChangedViewLayers(core, 5, "window:w", made_split_again_layout, floated_m);
     try expectBalanceResize(core, a, 1, "block:k", "block:n", 2.0 / 3.0);
     try testing.expectEqual(@as(i64, 0), try balanceNotices(&recorder, a));
@@ -24524,8 +24618,7 @@ test "Core: autoBalanceSplits on: a split that Undo puts back at its old ratio i
 
     // B is split on this phone: the balance moves the border off the old ratio, and tells nothing.
     core.command("{\"op\":\"split\",\"block\":\"block:b\",\"dir\":\"right\"}");
-    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:b\""),
-        "{\"anchor_id\":\"block:b\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":4}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:b\""), "{\"anchor_id\":\"block:b\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":4}");
     try answerChangedView(core, 4, "window:w", undo_split_again_layout);
     try expectBalanceResize(core, a, 1, "block:a", "block:b", 1.0 / 3.0);
     try testing.expectEqual(@as(i64, 0), try balanceNotices(&recorder, a));
@@ -24565,8 +24658,7 @@ test "Core: autoBalanceSplits on: a split another device made with a ratio of it
         // it again, and the split is told of no more.
         try awayAndBack(core, try tabView(a, 2, own_ratio_kept_layout, ""));
         core.command("{\"op\":\"split\",\"block\":\"block:b\",\"dir\":\"right\"}");
-        try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:b\""),
-            "{\"anchor_id\":\"block:b\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:new\"],\"revision\":3}");
+        try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:b\""), "{\"anchor_id\":\"block:b\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:new\"],\"revision\":3}");
         try answerChangedView(core, 3, "window:w", split_again_layout);
         try expectBalanceResize(core, a, 2, "block:a", "block:b", 1.0 / 3.0);
         try testing.expectEqual(@as(i64, 1), try balanceNotices(&recorder, a));
@@ -24614,8 +24706,7 @@ fn relinkWithView(core: *Core, a: std.mem.Allocator, revision: i64, layout: []co
 /// balance moves A's border off its ratio, to a third. `count` resizes went out in all.
 fn splitTheAskedPane(core: *Core, a: std.mem.Allocator, count: usize) !void {
     core.command("{\"op\":\"split\",\"block\":\"block:n\",\"dir\":\"right\"}");
-    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:n\""),
-        "{\"anchor_id\":\"block:n\",\"block_ids\":[\"block:m\"],\"split_ids\":[\"split:m\"],\"revision\":3}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:n\""), "{\"anchor_id\":\"block:n\",\"block_ids\":[\"block:m\"],\"split_ids\":[\"split:m\"],\"revision\":3}");
     try answerChangedView(core, 3, "window:w", asked_split_again_layout);
     try expectBalanceResize(core, a, count, "block:a", "block:n", 1.0 / 3.0);
 }
@@ -24684,8 +24775,7 @@ test "Core: autoBalanceSplits on: a split Undo puts back at its old ratio is thi
 
     // B is split on this phone: the balance moves the border off the old ratio, and tells nothing.
     core.command("{\"op\":\"split\",\"block\":\"block:b\",\"dir\":\"right\"}");
-    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:b\""),
-        "{\"anchor_id\":\"block:b\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":4}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:b\""), "{\"anchor_id\":\"block:b\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":4}");
     try answerChangedView(core, 4, "window:w", undo_split_again_layout);
     try expectBalanceResize(core, a, 1, "block:a", "block:b", 1.0 / 3.0);
     try testing.expectEqual(@as(i64, 0), try balanceNotices(&recorder, a));
@@ -24699,8 +24789,7 @@ test "Core: a split this phone made that a view of its session no longer has is 
 
     // A is split on this phone, and the answer names the split. No view shows it yet.
     core.command("{\"op\":\"split\",\"block\":\"block:a\",\"dir\":\"right\"}");
-    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:a\""),
-        "{\"anchor_id\":\"block:a\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":2}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:a\""), "{\"anchor_id\":\"block:a\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":2}");
     try testing.expectEqual(@as(usize, 1), core.made_splits.items.len);
 
     // Another device closed N before any view here showed it: the next view has A alone, and the
@@ -24723,8 +24812,7 @@ test "Core: a view older than a split's answer leaves what the answer named for 
     try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":2}");
     const asked_view = (try pendingId(core, .view)).?;
     core.command("{\"op\":\"split\",\"block\":\"block:a\",\"dir\":\"right\"}");
-    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:a\""),
-        "{\"anchor_id\":\"block:a\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":3}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:a\""), "{\"anchor_id\":\"block:a\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":3}");
     try testing.expectEqual(@as(usize, 1), core.made_splits.items.len);
 
     // That view comes now, older than the split: A alone. It was asked before the split was
@@ -24783,8 +24871,7 @@ test "Core: a view of another session leaves the splits this phone made and aske
         defer core.destroy();
         core.command(auto_balance_on);
         core.command("{\"op\":\"split\",\"block\":\"block:a\",\"dir\":\"right\"}");
-        try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:a\""),
-            "{\"anchor_id\":\"block:a\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":2}");
+        try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:a\""), "{\"anchor_id\":\"block:a\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":2}");
 
         // Another session is shown meanwhile, at a revision past the answer's: its view says
         // nothing of `session:a`'s splits.
@@ -24940,8 +25027,7 @@ test "Core: a split asked through its pane's directory is this phone's own too, 
     // The pane is asked first, and `session.new_split` follows its answer: both of this session.
     core.command("{\"op\":\"split\",\"block\":" ++ term ++ ",\"dir\":\"right\"}");
     try answer(core, try requestId(core, pwd_method, term), "{}");
-    try answer(core, try requestId(core, protocol.methods.newSplit, term),
-        "{\"anchor_id\":" ++ term ++ ",\"block_ids\":[\"block:new\"],\"split_ids\":[\"split:pwd\"],\"revision\":3}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, term), "{\"anchor_id\":" ++ term ++ ",\"block_ids\":[\"block:new\"],\"split_ids\":[\"split:pwd\"],\"revision\":3}");
     try testing.expectEqual(@as(usize, 1), core.made_splits.items.len);
     try testing.expectEqualStrings("session:a", core.made_splits.items[0].session);
     try testing.expectEqualStrings("split:pwd", core.made_splits.items[0].id);
@@ -24960,8 +25046,7 @@ test "Core: a pane docked beside an anchor makes a split this phone's own, by th
     try expectRequest(core, "session.move_block",
         \\{"session_id":"session:a","block_id":"block:f","anchor_block_id":"block:c","direction":"horizontal","side":"after"}
     );
-    try answer(core, try requestId(core, protocol.methods.moveBlock, "\"block:f\""),
-        "{\"created_split_id\":\"split:docked\",\"revision\":5}");
+    try answer(core, try requestId(core, protocol.methods.moveBlock, "\"block:f\""), "{\"created_split_id\":\"split:docked\",\"revision\":5}");
     try testing.expectEqual(@as(usize, 1), core.made_splits.items.len);
     try testing.expectEqualStrings("session:a", core.made_splits.items[0].session);
     try testing.expectEqualStrings("split:docked", core.made_splits.items[0].id);
@@ -25067,8 +25152,7 @@ test "Core: a split with a made entry takes no ask, and the one Undo put back ta
     // Tab one's C is split on this phone, and the answer names the split: a made entry, which
     // no view has shown yet. Tab two holds `A | B`.
     core.command("{\"op\":\"split\",\"block\":\"block:c\",\"dir\":\"right\"}");
-    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:c\""),
-        "{\"anchor_id\":\"block:c\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:x\"],\"revision\":2}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:c\""), "{\"anchor_id\":\"block:c\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:x\"],\"revision\":2}");
     try testing.expectEqual(@as(usize, 1), core.made_splits.items.len);
 
     // Tab two's A is dragged to the right of B, and Undo asks it back to the left at 0.3; the
@@ -25095,8 +25179,7 @@ test "Core: a split with a made entry takes no ask, and the one Undo put back ta
     // B is split on this phone in tab two: the balance moves the Undo's border to a third,
     // and tells nothing — the split it moves is this phone's own.
     core.command("{\"op\":\"split\",\"block\":\"block:b\",\"dir\":\"right\"}");
-    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:b\""),
-        "{\"anchor_id\":\"block:b\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":5}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:b\""), "{\"anchor_id\":\"block:b\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":5}");
     try answerTwoTabView(core, a, 5, made_split_x_layout, undo_split_again_layout);
     try expectBalanceResize(core, a, 1, "block:a", "block:b", 1.0 / 3.0);
     try testing.expectEqual(@as(i64, 0), try balanceNotices(&recorder, a));
@@ -25150,8 +25233,7 @@ test "Core: a view the connection before read that shows only another device's s
     // N is split on this phone: the balance moves the border, and tells nothing — the split
     // it moves is this phone's own.
     core.command("{\"op\":\"split\",\"block\":\"block:n\",\"dir\":\"right\"}");
-    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:n\""),
-        "{\"anchor_id\":\"block:n\",\"block_ids\":[\"block:m\"],\"split_ids\":[\"split:m\"],\"revision\":4}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:n\""), "{\"anchor_id\":\"block:n\",\"block_ids\":[\"block:m\"],\"split_ids\":[\"split:m\"],\"revision\":4}");
     try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":4}");
     try answer(core, (try pendingId(core, .view)) orelse return error.NoViewRequest, try tabView(a, 4, asked_split_again_layout, ""));
     try expectBalanceResize(core, a, 1, "block:a", "block:n", 1.0 / 3.0);
@@ -25214,8 +25296,7 @@ test "Core: while an ask stands every split a first view shows is this phone's o
     // and tells nothing — the split it moves is taken as this phone's own, not one the ask
     // named.
     core.command("{\"op\":\"split\",\"block\":\"block:b\",\"dir\":\"right\"}");
-    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:b\""),
-        "{\"anchor_id\":\"block:b\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":5}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:b\""), "{\"anchor_id\":\"block:b\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":5}");
     try answerTwoTabView(core, a, 5, other_split_o_layout, undo_split_again_layout);
     try expectBalanceResize(core, a, 1, "block:a", "block:b", 1.0 / 3.0);
     try testing.expectEqual(@as(i64, 0), try balanceNotices(&recorder, a));
@@ -25224,8 +25305,7 @@ test "Core: while an ask stands every split a first view shows is this phone's o
     // for, and tells nothing either — `split:o` is this phone's own in this window, which is
     // the price of the rule: a notice for it is never told.
     core.command("{\"op\":\"split\",\"block\":\"block:c\",\"dir\":\"right\"}");
-    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:c\""),
-        "{\"anchor_id\":\"block:c\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:cn\"],\"revision\":6}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:c\""), "{\"anchor_id\":\"block:c\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:cn\"],\"revision\":6}");
     try answerTwoTabView(core, a, 6, split_o_again_layout, undo_split_again_layout);
     try expectBalanceResize(core, a, 2, "block:n", "block:o", 2.0 / 3.0);
     try testing.expectEqual(@as(i64, 0), try balanceNotices(&recorder, a));
@@ -25278,8 +25358,7 @@ test "Core: a split request on its way is dropped with the server it was sent to
     , .{second});
     try answer(core, try shownAttachId(core), "{\"view\":" ++ comptime moveView("1", listedTab(other_ratio_layout, panes_ab)) ++ "}}");
     core.command("{\"op\":\"split\",\"block\":\"block:b\",\"dir\":\"right\"}");
-    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:b\""),
-        "{\"anchor_id\":\"block:b\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":2}");
+    try answer(core, try requestId(core, protocol.methods.newSplit, "\"block:b\""), "{\"anchor_id\":\"block:b\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":2}");
     try answerChangedView(core, 2, "window:w", other_split_again_layout);
     try expectBalanceResize(core, a, 1, "block:a", "block:b", 1.0 / 3.0);
     try testing.expectEqual(@as(i64, 1), try balanceNotices(&recorder, a));
@@ -25736,7 +25815,6 @@ test "Core: a new tab with a saved shell is made at once where no pane is known"
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
 
-
 // ------------------------------------------------------- reset terminal (#647)
 
 const reset_method = protocol.methods.terminalReset;
@@ -26131,8 +26209,7 @@ fn liveClearTerminal(core: *Core, desk: *Live, made: Live.Created, shell: i64) !
     const gpa = testing.allocator;
     const current = "VELO-CURRENT";
     // read holds the shell on a known current line instead of an environment-dependent prompt.
-    _ = try desk.callOn(made.session, protocol.methods.terminalWrite, protocol.terminalWrite(gpa, made.session, made.block,
-        "printf 'VELO-SENTINEL\\n'; seq 1 100; printf '\\033[?1000h" ++ current ++ "'; read reply; echo ANSWER-$reply-$$\r"));
+    _ = try desk.callOn(made.session, protocol.methods.terminalWrite, protocol.terminalWrite(gpa, made.session, made.block, "printf 'VELO-SENTINEL\\n'; seq 1 100; printf '\\033[?1000h" ++ current ++ "'; read reply; echo ANSWER-$reply-$$\r"));
     const before = try waitQuiet(core, made.block);
     defer gpa.free(before);
     try testing.expect(std.mem.indexOf(u8, before, "VELO-SENTINEL\n1\n2\n") != null);
@@ -28896,11 +28973,11 @@ fn foreignBlockEvent(core: *Core, block: []const u8, name: []const u8) !void {
 
 /// Every `com.superlogical.terminal` method the core can ask of a pane on its own or for the app.
 const terminal_methods = [_][]const u8{
-    protocol.methods.terminalWrite,     protocol.methods.terminalInput,         protocol.methods.terminalTitle,
-    protocol.methods.terminalProcess,   protocol.methods.terminalProgramStatus, protocol.methods.terminalResumeRecords,
-    protocol.methods.terminalResize,    protocol.methods.terminalSetTheme,      protocol.methods.terminalInputMode,
-    protocol.methods.terminalPwd,       protocol.methods.terminalPorts,         protocol.methods.terminalFormat,
-    protocol.methods.clipboardRead,     protocol.methods.terminalClear,         protocol.methods.terminalReset,
+    protocol.methods.terminalWrite,   protocol.methods.terminalInput,         protocol.methods.terminalTitle,
+    protocol.methods.terminalProcess, protocol.methods.terminalProgramStatus, protocol.methods.terminalResumeRecords,
+    protocol.methods.terminalResize,  protocol.methods.terminalSetTheme,      protocol.methods.terminalInputMode,
+    protocol.methods.terminalPwd,     protocol.methods.terminalPorts,         protocol.methods.terminalFormat,
+    protocol.methods.clipboardRead,   protocol.methods.terminalClear,         protocol.methods.terminalReset,
     protocol.methods.downloadBegin,
 };
 
@@ -31190,7 +31267,7 @@ test "Rex Blocks: Open File sends nothing for a path the viewer does not take, f
     defer core.destroy();
     try onScreen(core, true);
     for ([_][]const u8{
-        "",            "notes.txt",    "./a",           "~user/a",   "C:\\Users\\me\\a.txt",
+        "",            "notes.txt",   "./a",          "~user/a",   "C:\\Users\\me\\a.txt",
         " /etc/hosts", "/tmp/a\u{7}", "/tmp/a\u{85}", "/var/log/", try longPath(a, 1366),
     }) |path| {
         errdefer std.debug.print("{s}\n", .{path});

@@ -8779,7 +8779,9 @@ pub const Core = struct {
                 var buf: [std.fs.max_path_bytes + 1]u8 = undefined;
                 const info = processInfo(&buf, payload orelse .null);
                 // An answer that was on its way when the terminal stopped is the old shell's.
-                entry.at_prompt = !entry.unavailable and tab_meta.atPrompt(payload orelse .null);
+                // One to a read that a newer one follows is of what ran before the change.
+                entry.at_prompt = !entry.unavailable and request_id >= entry.last_process_request and
+                    tab_meta.atPrompt(payload orelse .null);
                 entry.agent = info.agent;
                 entry.process_glyph = info.glyph;
                 if (info.home.len > 0) self.setText(&self.home, info.home);
@@ -8854,8 +8856,11 @@ pub const Core = struct {
             .lead_process => |serial| {
                 const lead = self.leadBySerial(serial) orelse return;
                 lead.process.inflight = false;
-                if (lead.process.again) self.requestLeadProcess(lead);
-                self.setLeadAtPrompt(lead, err == null and tab_meta.atPrompt(payload orelse .null));
+                const newer = lead.process.again;
+                if (newer) self.requestLeadProcess(lead);
+                // Nothing tells of a later change in a session that is not attached (#1333).
+                self.setLeadAtPrompt(lead, !newer and err == null and self.isAttached(lead.session) and
+                    tab_meta.atPrompt(payload orelse .null));
                 if (err != null) return;
                 var buf: [std.fs.max_path_bytes + 1]u8 = undefined;
                 const info = processInfo(&buf, payload orelse .null);
@@ -9327,6 +9332,18 @@ pub const Core = struct {
                     // The snapshot was lost. A minimized row already asked in requestLead.
                     self.setResumeRecord(block, .{});
                     if (self.shownEntry(block)) |entry| if (!entry.minimized_preview) self.requestResume(entry);
+                }
+                // What runs in a shown pane, or its reports, changed unheard: a close goes by both (#1333).
+                if (std.mem.eql(u8, model.str(model.get(payload, "event_type")) orelse "", "block_event")) {
+                    const name = model.str(model.get(payload, "block_event_name")) orelse "";
+                    if (self.shownEntry(block)) |entry| {
+                        if (std.mem.eql(u8, name, "process_changed")) {
+                            self.setAtPrompt(entry, false);
+                            self.requestProcess(entry);
+                        } else if (std.mem.eql(u8, name, "program_status_changed") or std.mem.eql(u8, name, "program_status_removed")) {
+                            self.requestProgramStatus(entry);
+                        }
+                    }
                 }
                 if (std.mem.eql(u8, model.str(model.get(payload, "event_type")) orelse "", "block_event") and
                     std.mem.eql(u8, model.str(model.get(payload, "block_event_name")) orelse "", "title_changed"))
@@ -10250,6 +10267,8 @@ pub const Core = struct {
         };
         if (!entry.shell or entry.unavailable) return;
         if (std.mem.eql(u8, name, "process_changed")) {
+            // Not known until the answer, however long that takes (#1333).
+            self.setAtPrompt(entry, false);
             self.requestProcess(entry);
             if (entry.pane.hidePreedit()) self.checkPreedit(entry);
         } else if (std.mem.eql(u8, name, "program_status_changed") or std.mem.eql(u8, name, "program_status_removed")) {
@@ -11736,7 +11755,10 @@ pub const Core = struct {
         if (self.leads.get(block)) |lead| return self.leadEvent(lead, payload);
         const other = self.beside.get(block) orelse return;
         if (other.reads == .paused) return;
-        if (std.mem.eql(u8, model.str(model.get(payload, "name")) orelse "", "process_changed")) self.requestLeadProcess(other);
+        if (std.mem.eql(u8, model.str(model.get(payload, "name")) orelse "", "process_changed")) {
+            self.setLeadAtPrompt(other, false);
+            self.requestLeadProcess(other);
+        }
     }
 
     /// A followed block sent an event: a lead block of a tab of a session that is not
@@ -11746,6 +11768,7 @@ pub const Core = struct {
         if (lead.reads == .paused) return;
         const name = model.str(model.get(payload, "name")) orelse return;
         if (std.mem.eql(u8, name, "process_changed")) {
+            self.setLeadAtPrompt(lead, false);
             self.requestLeadProcess(lead);
         } else if (std.mem.eql(u8, name, "program_status_changed") or std.mem.eql(u8, name, "program_status_removed")) {
             self.requestLeadStatus(lead);

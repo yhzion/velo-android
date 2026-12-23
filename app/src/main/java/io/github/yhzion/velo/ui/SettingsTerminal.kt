@@ -176,7 +176,7 @@ private fun DefaultFolderRow(host: SettingsHost) {
     val whole = remember { BringIntoViewRequester() }
     val page = LocalPageScroll.current?.state?.viewportSize
     LaunchedEffect(focused, wrong, page) { if (focused) whole.bringIntoView() }
-    Box(Modifier.groupBleed().shownSetting(tag).testTag(tag).fillMaxWidth().bringIntoViewRequester(whole).groupInset().padding(vertical = VeloTheme.space.s12)) {
+    Box(Modifier.groupBleed().shownSetting(tag).testTag("$tag-row").fillMaxWidth().bringIntoViewRequester(whole).groupInset().padding(vertical = VeloTheme.space.s12)) {
         VeloTextField(
             typed, { typed = it },
             Modifier.fillMaxWidth().onFocusChanged {
