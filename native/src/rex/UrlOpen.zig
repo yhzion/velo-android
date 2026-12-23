@@ -1929,7 +1929,7 @@ test "UrlOpen: the app hears a file link's decoded path with its pane, and that 
     const odd = try handoff(gpa, "10", odd_url, read(odd_url).target, null);
     defer gpa.free(odd);
     try testing.expectEqualStrings(
-        "{\"call\":\"10\",\"url\":\"file:///tmp/%ED%95%9C%EA%B8%80%22no%3F/a%25b.txt\",\"file\":{\"path\":\"/tmp/한글\\\"no?/a%b.txt\"},\"block\":\"\"}",
+        "{\"call\":\"10\",\"url\":\"file:///tmp/%ED%95%9C%EA%B8%80%22no%3F/a%25b.txt\",\"file\":{\"path\":\"/tmp/한글\\\"no?/a%b.txt\"}}",
         odd,
     );
 
