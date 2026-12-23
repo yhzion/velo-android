@@ -6,6 +6,7 @@ import android.os.Looper
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.HostConnection
+import io.github.yhzion.velo.core.BlockInfo
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.fidelity.CorePackage
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
@@ -105,6 +106,22 @@ class RemoteFileOpensTest {
         opener.open(conn, "block:one", "/home/me/My Docs/a b.txt", done = { ended = true })
         idleUntil("the answer") { ended }
         assertEquals(listOf("begin block:one /home/me/My Docs/a b.txt - 1"), ShadowVeloCore.downloads)
+    }
+
+    /** A copy of the server's own file is none of the same path on another machine it shows panes of (#1343). */
+    @Test
+    fun aCopyIsKeptForTheMachineOfThePane() {
+        val conn = fakeConnection(context, UiState(status = "connected", server = "velo", session = "s", window = "w", focused = "block:one",
+            blocks = mapOf("block:one" to BlockInfo(), "block:there" to BlockInfo(rexHost = "host:b")))).also { this.conn = it }
+        keep(conn, "/home/u/notes.pdf", "notes.pdf")
+        ShadowVeloCore.downloadBegin = { _, _, _, _ -> """{"status":"error","code":"Timeout"}""" }
+        for (block in listOf("block:one", "block:there")) {
+            var ended = false
+            opener.open(conn, block, "/home/u/notes.pdf", done = { ended = true })
+            idleUntil("the answer for $block") { ended }
+        }
+        assertEquals(listOf("begin block:one /home/u/notes.pdf v1", "begin block:there /home/u/notes.pdf -"),
+            ShadowVeloCore.downloads.map { it.substringBeforeLast(' ') })
     }
 
     @Test

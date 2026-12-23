@@ -620,6 +620,17 @@ the first with `hosts.put`:
   for up to about a minute. Then they fail (`block_unavailable`; `conflict` for a create, with the host's address in the
   message, so Velo shows words of its own).
 
+**A shell made from a pane is on the pane's host (#1343).** The API page names `host` for `session.new_block` alone, but
+the `block` of a layout takes it as well: measured on 2026-12-23 with two isolated servers, the first of 1.1.0-preview.3
+(server API 65) and of 1.0.2-snapshot.3443 (52), `session.new_window`, `session.new_split` and `session.new_layer` each
+made the shell on the second one, in a `cwd` of that machine. A record the server does not know is refused with
+`conflict` and nothing is made; while the second server is silent the answer is an error after some time. A member the
+server does not know is ignored without a word, so Velo sends `host` only where the server named the pane's.
+`Core.shellHost` picks it: the pane's own host, or the server's own machine for a pane that is unavailable, so that a
+shell can still be made when the other host is gone. A file a client asks the phone to open is downloaded through a
+shown terminal of the file's own machine (`Core.filePane`), and refused without one. Rex Blocks stays with the server's
+own machine: its files, its File Browser and Open File, its audio.
+
 `Block.host` keeps the record, and it alone says where a block runs; a `host_id` decides nothing. `Core.paneHost` reads
 it for every block Velo makes for a pane: the dial tunnel of a forward, and the first helper, the stage helper, the
 `com.superlogical.fs.fs` block, the publish helper and the cleanup helper of Upload to Shell Folder. Where the other

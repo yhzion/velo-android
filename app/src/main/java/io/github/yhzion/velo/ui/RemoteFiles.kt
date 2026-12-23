@@ -68,9 +68,14 @@ internal data class RemoteFileAnswer(
  */
 internal fun rememberable(path: String): Boolean = path.startsWith("/")
 
-/** The cache folder of one remote file: the remote's address and the path, hashed. */
-internal fun cacheKey(remote: String, path: String): String {
-    val digest = MessageDigest.getInstance("SHA-256").digest("$remote\n$path".toByteArray())
+/**
+ * The cache folder of one remote file: the remote's address, the machine of it the file is on and the path, hashed.
+ * [rexHost] is that machine, as [io.github.yhzion.velo.core.BlockInfo.rexHost] names the pane's: the same path on
+ * another one is another file (#1343). Null is the server's own, whose copies keep the folder they always had.
+ */
+internal fun cacheKey(remote: String, path: String, rexHost: String? = null): String {
+    val machine = if (rexHost == null) remote else "$remote\n$rexHost"
+    val digest = MessageDigest.getInstance("SHA-256").digest("$machine\n$path".toByteArray())
     return digest.take(16).joinToString("") { "%02x".format(it) }
 }
 

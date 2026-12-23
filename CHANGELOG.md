@@ -4,6 +4,13 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- A new tab, split or floating pane made from a pane that runs on another host of the Rex server now runs on that host too, in the same folder.
+- A file a program asks Velo to open comes from the machine that program runs on. Before, a file of the same path on another machine could open.
+- Rex Blocks: Open File works while the tab overview is open, and so does Split Auto. The overview closes for it.
+- Microphone and speaker in Rex Blocks no longer count one that runs on another host of the server as this server's.
+
 ## 2.58.0 - 2026-12-23
 
 ### Added

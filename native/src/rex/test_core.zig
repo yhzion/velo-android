@@ -30517,6 +30517,7 @@ const HostPane = struct {
     says: []const u8 = "",
     host: ?[]const u8 = null,
     layer: enum { tiled, floating, minimized } = .tiled,
+    creator: []const u8 = "com.superlogical.terminal",
 };
 
 /// A null is as no host, and what a machine calls itself says nothing.
@@ -30534,7 +30535,7 @@ fn hostsView(a: std.mem.Allocator, session: []const u8, revision: i64, panes: []
     while (i > 0) {
         i -= 1;
         const pane_leaf = try std.fmt.allocPrint(a, "{{\"block_id\":\"{s}\"}}", .{panes[i].block});
-        const block = try std.fmt.allocPrint(a, "{{\"block_id\":\"{s}\",\"creator_name\":\"com.superlogical.terminal\",\"owner\":\"client:me\"{s}}}", .{ panes[i].block, panes[i].says });
+        const block = try std.fmt.allocPrint(a, "{{\"block_id\":\"{s}\",\"creator_name\":\"{s}\",\"owner\":\"client:me\"{s}}}", .{ panes[i].block, panes[i].creator, panes[i].says });
         if (panes[i].layer == .tiled) {
             layout = if (layout.len == 0) pane_leaf else try std.fmt.allocPrint(a, "{{\"split\":{{\"direction\":\"horizontal\",\"ratio\":0.5,\"before\":{s},\"after\":{s}}}}}", .{ pane_leaf, layout });
             tiled = if (tiled.len == 0) block else try std.fmt.allocPrint(a, "{s},{s}", .{ block, tiled });
@@ -31068,11 +31069,146 @@ test "Core: a localhost link is of the machine its own pane runs on, whichever s
         const unknown = try lastQueued(core, reply_method);
         defer testing.allocator.free(unknown);
         try testing.expect(std.mem.find(u8, unknown, "Velo does not know yet") != null);
-        // A file goes through the same panes, and says no machine: the pane itself gives it.
-        quietPassed(core);
-        try openRequested(core, "3", "file:///home/me/notes.txt", elsewhere);
-        try expectHanded(shown[0].block, null);
     }
+}
+
+test "Core: a file is downloaded through a shown pane of the machine it is on, and through none of another (#1343)" {
+    const notes = "file:///home/me/notes.txt";
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const session_b = try hostsView(arena.allocator(), "session:b", 1, &.{ pane_on_c, .{ .block = "block:far", .says = says_own }, .{ .block = "block:fb", .says = pane_on_b.says } });
+    for ([_][2]HostPane{ .{ own_pane, pane_on_b }, .{ pane_on_b, own_pane } }) |shown| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try withHostLinks(&recorder, protocol.block_host_revision, &shown);
+        defer core.destroy();
+        defer UrlTaker.reset();
+
+        // The view that tells the machine comes while the server checks that the caller still waits.
+        try openRead(core, "1", notes, "\"session_id\":\"session:b\",\"block_id\":\"block:fb\",");
+        try answerAttach(core, session_b);
+        try answerMark(core);
+        try expectHanded(term_block, null);
+        inline for (.{
+            // No pane is named, as from a shell outside Rex: a file of the server's own machine.
+            .{ "", own_pane.block },
+            .{ "\"session_id\":\"session:b\",\"block_id\":\"block:far\",", own_pane.block },
+            .{ "\"session_id\":\"session:a\",\"block_id\":\"block:own\",", own_pane.block },
+            .{ from_pane, term_block },
+        }) |case| {
+            errdefer std.debug.print("asked with {s}\n", .{case[0]});
+            quietPassed(core);
+            try openRequested(core, "2", notes, case[0]);
+            try expectHanded(case[1], null);
+        }
+        // No shown pane runs on that machine: the same path of another one is another file.
+        UrlTaker.reset();
+        quietPassed(core);
+        try openRequested(core, "3", notes, "\"session_id\":\"session:b\",\"block_id\":\"block:c\",");
+        try testing.expect(UrlTaker.last() == null);
+        try expectReply(core, "3", "refused");
+        try expectQueued(core, reply_method, "runs on the file's machine");
+    }
+}
+
+/// The host a created shell must name, as its layout's block holds it, in the last `method` sent.
+fn expectShellOn(core: *Core, method: []const u8, host: ?[]const u8, cwd: ?[]const u8) !void {
+    var buf: [256]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buf);
+    try w.writeAll("\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\"");
+    if (host) |record| try w.print(",\"host\":\"{s}\"", .{record});
+    if (cwd) |dir| try w.print(",\"options\":{{\"cwd\":\"{s}\"}}", .{dir});
+    try w.writeAll("}},\"focus\":true");
+    const text = try lastQueued(core, method);
+    defer testing.allocator.free(text);
+    if (std.mem.find(u8, text, w.buffered()) != null) return;
+    std.debug.print("{s} does not hold {s}\n", .{ text, w.buffered() });
+    return error.TestExpectedEqual;
+}
+
+test "Core: a tab, a split and a floating pane made from a pane run on that pane's own machine, in its folder there (#1343)" {
+    for ([_][2]HostPane{ .{ pane_on_b, own_pane }, .{ own_pane, pane_on_b } }) |shown| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try withHosts(&recorder, protocol.block_host_revision, &shown);
+        defer core.destroy();
+        core.new_layer_offered = true;
+        const from = shown[0];
+        var quoted: [32]u8 = undefined;
+        const asked = try std.fmt.bufPrint(&quoted, "\"{s}\"", .{from.block});
+        var split: [96]u8 = undefined;
+        var revision: i64 = 2;
+        for ([_]struct { op: []const u8, method: []const u8 }{
+            .{ .op = "{\"op\":\"newWindow\"}", .method = "session.new_window" },
+            .{ .op = "{\"op\":\"newFloating\"}", .method = "session.new_layer" },
+            .{ .op = try std.fmt.bufPrint(&split, "{{\"op\":\"split\",\"block\":\"{s}\",\"dir\":\"right\"}}", .{from.block}), .method = "session.new_split" },
+        }) |made| {
+            errdefer std.debug.print("{s} from {s}\n", .{ made.method, from.block });
+            core.command(made.op);
+            const id = try requestId(core, pwd_method, asked);
+            // The view the host was read from goes while the pane is asked for its folder.
+            try answerHosts(core, revision, &shown);
+            revision += 1;
+            try answer(core, id, "{\"pwd\":\"/srv/there\"}");
+            try expectShellOn(core, made.method, from.host, "/srv/there");
+        }
+        // The other pane of the tab, by its name: its own machine, whichever is in focus.
+        core.command(if (from.host == null) "{\"op\":\"split\",\"block\":\"block:t\",\"dir\":\"below\"}" else "{\"op\":\"split\",\"block\":\"block:own\",\"dir\":\"below\"}");
+        var second: [32]u8 = undefined;
+        try answer(core, try requestId(core, pwd_method, try std.fmt.bufPrint(&second, "\"{s}\"", .{shown[1].block})), "{}");
+        try expectShellOn(core, "session.new_split", shown[1].host, null);
+        try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    }
+}
+
+test "Core: a new tab beside a block that is no shell is on its machine, and one beside an unavailable pane on the server's own (#1343)" {
+    const viewer: HostPane = .{ .block = "block:v", .says = ",\"host\":\"host:b\"", .host = "host:b", .creator = "com.superlogical.viewer" };
+    const lost: HostPane = .{ .block = "block:l", .says = ",\"host\":\"host:b\",\"availability\":{\"state\":\"unavailable\"}" };
+    for ([_]struct { pane: HostPane, host: ?[]const u8 }{ .{ .pane = viewer, .host = "host:b" }, .{ .pane = lost, .host = null } }) |case| {
+        errdefer std.debug.print("from {s}\n", .{case.pane.block});
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try withHosts(&recorder, protocol.block_host_revision, &.{case.pane});
+        defer core.destroy();
+        core.new_layer_offered = true;
+        core.command("{\"op\":\"newWindow\"}");
+        try expectShellOn(core, "session.new_window", case.host, null);
+        core.command("{\"op\":\"newFloating\"}");
+        try expectShellOn(core, "session.new_layer", case.host, null);
+        var split: [96]u8 = undefined;
+        core.command(try std.fmt.bufPrint(&split, "{{\"op\":\"split\",\"block\":\"{s}\",\"dir\":\"right\"}}", .{case.pane.block}));
+        try expectShellOn(core, "session.new_split", case.host, null);
+        try testing.expectEqual(@as(usize, 0), queued(core, pwd_method));
+    }
+}
+
+test "Core: a shell that another machine did not start is told in Velo's words, and one of the server's own in the server's (#1343)" {
+    for ([_]HostPane{ pane_on_b, own_pane }) |from| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try withHosts(&recorder, protocol.block_host_revision, &.{from});
+        defer core.destroy();
+        core.command("{\"op\":\"newWindow\"}");
+        var quoted: [32]u8 = undefined;
+        try answer(core, try requestId(core, pwd_method, try std.fmt.bufPrint(&quoted, "\"{s}\"", .{from.block})), "{}");
+        try answerError(core, try requestId(core, "session.new_window", "\"session:a\""), "conflict");
+        try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+        const there = "The pane runs on another machine, and Rex could not start a shell there. It may be out of reach.";
+        try testing.expectEqualStrings(if (from.host == null) "no" else there, recorder.messages.items[0]);
+    }
+}
+
+test "Core: a new tab in a session that is only followed is on the machine of its focused pane (#1343)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withHosts(&recorder, protocol.block_host_revision, &.{own_pane});
+    defer core.destroy();
+    try answerAttach(core, try hostsView(arena.allocator(), "session:b", 1, &.{pane_on_c}));
+    core.command("{\"op\":\"newWindow\",\"session\":\"session:b\"}");
+    try answer(core, try requestId(core, pwd_method, "\"block:c\""), "{\"pwd\":\"/srv/c\"}");
+    try expectShellOn(core, "session.new_window", "host:c", "/srv/c");
 }
 
 test "Core: a server that does not name hosts is taken at its word for a pane no view tells of (#1330)" {

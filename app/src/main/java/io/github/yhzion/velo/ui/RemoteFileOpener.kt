@@ -93,11 +93,12 @@ internal class RemoteFileOpener private constructor(private val context: Context
             return
         }
         val remote = conn.url
+        val rexHost = conn.state.blocks[block]?.rexHost
         Log.i(TAG, "asked for a file")
         val worker = Thread({
             var outcome: Outcome = Outcome.Failed("the copy could not be saved")
             try {
-                outcome = fetch(conn, remote, block, path, generation)
+                outcome = fetch(conn, remote, rexHost, block, path, generation)
             } catch (e: Throwable) {
                 Log.w(TAG, "the download failed", e)
             } finally {
@@ -158,8 +159,8 @@ internal class RemoteFileOpener private constructor(private val context: Context
     }
 
     /** On the download's thread. */
-    private fun fetch(conn: HostConnection, remote: String, block: String, path: String, generation: Long): Outcome {
-        val known = if (rememberable(path)) synchronized(cacheLock) { cached(remote, path) } else null
+    private fun fetch(conn: HostConnection, remote: String, rexHost: String?, block: String, path: String, generation: Long): Outcome {
+        val known = if (rememberable(path)) synchronized(cacheLock) { cached(remote, path, rexHost) } else null
         val answer = conn.downloadBegin(block, path, known?.version, generation)
         when {
             answer.isNoFile -> return Outcome.NoFile
@@ -172,7 +173,7 @@ internal class RemoteFileOpener private constructor(private val context: Context
         }
         val absolute = answer.path ?: path
         val version = answer.version
-        if (version != null) synchronized(cacheLock) { cached(remote, absolute) }?.takeIf { it.version == version }?.let {
+        if (version != null) synchronized(cacheLock) { cached(remote, absolute, rexHost) }?.takeIf { it.version == version }?.let {
             // The copy here is current. An unused ticket would keep the file open on the server.
             val released = conn.downloadRelease(answer.ticket, generation)
             Log.i(TAG, "opened the copy kept for this version" + if (released) "" else "; its stream was not ended")
@@ -203,7 +204,7 @@ internal class RemoteFileOpener private constructor(private val context: Context
         Log.i(TAG, "downloaded $size bytes")
         return synchronized(cacheLock) {
             // A copy without a version is not kept for later: the file was changing, or the server can't tell.
-            val dir = if (version != null) File(root, cacheKey(remote, absolute)) else File(root, "once-${System.nanoTime()}")
+            val dir = if (version != null) File(root, cacheKey(remote, absolute, rexHost)) else File(root, "once-${System.nanoTime()}")
             dir.deleteRecursively()
             val file = File(File(dir, FILE), name)
             file.parentFile?.mkdirs()
@@ -219,9 +220,9 @@ internal class RemoteFileOpener private constructor(private val context: Context
 
     private class Cached(val version: String, val file: File)
 
-    /** The copy kept for [path] of [remote], if any. Under [cacheLock]. */
-    private fun cached(remote: String, path: String): Cached? {
-        val dir = File(root, cacheKey(remote, path))
+    /** The copy kept for [path] on the machine [rexHost] of [remote] ([cacheKey]), if any. Under [cacheLock]. */
+    private fun cached(remote: String, path: String, rexHost: String?): Cached? {
+        val dir = File(root, cacheKey(remote, path, rexHost))
         val version = runCatching { File(dir, VERSION).readText() }.getOrNull() ?: return null
         val file = File(dir, FILE).listFiles()?.singleOrNull()?.takeIf { it.isFile } ?: return null
         dir.setLastModified(System.currentTimeMillis())

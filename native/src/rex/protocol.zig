@@ -410,7 +410,7 @@ pub fn createSession(gpa: Allocator, label: ?[]const u8, cwd: ?[]const u8, key: 
     b.beginArray();
     b.begin();
     b.key("layout");
-    shellLayout(&b, cwd, null);
+    shellLayout(&b, null, cwd, null);
     b.end();
     b.endArray();
     b.end();
@@ -456,7 +456,8 @@ pub fn streamConnect(gpa: Allocator, session: Id, block: Id, data_ref: []const u
 pub const tunnel_dial = "com.superlogical.tunnel.dial";
 
 /// The other host of the server that a `session.new_block` runs its block on, by the server's
-/// record of it (`model.Block.host`). Without one the server runs the block itself (#1330).
+/// record of it (`model.Block.host`). Without one the server runs the block itself (#1330). A
+/// block of a layout takes the same field (`shellLayout`).
 fn onHost(b: *Builder, rex_host: ?Id) void {
     if (rex_host) |record| b.field("host", record);
 }
@@ -497,9 +498,9 @@ pub fn splitSide(direction: SplitDirection) []const u8 {
 }
 
 /// `session.new_split`: insert and focus one shell on the chosen side of the anchor,
-/// started in `cwd` when it is given. Without one the server starts the shell in the
+/// on `rex_host` (`onHost`), started in `cwd` when it is given. Without one the server starts the shell in the
 /// account's home directory. `key` is the request's `idempotency_key` (#796).
-pub fn newSplit(gpa: Allocator, session: Id, anchor_block: Id, direction: SplitDirection, cwd: ?[]const u8, key: []const u8) Allocator.Error![]u8 {
+pub fn newSplit(gpa: Allocator, session: Id, rex_host: ?Id, anchor_block: Id, direction: SplitDirection, cwd: ?[]const u8, key: []const u8) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
@@ -509,7 +510,7 @@ pub fn newSplit(gpa: Allocator, session: Id, anchor_block: Id, direction: SplitD
     b.field("side", splitSide(direction));
     b.field("idempotency_key", key);
     b.key("layout");
-    shellLayout(&b, cwd, null);
+    shellLayout(&b, rex_host, cwd, null);
     b.fieldValue("focus", true);
     b.end();
     return b.finish();
@@ -663,18 +664,19 @@ pub fn focusBlock(gpa: Allocator, session: Id, block: Id) Allocator.Error![]u8 {
 /// the server starts the shell in the account's home directory. `key` is the request's
 /// `idempotency_key` (#796).
 pub fn newWindow(gpa: Allocator, session: Id, cwd: ?[]const u8, key: []const u8) Allocator.Error![]u8 {
-    return newWindowWith(gpa, session, cwd, null, key);
+    return newWindowWith(gpa, session, null, cwd, null, key);
 }
 
-/// `newWindow` whose block runs `start` in place of the host's default shell (#672).
-pub fn newWindowWith(gpa: Allocator, session: Id, cwd: ?[]const u8, start: ?TabStart, key: []const u8) Allocator.Error![]u8 {
+/// `newWindow` whose block runs on `rex_host` (`onHost`), and runs `start` in place of the
+/// host's default shell (#672).
+pub fn newWindowWith(gpa: Allocator, session: Id, rex_host: ?Id, cwd: ?[]const u8, start: ?TabStart, key: []const u8) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
     b.field("session_id", session);
     b.field("idempotency_key", key);
     b.key("layout");
-    shellLayout(&b, cwd, start);
+    shellLayout(&b, rex_host, cwd, start);
     b.fieldValue("focus", true);
     b.end();
     return b.finish();
@@ -682,9 +684,9 @@ pub fn newWindowWith(gpa: Allocator, session: Id, cwd: ?[]const u8, start: ?TabS
 
 /// `session.new_layer` holding one shell in a floating layer of tab `window` (the session's
 /// active tab when null) at `bounds` (`[x, y, w, h]`, fractions of the window, as
-/// `floatBlock`'s), started in `cwd` when it is given, as `newWindow`'s. The new shell takes
+/// `floatBlock`'s), on `rex_host` (`onHost`), started in `cwd` when it is given, as `newWindow`'s. The new shell takes
 /// the focus, and with it the tab. `key` is the request's `idempotency_key` (#796).
-pub fn newLayer(gpa: Allocator, session: Id, window: ?Id, bounds: [4]f64, cwd: ?[]const u8, key: []const u8) Allocator.Error![]u8 {
+pub fn newLayer(gpa: Allocator, session: Id, rex_host: ?Id, window: ?Id, bounds: [4]f64, cwd: ?[]const u8, key: []const u8) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
@@ -696,7 +698,7 @@ pub fn newLayer(gpa: Allocator, session: Id, window: ?Id, bounds: [4]f64, cwd: ?
     b.endArray();
     b.field("idempotency_key", key);
     b.key("layout");
-    shellLayout(&b, cwd, null);
+    shellLayout(&b, rex_host, cwd, null);
     b.fieldValue("focus", true);
     b.end();
     return b.finish();
@@ -713,7 +715,7 @@ pub const new_layer_check_session = "session:none";
 /// the server looks a valid session id up before the method, so an unknown method answers
 /// `session_not_found` too.
 pub fn newLayerCheck(gpa: Allocator, bounds: [4]f64, key: []const u8) Allocator.Error![]u8 {
-    return newLayer(gpa, new_layer_check_session, null, bounds, null, key);
+    return newLayer(gpa, new_layer_check_session, null, null, bounds, null, key);
 }
 
 /// Whether the server has a method, from its answer to a call of it whose session id is no
@@ -1746,11 +1748,18 @@ pub fn portsAnswer(arena: Allocator, payload: ?json.Value) PortsAnswer {
 /// does not expand `~`, and any other path, or one to no folder, starts the shell in the home
 /// directory (measured on 1.0.1 and 1.1.0-preview.3, #1335). With `start` the block runs that
 /// shell or command line ([TabStart]) in place of the default one.
-fn shellLayout(b: *Builder, cwd: ?[]const u8, start: ?TabStart) void {
+///
+/// With `rex_host` the shell is one of that host, and `cwd` a folder there. The API page names
+/// `host` for `session.new_block` alone, but a layout's block takes it too: measured with two
+/// servers on 1.0.2-snapshot.3443 (revision 52) and 1.1.0-preview.3 (revision 65), for a tab, a
+/// split and a floating layer (#1343). A host the server does not reach refuses the request with
+/// `conflict`, and nothing is made.
+fn shellLayout(b: *Builder, rex_host: ?Id, cwd: ?[]const u8, start: ?TabStart) void {
     b.begin();
     b.key("block");
     b.begin();
     b.field("flavor", shell_flavor);
+    onHost(b, rex_host);
     if (cwd != null or start != null) {
         b.key("options");
         b.begin();
@@ -1770,6 +1779,12 @@ fn shellLayout(b: *Builder, cwd: ?[]const u8, start: ?TabStart) void {
     }
     b.end();
     b.end();
+}
+
+/// Whether `payload`, a request made here, holds a `shellLayout` on another host. A text in it cannot
+/// look like one: its quotes are written escaped.
+pub fn shellOnHost(payload: []const u8) bool {
+    return std.mem.find(u8, payload, "\"flavor\":\"" ++ shell_flavor ++ "\",\"host\":") != null;
 }
 
 /// JSON object writer over an allocating buffer. Writes can only fail by running out of

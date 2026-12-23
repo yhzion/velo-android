@@ -1278,7 +1278,7 @@ test "payload builders: documented field names" {
         .{ .left, "horizontal", "before" }, .{ .right, "horizontal", "after" },
         .{ .above, "vertical", "before" },  .{ .below, "vertical", "after" },
     }) |case| {
-        const p = try parseValue(a, try protocol.newSplit(a, session_id, block_a, case[0], null, create_key));
+        const p = try parseValue(a, try protocol.newSplit(a, session_id, null, block_a, case[0], null, create_key));
         try expectFields(p, &.{ "session_id", "anchor_id", "direction", "side", "idempotency_key", "layout", "focus" });
         try expectStr(p, "session_id", session_id);
         try expectStr(p, "anchor_id", block_a);
@@ -1292,7 +1292,7 @@ test "payload builders: documented field names" {
     }
     {
         // With a directory the shell starts there, keeping session, anchor, direction and side.
-        const with_cwd = try protocol.newSplit(a, session_id, block_a, .below, "/tmp", create_key);
+        const with_cwd = try protocol.newSplit(a, session_id, null, block_a, .below, "/tmp", create_key);
         try testing.expectEqualStrings(
             "{\"session_id\":\"" ++ session_id ++ "\",\"anchor_id\":\"" ++ block_a ++
                 "\",\"direction\":\"vertical\",\"side\":\"after\"," ++
@@ -1312,7 +1312,7 @@ test "payload builders: documented field names" {
                 "\",\"direction\":\"vertical\",\"side\":\"after\"," ++
                 "\"idempotency_key\":\"" ++ create_key ++ "\"," ++
                 "\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\"}},\"focus\":true}",
-            try protocol.newSplit(a, session_id, block_a, .below, null, create_key),
+            try protocol.newSplit(a, session_id, null, block_a, .below, null, create_key),
         );
     }
     {
@@ -1513,7 +1513,7 @@ test "builders survive allocation failure without leaking" {
 }
 
 fn buildAll(gpa: std.mem.Allocator) !void {
-    const payload = try protocol.newSplit(gpa, session_id, block_a, .below, "/tmp", create_key);
+    const payload = try protocol.newSplit(gpa, session_id, null, block_a, .below, "/tmp", create_key);
     defer gpa.free(payload);
     const req = try protocol.request(gpa, 3, protocol.methods.newSplit, payload);
     defer gpa.free(req);
@@ -2502,9 +2502,9 @@ test "every create builder writes the idempotency_key it is given, and only that
         .{ .name = "session.create without a label", .payload = try protocol.createSession(a, null, null, create_key), .fields = &.{ "idempotency_key", "initial_windows" } },
         .{ .name = "session.create in a folder", .payload = try protocol.createSession(a, null, "/srv", create_key), .fields = &.{ "idempotency_key", "initial_windows" } },
         .{ .name = "session.new_window", .payload = try protocol.newWindow(a, session_id, null, create_key), .fields = &.{ "session_id", "idempotency_key", "layout", "focus" } },
-        .{ .name = "session.new_window with a start", .payload = try protocol.newWindowWith(a, session_id, "/srv", .{ .shell = "fish" }, create_key), .fields = &.{ "session_id", "idempotency_key", "layout", "focus" } },
-        .{ .name = "session.new_split", .payload = try protocol.newSplit(a, session_id, block_a, .below, null, create_key), .fields = &.{ "session_id", "anchor_id", "direction", "side", "idempotency_key", "layout", "focus" } },
-        .{ .name = "session.new_layer", .payload = try protocol.newLayer(a, session_id, window_id, bounds, null, create_key), .fields = &.{ "session_id", "window_id", "bounds", "idempotency_key", "layout", "focus" } },
+        .{ .name = "session.new_window with a start", .payload = try protocol.newWindowWith(a, session_id, null, "/srv", .{ .shell = "fish" }, create_key), .fields = &.{ "session_id", "idempotency_key", "layout", "focus" } },
+        .{ .name = "session.new_split", .payload = try protocol.newSplit(a, session_id, null, block_a, .below, null, create_key), .fields = &.{ "session_id", "anchor_id", "direction", "side", "idempotency_key", "layout", "focus" } },
+        .{ .name = "session.new_layer", .payload = try protocol.newLayer(a, session_id, null, window_id, bounds, null, create_key), .fields = &.{ "session_id", "window_id", "bounds", "idempotency_key", "layout", "focus" } },
         .{ .name = "session.new_layer of the method check", .payload = try protocol.newLayerCheck(a, bounds, create_key), .fields = &.{ "session_id", "bounds", "idempotency_key", "layout", "focus" } },
         .{ .name = "session.new_window of a dock tab", .payload = try protocol.newDockTab(a, session_id, create_key), .fields = &.{ "session_id", "idempotency_key", "focus", "layout" } },
         .{ .name = "session.new_block of a tunnel", .payload = try protocol.newTunnel(a, session_id, null, "localhost", 8080, 47111, create_key), .fields = &.{ "session_id", "flavor", "idempotency_key", "options" } },

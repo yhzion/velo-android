@@ -760,8 +760,8 @@ fn refuse(code: Code, message: []const u8) Verdict {
 /// What the app hears of a request it opens, as JSON: `{"call","url"}`, and for a loopback
 /// link `"loopback":{"scheme","host","port","rest"}` with the host in lower case and
 /// `"block"`, the pane of the remote the forward is made for; for a file link `"file":{"path"}`
-/// with the path decoded, the path the remote is asked for, and `"block"`, the pane the
-/// download goes through; for a mail link `"mail":true`. A loopback link of another host of the
+/// with the path decoded, the path the remote is asked for, and once it is handed over `"block"`,
+/// the pane the download goes through (`withPane`); for a mail link `"mail":true`. A loopback link of another host of the
 /// server names it too, once it is handed over (`withHost`).
 pub fn handoff(gpa: Allocator, call: []const u8, url: []const u8, target: Target, pane: ?[]const u8) Allocator.Error![]u8 {
     var host_buf: [max_host_bytes]u8 = undefined;
@@ -774,7 +774,7 @@ pub fn handoff(gpa: Allocator, call: []const u8, url: []const u8, target: Target
         .file => |f| {
             const path = try unescape(gpa, f.path);
             defer gpa.free(path);
-            return json.Stringify.valueAlloc(gpa, .{ .call = call, .url = url, .file = .{ .path = path }, .block = pane orelse "" }, .{});
+            return json.Stringify.valueAlloc(gpa, .{ .call = call, .url = url, .file = .{ .path = path } }, .{});
         },
         .loopback => |l| json.Stringify.valueAlloc(gpa, .{
             .call = call,
@@ -789,6 +789,12 @@ pub fn handoff(gpa: Allocator, call: []const u8, url: []const u8, target: Target
 /// port the link names, by the server's record of it (#1330). Caller frees.
 pub fn withHost(gpa: Allocator, handed: []const u8, rex_host: []const u8) Allocator.Error![]u8 {
     return std.fmt.allocPrint(gpa, "{s},\"rexHost\":{f}}}", .{ handed[0 .. handed.len - 1], json.fmt(rex_host, .{}) });
+}
+
+/// `handed`, a file link's `handoff`, with `"block"`: the pane the download goes through, one of the
+/// machine the file is on (#1343). Caller frees.
+pub fn withPane(gpa: Allocator, handed: []const u8, pane: []const u8) Allocator.Error![]u8 {
+    return std.fmt.allocPrint(gpa, "{s},\"block\":{f}}}", .{ handed[0 .. handed.len - 1], json.fmt(pane, .{}) });
 }
 
 /// [path] with its percent escapes decoded, in memory of `gpa`. Caller frees.
@@ -1909,7 +1915,10 @@ test "UrlOpen: the app hears the call, the link, and a loopback link's parts" {
 test "UrlOpen: the app hears a file link's decoded path with its pane, and that a link is mail (#791)" {
     const gpa = testing.allocator;
     const file_url = "file://localhost/home/u/my%20notes.pdf#page=2";
-    const file = try handoff(gpa, "9", file_url, read(file_url).target, "block:t");
+    const asked = try handoff(gpa, "9", file_url, read(file_url).target, "block:t");
+    defer gpa.free(asked);
+    try testing.expect(std.mem.find(u8, asked, "block") == null);
+    const file = try withPane(gpa, asked, "block:t");
     defer gpa.free(file);
     try testing.expectEqualStrings(
         "{\"call\":\"9\",\"url\":\"file://localhost/home/u/my%20notes.pdf#page=2\",\"file\":{\"path\":\"/home/u/my notes.pdf\"},\"block\":\"block:t\"}",

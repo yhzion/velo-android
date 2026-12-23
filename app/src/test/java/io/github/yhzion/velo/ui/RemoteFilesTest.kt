@@ -68,6 +68,10 @@ class RemoteFilesTest {
         assertEquals(key, cacheKey("https://workstation.example.net", "/home/me/a.png"))
         assertNotEquals(key, cacheKey("https://other.example.net", "/home/me/a.png"))
         assertNotEquals(key, cacheKey("https://workstation.example.net", "/home/me/b.png"))
+        // The same path on another machine of the remote is another file (#1343).
+        val there = cacheKey("https://workstation.example.net", "/home/me/a.png", "host:b")
+        assertNotEquals(key, there)
+        assertNotEquals(there, cacheKey("https://workstation.example.net", "/home/me/a.png", "host:c"))
         assertTrue(key.matches(Regex("[0-9a-f]{32}")))
     }
 

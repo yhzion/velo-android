@@ -1072,16 +1072,17 @@ const Pending = union(enum) {
     /// `com.superlogical.terminal.pwd` of the focused pane before `session.new_window` makes
     /// a tab there, or `session.new_layer` a floating pane in tab `window` when `floating`
     /// (#664; "": the active tab). `cwd` is the directory the pane's tab shows, sent when the
-    /// answer names none; `tag` is the number the intent was sent with (#634); `start` is what
+    /// answer names none, and `rex_host` the host both are on (#1343; "": the server's own machine);
+    /// `tag` is the number the intent was sent with (#634); `start` is what
     /// the tab runs in place of the default shell (#672). Owned.
-    new_tab_pwd: struct { session: []u8, cwd: []u8, tag: ?i64, floating: bool, window: []u8, start: ?protocol.TabStart },
+    new_tab_pwd: struct { session: []u8, rex_host: []u8, cwd: []u8, tag: ?i64, floating: bool, window: []u8, start: ?protocol.TabStart },
     /// `session.new_window` of the intent `newWindow`: the tab it makes is told to the app by the id its answer
     /// names, for the number `tag` the intent was sent with (`Host.onCreated`). Owned.
     new_tab: struct { session: []u8, tag: ?i64 },
     /// `com.superlogical.terminal.pwd` of the anchor pane before `session.new_split` splits
-    /// it. `cwd` is the directory Velo keeps for the pane, sent when the answer names none.
-    /// Owned.
-    new_split_pwd: struct { session: []u8, anchor: []u8, direction: protocol.SplitDirection, cwd: []u8 },
+    /// it. `cwd` is the directory Velo keeps for the pane, sent when the answer names none, and
+    /// `rex_host` is as for `new_tab_pwd`. Owned.
+    new_split_pwd: struct { session: []u8, anchor: []u8, rex_host: []u8, direction: protocol.SplitDirection, cwd: []u8 },
     /// `session.new_split`, or `session.move_block` of a pane docked beside an anchor (intent
     /// `dock`), with the session it may make a split in (its id): its answer names the splits
     /// it made (`splitMade`). Owned.
@@ -1751,6 +1752,7 @@ const PortsWatch = struct {
 };
 
 const too_old_message = "This remote's Rex server is too old to forward ports.";
+const no_shell_there = "The pane runs on another machine, and Rex could not start a shell there. It may be out of reach.";
 const other_host_message = "The pane runs on another machine, and Rex could not forward a port from it.";
 
 /// The connections one forward serves at a time. Any app on the phone can connect to its
@@ -2794,16 +2796,18 @@ pub const Core = struct {
                 self.sendCommand(protocol.methods.resizePane, protocol.resizePane(gpa, session, resize)),
             .balance_splits => |window| if (self.sessionForCommand()) |session| self.balanceSplits(session, window, false),
             .split => |s| if (self.sessionForCommand()) |session| {
+                const rex_host = self.shellHost(session, s.block) catch return;
+                defer if (rex_host) |record| gpa.free(record);
                 // A block of another creator has no directory to ask: split at once, as below (#1220).
                 if (self.shellEntry(s.block) != null or (self.stashed.contains(s.block) and !self.knownUnavailable(s.block))) {
                     var buf: [2 * (std.fs.max_path_bytes + 1)]u8 = undefined;
                     const cwd = self.newTabCwd(s.block, &buf);
-                    self.askNewSplit(session, s.block, s.direction, cwd);
+                    self.askNewSplit(session, s.block, rex_host, s.direction, cwd);
                 } else {
                     // A pane the core does not know gets its split at once, in the home directory.
                     const request = self.next_id;
                     const asked = self.splitAsked(session);
-                    const payload = protocol.newSplit(gpa, session, s.block, s.direction, null, &self.createKey());
+                    const payload = protocol.newSplit(gpa, session, rex_host, s.block, s.direction, null, &self.createKey());
                     if (!self.sendCreate(protocol.methods.newSplit, payload, asked)) freePending(gpa, asked);
                     self.expectBalance(request, s.block, true);
                 }
@@ -2866,9 +2870,11 @@ pub const Core = struct {
                 var buf: [2 * (std.fs.max_path_bytes + 1)]u8 = undefined;
                 const focused = self.newTabPane(n.session);
                 const cwd = if (focused) |block| self.newTabCwd(block, &buf) else null;
+                const rex_host = self.shellHost(n.session, self.focusedPaneOf(n.session)) catch return;
+                defer if (rex_host) |record| gpa.free(record);
                 if (self.sessionFor(n.session)) |session| {
                     // A pane the core does not know gets its tab at once, in the home directory.
-                    if (focused) |block| self.askNewTab(session, block, cwd, n.tag, false, null, n.start) else self.sendNewTab(session, null, n.tag, n.start);
+                    if (focused) |block| self.askNewTab(session, block, rex_host, cwd, n.tag, false, null, n.start) else self.sendNewTab(session, rex_host, null, n.tag, n.start);
                 }
             },
             .new_floating => |named| {
@@ -2876,13 +2882,15 @@ pub const Core = struct {
                 if (self.new_layer_offered != true) return self.noteError("unsupported", "this server cannot open a new floating pane");
                 var buf: [2 * (std.fs.max_path_bytes + 1)]u8 = undefined;
                 const asked = named orelse self.newTabPane(session);
+                const rex_host = self.shellHost(session, named orelse self.focusedPaneOf(session)) catch return;
+                defer if (rex_host) |record| gpa.free(record);
                 // The tab is named now: one picked before the pane answers does not get the layer.
                 const tab = self.floatingTab(session, asked);
                 // Without a pane the core knows, the floating pane comes at once, in the home directory.
                 if (asked) |block|
-                    self.askNewTab(session, block, self.newTabCwd(block, &buf), null, true, tab, null)
+                    self.askNewTab(session, block, rex_host, self.newTabCwd(block, &buf), null, true, tab, null)
                 else
-                    _ = self.sendCreate(protocol.methods.newLayer, protocol.newLayer(gpa, session, tab, float_move.floated, null, &self.createKey()), .command);
+                    _ = self.sendCreate(protocol.methods.newLayer, protocol.newLayer(gpa, session, rex_host, tab, float_move.floated, null, &self.createKey()), .command);
             },
             // Sent with the `session.view` that showing another session asks, not after its
             // answer: whichever the server runs first, the view this core ends on is the one
@@ -4804,85 +4812,78 @@ pub const Core = struct {
     /// `floating`, where the shell of `block` last reported it was, as the desktop app does:
     /// the pane is asked first, and `session.new_window` or `session.new_layer` follows with
     /// that directory, or with `cwd` when the answer names none. A new tab runs `start` when given (#672).
-    fn askNewTab(self: *Core, session: []const u8, block: []const u8, cwd: ?[]const u8, tag: ?i64, floating: bool, window: ?[]const u8, start: ?protocol.TabStart) void {
+    /// Either is on `rex_host` (`shellHost`): the directory is one of that machine.
+    fn askNewTab(self: *Core, session: []const u8, block: []const u8, rex_host: ?model.Id, cwd: ?[]const u8, tag: ?i64, floating: bool, window: ?[]const u8, start: ?protocol.TabStart) void {
         const gpa = self.gpa;
         // A block of another creator has no directory to ask (#1220): the tab, or the floating
         // pane, comes at once in the home directory, as for a pane the core does not know.
         if (self.knownNoShell(block) or self.knownUnavailable(block)) {
-            if (!floating) return self.sendNewTab(session, null, tag, start);
+            if (!floating) return self.sendNewTab(session, rex_host, null, tag, start);
             const tab = window orelse self.floatingTab(session, block);
-            return self.sendCreateFor(session, protocol.methods.newLayer, protocol.newLayer(gpa, session, tab, float_move.floated, null, &self.createKey()), .command);
+            return self.sendCreateFor(session, protocol.methods.newLayer, protocol.newLayer(gpa, session, rex_host, tab, float_move.floated, null, &self.createKey()), .command);
         }
-        const owner = gpa.dupe(u8, session) catch return;
-        const shown = gpa.dupe(u8, cwd orelse "") catch {
-            gpa.free(owner);
-            return;
-        };
-        const tab = gpa.dupe(u8, window orelse "") catch {
-            gpa.free(shown);
-            gpa.free(owner);
-            return;
-        };
-        const runs: ?protocol.TabStart = if (start) |s| s.dupe(gpa) catch {
-            gpa.free(tab);
-            gpa.free(shown);
-            gpa.free(owner);
-            return;
-        } else null;
-        const payload = protocol.blockCall(gpa, session, block) catch {
-            if (runs) |s| s.free(gpa);
-            gpa.free(tab);
-            gpa.free(shown);
-            gpa.free(owner);
-            return;
-        };
-        if (!self.sendRequest(protocol.methods.terminalPwd, payload, .{ .new_tab_pwd = .{ .session = owner, .cwd = shown, .tag = tag, .floating = floating, .window = tab, .start = runs } })) {
-            if (runs) |s| s.free(gpa);
-            gpa.free(tab);
-            gpa.free(shown);
-            gpa.free(owner);
-        }
+        const question = newTabQuestion(gpa, session, rex_host, cwd, tag, floating, window, start) catch return;
+        const payload = protocol.blockCall(gpa, session, block) catch return freePending(gpa, question);
+        if (!self.sendRequest(protocol.methods.terminalPwd, payload, question)) freePending(gpa, question);
+    }
+
+    fn newTabQuestion(gpa: Allocator, session: []const u8, rex_host: ?model.Id, cwd: ?[]const u8, tag: ?i64, floating: bool, window: ?[]const u8, start: ?protocol.TabStart) Allocator.Error!Pending {
+        const owner = try gpa.dupe(u8, session);
+        errdefer gpa.free(owner);
+        const machine = try gpa.dupe(u8, rex_host orelse "");
+        errdefer gpa.free(machine);
+        const shown = try gpa.dupe(u8, cwd orelse "");
+        errdefer gpa.free(shown);
+        const tab = try gpa.dupe(u8, window orelse "");
+        errdefer gpa.free(tab);
+        const runs: ?protocol.TabStart = if (start) |s| try s.dupe(gpa) else null;
+        return .{ .new_tab_pwd = .{ .session = owner, .rex_host = machine, .cwd = shown, .tag = tag, .floating = floating, .window = tab, .start = runs } };
+    }
+
+    /// The host of the server a shell made from the pane `block` of `session` runs on (`paneHost`):
+    /// the pane's own, whose folder it starts in (#1343). Null is the server's own machine: also for
+    /// a pane that is unavailable, as its host may be out of reach and a shell must still be had,
+    /// and for one no held view tells of. A copy, as the view goes with the next one. Caller frees.
+    fn shellHost(self: *Core, session: ?[]const u8, block: ?[]const u8) Allocator.Error!?[]u8 {
+        const made_from = block orelse return null;
+        if (self.knownUnavailable(made_from)) return null;
+        const there = self.paneHost(session orelse self.selected orelse return null, made_from) catch return null;
+        return if (there) |record| try self.gpa.dupe(u8, record) else null;
+    }
+
+    /// The pane in focus of the active tab of `session` (null: the selected one), whatever made it.
+    fn focusedPaneOf(self: *const Core, session: ?[]const u8) ?[]const u8 {
+        const view = self.viewOf(session orelse self.selected orelse return null) orelse return null;
+        return focusedBlock(view.*);
     }
 
     /// `session.new_window` of the intent `newWindow`: a tab the person asked for, told to the app by the id its
     /// answer names for the number `tag` the intent was sent with (`Host.onCreated`, #634). A tab made for another
     /// purpose, as a pane moved out to one is (`startDockTab`), is asked as any command.
-    fn sendNewTab(self: *Core, session: []const u8, cwd: ?[]const u8, tag: ?i64, start: ?protocol.TabStart) void {
+    fn sendNewTab(self: *Core, session: []const u8, rex_host: ?model.Id, cwd: ?[]const u8, tag: ?i64, start: ?protocol.TabStart) void {
         const asked: Pending = if (self.gpa.dupe(u8, session)) |copy| .{ .new_tab = .{ .session = copy, .tag = tag } } else |_| .command;
-        self.sendCreateFor(session, protocol.methods.newWindow, protocol.newWindowWith(self.gpa, session, cwd, start, &self.createKey()), asked);
+        self.sendCreateFor(session, protocol.methods.newWindow, protocol.newWindowWith(self.gpa, session, rex_host, cwd, start, &self.createKey()), asked);
     }
 
     /// Split `block` of `session` on `direction` where the shell of `block` last reported it
     /// was, as `askNewTab` does for a new tab: the pane is asked first, and `session.new_split`
-    /// follows with that directory, or with `cwd` when the answer names none.
-    fn askNewSplit(self: *Core, session: []const u8, block: []const u8, direction: protocol.SplitDirection, cwd: ?[]const u8) void {
+    /// follows with that directory, or with `cwd` when the answer names none. The new shell is on
+    /// `rex_host` (`shellHost`).
+    fn askNewSplit(self: *Core, session: []const u8, block: []const u8, rex_host: ?model.Id, direction: protocol.SplitDirection, cwd: ?[]const u8) void {
         const gpa = self.gpa;
-        const owner = gpa.dupe(u8, session) catch return;
-        const anchor = gpa.dupe(u8, block) catch {
-            gpa.free(owner);
-            return;
-        };
-        const shown = gpa.dupe(u8, cwd orelse "") catch {
-            gpa.free(anchor);
-            gpa.free(owner);
-            return;
-        };
-        const payload = protocol.blockCall(gpa, session, block) catch {
-            gpa.free(shown);
-            gpa.free(anchor);
-            gpa.free(owner);
-            return;
-        };
-        if (!self.sendRequest(protocol.methods.terminalPwd, payload, .{ .new_split_pwd = .{
-            .session = owner,
-            .anchor = anchor,
-            .direction = direction,
-            .cwd = shown,
-        } })) {
-            gpa.free(shown);
-            gpa.free(anchor);
-            gpa.free(owner);
-        }
+        const question = newSplitQuestion(gpa, session, block, rex_host, direction, cwd) catch return;
+        const payload = protocol.blockCall(gpa, session, block) catch return freePending(gpa, question);
+        if (!self.sendRequest(protocol.methods.terminalPwd, payload, question)) freePending(gpa, question);
+    }
+
+    fn newSplitQuestion(gpa: Allocator, session: []const u8, block: []const u8, rex_host: ?model.Id, direction: protocol.SplitDirection, cwd: ?[]const u8) Allocator.Error!Pending {
+        const owner = try gpa.dupe(u8, session);
+        errdefer gpa.free(owner);
+        const anchor = try gpa.dupe(u8, block);
+        errdefer gpa.free(anchor);
+        const machine = try gpa.dupe(u8, rex_host orelse "");
+        errdefer gpa.free(machine);
+        return .{ .new_split_pwd = .{ .session = owner, .anchor = anchor, .rex_host = machine, .direction = direction, .cwd = try gpa.dupe(u8, cwd orelse "") } };
     }
 
     fn composerGeneration(self: *Core, session: []const u8, block: []const u8) u64 {
@@ -5350,6 +5351,11 @@ pub const Core = struct {
     fn paneHost(self: *const Core, session: []const u8, block: []const u8) error{UnknownBlock}!?model.Id {
         const view = self.viewOf(session) orelse return error.UnknownBlock;
         return (model.findBlock(view, block) orelse return error.UnknownBlock).host;
+    }
+
+    /// A kept host record; null for "", the server's own machine.
+    fn hostNamed(kept: []const u8) ?model.Id {
+        return if (kept.len > 0) kept else null;
     }
 
     fn findForward(self: *const Core, rex_host: ?[]const u8, host: []const u8, port: u16) ?*Forward {
@@ -7752,6 +7758,7 @@ pub const Core = struct {
         switch (p) {
             .new_tab_pwd => |question| {
                 gpa.free(question.session);
+                gpa.free(question.rex_host);
                 gpa.free(question.cwd);
                 gpa.free(question.window);
                 if (question.start) |s| s.free(gpa);
@@ -7759,6 +7766,7 @@ pub const Core = struct {
             .new_split_pwd => |question| {
                 gpa.free(question.session);
                 gpa.free(question.anchor);
+                gpa.free(question.rex_host);
                 gpa.free(question.cwd);
             },
             .attach, .follow_view, .late_follow, .window_moved, .stash_floated, .split_asked => |session| gpa.free(session),
@@ -7861,6 +7869,12 @@ pub const Core = struct {
             return freePending(self.gpa, pending);
         }
         self.keptCreate(request, method, copy);
+    }
+
+    /// Whether the create `request` asks for a shell on another host of the server (`shellHost`).
+    fn createsOnHost(self: *const Core, request: u64) bool {
+        const kept = self.creates_sent.get(request) orelse return false;
+        return protocol.shellOnHost(kept.payload);
     }
 
     /// Keep the payload of the create queued as request `request` (#796), when a copy of it was
@@ -8331,13 +8345,19 @@ pub const Core = struct {
             .welcome => |w| self.setClient(w.client_id, w.api_revision),
             .other => {},
             .response => |r| {
+                // The server words why a shell of another host did not start for its developers, with
+                // that host's address in it (#1343).
+                var err = r.err;
+                if (err) |*e| if (self.createsOnHost(r.id)) {
+                    e.message = no_shell_there;
+                };
                 // Sent again it is not, answered or refused (#796).
                 self.createAnswered(r.id);
                 if (self.pending.fetchRemove(r.id)) |kv| {
                     switch (kv.value) {
                         // An error answers a mark as well: its count is what the mark was sent for.
                         .url_mark => |mark| self.urlMarked(mark, r.seq),
-                        else => self.handleResponse(r.id, kv.value, r.payload, r.err),
+                        else => self.handleResponse(r.id, kv.value, r.payload, err),
                     }
                 }
             },
@@ -8973,9 +8993,9 @@ pub const Core = struct {
                 const cwd = reported orelse (if (question.cwd.len > 0) question.cwd else null);
                 if (question.floating) {
                     const tab = if (question.window.len > 0) question.window else null;
-                    self.sendCreateFor(question.session, protocol.methods.newLayer, protocol.newLayer(gpa, question.session, tab, float_move.floated, cwd, &self.createKey()), .command);
+                    self.sendCreateFor(question.session, protocol.methods.newLayer, protocol.newLayer(gpa, question.session, hostNamed(question.rex_host), tab, float_move.floated, cwd, &self.createKey()), .command);
                 } else {
-                    self.sendNewTab(question.session, cwd, question.tag, question.start);
+                    self.sendNewTab(question.session, hostNamed(question.rex_host), cwd, question.tag, question.start);
                 }
             },
             .new_split_pwd => |question| {
@@ -8987,7 +9007,7 @@ pub const Core = struct {
                     null;
                 const cwd = reported orelse (if (question.cwd.len > 0) question.cwd else null);
                 const request = self.next_id;
-                const split = protocol.newSplit(gpa, question.session, question.anchor, question.direction, cwd, &self.createKey());
+                const split = protocol.newSplit(gpa, question.session, hostNamed(question.rex_host), question.anchor, question.direction, cwd, &self.createKey());
                 self.sendCreateFor(question.session, protocol.methods.newSplit, split, self.splitAsked(question.session));
                 if (self.view) |v| if (std.mem.eql(u8, v.session, question.session)) {
                     self.expectBalance(request, question.anchor, true);
@@ -9695,6 +9715,8 @@ pub const Core = struct {
     const wrongCallbackPane: url_open.Refusal = .{ .code = .refused, .message = "Open the requesting pane in Velo before forwarding its sign-in callback." };
     const unknown_machine: url_open.Refusal = .{ .code = .refused, .message = "Velo does not know yet which machine the requesting pane runs on. Try again." };
 
+    const no_file_pane: url_open.Refusal = .{ .code = .refused, .message = "Velo downloads a file through a terminal on its screen that runs on the file's machine. Open one in Velo first." };
+
     /// Keeps a request the app would perform, and sends a mark after it. The app gets the
     /// request when the server answers the mark (`urlMarked`), unless the server said before
     /// that the request ended (`performEnded`) or sent the next one.
@@ -9715,7 +9737,7 @@ pub const Core = struct {
         else
             null;
         errdefer if (callback) |c| c.deinit(gpa);
-        const asked_in: ?AskedIn = if (perform == .link and perform.link == .loopback and session != null and block != null)
+        const asked_in: ?AskedIn = if (perform == .link and (perform.link == .loopback or perform.link == .file) and session != null and block != null)
             try .init(gpa, session.?, block.?)
         else
             null;
@@ -9776,21 +9798,28 @@ pub const Core = struct {
         }
         // The port is one of the machine the pane that asked runs on, whichever pane it is forwarded
         // through (#1330). Read now: a pane made a moment ago may not have been in a view before.
-        if (kept.asked_in) |pane_name| {
-            const there = self.askedHost(pane_name) catch return self.refuseKept(kept, unknown_machine);
-            if (there) |record| {
-                const text = url_open.withHost(self.gpa, kept.text, record) catch return self.refuseKept(kept, words(kept.action).untaken);
-                self.gpa.free(kept.text);
-                kept.text = text;
-            }
+        const there = if (kept.asked_in) |pane_name|
+            self.askedHost(pane_name.session, pane_name.block) catch return self.refuseKept(kept, unknown_machine)
+        else
+            null;
+        const named: ?Allocator.Error![]u8 = if (kept.kind == .file) named: {
+            // A download gives a file of its pane's own machine, so the pane is one of that machine (#1343).
+            const through = self.filePane(if (kept.asked_in) |pane_name| pane_name.block else null, there) orelse
+                return self.refuseKept(kept, no_file_pane);
+            break :named url_open.withPane(self.gpa, kept.text, through);
+        } else if (there) |record| url_open.withHost(self.gpa, kept.text, record) else null;
+        if (named) |made| {
+            const text = made catch return self.refuseKept(kept, words(kept.action).untaken);
+            self.gpa.free(kept.text);
+            kept.text = text;
         }
         self.handAction(kept);
     }
 
     /// The other host of the pane that asked for a link (`paneHost`). A server below revision 48
     /// names none, so a pane no view tells of yet is there as one of its own machine, as ever.
-    fn askedHost(self: *const Core, asked_in: AskedIn) error{UnknownBlock}!?model.Id {
-        return self.paneHost(asked_in.session, asked_in.block) catch |err|
+    fn askedHost(self: *const Core, session: []const u8, block: []const u8) error{UnknownBlock}!?model.Id {
+        return self.paneHost(session, block) catch |err|
             if ((self.control_api_revision orelse 0) < protocol.block_host_revision) null else err;
     }
 
@@ -9909,6 +9938,24 @@ pub const Core = struct {
         var it = self.entries.iterator();
         while (it.next()) |kv| if (!kv.value_ptr.*.watched and kv.value_ptr.*.shell and !kv.value_ptr.*.unavailable) return kv.key_ptr.*;
         return null;
+    }
+
+    /// The shown terminal a file of the machine `rex_host` (null: the server's own) is downloaded
+    /// through: the pane that asked when it is shown, else the focused one, else any (#1343). Null
+    /// when no shown terminal runs there.
+    fn filePane(self: *const Core, asked_in: ?[]const u8, rex_host: ?model.Id) ?[]const u8 {
+        if (!self.ready) return null;
+        if (asked_in) |block| if (self.givesFilesOf(block, rex_host)) return block;
+        if (focusedBlock(self.view)) |block| if (self.givesFilesOf(block, rex_host)) return block;
+        var it = self.entries.keyIterator();
+        while (it.next()) |block| if (self.givesFilesOf(block.*, rex_host)) return block.*;
+        return null;
+    }
+
+    fn givesFilesOf(self: *const Core, block: []const u8, rex_host: ?model.Id) bool {
+        if (self.shellEntry(block) == null) return false;
+        const there = self.askedHost(self.selected orelse return false, block) catch return false;
+        return std.mem.eql(u8, there orelse "", rex_host orelse "");
     }
 
     /// Hands a kept request to the host and keeps its call for the host's answer (`urlOpened`,

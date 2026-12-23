@@ -750,7 +750,7 @@ pub const Run = struct {
     fn walkthrough(self: *Run, a: Allocator) !void {
         const flavor = prefix ++ "onboarding.onboarding";
         for (try self.blocks(a)) |b| {
-            if (eq(str(get(b, "flavor")), flavor) and str(get(b, "host")) == null) {
+            if (ofService(b, flavor)) {
                 const block = str(get(b, "block_id")) orelse return error.BadAnswer;
                 if (block.len == 0) return error.BadAnswer;
                 self.block = block;
@@ -1130,6 +1130,13 @@ pub const Run = struct {
         return true;
     }
 
+    /// Whether the listed block `b` is of the service `flavor` on the server's own machine, the one
+    /// this phone uses. A block that runs on another host of the server is of that machine's
+    /// service: it does not keep this one busy, and is not this phone's to close (#1343).
+    fn ofService(b: Value, flavor: []const u8) bool {
+        return eq(str(get(b, "flavor")), flavor) and (get(b, "host") orelse .null) == .null;
+    }
+
     /// Of a block of this stream's flavor in the listing before the stream asks for one: its id when
     /// no other run of this phone holds it and the server does not name another client as its owner,
     /// which makes it a block an earlier stream of this phone left behind. Null for any other.
@@ -1144,7 +1151,7 @@ pub const Run = struct {
         const mic = self.action == .microphone;
         const flavor: []const u8 = if (mic) prefix ++ "audio.microphone" else prefix ++ "audio.speaker";
         for (try self.blocks(a)) |b| {
-            if (!eq(str(get(b, "flavor")), flavor)) continue;
+            if (!ofService(b, flavor)) continue;
             // Another client holds the service, or may since its owner cannot be read: busy. A block
             // that is still this client's and that no other run of this phone holds was left behind by
             // an earlier stream, which ended without a word to close it on: the listing is that word.
@@ -1438,6 +1445,25 @@ test "Rex Blocks: an audio block an earlier stream of this phone left behind is 
     try testing.expect(run.leftBehind(held) == null);
     other.block = "";
     try testing.expect(run.leftBehind(held) == null);
+}
+
+test "Rex Blocks: a service block that runs on another host of the server is not this phone's to wait for or to close (#1343)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const flavor = prefix ++ "audio.speaker";
+    for ([_]struct { flavor: []const u8 = flavor, says: []const u8, own: bool }{
+        .{ .says = "", .own = true },
+        .{ .says = ",\"host\":null", .own = true },
+        // What a machine calls itself is in every row and names no other host.
+        .{ .says = ",\"host_id\":\"e547edbc\"", .own = true },
+        .{ .says = ",\"host\":\"host:b\"", .own = false },
+        // A host that cannot be read is not taken for the server's own machine.
+        .{ .says = ",\"host\":7", .own = false },
+        .{ .flavor = prefix ++ "audio.microphone", .says = "", .own = false },
+    }) |case| {
+        const text = try std.fmt.allocPrint(arena.allocator(), "{{\"block_id\":\"block:s\",\"flavor\":\"{s}\"{s}}}", .{ case.flavor, case.says });
+        try testing.expectEqual(case.own, Run.ofService(try std.json.parseFromSliceLeaky(Value, arena.allocator(), text, .{}), flavor));
+    }
 }
 
 test "Rex Blocks: guide serializes requests and handles events monotonically" {

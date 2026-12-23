@@ -854,9 +854,11 @@ internal fun Workspace(
     val workspaceFocus = LocalWindowInfo.current
     /**
      * Where Split Auto puts a pane beside [block], from the size the pane settles in once [ready] takes the bottom inset
-     * of the input method: a keyboard that opens or closes squeezes the panes on its way.
+     * of the input method: a keyboard that opens or closes squeezes the panes on its way. The tab overview, which draws
+     * cards in the panes' place, closes for it: the new pane is one of the tab's (#1343).
      */
     suspend fun splitRoom(block: String, ready: (ime: Int) -> Boolean): SplitRoom {
+        if (overview.isOpen) overview.close()
         val size = withTimeoutOrNull(3000) {
             snapshotFlow { if (ready(imeInsets.getBottom(density))) conn.shownPaneSize(block) else null }.debounce(200).filterNotNull().first()
         } ?: return SplitRoom(null, "The pane is not visible yet. Try again.")

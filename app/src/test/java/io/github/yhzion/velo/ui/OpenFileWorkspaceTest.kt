@@ -8,10 +8,13 @@ import android.view.View
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -40,6 +43,7 @@ import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.publish
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
+import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -53,7 +57,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Where Open File… of Rex Blocks puts its pane (#1331): beside the pane the tab draws in focus, on the side Split Auto
@@ -138,19 +141,25 @@ class OpenFileWorkspaceTest {
             .setVisible(WindowInsetsCompat.Type.ime(), height > 0).build())
     }
 
-    /** Opens Open File… as a person does, from the palette, and types [path]. */
-    private fun type(path: String) {
+    private fun command(typed: String, name: String) {
         compose.runOnIdle { input.onPaletteShortcut!!.invoke() }
         settle()
-        compose.onNode(hasSetTextAction() and hasContentDescription("Command Palette")).performTextInput("rex blocks")
+        compose.onNode(hasSetTextAction() and hasContentDescription("Command Palette")).performTextInput(typed)
         settle()
-        compose.onNodeWithText("Rex Blocks…").performClick()
+        compose.onNodeWithText(name).performClick()
+    }
+
+    /** Opens Open File… as a person does, from the palette, and types [path]. */
+    private fun type(path: String) {
+        command("rex blocks", "Rex Blocks…")
         waitFor("Open File…")
         compose.onNodeWithText("Open File…").performScrollTo().assertIsEnabled().performClick()
         settle()
         compose.onNode(field).performTextInput(path)
     }
 
+    /** The overview's stage takes a scroll only while its cards show. */
+    private val overview = hasTestTag("overview-stage") and SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy)
     private val field = hasSetTextAction() and hasContentDescription("Remote file or folder")
 
     private fun waitFor(text: String) = compose.waitUntil(10_000) {
@@ -215,6 +224,23 @@ class OpenFileWorkspaceTest {
         draw(393, 700)
         settle(3_500)
         assertTrue(opened.isEmpty())
+    }
+
+    /** The overview draws cards in the panes' place, so no pane has its size until it closes (#1343). */
+    @Test fun theTabOverviewClosesForTheFile() {
+        show()
+        command("tab overview", ShowTabOverview)
+        settle()
+        compose.onNode(overview).assertExists()
+        type("/etc/hosts")
+        compose.onNode(overview).assertExists()
+        compose.onNodeWithText("Open").performClick()
+        settle(1_500)
+        compose.onNode(overview).assertDoesNotExist()
+        draw(360, 700)
+        settle()
+        compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); opened.isNotEmpty() }
+        assertEquals(beside("below"), opened.single())
     }
 
     @Test fun withoutRoomBesideThePaneNothingIsSentAndThePathStays() {
