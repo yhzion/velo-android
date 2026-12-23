@@ -9,6 +9,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Panes that print colored text or run a full-screen program use less processor time.
 - Tabs that show a program working, waiting, failed or done use less processor time.
 
+### Fixed
+
+- Tab icons in the sidebar and in Activity no longer sit too low in their row.
+
 ## 2.57.0 - 2026-12-23
 
 ### Added
