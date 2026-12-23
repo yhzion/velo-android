@@ -1714,6 +1714,18 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_tabSwipe(_: Env, _: c.jclass,
     return tab_swipe.code(tab_swipe.step(row, from_px, to_px));
 }
 
+// ---- io.github.yhzion.velo.core.VeloCore: the folder new sessions start in (rex/model.zig, #1335) ----
+
+const rex_model = @import("rex/model.zig");
+
+/// fullPath(path: String): Boolean
+/// Whether path is a full one, the only form of a folder a server starts a session in. Needs no core.
+export fn Java_io_github_yhzion_velo_core_VeloCore_fullPath(env: Env, _: c.jclass, path: c.jstring) callconv(.c) c.jboolean {
+    const text = Text.init(env, path) orelse return c.JNI_FALSE;
+    defer text.deinit();
+    return @intFromBool(rex_model.fullPath(text.bytes));
+}
+
 // ---- io.github.yhzion.velo.core.VeloCore: the key bar's Arrows key (input/ArrowStick.zig, #669) ----
 //
 // A pure decision with no state; it needs no core. The key crosses as the Long `ArrowStick.pack`

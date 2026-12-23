@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.yhzion.velo.ui.BoldBright
 import io.github.yhzion.velo.ui.CapsuleCorner
+import io.github.yhzion.velo.ui.ConfirmClose
 import io.github.yhzion.velo.ui.CursorStyle
 import io.github.yhzion.velo.ui.FUNCTION_KEY_CODES
 import io.github.yhzion.velo.ui.Folds
@@ -108,6 +109,12 @@ class Settings internal constructor(
     /** Whether a cursor that moves between cells glides there (Appearance › Terminal › Smooth movement, #906); off for Reduce Motion. */
     var cursorSmooth by mutableStateOf(prefs.getBoolean("cursorSmooth", true))
         private set
+    /**
+     * The folder a session made on this phone starts in (Terminal → New Sessions → Default folder, #1335), on every remote:
+     * "" until the person types one, which leaves it to the server. Each core hears it (`setting{newSessionFolder}`).
+     */
+    var newSessionFolder by mutableStateOf(prefs.getString("newSessionFolder", "")!!)
+        private set
     /** How large the app's own controls and text are; the terminal's text has [fontSize]. */
     var uiSize by mutableStateOf(UiSize.parse(prefs.getString("uiSize", null)))
         private set
@@ -143,6 +150,9 @@ class Settings internal constructor(
      * (`setting{undoCloseSecs}`) and keeps each close for the time it was sent with.
      */
     var undoCloseLasts by mutableStateOf(UndoCloseLasts.parse(prefs.getString("undoCloseLasts", null)))
+        private set
+    /** Whether a close asks first (Interface → Closing → Confirm before closing, #1333); phone only, not sent with `app.setting`. */
+    var confirmClose by mutableStateOf(ConfirmClose.parse(prefs.getString("confirmClose", null)))
         private set
     /**
      * Balance a tab's splits after a split or a close made on this phone (Appearance → Interface, #666). Off until the
@@ -395,6 +405,11 @@ class Settings internal constructor(
     fun saveCursorThickness(v: Float) { cursorThickness = v; prefs.edit().putFloat("cursorThickness", v).apply() }
     fun saveCursorRounded(on: Boolean) { cursorRounded = on; prefs.edit().putBoolean("cursorRounded", on).apply() }
     fun saveCursorSmooth(on: Boolean) { cursorSmooth = on; prefs.edit().putBoolean("cursorSmooth", on).apply() }
+    /** [path] without the spaces a keyboard leaves around it: a server finds no folder by a path that ends in one. */
+    fun saveNewSessionFolder(path: String) {
+        newSessionFolder = path.trim()
+        prefs.edit().putString("newSessionFolder", newSessionFolder).apply()
+    }
     fun saveTabIconColorMode(value: TabIconColorMode) {
         tabIconColorMode = value
         prefs.edit().putString("tabIconColorMode", value.saved).apply()
@@ -412,6 +427,7 @@ class Settings internal constructor(
     fun saveOverviewNewSessionChip(on: Boolean) { overviewNewSessionChip = on; prefs.edit().putBoolean("overviewNewSessionChip", on).apply() }
     fun saveLastTabClose(v: LastTabClose) { lastTabClose = v; prefs.edit().putString("lastTabClose", v.saved).apply() }
     fun saveUndoCloseLasts(v: UndoCloseLasts) { undoCloseLasts = v; prefs.edit().putString("undoCloseLasts", v.saved).apply() }
+    fun saveConfirmClose(v: ConfirmClose) { confirmClose = v; prefs.edit().putString("confirmClose", v.saved).apply() }
     fun saveAutoBalanceSplits(on: Boolean) { autoBalanceSplits = on; prefs.edit().putBoolean("autoBalanceSplits", on).apply() }
     fun saveRailPosition(v: RailPosition) { railPosition = v; prefs.edit().putString("railPosition", v.saved).apply() }
     fun saveRailSwitchAction(v: RailSwitchAction) { railSwitchAction = v; prefs.edit().putString("railSwitchAction", v.saved).apply() }

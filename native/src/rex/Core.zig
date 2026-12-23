@@ -576,6 +576,8 @@ const Entry = struct {
     last_process_request: u64 = 0,
     /// The server's chosen resume candidate and trust decision (#800).
     resume_record: tab_meta.ResumeRecord = .{},
+    /// What the last answer about its process said (`tab_meta.atPrompt`, #1333); false where none counts any more.
+    at_prompt: bool = false,
     last_resume_request: u64 = 0,
     /// At most one live pair of prompt checks per pane; never contains IME text.
     preedit_ask: ?PreeditAsk = null,
@@ -645,6 +647,8 @@ const Lead = struct {
     tab_report: tab_meta.Details = .{},
     title_revision: u64 = 0,
     cwd: []u8 = &.{},
+    /// As an entry's (#1333).
+    at_prompt: bool = false,
     activity: model.Activity = .idle,
     since: ?i64 = null,
     /// Only for minimized panes of the selected session (#800).
@@ -2250,6 +2254,9 @@ pub const Core = struct {
     /// `undoCloseSecs` asks for (#793), 60 until it says otherwise and 0 for Off, which asks
     /// the server for no hold and offers no undo.
     undo_close_secs: u16 = 60,
+    /// The folder a session made here starts in (setting `newSessionFolder`, #1335), as the person
+    /// typed it: the server takes a full path only. "" names none: the server picks the folder.
+    new_session_folder: []u8 = &.{},
     /// The splits and closes of this device that wait to be balanced (`settleBalance`).
     balance_notes: std.ArrayList(BalanceNote) = .empty,
     /// The splits this device has seen, by session, and which came with a ratio of their own
@@ -2443,6 +2450,7 @@ pub const Core = struct {
         self.stashed.deinit(gpa);
         self.beside.deinit(gpa);
         gpa.free(self.fence_prefix);
+        gpa.free(self.new_session_folder);
         self.dropUrlCall();
         if (self.url_kept) |kept| kept.free(gpa);
         if (self.prompt_open) |open| open.deinit(gpa);
@@ -2801,7 +2809,8 @@ pub const Core = struct {
             },
             .new_session => |s| {
                 if (!self.ready) return self.noteError("not_connected", "not connected to the server");
-                const payload = protocol.createSession(gpa, s.label, &self.createKey()) catch return;
+                const folder: ?[]const u8 = if (self.new_session_folder.len > 0) self.new_session_folder else null;
+                const payload = protocol.createSession(gpa, s.label, folder, &self.createKey()) catch return;
                 _ = self.sendCreate(protocol.methods.createSession, payload, .{ .create_session = .{ .show = true, .tag = s.tag } });
             },
             .new_window => |n| {
@@ -6671,6 +6680,7 @@ pub const Core = struct {
                 .resume_record = l.*.resume_record,
                 .activity = l.*.activity,
                 .since = l.*.since,
+                .at_prompt = l.*.at_prompt,
             });
         }
         return model.stateSnapshot(self.gpa, .{
@@ -6928,6 +6938,11 @@ pub const Core = struct {
             const secs = model.int(value) orelse return;
             if (secs < 0 or secs > 600) return;
             self.undo_close_secs = @intCast(secs);
+        } else if (std.mem.eql(u8, name, "newSessionFolder")) {
+            // Where the next session made here starts (#1335), "" for the server's own choice.
+            const folder = self.gpa.dupe(u8, model.str(value) orelse return) catch return;
+            self.gpa.free(self.new_session_folder);
+            self.new_session_folder = folder;
         }
     }
 
@@ -7572,6 +7587,7 @@ pub const Core = struct {
             while (leads.next()) |l| {
                 l.*.resetReads();
                 self.copyResumeRecord(&l.*.resume_record, .{});
+                self.setLeadAtPrompt(l.*, false);
             }
         }
         self.resume_pending = false;
@@ -7586,6 +7602,8 @@ pub const Core = struct {
                 self.copyResumeRecord(&entry.resume_record, .{});
                 self.syncBlockInfo(entry);
             }
+            // Its name stays; what runs now is known again with its next answer (#1333).
+            self.setAtPrompt(entry, false);
             entry.preedit_ask = null;
             _ = entry.pane.hidePreedit();
             if (entry.ticket_state == .waiting) entry.ticket_state = .failed;
@@ -8637,10 +8655,14 @@ pub const Core = struct {
             },
             .process => |serial| {
                 const entry = self.entryBySerial(serial) orelse return;
-                if (err != null or request_id < entry.last_process_response) return;
+                if (request_id < entry.last_process_response) return;
                 entry.last_process_response = request_id;
+                // Asked since something changed: a failed read keeps the name, and says nothing of what runs now (#1333).
+                if (err != null) return self.setAtPrompt(entry, false);
                 var buf: [std.fs.max_path_bytes + 1]u8 = undefined;
                 const info = processInfo(&buf, payload orelse .null);
+                // An answer that was on its way when the terminal stopped is the old shell's.
+                entry.at_prompt = !entry.unavailable and tab_meta.atPrompt(payload orelse .null);
                 entry.agent = info.agent;
                 entry.process_glyph = info.glyph;
                 if (info.home.len > 0) self.setText(&self.home, info.home);
@@ -8716,6 +8738,7 @@ pub const Core = struct {
                 const lead = self.leadBySerial(serial) orelse return;
                 lead.process.inflight = false;
                 if (lead.process.again) self.requestLeadProcess(lead);
+                self.setLeadAtPrompt(lead, err == null and tab_meta.atPrompt(payload orelse .null));
                 if (err != null) return;
                 var buf: [std.fs.max_path_bytes + 1]u8 = undefined;
                 const info = processInfo(&buf, payload orelse .null);
@@ -9155,6 +9178,7 @@ pub const Core = struct {
                 if ((model.get(payload, "availability") orelse .null) == .null) {
                     if (self.entries.get(block)) |entry| if (std.mem.eql(u8, entry.session, s)) {
                         entry.recovered = true;
+                        self.setAtPrompt(entry, false);
                     };
                 }
                 // Stop reads now, even if no view ever shows the block as unavailable.
@@ -10295,9 +10319,23 @@ pub const Core = struct {
             .resume_record = entry.resume_record,
             .activity = entry.activity,
             .since = entry.since,
+            .at_prompt = entry.at_prompt,
         }) catch {
             _ = self.blocks.remove(entry.id);
         };
+        self.dirty = true;
+    }
+
+    /// Whether the shell of `entry` is at its prompt (#1333): published on its own only when it changes.
+    fn setAtPrompt(self: *Core, entry: *Entry, at_prompt: bool) void {
+        if (entry.at_prompt == at_prompt) return;
+        entry.at_prompt = at_prompt;
+        self.syncBlockInfo(entry);
+    }
+
+    fn setLeadAtPrompt(self: *Core, lead: *Lead, at_prompt: bool) void {
+        if (lead.at_prompt == at_prompt) return;
+        lead.at_prompt = at_prompt;
         self.dirty = true;
     }
 
@@ -10853,6 +10891,7 @@ pub const Core = struct {
             .lead_process => |serial| {
                 const lead = self.leadBySerial(serial) orelse return null;
                 if (lead.process.giveUp()) self.requestLeadProcess(lead);
+                self.setLeadAtPrompt(lead, false);
             },
             .lead_status => |serial| {
                 const lead = self.leadBySerial(serial) orelse return null;
@@ -11373,6 +11412,7 @@ pub const Core = struct {
         self.next_serial += 1;
         lead.resetReads();
         lead.reads = .paused;
+        self.setLeadAtPrompt(lead, false);
         // Keep the candidate's name, not the old instance's grant (#800).
         if (lead.resume_record.eligible) self.setResumeRecord(lead.id, .{ .program = lead.resume_record.program });
     }
@@ -11416,6 +11456,7 @@ pub const Core = struct {
             self.setText(&lead.cwd, entry.cwd);
             lead.agent = entry.agent;
             lead.process_glyph = entry.process_glyph;
+            lead.at_prompt = entry.at_prompt;
             // A block beside a lead keeps no report or title: nothing would keep them current.
             if (full) {
                 if (entry.title) |title| _ = self.setTitle(&lead.title, title);
@@ -11442,6 +11483,7 @@ pub const Core = struct {
             self.setText(&lead.cwd, was.cwd);
             lead.agent = was.agent;
             lead.process_glyph = was.process_glyph;
+            lead.at_prompt = was.at_prompt;
             if (!full and was.reads == .asked and !was.process.inflight) lead.reads = .asked;
         }
         self.dirty = true;
@@ -11872,6 +11914,7 @@ pub const Core = struct {
             // An action begun on the pane as it was does not reach it as it is now.
             self.invalidateComposerLocked();
             self.dirty = true;
+            self.setAtPrompt(entry, false);
             if (!caps.shell or caps.unavailable) entry.input.clearRetainingCapacity();
         }
         // A restart can finish between views. The block id survived, but the program that
@@ -11990,6 +12033,7 @@ pub const Core = struct {
         self.copyResumeRecord(&entry.resume_record, lead.resume_record);
         entry.agent = lead.agent;
         entry.process_glyph = lead.process_glyph;
+        entry.at_prompt = lead.at_prompt;
         _ = entry.tab_report.replace(self.gpa, lead.tab_report) catch false;
         entry.activity = lead.activity;
         entry.since = lead.since;

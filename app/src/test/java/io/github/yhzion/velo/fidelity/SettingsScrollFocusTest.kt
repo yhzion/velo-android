@@ -210,7 +210,7 @@ class SettingsScrollFocusTest(private val width: ScanWidth) {
         // The Interface page is taller than the phone since Tint with theme joined its Appearance card (#1115): the last
         // row joins the reading order once it is scrolled into view.
         compose.onNodeWithTag("workspace-undo-close-menu").performScrollTo()
-        ordered("workspace-customize-panes-row", "workspace-undo-close-menu")
+        ordered("workspace-customize-panes-row", "workspace-confirm-close-menu", "workspace-undo-close-menu")
         assertHidden(view, mapOf("workspace-rail-switch-action-label" to "Switch action"))
 
         compose.onNodeWithTag("workspace-customize-tabs-row").performClick()
@@ -227,6 +227,11 @@ class SettingsScrollFocusTest(private val width: ScanWidth) {
             "terminal-colors-header", "appearance-terminal-palette-row", "appearance-text-contrast-row", "appearance-bold-bright-menu",
             "terminal-cursor-header", "appearance-cursor-row")
         assertHidden(view, mapOf("appearance-font-size-label" to "Font size", "appearance-font-size-value" to "13"))
+        // The field says its own name; what stands under it comes after it (#1335).
+        compose.onNodeWithTag("terminal-default-folder-help", useUnmergedTree = true).performScrollTo()
+        ordered("appearance-cursor-row", "terminal-new-sessions-header", "terminal-default-folder-help")
+        val stops = compose.runOnIdle { readingOrder(view) }
+        assertEquals("the field alone between them", stops.indexOf("terminal-new-sessions-header") + 2, stops.indexOf("terminal-default-folder-help"))
     }
 
     // Keep the original all-scene scan at the board sizes. Also sweep Settings at the two actual Fold sizes,
@@ -351,14 +356,17 @@ class SettingsScrollFocusTest(private val width: ScanWidth) {
             if (width == ScanWidth.Phone) {
                 println("$tag at 393dp Medium: ${page.height}")
                 // 960 until Tint with theme added its row to the Appearance card (#1115): a 64 dp switch row and a divider.
+                // It had 1030 until Confirm before closing joined Undo Close lasts (#1333): a 61 dp menu row with its divider.
                 // Remote Hosts had 720 until its Permissions card got two more switches, each with a paragraph (#1289).
-                val limit = if (topPage) 1030.dp else if (tag == "remotes-content") 960.dp else 720.dp
+                // Terminal had 720 until New Sessions joined it: a heading and a field with two lines under it, 180 dp (#1335).
+                val limit = if (topPage) 1090.dp else if (tag == "remotes-content") 960.dp else 800.dp
                 assertTrue("$tag: ${page.height}", page.height <= limit)
             } else {
                 val viewport = bounds("settings-detail").height
                 val content = page.bottom - bounds("settings-page-title").top
-                // The same row raised the top page's share of the viewport from 1.4 (#1115), and the two switches Remote Hosts' from 1.1 (#1289).
-                val budget = if (topPage) viewport * 1.5f else if (tag == "remotes-content") viewport * 1.3f else viewport * 1.1f
+                // The same rows raised the top page's share of the viewport from 1.4 (#1115) and from 1.5 (#1333), the two switches Remote
+                // Hosts' from 1.1 (#1289), and New Sessions Terminal's from 1.1 (#1335).
+                val budget = if (topPage) viewport * 1.6f else if (tag == "remotes-content") viewport * 1.3f else viewport * 1.25f
                 assertTrue("$tag with scrolling title: $content in $viewport", content <= budget)
             }
         }
@@ -368,7 +376,7 @@ class SettingsScrollFocusTest(private val width: ScanWidth) {
         assertTrue("$label beside $menu", label.right <= menu.left && label.bottom > menu.top && menu.bottom > label.top)
         checkPage("workspace-content", "workspace-undo-group")
         scene = "settings-terminal"
-        checkPage("terminal-content", "terminal-cursor-group")
+        checkPage("terminal-content", "terminal-new-sessions-group")
         scene = "settings-remotes"
         checkPage("remotes-content", "remotes-program-copy-note")
         scene = "settings-customize-tabs"

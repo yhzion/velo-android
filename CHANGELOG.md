@@ -4,10 +4,21 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Settings › Interface › Confirm before closing picks when Velo asks before it closes a pane, tab or session: Never, Automatic or Always.
+- Settings › Terminal › Default folder picks the folder where sessions made on this phone start, on every remote. Left empty, they start as before.
+
 ### Changed
 
 - Panes that print colored text or run a full-screen program use less processor time.
 - Tabs that show a program working, waiting, failed or done use less processor time.
+- Closing one pane, tab or session where only idle shells run no longer asks first. To be asked every time, set Confirm before closing to Always.
+
+### Fixed
+
+- The sidebar scrolls to a session you just made on this phone, also when you open the sidebar right after.
+- Closing a tab asks first when a script runs in its shell, and while Velo shows that its program works, failed or is done.
 
 ## 2.57.0 - 2026-12-23
 

@@ -25,6 +25,7 @@ import io.github.yhzion.velo.core.ConnectionEnds
 import io.github.yhzion.velo.core.ReportRemote
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.SshRouteDraft
+import io.github.yhzion.velo.core.VeloCore
 import io.github.yhzion.velo.readNotice
 import io.github.yhzion.velo.updates.ReleaseCheck
 import io.github.yhzion.velo.updates.UpdateChannel
@@ -70,6 +71,8 @@ internal interface SettingsHost {
     fun pushSetting(key: String, value: Any)
     /** The focused pane's text, for the font size preview; null without a focused pane. */
     fun focusedPaneText(): PaneText?
+    /** Whether [path] is a full path, the only form of a folder a remote starts a session in (#1335): the core's rule. */
+    fun fullPath(path: String): Boolean
     /** The rail side rules (Rail position, Switch action): the core's in the app. */
     val railRules: RailRules
     /** What the app knows of the motion sensor that lets Shake move the rail, for the rules ([RailRules]): its code, or not yet known. */
@@ -194,6 +197,7 @@ internal class AppSettingsHost(private val app: AppController, context: Context)
         val block = conn.state.focused ?: return null
         return PaneText(conn.terminalFontPx(block), conn.shownPaneSize(block))
     }
+    override fun fullPath(path: String) = VeloCore.fullPath(path)
     override val railRules get() = app.railRules
     override val shakeSensor get() = app.shakeSensor
     override val notifications get() = app.notifications

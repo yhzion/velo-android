@@ -29,6 +29,7 @@ import io.github.yhzion.velo.core.PlaceVisits
 import io.github.yhzion.velo.core.hostKey
 import io.github.yhzion.velo.ui.BOLD_BRIGHT_SETTING
 import io.github.yhzion.velo.ui.CURSOR_SETTING
+import io.github.yhzion.velo.ui.NEW_SESSION_FOLDER_SETTING
 import io.github.yhzion.velo.ui.UNDO_CLOSE_SETTING
 import io.github.yhzion.velo.ui.cursorSetting
 import io.github.yhzion.velo.ui.SEARCH_COLORS_SETTING
@@ -40,6 +41,7 @@ import io.github.yhzion.velo.ui.ForwardAnswer
 import io.github.yhzion.velo.ui.PortsAnswer
 import io.github.yhzion.velo.ui.portsChanged
 import io.github.yhzion.velo.ui.LoopbackLink
+import io.github.yhzion.velo.ui.MadeSession
 import io.github.yhzion.velo.ui.PaneCover
 import io.github.yhzion.velo.ui.RemoteFileAnswer
 import io.github.yhzion.velo.ui.PromptAnswer
@@ -119,6 +121,8 @@ class CoreEnv(
      * jump. The app reads it and keeps it current; the core knows nothing of Android settings.
      */
     @Volatile var animatorScale: Float = 1f
+    /** The session this phone made last, on any of the remotes ([HostConnection.onCreated]), for the sidebar to show (#1332). */
+    internal val madeSession = MadeSession()
 }
 
 /**
@@ -607,6 +611,8 @@ open class HostConnection(
         setting("autoBalanceSplits", env.settings.autoBalanceSplits)
         // How long a close is held for Undo Close (#793): a minute until the person picks another of UndoCloseLasts.
         setting(UNDO_CLOSE_SETTING, env.settings.undoCloseLasts.secs)
+        // Where a session made here starts (#1335): "" until the person types a folder, one for every remote.
+        setting(NEW_SESSION_FOLDER_SETTING, env.settings.newSessionFolder)
         setting("onScreen", env.onScreen)
     }
 
@@ -1466,7 +1472,12 @@ open class HostConnection(
 
     override fun onCreated(session: String, window: String, tag: Long) {
         // As the core tells it, before the state of the same moment is applied: the id is known when the tab shows.
-        main.post { if (!destroyed) placeVisits?.created(tag, hostKey(url), session, window.ifEmpty { null }) }
+        main.post {
+            if (destroyed) return@post
+            // Without a tab it is a session: the sidebar brings its row into view (#1332).
+            if (window.isEmpty()) env.madeSession.last = MadeSession.Made(url, session)
+            placeVisits?.created(tag, hostKey(url), session, window.ifEmpty { null })
+        }
     }
 
     override fun onReconnectToken(address: String, token: String) {

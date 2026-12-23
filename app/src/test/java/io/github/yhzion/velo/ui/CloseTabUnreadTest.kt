@@ -12,62 +12,81 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** A tab that may hold output nobody has read is asked about before it closes, and the question names what ends (#649). */
+/**
+ * What a close asks of a tab names what ends, and what a tab with only a shell in front still holds (#649, #1333).
+ * Whether it asks at all is Confirm before closing's to say ([ConfirmCloseTest]).
+ */
 class CloseTabUnreadTest {
     private val lead = PaneAddress("session:s", "window:w", "block:1")
     private val shellTab = TabRow(lead.session, lead.window, "work", "~", "zsh", "zsh", 1, false, "idle", "", false,
-        block = lead.block, terminalBlocks = listOf(lead.block))
+        block = lead.block, terminalBlocks = listOf(lead.block), atPrompt = true)
+
+    private fun question(row: TabRow, read: ActivityReadState) =
+        closeTabQuestion(row.name, row.program, row.panes, row.minimized, row.others, unreadOutput(row, read), row.atPrompt)
 
     @Test
-    fun aShellTabMarkedUnreadAsksAndClosesAtOnceOnceRead() {
+    fun aShellTabMarkedUnreadSaysSoUntilItIsRead() {
         val read = ActivityReadState()
-        assertNull(closeTabQuestion(shellTab, read, connected = true))
+        assertNull(question(shellTab, read))
 
         read.manual.mark(UnreadTarget(shellTab.session, shellTab.tab))
-        assertEquals("Close work? It is marked unread, and its shell will end.", closeTabQuestion(shellTab, read, connected = true))
+        assertEquals("Close work? It is marked unread, and its shell will end.", question(shellTab, read))
 
-        // Seeing the tab takes the mark away: the same tab closes at once again.
+        // Seeing the tab takes the mark away: there is nothing to say of it again.
         read.manual.visit(UnreadTarget(shellTab.session, shellTab.tab))
-        assertNull(closeTabQuestion(shellTab, read, connected = true))
+        assertNull(question(shellTab, read))
     }
 
     @Test
     fun aMarkOnOneOfItsPanesCountsAndAMarkOnAnotherTabDoesNot() {
         val read = ActivityReadState()
         read.manual.mark(UnreadTarget(shellTab.session, "window:other"))
-        assertNull(closeTabQuestion(shellTab, read, connected = true))
+        assertNull(question(shellTab, read))
 
         read.manual.mark(UnreadTarget(shellTab.session, shellTab.tab, lead.block))
-        assertEquals("Close work? It is marked unread, and its shell will end.", closeTabQuestion(shellTab, read, connected = true))
+        assertEquals("Close work? It is marked unread, and its shell will end.", question(shellTab, read))
     }
 
     @Test
-    fun aShellTabWithAnUnansweredReportAsks() {
+    fun aShellTabSaysWhatItsReportIsForAsLongAsTheAppShowsIt() {
         val read = ActivityReadState()
-        read.update(lead, mapOf("turn" to SeenReport("blocked", "2026-12-06T01:00:00Z", kind = "question")))
-        assertEquals("Close work? It is waiting for an answer, and its shell will end.", closeTabQuestion(shellTab, read, connected = true))
-
-        // The report is answered: nothing is unread any more.
-        read.update(lead, mapOf("turn" to SeenReport("working", "2026-12-06T01:00:05Z")))
-        assertNull(closeTabQuestion(shellTab, read, connected = true))
+        for ((state, holds) in listOf("blocked" to "waiting for an answer", "working" to "working", "done" to "showing a result", "error" to "showing an error")) {
+            read.update(lead, mapOf("turn" to SeenReport(state, "2026-12-06T01:00:00Z", kind = "question")))
+            assertEquals("Close work? It is $holds, and its shell will end.", question(shellTab, read))
+            // Looking at the tab takes the report's badge away and leaves the report.
+            read.show(1, mapOf(lead to null))
+            assertEquals("$state, seen", "Close work? It is $holds, and its shell will end.", question(shellTab, read))
+            read.hide(1)
+        }
+        // The program took it back: there is nothing to say of the tab.
+        read.update(lead, mapOf("turn" to SeenReport("clear", "2026-12-06T01:00:09Z")))
+        assertNull(question(shellTab, read))
     }
 
     @Test
-    fun aReportTheTabWasSeenWithStillWaitsForAnAnswer() {
-        val read = ActivityReadState()
-        read.show(1, mapOf(lead to null))
-        read.update(lead, mapOf("turn" to SeenReport("blocked", "2026-12-06T01:00:00Z")))
-        read.hide(1)
-        // Seen, but nobody answered: the lead pane still waits.
-        assertEquals("Close work? It is waiting for an answer, and its shell will end.",
-            closeTabQuestion(shellTab.copy(activity = "blocked", indicator = TabIndicator.Waiting), read, connected = true))
+    fun aSnapshotsReportIsSaidBeforeItsRecordsArrive() {
+        for ((state, holds) in listOf("blocked" to "waiting for an answer", "working" to "working", "done" to "showing a result", "error" to "showing an error"))
+            assertEquals("Close work? It is $holds, and its shell will end.", question(shellTab.copy(activity = state), ActivityReadState()))
     }
 
     @Test
-    fun bothReasonsAreSaidTogether() {
+    fun itsReasonsAreSaidTogether() {
         assertEquals("Close work? It is marked unread and waiting for an answer, and its shell will end.",
             closeTabQuestion("work", "zsh", panes = 1, minimized = false, unread = UnreadOutput(marked = true, waiting = true)))
+        assertEquals("Close work? It is working, marked unread and showing a result, and its shell will end.",
+            closeTabQuestion("work", "zsh", panes = 1, minimized = false, unread = UnreadOutput(marked = true, working = true, result = true)))
         assertNull(closeTabQuestion("work", "zsh", panes = 1, minimized = false, unread = UnreadOutput()))
+    }
+
+    @Test
+    fun aMarkOrAnOldResultDoesNotHideThatAScriptMayRun() {
+        fun script(unread: UnreadOutput) = closeTabQuestion("work", "bash", panes = 1, minimized = false, unread = unread, atPrompt = false)
+        assertEquals("Close work? It may be running a program.", script(UnreadOutput()))
+        assertEquals("Close work? It is marked unread, and it may be running a program.", script(UnreadOutput(marked = true)))
+        assertEquals("Close work? It is showing a result, and it may be running a program.", script(UnreadOutput(result = true)))
+        // One that works or waits says it already.
+        assertEquals("Close work? It is working, and its shell will end.", script(UnreadOutput(working = true)))
+        assertEquals("Close work? It is waiting for an answer, and its shell will end.", script(UnreadOutput(waiting = true)))
     }
 
     @Test
@@ -98,7 +117,7 @@ class CloseTabUnreadTest {
 
         // The one-pane shell tab the dialog is open for says what may be unread in it.
         val shell = state.copy(windows = listOf(w.copy(layout = LayoutNode(block = "block:1"))),
-            blocks = mapOf("block:1" to BlockInfo(title = "work", program = "zsh", cwd = "~")))
+            blocks = mapOf("block:1" to BlockInfo(title = "work", program = "zsh", cwd = "~", atPrompt = true)))
         assertEquals("Close work?", closeQuestion(shell, CloseTarget.Tab("session:s", "window:w")))
         assertEquals("Close work? It is marked unread, and its shell will end.",
             closeQuestion(shell, CloseTarget.Tab("session:s", "window:w")) { UnreadOutput(marked = true) })

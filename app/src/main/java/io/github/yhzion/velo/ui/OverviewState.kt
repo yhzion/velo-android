@@ -956,7 +956,7 @@ internal class OverviewState(
     }
 
     /**
-     * The card of [id] flew away and nobody was asked, its tab holding only a shell: its close is sent now
+     * The card of [id] flew away and nobody was asked, as Confirm before closing says ([closeAsks]): its close is sent now
      * ([send], false when it cannot, the connection being down; the card then comes back). The server keeps
      * the tab for Undo Close (#631), which the notice over the panes offers: nothing waits here.
      */

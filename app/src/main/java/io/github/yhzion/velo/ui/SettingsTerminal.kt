@@ -7,18 +7,29 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -35,6 +46,7 @@ import io.github.yhzion.velo.ui.theme.SettingRow
 import io.github.yhzion.velo.ui.theme.SwitchRow
 import io.github.yhzion.velo.ui.theme.VeloSegmented
 import io.github.yhzion.velo.ui.theme.VeloSlider
+import io.github.yhzion.velo.ui.theme.VeloTextField
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.groupBleed
 import io.github.yhzion.velo.ui.theme.groupInset
@@ -61,6 +73,8 @@ internal fun TerminalSettings(host: SettingsHost) {
         }
         GroupHeader("Cursor", Modifier.testTag("terminal-cursor-header"))
         GroupCard(Modifier.testTag("terminal-cursor-group")) { CursorRow(host) }
+        GroupHeader("New Sessions", Modifier.testTag("terminal-new-sessions-header"))
+        GroupCard(Modifier.testTag("terminal-new-sessions-group")) { DefaultFolderRow(host) }
     }
 }
 
@@ -133,6 +147,50 @@ private fun CursorRow(host: SettingsHost) {
     }
 }
 
+/**
+ * The folder new sessions start in (#1335). What is typed is the field's own until the person is done with it, at the
+ * keyboard's Done or as they leave the field, which leaving the page does too: no session starts in half a path. A text
+ * no remote starts a session in ([SettingsHost.fullPath]) is not kept, and the field says so while it stands there.
+ */
+@Composable
+private fun DefaultFolderRow(host: SettingsHost) {
+    val s = host.settings
+    val tag = "terminal-default-folder"
+    // The cursor at the end keeps the end of a long path in view, the part that tells folders apart.
+    fun text(folder: String) = TextFieldValue(folder, TextRange(folder.length))
+    var typed by remember { mutableStateOf(text(s.newSessionFolder)) }
+    var focused by remember { mutableStateOf(false) }
+    fun refused(folder: String) = folder.isNotEmpty() && !host.fullPath(folder)
+    fun save() {
+        val folder = typed.text.trim()
+        if (refused(folder)) return
+        if (folder != typed.text) typed = text(folder)
+        if (folder == s.newSessionFolder) return
+        s.saveNewSessionFolder(folder)
+        // Every remote's core makes its next session there.
+        host.pushSetting(NEW_SESSION_FOLDER_SETTING, folder)
+    }
+
+    val wrong = refused(typed.text.trim())
+    // The keyboard leaves room for the field alone: what stands under it is part of what the person needs to see.
+    val whole = remember { BringIntoViewRequester() }
+    val page = LocalPageScroll.current?.state?.viewportSize
+    LaunchedEffect(focused, wrong, page) { if (focused) whole.bringIntoView() }
+    Box(Modifier.groupBleed().shownSetting(tag).testTag(tag).fillMaxWidth().bringIntoViewRequester(whole).groupInset().padding(vertical = VeloTheme.space.s12)) {
+        VeloTextField(
+            typed, { typed = it },
+            Modifier.fillMaxWidth().onFocusChanged {
+                if (focused && !it.hasFocus) save()
+                focused = it.hasFocus
+            },
+            label = DEFAULT_FOLDER, placeholder = HOME_FOLDER, help = DEFAULT_FOLDER_HELP, error = if (wrong) DEFAULT_FOLDER_ERROR else null,
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { save(); if (!wrong) defaultKeyboardAction(ImeAction.Done) }),
+            mono = true, tagPrefix = tag,
+        )
+    }
+}
+
 @Composable
 internal fun CursorSettings(host: SettingsHost) {
     val s = host.settings
@@ -184,6 +242,25 @@ internal const val TEXT_CONTRAST = "Improve text contrast"
 /** What the switch does: the core's rule for a cell's text against its background (#653). */
 internal const val TEXT_CONTRAST_LINE =
     "Adjust hard-to-read text colors."
+
+internal const val DEFAULT_FOLDER = "Default folder"
+
+/** What Default folder's field shows while it is empty: where a server starts a shell it is told no folder for. */
+internal const val HOME_FOLDER = "Home folder"
+
+/**
+ * What Default folder's field says under itself; the search shares the line. Measured on Rex 1.0.1 and 1.1.0-preview.3:
+ * a full path is the only form a server takes, it puts no home folder in for `~`, and any other text starts the shell in
+ * the home folder. The phone does not know that folder of a remote, so it cannot put it in either.
+ */
+internal const val DEFAULT_FOLDER_HELP =
+    "Use a full path, such as /srv/projects; ~ does not work. A remote without this folder uses its home folder."
+
+/** What stands there in place of [DEFAULT_FOLDER_HELP] while the field holds a text that is no full path. */
+internal const val DEFAULT_FOLDER_ERROR = "Not saved. Use a full path, such as /srv/projects; ~ does not work."
+
+/** The core setting that carries the folder new sessions start in (#1335), "" for none. */
+internal const val NEW_SESSION_FOLDER_SETTING = "newSessionFolder"
 
 /** What Force style says under itself; the search shares the line. */
 internal const val FORCE_STYLE_LINE = "Keep this cursor when a program asks for another."

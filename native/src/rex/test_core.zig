@@ -7115,6 +7115,96 @@ test "Core: the session the newSession intent made is told to the app by the id 
     try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
 }
 
+test "Core: a session made here starts in the folder the setting names, and is asked for as before without one (#1335)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    const plain = "{\"initial_windows\":[{\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\"}}}]}";
+    const in_folder = "{\"initial_windows\":[{\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\",\"options\":{\"cwd\":\"/srv/projects\"}}}}]}";
+
+    core.command("{\"op\":\"newSession\"}");
+    try expectRequest(core, "session.create", plain);
+
+    core.command("{\"op\":\"setting\",\"key\":\"newSessionFolder\",\"value\":\"/srv/projects\"}");
+    core.command("{\"op\":\"newSession\"}");
+    try expectRequest(core, "session.create", in_folder);
+
+    // What is no text keeps the folder there was.
+    core.command("{\"op\":\"setting\",\"key\":\"newSessionFolder\",\"value\":7}");
+    core.command("{\"op\":\"newSession\"}");
+    try testing.expectEqual(@as(usize, 3), queued(core, "session.create"));
+    try expectRequest(core, "session.create", in_folder);
+
+    // A new tab starts where its session's focused pane is, never in this folder.
+    core.command("{\"op\":\"newWindow\",\"session\":\"session:a\"}");
+    const tab = try lastQueued(core, "session.new_window");
+    defer testing.allocator.free(tab);
+    try testing.expect(std.mem.find(u8, tab, "cwd") == null);
+
+    // Emptied, the server picks the folder again.
+    core.command("{\"op\":\"setting\",\"key\":\"newSessionFolder\",\"value\":\"\"}");
+    core.command("{\"op\":\"newSession\"}");
+    try testing.expectEqual(@as(usize, 4), queued(core, "session.create"));
+    try expectRequest(core, "session.create", plain);
+
+    // The folder a core has as it ends is freed with it: the testing allocator fails the test otherwise.
+    core.command("{\"op\":\"setting\",\"key\":\"newSessionFolder\",\"value\":\"/srv/projects\"}");
+}
+
+/// How many of the requests queued on this connection hold `needle`.
+fn queuedWith(core: *Core, needle: []const u8) usize {
+    core.lock.lock();
+    defer core.lock.unlock();
+    var n: usize = 0;
+    for (core.outbox.items) |text| n += @intFromBool(std.mem.find(u8, text, needle) != null);
+    return n;
+}
+
+test "Core: the folder of new sessions goes into no tab, split, floating pane or check of what the server can (#1335)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const term = "\"" ++ term_block ++ "\"";
+    const shell = "\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\"";
+    core.command("{\"op\":\"setting\",\"key\":\"newSessionFolder\",\"value\":\"/srv/work\"}");
+
+    // A tab from a pane whose folder is known, and from one whose is not.
+    core.command("{\"op\":\"newWindow\"}");
+    try answer(core, try requestId(core, pwd_method, term), "{\"pwd\":\"/tmp\"}");
+    try expectRequest(core, "session.new_window", "{\"session_id\":\"session:a\"," ++ shell ++ ",\"options\":{\"cwd\":\"/tmp\"}}},\"focus\":true}");
+    core.command("{\"op\":\"newWindow\"}");
+    try answer(core, try requestId(core, pwd_method, term), "{}");
+    try expectRequest(core, "session.new_window", "{\"session_id\":\"session:a\"," ++ shell ++ "}},\"focus\":true}");
+    // A tab of a session with none, which has no pane to ask.
+    core.command("{\"op\":\"newWindow\",\"session\":\"session:b\"}");
+    try expectRequest(core, "session.new_window", "{\"session_id\":\"session:b\"," ++ shell ++ "}},\"focus\":true}");
+    // A tab with a shell of its own, and one with a command.
+    core.command("{\"op\":\"newWindow\",\"session\":\"session:b\",\"shell\":\"fish\"}");
+    core.command("{\"op\":\"newWindow\",\"session\":\"session:b\",\"command\":\"ls\"}");
+    try testing.expectEqual(@as(usize, 5), queued(core, "session.new_window"));
+
+    // A split, and a floating pane once the server said that it can: it is asked on every link.
+    core.command("{\"op\":\"split\",\"block\":\"block:never-seen\",\"dir\":\"below\"}");
+    try testing.expectEqual(@as(usize, 1), queued(core, "session.new_split"));
+    core.lock.lock();
+    core.new_layer_offered = true;
+    core.lock.unlock();
+    core.command("{\"op\":\"newFloating\"}");
+    try answer(core, try requestId(core, pwd_method, term), "{}");
+    try testing.expectEqual(@as(usize, 2), queued(core, new_layer_method));
+    try testing.expectEqual(@as(usize, 0), queuedWith(core, "/srv/work"));
+    try reconnectAt(core, 37);
+    try testing.expectEqual(@as(usize, 1), queued(core, new_layer_method));
+    try testing.expectEqual(@as(usize, 0), queuedWith(core, "/srv/work"));
+
+    // A session made after all of them does start there.
+    core.command("{\"op\":\"newSession\"}");
+    try testing.expectEqual(@as(usize, 1), queuedWith(core, "/srv/work"));
+    try testing.expectEqual(@as(usize, 1), queued(core, "session.create"));
+}
+
 test "Core: a new tab right after selecting a followed session starts where that session's active tab is" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
@@ -11979,7 +12069,7 @@ const Live = struct {
         if (!self.owns(label)) return error.NotMySession;
         var random: [protocol.create_key_bytes]u8 = undefined;
         testing.io.random(&random);
-        const made = try self.call(protocol.methods.createSession, protocol.createSession(testing.allocator, label, &protocol.createKey(random)));
+        const made = try self.call(protocol.methods.createSession, protocol.createSession(testing.allocator, label, null, &protocol.createKey(random)));
         const session = model.str(model.get(made, "session_id")) orelse return error.NoSession;
         errdefer self.destroy(session);
         const windows = model.items(model.get(made, "initial_windows"));
@@ -17425,6 +17515,276 @@ test "Core: a pane handed over beside a lead names what it runs now, not the app
     try testing.expectEqualStrings("zsh", model.str(model.items(model.get(tab, "otherGlyphs"))[0]).?);
     try testing.expectEqual(@as(usize, 1), queuedFor(core, status, "block:t2"));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+// --- A shell at its prompt (#1333) ------------------------------------------------------------
+
+/// `terminal.process` of a shell at its prompt, and of `bash deploy.sh` typed there: a shell in front both times.
+const at_its_prompt = "{\"last_exit\":null,\"child\":{\"pid\":10,\"name\":\"zsh\"},\"foreground\":{\"pid\":10,\"name\":\"zsh\"}}";
+const runs_script =
+    \\{"last_exit":null,"child":{"pid":10,"name":"zsh"},"foreground":{"pid":42,"name":"bash"},"ancestors":[{"pid":10,"name":"zsh"}]}
+;
+
+/// Whether the state says that a pane, or a tab, is at its prompt. It says only that it is: never that it is not.
+fn atPrompt(v: std.json.Value) !bool {
+    const told = model.get(v, "atPrompt") orelse return false;
+    try testing.expectEqual(true, model.boolean(told).?);
+    return true;
+}
+
+/// Answer the newest `terminal.process` asked about `block`.
+fn answerProcess(core: *Core, comptime block: []const u8, payload: []const u8) !void {
+    try answer(core, try requestId(core, process_method, "\"block_id\":\"" ++ block ++ "\""), payload);
+}
+
+test "Core: a shown pane is at its prompt while its own shell is in front, and not while a script is (#1333)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const event = "{\"generation\":2}";
+    const Told = struct {
+        fn expect(r: *Recorder, gpa: std.mem.Allocator, want: bool, program: []const u8) !void {
+            const block = try blockOf(r, gpa, term_block);
+            try testing.expectEqual(want, try atPrompt(block));
+            try testing.expectEqualStrings(program, field(block, "program"));
+            // Its tab draws this pane only.
+            try testing.expectEqual(want, try atPrompt((try tabsOf(r, gpa, "session:a"))[0]));
+        }
+    };
+
+    try answerProcess(core, term_block, at_its_prompt);
+    try Told.expect(&recorder, a, true, "zsh");
+    // A script is a shell too: its name says nothing, its place does.
+    try blockEvent(core, "session:a", term_block, "process_changed", event);
+    try answerProcess(core, term_block, runs_script);
+    try Told.expect(&recorder, a, false, "bash");
+    try blockEvent(core, "session:a", term_block, "process_changed", event);
+    try answerProcess(core, term_block, at_its_prompt);
+    try Told.expect(&recorder, a, true, "zsh");
+
+    // What runs in front was not found: the shell the terminal started still names the pane, and no more.
+    try blockEvent(core, "session:a", term_block, "process_changed", event);
+    try answerProcess(core, term_block, "{\"last_exit\":null,\"child\":{\"pid\":10,\"name\":\"zsh\"}}");
+    try Told.expect(&recorder, a, false, "zsh");
+    try blockEvent(core, "session:a", term_block, "process_changed", event);
+    try answerProcess(core, term_block, at_its_prompt);
+    try Told.expect(&recorder, a, true, "zsh");
+
+    // A read that failed keeps the name, and says nothing of what runs now.
+    try blockEvent(core, "session:a", term_block, "process_changed", event);
+    try answerError(core, try requestId(core, process_method, "\"" ++ term_block ++ "\""), "internal");
+    try Told.expect(&recorder, a, false, "zsh");
+
+    // Of two reads on their way the one asked last counts, also when it fails and the other's answer comes after it.
+    try blockEvent(core, "session:a", term_block, "process_changed", event);
+    const older = try requestId(core, process_method, "\"" ++ term_block ++ "\"");
+    try blockEvent(core, "session:a", term_block, "process_changed", event);
+    const newer = try requestId(core, process_method, "\"" ++ term_block ++ "\"");
+    try testing.expect(newer > older);
+    try answerError(core, newer, "internal");
+    try answer(core, older, at_its_prompt);
+    try Told.expect(&recorder, a, false, "zsh");
+}
+
+test "Core: a tab of a followed session is at its prompt when every pane it draws is, and its panes keep that when it is shown (#1333)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // `session:b`'s tab `window:b2` draws `block:b2` beside its lead `block:b3`.
+    const core = try following(&recorder, a);
+    defer core.destroy();
+    const Told = struct {
+        fn expect(r: *Recorder, gpa: std.mem.Allocator, want: [3]bool) !void {
+            for (try tabsOf(r, gpa, "session:b"), want) |tab, at| try testing.expectEqual(at, try atPrompt(tab));
+        }
+    };
+
+    try answerProcess(core, "block:b3", at_its_prompt);
+    // The pane beside it has not answered yet.
+    try Told.expect(&recorder, a, .{ false, false, false });
+    try answerProcess(core, "block:b2", at_its_prompt);
+    try Told.expect(&recorder, a, .{ false, true, false });
+    try answerProcess(core, "block:b1", at_its_prompt);
+    try Told.expect(&recorder, a, .{ true, true, false });
+    // A tab whose block is no terminal of Rex's own is never at one.
+    try testing.expect(!try atPrompt((try tabsOf(&recorder, a, "session:a"))[0]));
+
+    // The pane beside runs a script, then is back; the lead's read fails, then is back.
+    try blockEvent(core, "session:b", "block:b2", "process_changed", "{}");
+    try answerProcess(core, "block:b2", runs_script);
+    try Told.expect(&recorder, a, .{ true, false, false });
+    try blockEvent(core, "session:b", "block:b2", "process_changed", "{}");
+    try answerProcess(core, "block:b2", at_its_prompt);
+    try Told.expect(&recorder, a, .{ true, true, false });
+    try blockEvent(core, "session:b", "block:b3", "process_changed", "{}");
+    try answerError(core, try requestId(core, process_method, "\"block:b3\""), "internal");
+    try Told.expect(&recorder, a, .{ true, false, false });
+    try blockEvent(core, "session:b", "block:b3", "process_changed", "{}");
+    try answerProcess(core, "block:b3", at_its_prompt);
+
+    // The focus moves to the pane beside: the two trade places, and nothing is forgotten.
+    try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":8}");
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try tabsView(a, "session:b", 8, "window:b2", &.{
+        .{ .window = "window:b1", .blocks = &.{"block:b1"} },
+        .{ .window = "window:b2", .label = "editor", .blocks = &.{ "block:b2", "block:b3" }, .focused = "block:b2" },
+        .{ .window = "window:b3", .blocks = &.{"block:b4"} },
+    }, true));
+    try Told.expect(&recorder, a, .{ true, true, false });
+
+    // Shown, its panes start from what its tabs knew; left again, its tabs from what its panes knew.
+    core.selectSession("session:b");
+    for ([_][]const u8{ "block:b1", "block:b2", "block:b3" }) |block| try testing.expect(try atPrompt(try blockOf(&recorder, a, block)));
+    try testing.expect(!try atPrompt(try blockOf(&recorder, a, "block:b4")));
+    try Told.expect(&recorder, a, .{ true, true, false });
+    core.command("{\"op\":\"park\"}");
+    try Told.expect(&recorder, a, .{ true, true, false });
+}
+
+test "Core: a minimized pane is told at its prompt, and keeps that when it is shown again (#1333)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withStashed(&recorder, true);
+    defer core.destroy();
+    try answerProcess(core, "block:t", at_its_prompt);
+    try answerProcess(core, "block:m", runs_script);
+    try testing.expect(!try atPrompt(try blockOf(&recorder, a, "block:m")));
+    // Its tab says so of the panes it draws. That it has a minimized one stands beside it.
+    const tab = (try tabsOf(&recorder, a, "session:a"))[0];
+    try testing.expect(try atPrompt(tab));
+    try testing.expectEqual(true, model.boolean(model.get(tab, "minimized")).?);
+    try blockEvent(core, "session:a", "block:m", "process_changed", "{}");
+    try answerProcess(core, "block:m", at_its_prompt);
+    try testing.expect(try atPrompt(try blockOf(&recorder, a, "block:m")));
+    try stashedUpdate(core, 2, false);
+    try testing.expect(try atPrompt(try blockOf(&recorder, a, "block:m")));
+}
+
+test "Core: after a lost link no pane is at its prompt until it has answered again (#1333)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withStashed(&recorder, true);
+    defer core.destroy();
+    try answerAttach(core, try tabsView(a, "session:b", 7, "window:b1", &.{
+        .{ .window = "window:b1", .blocks = &.{ "block:b1", "block:b2" }, .focused = "block:b1" },
+    }, true));
+    inline for (.{ "block:t", "block:m", "block:b1", "block:b2" }) |block| try answerProcess(core, block, at_its_prompt);
+    const Told = struct {
+        fn expect(r: *Recorder, gpa: std.mem.Allocator, want: bool) !void {
+            for ([_][]const u8{ "block:t", "block:m" }) |id| {
+                const block = try blockOf(r, gpa, id);
+                try testing.expectEqual(want, try atPrompt(block));
+                // The name stays all the while: it is what the tab shows.
+                try testing.expectEqualStrings("zsh", field(block, "program"));
+            }
+            for ([_][]const u8{ "session:a", "session:b" }) |session| {
+                const tab = (try tabsOf(r, gpa, session))[0];
+                try testing.expectEqual(want, try atPrompt(tab));
+                try testing.expectEqualStrings("zsh", field(tab, "program"));
+            }
+        }
+    };
+    try Told.expect(&recorder, a, true);
+
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    core.requestState();
+    try Told.expect(&recorder, a, false);
+
+    const id = registerBootstrap(core);
+    var buf: [1024]u8 = undefined;
+    try receiveFmt(core,
+        \\{{"type":"response","id":"{d}","payload":{{"attach_all":{{"sessions":[
+        \\{{"session_id":"session:a","label":"a"}},{{"session_id":"session:b","label":"b"}}]}},
+        \\"attached_sessions":[{{"session":{{"session_id":"session:a","label":"a"}},"view":{s}}},
+        \\{{"session":{{"session_id":"session:b","label":"b"}},"view":{s}}}],"data_tickets":[]}}}}
+    , .{ id, try stashedView(&buf, 2, true), try tabsView(a, "session:b", 8, "window:b1", &.{
+        .{ .window = "window:b1", .blocks = &.{ "block:b1", "block:b2" }, .focused = "block:b1" },
+    }, true) });
+    // Connected again, with the names of before: they say nothing of now.
+    try testing.expectEqualStrings("connected", try recorder.lastString(a, "status"));
+    try Told.expect(&recorder, a, false);
+    inline for (.{ "block:t", "block:m", "block:b1", "block:b2" }) |block| try answerProcess(core, block, at_its_prompt);
+    try Told.expect(&recorder, a, true);
+}
+
+test "Core: a followed pane whose read was lost is at no prompt (#1333)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try followedLead(&recorder, a);
+    defer core.destroy();
+    try answerProcess(core, "block:b1", at_its_prompt);
+    try testing.expect(try atPrompt((try tabsOf(&recorder, a, "session:b"))[0]));
+    // It runs something else now, and the read that would say what is never answered.
+    try blockEvent(core, "session:b", "block:b1", "process_changed", "{\"generation\":2}");
+    try answer(core, try requestId(core, read_status, b1), "{\"records\":[]}");
+    try answer(core, try requestId(core, read_title, b1), "{\"title\":\"shell\"}");
+    try blockEvent(core, "session:b", "block:b1", "program_status_changed", "{}");
+    try answer(core, try requestId(core, read_status, b1), "{\"records\":[]}");
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, ds.nowMs(core.io) + lost_ms));
+    core.requestState();
+    const tab = (try tabsOf(&recorder, a, "session:b"))[0];
+    try testing.expect(!try atPrompt(tab));
+    try testing.expectEqualStrings("zsh", field(tab, "program"));
+}
+
+test "Core: a terminal that stopped is at no prompt until its new shell has answered (#1333)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const back = "{\"block_id\":\"block:t\"}";
+    const core = try withPlugin(&recorder, "");
+    defer core.destroy();
+    var buf: [2048]u8 = undefined;
+    try answerProcess(core, term_block, at_its_prompt);
+    try testing.expect(try atPrompt(try blockOf(&recorder, a, term_block)));
+
+    // Stopped, in the view: also what a read on its way says after it is the old shell's.
+    try blockEvent(core, "session:a", term_block, "process_changed", "{}");
+    const stale = try requestId(core, process_method, "\"" ++ term_block ++ "\"");
+    try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":2}");
+    try answer(core, (try pendingId(core, .view)).?, try pluginViewWithTerm(&buf, 2, term_block, "", plugin_crashed));
+    try testing.expect(!try atPrompt(try blockOf(&recorder, a, term_block)));
+    try answer(core, stale, at_its_prompt);
+    try testing.expect(!try atPrompt(try blockOf(&recorder, a, term_block)));
+    try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":3}");
+    try answer(core, (try pendingId(core, .view)).?, try pluginView(&buf, 3, term_block, ""));
+    try testing.expect(!try atPrompt(try blockOf(&recorder, a, term_block)));
+    try answerProcess(core, term_block, at_its_prompt);
+    try testing.expect(try atPrompt(try blockOf(&recorder, a, term_block)));
+
+    // Stopped and back between two views, which only an event says.
+    try sessionEvent(core, "session:a", "block_availability_changed", back);
+    try testing.expect(!try atPrompt(try blockOf(&recorder, a, term_block)));
+    try answer(core, (try pendingId(core, .view)).?, try pluginView(&buf, 3, term_block, ""));
+    try testing.expect(!try atPrompt(try blockOf(&recorder, a, term_block)));
+    try answerProcess(core, term_block, at_its_prompt);
+    try testing.expect(try atPrompt(try blockOf(&recorder, a, term_block)));
+
+    // The same of a pane of a followed session.
+    try answerAttach(core, try viewOfB(a, 7));
+    try answerProcess(core, "block:b1", at_its_prompt);
+    try testing.expect(try atPrompt((try tabsOf(&recorder, a, "session:b"))[0]));
+    try sessionEvent(core, "session:b", "block_availability_changed", "{\"block_id\":\"block:b1\"" ++ plugin_crashed ++ "}");
+    core.requestState();
+    try testing.expect(!try atPrompt((try tabsOf(&recorder, a, "session:b"))[0]));
 }
 
 // --- Balance Splits (#324) ---------------------------------------------------------------
@@ -25871,6 +26231,15 @@ fn isKey(key: []const u8) bool {
     return true;
 }
 
+/// The payload of the newest `session.create` queued, to the end of the request: without the
+/// request's own id, which every attempt has anew.
+fn createPayload(core: *Core) ![]u8 {
+    const text = try lastQueued(core, "session.create");
+    defer testing.allocator.free(text);
+    const start = std.mem.find(u8, text, "\"payload\":") orelse return error.NoPayload;
+    return testing.allocator.dupe(u8, text[start..]);
+}
+
 /// How many creates the core keeps: on their way, and waiting to go again.
 fn keptCreates(core: *Core) usize {
     core.lock.lock();
@@ -25968,6 +26337,40 @@ test "Core: a create whose answer the link took with it is sent first on the nex
     try reconnectAt(core, 37);
     try testing.expectEqual(@as(usize, 0), queued(core, "session.create"));
     try testing.expectEqual(@as(usize, 0), keptCreates(core));
+}
+
+test "Core: a session asked for before the folder changed is asked for again in its first folder, the next in the new one (#1335)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var network: NoNetwork = .{};
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    const a = testing.allocator;
+    try namedRemote(core, &network, remote_one);
+
+    core.command("{\"op\":\"setting\",\"key\":\"newSessionFolder\",\"value\":\"/srv/a\"}");
+    core.command("{\"op\":\"newSession\",\"tag\":7}");
+    const first = try createPayload(core);
+    defer a.free(first);
+    try testing.expect(std.mem.endsWith(u8, first, "\"options\":{\"cwd\":\"/srv/a\"}}}}]}}"));
+    core.command("{\"op\":\"setting\",\"key\":\"newSessionFolder\",\"value\":\"/srv/b\"}");
+
+    // The server knows a create by its key alone: the same bytes, whatever the folder is by now.
+    try reconnectAt(core, 37);
+    try testing.expectEqual(@as(usize, 1), queued(core, "session.create"));
+    const again = try createPayload(core);
+    defer a.free(again);
+    try testing.expectEqualStrings(first, again);
+
+    const first_key = try queuedKey(core, "session.create");
+    defer a.free(first_key);
+    core.command("{\"op\":\"newSession\",\"tag\":8}");
+    const next_key = try queuedKey(core, "session.create");
+    defer a.free(next_key);
+    try testing.expect(!std.mem.eql(u8, first_key, next_key));
+    const next = try createPayload(core);
+    defer a.free(next);
+    try testing.expect(std.mem.endsWith(u8, next, "\"options\":{\"cwd\":\"/srv/b\"}}}}]}}"));
 }
 
 test "Core: a create that was answered is not sent again on the next connection, and its kept request is freed (#796)" {

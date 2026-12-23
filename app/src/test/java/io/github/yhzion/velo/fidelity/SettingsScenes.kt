@@ -128,6 +128,7 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
     override fun pushFont() {}
     override fun pushSetting(key: String, value: Any) {}
     override fun focusedPaneText(): PaneText? = null
+    override fun fullPath(path: String) = fullPathStandIn(path)
     override var railRules: RailRules = FakeRailRules()
     /** The key layout rules a scene gives the Keyboard page in place of the core's ([io.github.yhzion.velo.ui.LocalKeyLayoutRules]). */
     var keyLayoutRules = FakeKeyLayoutRules(groups = BoardKeyGroups)

@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import io.github.yhzion.velo.PaneAddress
 import io.github.yhzion.velo.core.BlockInfo
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.SessionInfo
@@ -69,6 +70,8 @@ data class TabRow(
     /** Display only. Neither the name nor the reply target is inferred from this ID. */
     val glyph: String? = null,
     val programs: PanePrograms = PanePrograms(),
+    /** Every pane it draws, or the pane of a pane-only row, is a shell at its own prompt ([BlockInfo.atPrompt], #1333). */
+    val atPrompt: Boolean = false,
 ) {
     /** The shown tab's row carries an X; any other row shows Rename and Close after a left swipe ([TabSwipeRules]). */
     val closeControl: CloseControl get() = if (shown) CloseControl.X else CloseControl.Swipe
@@ -295,7 +298,7 @@ private fun TabInfo.derivedRow(session: String, shown: Boolean, pane: Boolean, o
     val name = if (nerdFontIconRuns(display).isEmpty()) display else named(::withoutNerdFontIcons)
     val mark = activityMark(hint)
     return TabRow(session, id, name, cwd, hint, program, panes, minimized, activity, own, shown,
-        since, mark, block, terminalBlocks, kind, others, progress, pane, display, worst, resume = resume, resumeEligible = resumeEligible, glyph = glyph, programs = programs)
+        since, mark, block, terminalBlocks, kind, others, progress, pane, display, worst, resume = resume, resumeEligible = resumeEligible, glyph = glyph, programs = programs, atPrompt = atPrompt)
 }
 
 /**
@@ -332,6 +335,25 @@ private fun codexSpinner(hint: String?, title: String, titleIsLabel: Boolean): M
 /** What names a pane's program: its [icon] hint, else its [program]'s file name; null when neither says. */
 private fun programHint(icon: String?, program: String): String? =
     (icon ?: program.substringAfterLast('/')).takeUnless { it.isBlank() || VersionName.matches(it) }
+
+/**
+ * What runs in the pane [this] describes, as a close's question names it; null when it is not known. The icon names
+ * what the pane last reported, and a report that is over outlives its program: Rex keeps it through every later command.
+ * Then the program in front is the one, unless that is a version number, as macOS calls Claude Code's.
+ */
+private fun BlockInfo.running(): String? {
+    val over = activity == "done" || activity == "error" || reportedIdle
+    return if (over) programHint(null, program) ?: icon.takeIf { program.isNotBlank() } else programHint(icon, program)
+}
+
+/**
+ * What the panes of [row] beside its lead one run: as [state] says of the shown session's ([running]), else as
+ * [TabRow.others] names them, which the core asks only what they run (#226).
+ */
+private fun othersRunning(state: UiState, row: TabRow): List<String?> = row.others.mapIndexed { i, program ->
+    val pane = row.programs.visible.getOrNull(i)?.block?.let(state.blocks::get)
+    if (pane != null) pane.running() else program
+}
 
 /** A slot remains in the stack even when the pane or its program is not yet known. */
 data class PaneProgram(val block: String?, val hint: String?, val glyph: String?)
@@ -406,7 +428,8 @@ internal fun WindowInfo.row(state: UiState, session: String, shown: Boolean): Ta
         program = info?.program.orEmpty(), title = info?.title.orEmpty(), cwd = info?.cwd.orEmpty(),
         activity = info?.activity ?: "idle", since = info?.since, statusTitle = info?.statusTitle.orEmpty(),
         kind = info?.kind, reportedIdle = info?.reportedIdle == true, titleIsLabel = info?.titleIsLabel == true, givenName = info?.givenName.orEmpty(),
-        statusSummary = info?.statusSummary.orEmpty(), progress = info?.progress, glyph = glyph)
+        statusSummary = info?.statusSummary.orEmpty(), progress = info?.progress, glyph = glyph,
+        atPrompt = tabBlocks(this).let { drawn -> drawn.isNotEmpty() && drawn.all { state.blocks[it]?.atPrompt == true } })
         .row(state, session, shown, others = otherPanePrograms(state, this, lead))
 }
 
@@ -424,7 +447,7 @@ private fun BlockInfo?.asPane(tab: String, block: String?): TabInfo =
         activity = this?.activity ?: "idle", since = this?.since, statusTitle = this?.statusTitle.orEmpty(),
         kind = this?.kind, reportedIdle = this?.reportedIdle == true, titleIsLabel = this?.titleIsLabel == true, givenName = this?.givenName.orEmpty(),
         statusSummary = this?.statusSummary.orEmpty(), progress = this?.progress, resume = this?.resume.orEmpty(),
-        resumeEligible = this?.resumeEligible == true, glyph = this?.glyph)
+        resumeEligible = this?.resumeEligible == true, glyph = this?.glyph, atPrompt = this?.atPrompt == true)
 
 /**
  * What a pane whose block is [info] is called on its own, by one rule wherever one pane is named (#208): its row's
@@ -579,9 +602,12 @@ fun shownTab(state: UiState): TabRow? {
  * How many tabs [session] has: its own list when that is known, else, for the selected session,
  * the tabs of the state's top level. Null when neither says, or the session is not listed.
  */
-fun sessionTabs(state: UiState, session: String): Int? {
+fun sessionTabs(state: UiState, session: String): Int? = knownTabs(state, session)?.size
+
+/** The ids of [session]'s tabs where [sessionTabs] says how many there are; null where it does not. */
+private fun knownTabs(state: UiState, session: String): List<String>? {
     val s = state.sessions.firstOrNull { it.id == session } ?: return null
-    return s.tabs?.size ?: if (session == state.session) state.windows.size.takeIf { it > 0 } else null
+    return s.tabs?.map { it.id } ?: if (session == state.session) state.windows.map { it.id }.ifEmpty { null } else null
 }
 
 /** The ids of [session]'s tabs in the server's order, whatever a filter hides; empty when the session or its tabs are not known. */
@@ -684,21 +710,20 @@ private val Shells = setOf("sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "t
 fun isShell(program: String): Boolean = program.substringAfterLast('/').removePrefix("-").lowercase() in Shells
 
 /**
- * Why a tab may hold output nobody has read, as far as the app knows: the read state follows
- * program reports, not every byte. It was marked unread by hand ([marked]), or a report in it
- * waits for an answer ([waiting]).
+ * What a tab of one pane still holds besides its shell, as far as the app knows: the read state follows
+ * program reports, not every byte. It was marked unread by hand ([marked]), or the app shows a report of it that
+ * waits for an answer ([waiting]), works, as a job in the background does while its shell is at the prompt
+ * ([working]), finished ([result]) or failed ([error]), whether that was seen or not.
  */
-data class UnreadOutput(val marked: Boolean = false, val waiting: Boolean = false)
+data class UnreadOutput(val marked: Boolean = false, val waiting: Boolean = false, val working: Boolean = false,
+    val result: Boolean = false, val error: Boolean = false)
 
-/** [UnreadOutput] of [row] as [readState] knows it on a remote that is [connected] or not. */
-internal fun unreadOutput(row: TabRow, readState: ActivityReadState, connected: Boolean) = UnreadOutput(
-    marked = readState.manual.includes(row),
-    waiting = row.activity == "blocked" || readState.activity(row, connected).indicator?.waits == true,
-)
-
-/** [closeTabQuestion] of [row], with what [readState] knows of its unread output. */
-internal fun closeTabQuestion(row: TabRow, readState: ActivityReadState, connected: Boolean): String? =
-    closeTabQuestion(row.name, row.program, row.panes, row.minimized, row.others, unreadOutput(row, readState, connected))
+/** [UnreadOutput] of [row]'s lead pane as [readState] knows it. */
+internal fun unreadOutput(row: TabRow, readState: ActivityReadState): UnreadOutput {
+    val reports = row.block?.let { readState.reports(PaneAddress(row.session, row.tab, it), row.activity) }.orEmpty()
+    return UnreadOutput(marked = readState.manual.includes(row), waiting = "blocked" in reports, working = "working" in reports,
+        result = "done" in reports, error = "error" in reports)
+}
 
 /** [names] as a sentence's list: "vim", "vim and htop", "vim, python3 and htop". */
 private fun spoken(names: List<String>): String =
@@ -706,10 +731,12 @@ private fun spoken(names: List<String>): String =
 
 /**
  * What to ask before closing the tab [name], whose lead pane runs [program], which draws
- * [panes] panes and may have [minimized] ones besides; null when it closes at once. That is
- * only when it is known to hold nothing but a shell: one drawn pane, none minimized, a shell,
- * and no sign of output nobody has read ([unread]). It asks when the lead pane runs anything
- * else, when what it runs is not known ("": the core has not learned it, or could not), when
+ * [panes] panes and may have [minimized] ones besides; null when there is nothing to say of it. That is
+ * only when it is known to hold nothing but a shell: one drawn pane, none minimized, a shell
+ * [atPrompt], no mark and no report that the app shows ([unread]). Whether the close asks at all is
+ * [closeAsks]'s to say. It says when the lead pane runs anything
+ * else, when what it runs is not known ("": the core has not learned it, or could not; a shell not
+ * at its prompt may run a script), when
  * there are more panes and when a pane is minimized (it runs unseen). The programs of the
  * lead pane and of the [others] it draws are named, but not a shell, and not one that is not
  * known (null). With a minimized pane no number of panes is named: how many are minimized is
@@ -717,34 +744,40 @@ private fun spoken(names: List<String>): String =
  * holds is not known.
  */
 fun closeTabQuestion(name: String, program: String, panes: Int, minimized: Boolean,
-    others: List<String?> = emptyList(), unread: UnreadOutput = UnreadOutput(),
+    others: List<String?> = emptyList(), unread: UnreadOutput = UnreadOutput(), atPrompt: Boolean = true,
 ): String? {
-    val programs = (listOf(program) + others.filterNotNull()).filter { it.isNotEmpty() && !isShell(it) }.distinct()
+    val programs = programNames(listOf(program) + others)
     val running = when {
         programs.isEmpty() -> null
         programs.size > 1 -> "${spoken(programs)} are still running"
         name == program && programs == listOf(program) -> "It is still running"
         else -> "${programs[0]} is still running"
     }
-    val unseen = listOfNotNull("marked unread".takeIf { unread.marked }, "waiting for an answer".takeIf { unread.waiting })
+    val holds = listOfNotNull("working".takeIf { unread.working }, "marked unread".takeIf { unread.marked },
+        "waiting for an answer".takeIf { unread.waiting }, "showing a result".takeIf { unread.result }, "showing an error".takeIf { unread.error })
+    // What works or waits says by itself that a program runs.
+    val unknown = (program.isEmpty() || !atPrompt) && !unread.working && !unread.waiting
     return when {
         minimized -> if (running != null) "Close $name? $running, and so are its minimized panes." else "Close $name? Its minimized panes are still running."
         panes <= 0 -> "Close $name? It may be running a program."
         running != null -> if (panes > 1) "Close $name? $running, and its $panes panes will end." else "Close $name? $running."
         panes > 1 -> "Close $name? Its $panes panes will end."
-        program.isEmpty() -> "Close $name? It may be running a program."
-        unseen.isNotEmpty() -> "Close $name? It is ${unseen.joinToString(" and ")}, and its shell will end."
-        else -> null
+        holds.isEmpty() -> if (unknown) "Close $name? It may be running a program." else null
+        else -> "Close $name? It is ${spoken(holds)}, and ${if (unknown) "it may be running a program" else "its shell will end"}."
     }
 }
+
+/** [programs] as a question names what still runs: not a shell, not one not known (null or ""), and each on one line, since a host writes it. */
+private fun programNames(programs: List<String?>): List<String> =
+    programs.mapNotNull { it?.singleLine() }.filter { it.isNotEmpty() && !isShell(it) }.distinct()
 
 /** [names] as [spoken] says them, or its first three and how many more: "vim, htop, less and 2 more". */
 private fun spokenShort(names: List<String>): String =
     if (names.size <= 3) spoken(names) else names.take(3).joinToString(", ") + " and ${names.size - 3} more"
 
-/** What [programs] still run, as [closeTabQuestion] names them: not a shell, and not one not known (null or ""). */
+/** What [programs] still run, as [closeTabQuestion] names them ([programNames]). */
 private fun stillRunning(programs: List<String?>): String? {
-    val named = programs.filterNotNull().filter { it.isNotEmpty() && !isShell(it) }.distinct()
+    val named = programNames(programs)
     return when {
         named.isEmpty() -> null
         named.size == 1 -> "${named[0]} is still running"
@@ -808,7 +841,7 @@ internal fun otherPanes(w: WindowInfo, keep: String): List<String>? {
 }
 
 /**
- * What to ask before closing a session, always: how many tabs end with it. [tabs] null means
+ * What to ask before closing a session: how many tabs end with it. [tabs] null means
  * they are not known, so no number is claimed; 0 is a session that really has none.
  */
 fun closeSessionQuestion(label: String, tabs: Int?): String = when (tabs) {
@@ -861,17 +894,32 @@ enum class UndoCloseLasts(
 }
 
 /**
+ * Whether a close asks first (Settings › Interface › Confirm before closing, #1333); kept on this phone only. Rex's
+ * choices and its default. [closeAsks] says what each of them asks about.
+ */
+enum class ConfirmClose(
+    /** The value kept in the settings. */
+    val saved: String,
+    /** The label on the control. */
+    val label: String,
+) {
+    Never("never", "Never"), Automatic("automatic", "Automatic"), Always("always", "Always");
+
+    companion object {
+        val Default = Automatic
+
+        /** The choice a saved value stands for; a missing or unknown one is [Default]. */
+        fun parse(value: String?): ConfirmClose = entries.firstOrNull { it.saved == value } ?: Default
+    }
+}
+
+/**
  * What a person's close of the tab [tab] of [session] acts on. With [lastTab] at [LastTabClose.CloseSession] the
- * session's only tab, as the state knows it now, stands for its session: the close asks the session's question
- * ([closeSessionQuestion]) first, always, since another device may have added a tab meanwhile. Otherwise, and when
- * the session's tabs are not known, it is the tab, asked about or not by [closeTabQuestion].
+ * session's only tab, as the state knows it now, stands for its session: where the close asks ([closeAsks]), it asks
+ * the session's question ([closeSessionQuestion]). Otherwise, and when the session's tabs are not known, it is the tab.
  */
 fun tabCloseTarget(state: UiState, session: String, tab: String, lastTab: LastTabClose): CloseTarget {
-    if (lastTab == LastTabClose.CloseSession) {
-        val s = state.sessions.firstOrNull { it.id == session }
-        val tabs = s?.tabs?.map { it.id } ?: if (s != null && session == state.session) state.windows.map { it.id } else null
-        if (tabs == listOf(tab)) return CloseTarget.Session(session)
-    }
+    if (lastTab == LastTabClose.CloseSession && knownTabs(state, session) == listOf(tab)) return CloseTarget.Session(session)
     return CloseTarget.Tab(session, tab)
 }
 
@@ -891,9 +939,9 @@ sealed interface CloseTarget {
  * What an open close dialog asks about [target], from the state as it is now: counts and
  * programs follow what other clients do while it is open. The dialog closes by itself when
  * the target is gone, becomes the last pane of its tab, or (a pane) its connection is lost:
- * nothing could be closed then. A tab that would now close unasked ([closeTabQuestion]) is
- * still asked about, since the dialog is open, with nothing claimed. [unread] says what may
- * be unread in a tab's row ([unreadOutput]).
+ * nothing could be closed then. A close that would now go unasked ([closeAsks]) is
+ * still asked about, since the dialog is open, with nothing claimed of a tab that holds only
+ * an idle shell. [unread] says what may be unread in a tab's row ([unreadOutput]).
  */
 fun closeQuestion(state: UiState, target: CloseTarget, unread: (TabRow) -> UnreadOutput = { UnreadOutput() }): String? = when (target) {
     is CloseTarget.Pane -> state.blocks[target.block]
@@ -911,21 +959,64 @@ fun closeQuestion(state: UiState, target: CloseTarget, unread: (TabRow) -> Unrea
         }
         ?.let { "Close this tab? Its pane and process will end." }
     is CloseTarget.Tab -> tabOf(state, target.session, target.tab)
-        ?.let { closeTabQuestion(it.name, it.program, it.panes, it.minimized, it.others, unread(it)) ?: "Close ${it.name}?" }
+        ?.let { closeTabQuestion(it.name, it.program, it.panes, it.minimized, othersRunning(state, it), unread(it), it.atPrompt) ?: "Close ${it.name}?" }
     is CloseTarget.Session -> state.sessions.firstOrNull { it.id == target.session }
         ?.let { closeSessionQuestion(it.label.ifEmpty { "Session" }, sessionTabs(state, it.id)) }
     is CloseTarget.OtherTabs -> state.takeIf { it.status == "connected" }
         ?.let { otherTabs(it, target.session, target.tab) }
-        ?.let(::closeOtherTabsQuestion)
+        ?.let { others -> closeOtherTabsQuestion(others.map { it.copy(others = othersRunning(state, it)) }) }
     is CloseTarget.OtherPanes -> state.windows.firstOrNull { it.id == target.tab }
         ?.takeIf { state.status == "connected" && state.session == target.session }
         ?.let { w ->
             otherPanes(w, target.block)?.let { others ->
                 val drawn = tabBlocks(w)
-                closeOtherPanesQuestion(others.map { b -> state.blocks[b]?.let { programHint(it.icon, it.program) } }, others.count { it !in drawn })
+                closeOtherPanesQuestion(others.map { state.blocks[it]?.running() }, others.count { it !in drawn })
             }
         }
 }
+
+/**
+ * Whether the close of [target] is asked about first, with Confirm before closing at [confirm] (#1333): Never asks about
+ * none and Always about every one. Automatic closes at once only what Undo Close can bring back and what is known to
+ * hold nothing but idle shells ([holdsIdleShells]). An undo brings back no more than one of several tabs or panes
+ * ([closedNoticeText]), and the server holds no session without a tab. Whatever [state] does not say is asked about, and
+ * so is everything while the remote is not connected: the state then says what was so.
+ */
+internal fun closeAsks(confirm: ConfirmClose, state: UiState, target: CloseTarget, readState: ActivityReadState): Boolean = when (confirm) {
+    ConfirmClose.Never -> false
+    ConfirmClose.Always -> true
+    ConfirmClose.Automatic -> state.status != "connected" || closedNoticeText(state, target) == null ||
+        endingRows(state, target).let { rows -> rows.isNullOrEmpty() || rows.any { it == null || !holdsIdleShells(state, it, readState) } }
+}
+
+/**
+ * The rows of what the close of [target] ends: its tabs', or a pane's own ([paneRow]). Null, or a null row, where the
+ * state does not say: a session whose tabs are not known, or a minimized pane, which runs unseen.
+ */
+private fun endingRows(state: UiState, target: CloseTarget): List<TabRow?>? = when (target) {
+    is CloseTarget.Pane -> state.windows.firstOrNull { target.block in tabBlocks(it) }
+        ?.let { listOf(it.paneRow(state, state.session.orEmpty(), target.block)) }
+    is CloseTarget.LastPane -> listOf(tabOf(state, target.session, target.tab))
+    is CloseTarget.Tab -> listOf(tabOf(state, target.session, target.tab))
+    is CloseTarget.Session -> knownTabs(state, target.session)?.map { tabOf(state, target.session, it) }
+    is CloseTarget.OtherTabs -> otherTabs(state, target.session, target.tab)
+    is CloseTarget.OtherPanes -> state.windows.firstOrNull { it.id == target.tab }?.let { w ->
+        otherPanes(w, target.block)?.takeIf { tabBlocks(w).containsAll(it) }?.map { w.paneRow(state, target.session, it) }
+    }
+}
+
+/**
+ * Whether every pane of [row] is known to hold an idle shell, so that its close loses only their history (#1333): each
+ * is at its prompt, none is minimized, nothing is marked unread, and the app shows no report of any
+ * ([ActivityReadState.reports]). The prompt does not say it alone: a job in the background works on behind it. The
+ * program's name says nothing at all: a script is called as its shell is.
+ */
+private fun holdsIdleShells(state: UiState, row: TabRow, readState: ActivityReadState): Boolean =
+    row.atPrompt && !row.minimized && !readState.manual.includes(row) &&
+        row.terminalBlocks.ifEmpty { listOfNotNull(row.block) }.all { block ->
+            val activity = if (block == row.block) row.activity else state.blocks[block]?.activity
+            readState.reports(PaneAddress(row.session, row.tab, block), activity)?.isEmpty() == true
+        }
 
 /**
  * Whether closing [target] changes what the panes show, so that the folded sidebar closes to

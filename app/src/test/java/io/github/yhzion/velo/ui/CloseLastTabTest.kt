@@ -7,18 +7,18 @@ import io.github.yhzion.velo.core.TabInfo
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
-/** Closing a session's last tab closes the session, after its question, when Session on last tab closed says so (#661). */
+/** Closing a session's last tab closes the session, asked about as a session, when Session on last tab closed says so (#661). */
 class CloseLastTabTest {
     private val work = WindowInfo("window:w", layout = LayoutNode(block = "block:1"))
     private val logs = WindowInfo("window:x", layout = LayoutNode(block = "block:2"))
     // The selected session, whose tabs the state's top level holds: one shell tab.
     private val oneTab = UiState(status = "connected", sessions = listOf(SessionInfo("session:s", "build")), session = "session:s",
         windows = listOf(work), window = work.id, focused = "block:1", blocks = mapOf(
-            "block:1" to BlockInfo(title = "work", program = "zsh", cwd = "~"),
-            "block:2" to BlockInfo(title = "logs", program = "zsh", cwd = "~"),
+            "block:1" to BlockInfo(title = "work", program = "zsh", cwd = "~", atPrompt = true),
+            "block:2" to BlockInfo(title = "logs", program = "zsh", cwd = "~", atPrompt = true),
         ))
     // Another device added a tab.
     private val twoTabs = oneTab.copy(windows = listOf(work, logs))
@@ -28,7 +28,7 @@ class CloseLastTabTest {
         val target = tabCloseTarget(oneTab, "session:s", work.id, LastTabClose.KeepSession)
         assertEquals(CloseTarget.Tab("session:s", work.id), target)
         // As on the base: a tab with only a shell and nothing unread is not asked about.
-        assertNull(closeTabQuestion(tabOf(oneTab, "session:s", work.id)!!, ActivityReadState(), connected = true))
+        assertFalse(closeAsks(ConfirmClose.Automatic, oneTab, target, ActivityReadState()))
     }
 
     @Test
@@ -43,8 +43,9 @@ class CloseLastTabTest {
 
     @Test
     fun closingOneOfTwoTabsFollowsTheTabRules() {
-        assertEquals(CloseTarget.Tab("session:s", work.id), tabCloseTarget(twoTabs, "session:s", work.id, LastTabClose.CloseSession))
-        assertNull(closeTabQuestion(tabOf(twoTabs, "session:s", work.id)!!, ActivityReadState(), connected = true))
+        val target = tabCloseTarget(twoTabs, "session:s", work.id, LastTabClose.CloseSession)
+        assertEquals(CloseTarget.Tab("session:s", work.id), target)
+        assertFalse(closeAsks(ConfirmClose.Automatic, twoTabs, target, ActivityReadState()))
     }
 
     @Test

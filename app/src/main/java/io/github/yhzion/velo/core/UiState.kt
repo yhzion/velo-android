@@ -345,6 +345,8 @@ data class TabInfo(
     val glyph: String? = null,
     /** One ID per [others] slot, including nulls, in layout order. */
     val otherGlyphs: List<String?> = emptyList(),
+    /** Every pane it draws is a shell at its own prompt ([BlockInfo.atPrompt], #1333). Its minimized panes are [minimized]'s to tell. */
+    val atPrompt: Boolean = false,
 )
 
 @Immutable
@@ -449,6 +451,11 @@ data class BlockInfo(
      * available, and for every block the server says nothing of. The pane keeps its place and takes no input.
      */
     val unavailableReason: String? = null,
+    /**
+     * Its own shell is in front, at its prompt: closing the pane ends no program (#1333). A script is none, though its
+     * [program] is a shell's name too. False also while nobody knows, and for a core or a snapshot from before it.
+     */
+    val atPrompt: Boolean = false,
 )
 
 /**

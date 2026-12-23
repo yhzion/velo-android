@@ -155,6 +155,7 @@ class SettingsSearchReachTest {
         "Thickness" to route(Terminal, Cursor, "appearance-cursor-thickness"),
         "Rounded corners" to route(Terminal, Cursor, "appearance-cursor-rounded"),
         "Smooth movement" to route(Terminal, Cursor, "appearance-cursor-smooth"),
+        DEFAULT_FOLDER to route(Terminal, setting = "terminal-default-folder"),
         "Layout" to route(Workspace, setting = "workspace-overview"),
         "Show New Tab card" to route(Workspace, setting = "workspace-overview-new-tab-card"),
         "Show New Session chip" to route(Workspace, setting = "workspace-overview-new-session-chip"),
@@ -162,6 +163,7 @@ class SettingsSearchReachTest {
         "Switch action" to route(Workspace, setting = "workspace-rail-switch-action"),
         "Minimized windows" to route(Workspace, SettingsLevel.CustomizePanes, setting = "workspace-minimized"),
         "Session on last tab closed" to route(Workspace, SettingsLevel.CustomizeTabs, setting = "workspace-last-tab"),
+        CONFIRM_CLOSE to route(Workspace, setting = "workspace-confirm-close"),
         "Undo Close lasts" to route(Workspace, setting = "workspace-undo-close"),
         "Balance splits after opening or closing" to route(Workspace, SettingsLevel.CustomizePanes, setting = "workspace-auto-balance"),
         "Keep screen on while using Velo" to route(About, setting = "workspace-keep-screen-on"),
@@ -265,9 +267,9 @@ class SettingsSearchReachTest {
             shadowOf(context.getSystemService(PowerManager::class.java)).setIgnoringBatteryOptimizations(context.packageName, true)
         }
         val expected = expected()
-        assertEquals(100, expected.size)
+        assertEquals(102, expected.size)
         assertEquals(listOf("Customize tabs", "Customize panes"), SettingsNavigationEntries.map { it.title })
-        assertEquals(listOf(16, 14, 21, 20, 20, 9), SettingsCategory.entries.map { category ->
+        assertEquals(listOf(17, 15, 21, 20, 20, 9), SettingsCategory.entries.map { category ->
             SettingsCatalog.count { it.category == category }
         })
         assertEquals(SettingsCatalog.map { it.title }.sorted(), expected.map { it.first }.sorted())

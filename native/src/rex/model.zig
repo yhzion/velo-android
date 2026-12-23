@@ -509,6 +509,9 @@ pub const BlockInfo = struct {
     activity: Activity = .idle,
     /// Arrival time of the status report, as Unix milliseconds.
     since: ?i64 = null,
+    /// Its own shell is in front, at its prompt (`TabMetadata.atPrompt`): closing it ends no program (#1333).
+    /// False while that is not known.
+    at_prompt: bool = false,
 };
 
 /// A port forward of the core (#226): `host`:`port` of the remote, reached on the phone at
@@ -586,9 +589,9 @@ pub fn leadBlock(w: *const Window) ?*const Block {
 /// The JSON Kotlin consumes (app/src/main/java/io/github/yhzion/velo/core/UiState.kt):
 /// {status, server, account, canTransferWindow, canNewFloating, canClearTerminal, canResetTerminal, canUploadToShellFolder, undoCloseAvailable, undoCloseId, settledCloseId, confirmedCloseId, balanceNoticeId, serverVersion, controlApiRevision,
 ///  forwards:[{block,host,port,localPort,connections}], sessions:[{id,label,tabs:[{id,label,icon?,glyph,panes,active,minimized,block,title,program,cwd,
-///  activity,since?,progress?,others?,otherGlyphs?,layout?,zoomed?,floating?,floatingLayouts?}]}], session, windows:[{id,label,icon?,glyph,
+///  activity,since?,progress?,atPrompt?,others?,otherGlyphs?,layout?,zoomed?,floating?,floatingLayouts?}]}], session, windows:[{id,label,icon?,glyph,
 ///  layout,zoomed,minimized, floating:[{block,x,y,w,h,layer?,box?}], floatingLayouts?:[{layer,layout}]}], window, focused,
-///  blocks:{id:{icon?,glyph,title,program,cwd,resume?,resumeEligible?,activity,since?,progress?,terminalUi?,terminalApi?,unavailableReason?}}}
+///  blocks:{id:{icon?,glyph,title,program,cwd,resume?,resumeEligible?,activity,since?,progress?,atPrompt?,terminalUi?,terminalApi?,unavailableReason?}}}
 /// A floating pane's `layer` is the id of its layer (left out when the server gave none): the
 /// panes of one layer move together (#567). `box` is that layer's own `[x,y,w,h]`, left out
 /// when it is the pane's (a layer of one pane). `floatingLayouts` has the layout of each
@@ -604,6 +607,8 @@ pub fn leadBlock(w: *const Window) ?*const Block {
 /// the selected session leaves it out, the app reads its `windows` and `blocks` instead.
 /// A tab of another session also carries `layout`, `zoomed` and `floating`, in the shapes of
 /// its entry of `windows` if its session were selected: what the app draws its card from (#506).
+/// `atPrompt` is true for a pane whose own shell is in front at its prompt (`BlockInfo.at_prompt`), and for a tab when
+/// that is so of every pane it draws; left out when it is not, and when it is not known (#1333).
 /// Both lists use the reported app, window hint, recognized executable, or program basename.
 /// Each `glyph` identifies that program in the display catalog or is null. `otherGlyphs`
 /// accompanies `others` with one entry per slot, including unknown and non-terminal panes.
@@ -783,6 +788,7 @@ fn writeState(gpa: Allocator, jw: *json.Stringify, state: UiState) StateError![4
                     try writeString(jw, b.id);
                 }
                 try writeBlockInfo(jw, lead, info);
+                if (tabAtPrompt(state, w)) try writeAtPrompt(jw);
                 // The app makes the selected session's from its `windows` and `blocks`.
                 if (!isSelectedSession(state, s.id)) {
                     try writeOtherPanes(gpa, &other_glyphs, jw, state, w, lead);
@@ -855,6 +861,7 @@ fn writeState(gpa: Allocator, jw: *json.Stringify, state: UiState) StateError![4
             // Each pane's program as a tab's `icon` names its lead's, so the app can draw every pane's brand (#217).
             try writeTabIcon(jw, null, info);
             try writeBlockInfo(jw, &b, info);
+            if (info.at_prompt) try writeAtPrompt(jw);
             try writeCapability(jw, &b);
             try jw.endObject();
         }
@@ -871,6 +878,7 @@ fn writeState(gpa: Allocator, jw: *json.Stringify, state: UiState) StateError![4
             // Each pane's program as a tab's `icon` names its lead's, so the app can draw every pane's brand (#217).
             try writeTabIcon(jw, null, info);
             try writeBlockInfo(jw, &b, info);
+            if (info.at_prompt) try writeAtPrompt(jw);
             try writeCapability(jw, &b);
             try jw.endObject();
         }
@@ -879,6 +887,20 @@ fn writeState(gpa: Allocator, jw: *json.Stringify, state: UiState) StateError![4
     const blocks_end = jw.writer.end;
     try jw.endObject();
     return .{ scalars_end, sessions_end, windows_end, blocks_end };
+}
+
+/// A pane whose own shell is in front, at its prompt (`BlockInfo.at_prompt`), or a tab all of whose panes are: what
+/// closes without a question (#1333). Left out where it is not so, or not known.
+fn writeAtPrompt(jw: *json.Stringify) std.Io.Writer.Error!void {
+    try jw.objectField("atPrompt");
+    try jw.write(true);
+}
+
+/// Whether every pane `w` draws is at its prompt; one that draws none has none to say it of. A minimized pane is told
+/// by the tab's `minimized`.
+fn tabAtPrompt(state: UiState, w: *const Window) bool {
+    for (w.blocks) |b| if (!blockInfo(state, b.id).at_prompt) return false;
+    return w.blocks.len > 0;
 }
 
 /// What a pane of the selected session is for the app, beyond the defaults an older core never
@@ -1235,6 +1257,17 @@ fn absoluteDir(dir: []const u8) bool {
     if (dir.len == 0) return false;
     if (dir[0] == '/' or std.mem.startsWith(u8, dir, "\\\\")) return true;
     return windowsPath(dir) and dir.len >= 3 and separates(dir[2], dir);
+}
+
+/// Whether `path`, typed as the folder of new sessions, is a full one: `/…`, or a drive's `C:\…` or
+/// `C:/…` (#1335). A server told anything else starts the shell in the home folder without a word
+/// (measured on 1.0.1 and 1.1.0-preview.3 with `~/src`, `$HOME/src`, `src` and a line break), so the
+/// app keeps nothing else. A path longer than a system opens is no better, nor is a share
+/// (`\\server\…`), which Windows' own `cmd.exe` cannot start in.
+pub fn fullPath(path: []const u8) bool {
+    if (path.len >= std.fs.max_path_bytes) return false;
+    for (path) |c| if (std.ascii.isControl(c)) return false;
+    return absoluteDir(path) and !std.mem.startsWith(u8, path, "\\\\");
 }
 
 /// The directory a `com.superlogical.terminal.pwd` answer names, as an absolute path. The

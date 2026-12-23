@@ -124,9 +124,9 @@ internal const val UnmuteTabCommand = "Unmute"
 const val MoveTabForwardCommand = "Move Tab Forward"
 const val MoveTabBackwardCommand = "Move Tab Backward"
 
-/** The tab menu's item that closes every other tab of the tab's session after one question (#663). */
+/** The tab menu's item that closes every other tab of the tab's session, asked about as one close (#663). */
 const val CloseOtherTabsCommand = "Close Other Tabs"
-/** The pane menu's item that closes every other pane of the pane's tab after one question (#663). */
+/** The pane menu's item that closes every other pane of the pane's tab, asked about as one close (#663). */
 const val CloseOtherPanesCommand = "Close Other Panes"
 
 /**
@@ -205,7 +205,7 @@ sealed interface PaneAction {
     data object TextSmaller : PaneAction
     data object TextReset : PaneAction
     data object Close : PaneAction
-    /** Closes every other pane of the tab, after one question (#663). */
+    /** Closes every other pane of the tab, asked about as one close (#663). */
     data object CloseOthers : PaneAction
 }
 
@@ -305,7 +305,7 @@ internal fun keyboardPaneBlocks(window: WindowInfo): List<String> {
 internal fun paneLabel(panes: List<String>, block: String): String? =
     panes.indexOf(block).takeIf { it >= 0 }?.let { "Pane ${it + 1}" }
 
-/** Dispatches layout commands or requests a close confirmation for the menu's target. */
+/** Dispatches layout commands, or hands the close of the menu's target to [onClose], which asks first or not (#1333). */
 internal fun runPaneLayoutAction(
     action: PaneAction,
     block: String,

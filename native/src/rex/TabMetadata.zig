@@ -71,6 +71,84 @@ pub fn processGlyph(proc: std.json.Value, program_name: []const u8) ?[]const u8 
     return interpreter;
 }
 
+/// Whether a `com.superlogical.terminal.process` answer shows a shell at its own prompt, so that closing the
+/// terminal ends no program (#1333). The program in front has to be a shell, and the terminal's own: the process the
+/// terminal started (`child`), or the first shell under it, as under macOS's `login`. A script is a shell too, but one
+/// under the shell it was typed in, or the command its terminal was started with. That one is told by its `argv0`: Rex
+/// starts its own shells as login shells (`-zsh`). A shell started inside a shell reads as a script does, and an answer
+/// that leaves out any of this is no prompt.
+pub fn atPrompt(result: std.json.Value) bool {
+    if (model.get(result, "last_exit")) |exited| if (exited != .null) return false;
+    const child = model.int(model.get(model.get(result, "child") orelse .null, "pid")) orelse return false;
+    const front = model.get(result, "foreground") orelse return false;
+    if (!isShell(string(front, "name"))) return false;
+    if (model.str(model.get(front, "argv0"))) |argv0| if (!std.mem.startsWith(u8, argv0, "-")) return false;
+    if (model.int(model.get(front, "pid")) == child) return true;
+    // Nearest first, ending with the child; left out when the way up to it is not known.
+    const above = model.items(model.get(result, "ancestors"));
+    for (above) |process| if (isShell(string(process, "name"))) return false;
+    return above.len > 0 and model.int(model.get(above[above.len - 1], "pid")) == child;
+}
+
+/// `pwsh` is a shell to sit at, though an upload does not go to one (`ShellUpload.knownShell`).
+fn isShell(name: []const u8) bool {
+    var buf: [16]u8 = undefined;
+    const file = std.mem.trimStart(u8, std.fs.path.basenameWindows(name), "-");
+    if (file.len > buf.len) return false;
+    const shell = std.ascii.lowerString(&buf, file);
+    return std.mem.eql(u8, shell, "pwsh") or @import("ShellUpload.zig").knownShell(shell);
+}
+
+test "a shell at its own prompt is told from every program in front, a script too (#1333)" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    // The answers measured on Rex Server 1.0.1 and 1.1.0-preview.3, without their paths; `login` is the API page's.
+    const zsh = "{\"pid\":10,\"name\":\"zsh\",\"argv0\":\"-zsh\"}";
+    const login = "{\"pid\":9,\"name\":\"login\"}";
+    const script = "{\"pid\":42,\"name\":\"bash\",\"argv0\":\"bash\"}";
+    for ([_]struct { bool, []const u8 }{
+        .{ true, "{\"last_exit\":null,\"child\":" ++ zsh ++ ",\"foreground\":" ++ zsh ++ "}" },
+        // macOS starts the shell under `login`.
+        .{ true, "{\"last_exit\":null,\"child\":" ++ login ++ ",\"foreground\":" ++ zsh ++ ",\"ancestors\":[" ++ login ++ "]}" },
+        // An `argv0` that could not be read says nothing against the shell.
+        .{ true, "{\"child\":{\"pid\":10,\"name\":\"zsh\"},\"foreground\":{\"pid\":10,\"name\":\"zsh\"}}" },
+        .{ true, "{\"child\":{\"pid\":10,\"name\":\"-zsh\"},\"foreground\":{\"pid\":10,\"name\":\"-zsh\"}}" },
+        .{ true, "{\"child\":{\"pid\":10,\"name\":\"/bin/BASH\"},\"foreground\":{\"pid\":10,\"name\":\"/bin/BASH\"}}" },
+        .{ true, "{\"child\":{\"pid\":10,\"name\":\"pwsh\"},\"foreground\":{\"pid\":10,\"name\":\"pwsh\"}}" },
+
+        // `bash deploy.sh` at the prompt, as `./deploy.sh` and a shell started in the shell; then under `login`, and
+        // with no `argv0`.
+        .{ false, "{\"child\":" ++ zsh ++ ",\"foreground\":" ++ script ++ ",\"ancestors\":[" ++ zsh ++ "]}" },
+        .{ false, "{\"child\":" ++ login ++ ",\"foreground\":" ++ script ++ ",\"ancestors\":[" ++ zsh ++ "," ++ login ++ "]}" },
+        .{ false, "{\"child\":{\"pid\":10,\"name\":\"zsh\"},\"foreground\":{\"pid\":42,\"name\":\"bash\"},\"ancestors\":[{\"pid\":10,\"name\":\"zsh\"}]}" },
+        // `(sleep 60; true)`: a copy of the shell itself, with its `argv0`.
+        .{ false, "{\"child\":" ++ zsh ++ ",\"foreground\":{\"pid\":42,\"name\":\"zsh\",\"argv0\":\"-zsh\"},\"ancestors\":[" ++ zsh ++ "]}" },
+        // A terminal started with `sh -c 'sleep 60; true'`, as New Tab With a command does: its own child, and no login shell.
+        .{ false, "{\"child\":{\"pid\":10,\"name\":\"dash\",\"argv0\":\"sh\"},\"foreground\":{\"pid\":10,\"name\":\"dash\",\"argv0\":\"sh\"}}" },
+        .{ false, "{\"child\":" ++ zsh ++ ",\"foreground\":{\"pid\":42,\"name\":\"vim\",\"argv0\":\"vim\"},\"ancestors\":[" ++ zsh ++ "]}" },
+        .{ false, "{\"child\":{\"pid\":10,\"name\":\"vim\"},\"foreground\":{\"pid\":10,\"name\":\"vim\"}}" },
+        .{ false, "{\"child\":{\"pid\":10,\"name\":\"longer-than-any-shell\"},\"foreground\":{\"pid\":10,\"name\":\"longer-than-any-shell\"}}" },
+
+        // Not known: no program in front, none at all, a shell that ended, one whose way up to the terminal's own
+        // child is left out or leads elsewhere, one without a process ID.
+        .{ false, "{\"last_exit\":null,\"child\":" ++ zsh ++ "}" },
+        .{ false, "{\"last_exit\":null,\"child\":" ++ zsh ++ ",\"foreground\":null}" },
+        .{ false, "{\"last_exit\":null,\"foreground\":" ++ zsh ++ "}" },
+        .{ false, "{\"last_exit\":{\"exit_code\":0}}" },
+        .{ false, "{\"last_exit\":{\"exit_code\":0},\"child\":" ++ zsh ++ ",\"foreground\":" ++ zsh ++ "}" },
+        .{ false, "{\"child\":" ++ login ++ ",\"foreground\":" ++ zsh ++ "}" },
+        .{ false, "{\"child\":" ++ login ++ ",\"foreground\":" ++ zsh ++ ",\"ancestors\":[{\"pid\":8,\"name\":\"login\"}]}" },
+        .{ false, "{\"child\":{\"name\":\"zsh\"},\"foreground\":{\"name\":\"zsh\"}}" },
+        .{ false, "null" },
+    }) |case| {
+        const result = try std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), case[1], .{});
+        std.testing.expectEqual(case[0], atPrompt(result)) catch |err| {
+            std.debug.print("{s}\n", .{case[1]});
+            return err;
+        };
+    }
+}
+
 test "glyph: process-only fields, entry scripts and display matches cannot confer agent identity" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();

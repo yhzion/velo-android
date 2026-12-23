@@ -98,6 +98,9 @@ class ShadowVeloCore {
         @JvmStatic @Implementation fun localNetworkLookup(url: String): String? = null
         @JvmStatic @Implementation fun localNetwork(url: String, resolved: String, subnets: String): Boolean = localNetworkAnswer(url)
 
+        /** The core's rule for a folder typed for new sessions (`rex/model.zig`, #1335). */
+        @JvmStatic @Implementation fun fullPath(path: String): Boolean = fullPathStandIn(path)
+
         var terminalEffectsAnswer: (Boolean, Boolean) -> Int = { _, _ -> 0 }
         @JvmStatic @Implementation fun terminalEffects(bell: Boolean, muted: Boolean): Int = terminalEffectsAnswer(bell, muted)
 
