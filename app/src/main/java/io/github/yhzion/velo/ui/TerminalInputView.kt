@@ -398,6 +398,7 @@ class TerminalInputView(context: Context) : View(context) {
             commit = ::emitText,
             finish = { text -> boundPane { host, block -> sendFieldText(host, block, text) } },
             key = { code -> sendKey(code, 0, if (code == KeyEvent.KEYCODE_ENTER) 13 else 0) },
+            makeRoom = ::sendOwnBackspace,
             forward = { event -> boundPane { host, block -> forward(event, host, block) } },
             armedKey = ::sendArmedKey,
             plainInput = { stickyMeta == 0 },
@@ -557,10 +558,22 @@ class TerminalInputView(context: Context) : View(context) {
     }
 
     /**
+     * The Backspace with which the editor erases what a composition replaces. The person typed none, so
+     * the armed modifiers stay out of it and wait for a key: Ctrl+Backspace would delete a word.
+     */
+    private fun sendOwnBackspace() {
+        if (stickyMeta == 0) return sendKey(KeyEvent.KEYCODE_DEL, 0, 0)
+        boundPane { host, block ->
+            host.key(block, KeyEvent.KEYCODE_DEL, 0, 0, KeyEvent.ACTION_DOWN)
+            host.key(block, KeyEvent.KEYCODE_DEL, 0, 0, KeyEvent.ACTION_UP)
+        }
+    }
+
+    /**
      * With Ctrl or Alt of the key bar armed, [text] the keyboard composes — one jamo of the
      * two-set Korean layout or one Latin letter — is sent as that modifier with the Latin key
      * of its place ([armedKeyText]): Ctrl with the Korean C key is Ctrl+C, and so is the c a predicting
-     * English keyboard composes. One other character that no keyboard changes, such as é or с, goes with the
+     * English keyboard composes. One other character that no input method converts, such as é or с, goes with the
      * modifier too, as when it is committed. True when it was sent. The keyboard still holds the text as
      * its composition, so the editor is restarted and the next key starts afresh.
      */

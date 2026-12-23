@@ -163,24 +163,21 @@ pub const Chord = struct {
     /// What the key types without Shift, 0 for a key that types no text.
     unshifted: u32,
     meta: i32,
-    /// The character it types.
-    char: u32,
 };
 
 /// The key of a character that came without a key code: the soft keyboard sends one with letters and digits only
 /// (#1326). It is the key that types the character on a US keyboard, with Shift where it takes Shift. A character
-/// that no US key types stands for itself, a capital by its small letter, so that its Ctrl or Alt is told. A
-/// full-width one with Ctrl or Alt is its ASCII one. Null for text: a character without a modifier, one that Shift
-/// alone made and no US key types, and one that an input method composes.
-pub fn chordOf(unicode: u32, meta: i32) ?Chord {
+/// that no US key types stands for itself, a capital by its small letter, so that its Ctrl or Alt is told. Null for
+/// text: a character without a modifier, one that Shift alone made and no US key types, and one that an input
+/// method composes. `char` is `typedChar`'s.
+pub fn chordOf(char: u32, meta: i32) ?Chord {
     const held = meta & (META_SHIFT_ON | META_CTRL_ON | META_ALT_ON | META_META_ON);
     if (held == 0) return null;
-    const char = if (held == META_SHIFT_ON) unicode else halfWidth(unicode);
     for (us_keys) |k| {
         const code, const plain, const shifted = k;
         if (char != plain and char != shifted) continue;
         const shift = if (char == plain) 0 else META_SHIFT_ON;
-        return .{ .code = code, .unshifted = mapKey(code).unshifted, .meta = meta | shift, .char = char };
+        return .{ .code = code, .unshifted = mapKey(code).unshifted, .meta = meta | shift };
     }
     if (held == META_SHIFT_ON or composed(char)) return null;
     const small = smallLetter(char);
@@ -188,17 +185,19 @@ pub fn chordOf(unicode: u32, meta: i32) ?Chord {
         // No character: a control, half of a surrogate pair, or more than Unicode has.
         0...0x1F, 0x7F...0x9F, 0xD800...0xDFFF, 0x110000...0xFFFFFFFF => null,
         // A letter's case tells no Shift, as when it comes with its key code.
-        'a'...'z' => .{ .code = KEYCODE_A + @as(i32, @intCast(small - 'a')), .unshifted = small, .meta = meta, .char = char },
-        else => .{ .code = 0, .unshifted = small, .meta = meta, .char = char },
+        'a'...'z' => .{ .code = KEYCODE_A + @as(i32, @intCast(small - 'a')), .unshifted = small, .meta = meta },
+        else => .{ .code = 0, .unshifted = small, .meta = meta },
     };
 }
 
-/// The ASCII character a full-width one stands for, as a Chinese or Japanese keyboard types it; any other as it is.
-fn halfWidth(char: u32) u32 {
-    return switch (char) {
+/// The character a key event types: `unicode`, but for a full-width one that came without a key code and with Ctrl
+/// or Alt, as a Chinese or Japanese keyboard types it. That is its ASCII one, for Ctrl+ｃ to be Ctrl+C (#1326).
+pub fn typedChar(code: i32, meta: i32, unicode: u32) u32 {
+    if (code != 0 or meta & (META_CTRL_ON | META_ALT_ON) == 0) return unicode;
+    return switch (unicode) {
         0x3000 => ' ',
-        0xFF01...0xFF5E => char - 0xFEE0,
-        else => char,
+        0xFF01...0xFF5E => unicode - 0xFEE0,
+        else => unicode,
     };
 }
 
@@ -234,8 +233,7 @@ fn composed(unicode: u32) bool {
     return switch (unicode) {
         0x1100...0x11FF, // Hangul jamo
         0x2E80...0x2FDF, // Han radicals
-        0x3005,
-        0x3007,
+        0x3005...0x3007,
         0x3021...0x3029,
         0x3038...0x303B, // Han marks and numerals
         0x3040...0x31FF, // kana, bopomofo, Hangul compatibility jamo

@@ -51,15 +51,28 @@ fun armedLatinKey(text: String, stickyMeta: Int): Char? =
 
 /**
  * What to send with the armed modifiers ([stickyMeta]) in place of the composing [text]: its Latin key
- * ([armedLatinKey]), or [text] itself when it is one other character that is final as typed, such as é, с or [
- * (#1326). Null when it is composed as usual: also for half of a character, and for one that a keyboard may
- * still change ([composesInPlace]).
+ * ([armedLatinKey]), or [text] itself when it is one other character that no input method converts
+ * ([typedAsItIs]), such as é, с or [ (#1326). Null when it is composed as usual.
  */
 fun armedKeyText(text: String, stickyMeta: Int): String? {
     armedLatinKey(text, stickyMeta)?.let { return it.toString() }
-    if (!takesComposedKey(stickyMeta) || text.isEmpty() || text.codePointCount(0, text.length) != 1) return null
-    val point = text.codePointAt(0)
-    return text.takeUnless { point in Char.MIN_SURROGATE.code..Char.MAX_SURROGATE.code || composesInPlace(point) }
+    return text.takeIf { takesComposedKey(stickyMeta) && it.length == 1 && typedAsItIs(it[0]) }
+}
+
+/**
+ * A character a key types and no input method converts into another: ASCII, and a capital or small
+ * letter of Latin, Greek or Cyrillic. Not a mark, a sign such as · or →, or a full-width letter: a
+ * keyboard may still be working on those. All such letters come before U+2000, and Latin after it is
+ * full-width letters, ligatures and signs.
+ */
+private fun typedAsItIs(char: Char): Boolean = when {
+    char in ' '..'~' -> true
+    char >= '\u2000' -> false
+    Character.getType(char) != Character.UPPERCASE_LETTER.toInt() && Character.getType(char) != Character.LOWERCASE_LETTER.toInt() -> false
+    else -> when (Character.UnicodeScript.of(char.code)) {
+        Character.UnicodeScript.LATIN, Character.UnicodeScript.GREEK, Character.UnicodeScript.CYRILLIC -> true
+        else -> false
+    }
 }
 
 /**

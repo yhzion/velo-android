@@ -199,12 +199,13 @@ pub fn action(android: u8) ?[]const u8 {
 /// (#1326). A release types no text. A dead key types none either: it starts a composition, with
 /// the letter it makes to come.
 pub fn key(scratch: *Scratch, code: i32, meta: i32, unicode: u32, act: []const u8) protocol.BlockKey {
-    const chord: Keys.Chord = (if (code == 0) Keys.chordOf(unicode, meta) else null) orelse
-        .{ .code = code, .unshifted = physical(code).unshifted, .meta = meta, .char = unicode };
+    const char = Keys.typedChar(code, meta, unicode);
+    const chord: Keys.Chord = (if (code == 0) Keys.chordOf(char, meta) else null) orelse
+        .{ .code = code, .unshifted = physical(code).unshifted, .meta = meta };
     const held = mods(&scratch.mods, chord.meta);
     const dead = unicode & combining_accent != 0;
     const types = !dead and !std.mem.eql(u8, act, "release");
-    const text: []const u8 = if (types) typed(&scratch.text, chord.char) else "";
+    const text: []const u8 = if (types) typed(&scratch.text, char) else "";
     return .{
         .key = physical(chord.code).name,
         .mods = held,

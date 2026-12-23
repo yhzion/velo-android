@@ -1038,12 +1038,18 @@ Behaviour:
 - A character without a key code (the soft keyboard sends a code only with letters and digits)
   that comes with a modifier goes as the key that types it on a US keyboard (`Keys.chordOf`,
   #1326) to a program that asked for Kitty's protocol or for win32 records (mode 9001): both
-  tell a modifier only with a key, so Ctrl+`?` is Ctrl+Shift+`/` there. With Ctrl or Alt a
-  full-width character is its ASCII one. Kitty's protocol tells a character no US key types by
-  its own code point, a capital by its small letter's; a win32 record has no key for it, and it
-  goes as text. What an input method composes (Hangul, kana, bopomofo, Han) is text in both.
-  Everywhere else the bytes go by the character as it came, composed text included: Ctrl+`?` is
-  DEL, and Alt+한 is ESC and 한. Enter and Tab type no text and go as their keys.
+  tell a modifier only with a key, so Ctrl+`?` is Ctrl+Shift+`/` there. Kitty's protocol tells a
+  character no US key types by its own code point, a capital by its small letter's; a win32 record
+  has no key for it, and it goes as text. What an input method composes (Hangul, kana, bopomofo, Han) is text in both.
+  Everywhere else the bytes go by the character, composed text included: Ctrl+`?` is DEL, and
+  Alt+한 is ESC and 한. Enter and Tab type no text and go as their keys, and so does an ASCII
+  letter with Ctrl or Alt. With Ctrl or Alt a full-width character without a key code is its ASCII
+  one to every program (`Keys.typedChar`): Ctrl+`ｃ` interrupts.
+- With Ctrl or Alt of the key bar armed, one character the keyboard starts to compose goes with
+  the modifier at once when no input method converts it (`armedKeyText`): ASCII, and a Latin,
+  Greek or Cyrillic letter. Any other is composed, and goes with the modifier when the keyboard
+  commits it alone. The Backspace with which the editor makes room for what replaces a character
+  the terminal has carries no armed modifier.
 - Right Alt that typed a character is AltGr: the program gets the character and no Alt
   (`Keys.altGrTyped`, #1327). Android gives a character with right Alt held only when the layout
   names one for it. The English (US) layout names none, so right Alt stays Alt there. Android's

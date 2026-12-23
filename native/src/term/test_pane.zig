@@ -2020,7 +2020,7 @@ test "encodeKey: letters, composed text and text without a modifier are as they 
     try std.testing.expectEqualStrings("\x1b[99;5u", p.encodeKey(&out, key_c, ctrl, 'c', 0));
     try std.testing.expectEqualStrings("\x1b[99;5u", p.encodeKey(&out, key_c, ctrl, 'C', 0));
     // What an input method composes is text with a modifier armed too: Hangul, kana, bopomofo and Han.
-    for ([_][]const u8{ "한", "ㅎ", "\u{1112}", "\u{A960}", "\u{D7B0}", "\u{FFA1}", "か", "ボ", "ㇰ", "\u{FF76}", "ㄅ", "ㆠ", "漢", "㐀", "⺀", "\u{F900}", "𠀀", "々", "〇", "〡", "〩", "〸", "〻" }) |text| {
+    for ([_][]const u8{ "한", "ㅎ", "\u{1112}", "\u{A960}", "\u{D7B0}", "\u{FFA1}", "か", "ボ", "ㇰ", "\u{FF76}", "ㄅ", "ㆠ", "漢", "㐀", "⺀", "\u{F900}", "𠀀", "々", "〆", "〇", "〡", "〩", "〸", "〻" }) |text| {
         const char = try std.unicode.utf8Decode(text);
         try std.testing.expectEqualStrings(text, p.encodeKey(&out, 0, ctrl, char, 0));
     }
@@ -2165,18 +2165,25 @@ test "encodeKey: a capital typed without a key goes by the letter its key types 
     }
 }
 
-test "encodeKey: a full-width character typed without a key is its ASCII one to a program told the key (#1326)" {
+test "encodeKey: a full-width character typed without a key is its ASCII one with Ctrl or Alt (#1326)" {
     const p = try newPane();
     defer p.destroy();
     var out: [64]u8 = undefined;
     var ascii: [64]u8 = undefined;
     const ctrl = Keys.META_CTRL_ON;
     const alt = Keys.META_ALT_ON | Keys.META_ALT_LEFT_ON;
-    // Legacy goes by the character as it came.
-    try std.testing.expectEqualStrings("\x1b［", p.encodeKey(&out, 0, alt, '［', 0));
-    try std.testing.expectEqualStrings("\x1b\u{3000}", p.encodeKey(&out, 0, alt, 0x3000, 0));
+    // Legacy gets the bytes of the ASCII one: Ctrl+ｃ interrupts.
+    try std.testing.expectEqualStrings("\x03", p.encodeKey(&out, 0, ctrl, 'ｃ', 0));
+    try std.testing.expectEqualStrings("\x03", p.encodeKey(&out, 0, ctrl, 'Ｃ', 0));
+    try std.testing.expectEqualStrings("\x0b", p.encodeKey(&out, 0, ctrl, 'ｋ', 0));
+    try std.testing.expectEqualStrings("\x00", p.encodeKey(&out, 0, ctrl, 0x3000, 0));
+    try std.testing.expectEqualStrings("\x00", p.encodeKey(&out, 0, ctrl, '＠', 0));
+    try std.testing.expectEqualStrings("\x1b[", p.encodeKey(&out, 0, alt, '［', 0));
+    try std.testing.expectEqualStrings("\x1b ", p.encodeKey(&out, 0, alt, 0x3000, 0));
+    // A key that came types what it types.
+    try std.testing.expectEqualStrings("\x1b［", p.encodeKey(&out, Keys.KEYCODE_LEFT_BRACKET, alt, '［', 0));
 
-    for ([_][2][]const u8{ .{ "\x1b[>1u", "\x1b[<u" }, .{ "\x1b[>25u", "\x1b[<u" }, .{ "\x1b[?9001h", "\x1b[?9001l" } }) |mode| {
+    for ([_][2][]const u8{ .{ "", "" }, .{ "\x1b[>1u", "\x1b[<u" }, .{ "\x1b[>25u", "\x1b[<u" }, .{ "\x1b[?9001h", "\x1b[?9001l" } }) |mode| {
         p.write(mode[0]);
         for ([_]i32{ ctrl, alt }) |meta| {
             try std.testing.expectEqualStrings(p.encodeKey(&ascii, 0, meta, ' ', 0), p.encodeKey(&out, 0, meta, 0x3000, 0));

@@ -209,7 +209,7 @@ class HardwareDeadKeyTest {
 
     @Test fun aCharacterTheKeyboardComposesGoesWithTheArmedModifierOnce() {
         val (view, conn) = setupFocusedView()
-        for (modifier in listOf("Ctrl", "Alt")) for (text in listOf("é", "с", "[", "😀")) {
+        for (modifier in listOf("Ctrl", "Alt")) for (text in listOf("é", "Ế", "с", "λ", "[", "/")) {
             conn.sentKeys.clear()
             conn.sentTexts.clear()
             val meta = stickyMeta(setOf(modifier))
@@ -234,15 +234,19 @@ class HardwareDeadKeyTest {
 
     @Test fun whatIsNoTypedCharacterIsComposedWhileAModifierIsArmed() {
         val (view, conn) = setupFocusedView()
-        // Hangul changes as it is typed, several characters are text, and half of a character is none.
-        for (text in listOf("한", "か", "々", "éa", "\uD83D")) {
+        // What an input method may still convert or join: letters of other scripts, signs, full-width characters, the
+        // Chunjiin dot, a mark alone. Several characters are text, and half of a character is none.
+        val composed = listOf("한", "か", "々", "ー", "〆", "→", "ｋ", "１", "Ⅰ", "·", "ㆍ", "\u0301", "ª", "ʰ", "µ", "ա", "😀", "\n", "éa", "\uD83D")
+        for (text in composed) {
             val editor = view.onCreateInputConnection(EditorInfo()) as TerminalEditor
+            conn.sentKeys.clear()
             view.stickyMeta = stickyMeta(setOf("Ctrl"))
             assertTrue(editor.setComposingText(text, 1))
             assertTrue(text, conn.sentKeys.isEmpty())
             assertEquals(text, editor.editable.toString())
             editor.setComposingText("", 1)
         }
+        conn.sentKeys.clear()
         // Shift alone takes no composed key.
         val editor = view.onCreateInputConnection(EditorInfo()) as TerminalEditor
         view.stickyMeta = stickyMeta(setOf("Shift"))
@@ -250,17 +254,54 @@ class HardwareDeadKeyTest {
         assertTrue(conn.sentKeys.isEmpty())
     }
 
-    @Test fun aCharacterThatReplacesOneTheRemoteHasIsNoKeyOfTheArmedModifier() {
+    @Test fun aConversionOfTheInputMethodStaysItsCompositionWhileAModifierIsArmed() {
         val (view, conn) = setupFocusedView()
         val editor = view.onCreateInputConnection(EditorInfo()) as TerminalEditor
-        assertTrue(editor.commitText("e", 1))
-        // The keyboard takes the e back into its composition and makes é of it.
         view.stickyMeta = stickyMeta(setOf("Ctrl"))
-        assertTrue(editor.setComposingRegion(0, 1))
-        assertTrue(editor.setComposingText("é", 1))
-        assertTrue("no Ctrl+é beside the e", conn.sentKeys.none { it.unicode == 'é'.code })
-        assertEquals(listOf(KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_DEL), conn.sentKeys.map { it.keyCode })
-        assertEquals(listOf("pane-1" to "e", "pane-1" to "é"), conn.sentTexts)
+        for (text in listOf("か", "→", "⇒")) {
+            assertTrue(editor.setComposingText(text, 1))
+            assertEquals(text, editor.editable.toString())
+        }
+        // An arrow is text as it is composed, and the next candidate takes its place: no key with Ctrl.
+        assertEquals(listOf("pane-1" to "→", "pane-1" to "⇒"), conn.sentTexts)
+        assertEquals(typedKey(KeyEvent.KEYCODE_DEL, 0, 0), conn.sentKeys)
+    }
+
+    @Test fun aCharacterThatReplacesOneTheRemoteHasIsNoKeyOfTheArmedModifier() {
+        val ctrl = stickyMeta(setOf("Ctrl"))
+        val replacements = mapOf<String, (TerminalEditor) -> Unit>(
+            "composed" to { it.setComposingText("é", 1) }, "committed" to { it.commitText("é", 1) })
+        for ((how, replace) in replacements) {
+            val (view, conn) = setupFocusedView()
+            val editor = view.onCreateInputConnection(EditorInfo()) as TerminalEditor
+            assertTrue(editor.commitText("e", 1))
+            // The keyboard takes the e back into its composition and makes é of it.
+            view.stickyMeta = ctrl
+            assertTrue(editor.setComposingRegion(0, 1))
+            replace(editor)
+            // Ctrl+Backspace deletes a word in many programs: the Backspace that makes room is the editor's own.
+            assertEquals(how, typedKey(KeyEvent.KEYCODE_DEL, 0, 0), conn.sentKeys)
+            assertEquals(how, listOf("pane-1" to "e", "pane-1" to "é"), conn.sentTexts)
+            assertEquals("$how: Ctrl waits for a key", ctrl, view.stickyMeta)
+        }
+    }
+
+    @Test fun aBackspaceThePersonTypesKeepsTheArmedModifier() {
+        val ctrl = stickyMeta(setOf("Ctrl"))
+        val backspaces = mapOf<String, (TerminalEditor) -> Unit>(
+            "deleted" to { it.deleteSurroundingText(1, 0) },
+            "taken back and deleted" to { it.setComposingRegion(0, 1); it.deleteSurroundingText(1, 0) },
+            "taken back and composed as nothing" to { it.setComposingRegion(0, 1); it.setComposingText("", 1) },
+            "taken back and committed as nothing" to { it.setComposingRegion(0, 1); it.commitText("", 1) })
+        for ((how, backspace) in backspaces) {
+            val (view, conn) = setupFocusedView()
+            val editor = view.onCreateInputConnection(EditorInfo()) as TerminalEditor
+            assertTrue(editor.commitText("e", 1))
+            view.stickyMeta = ctrl
+            backspace(editor)
+            assertEquals(how, typedKey(KeyEvent.KEYCODE_DEL, ctrl, 0), conn.sentKeys)
+            assertEquals(how, 0, view.stickyMeta)
+        }
     }
 
     @Test fun aCharacterTypedWhileAModifierIsArmedGoesWithIt() {

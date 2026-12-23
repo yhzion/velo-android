@@ -3284,9 +3284,10 @@ pub const Pane = struct {
         } else {
             // Text the key produces. Android reports the shifted character in `unicode`
             // (0 for control/function keys and usually for Ctrl combinations).
+            const char = Keys.typedChar(key_code, meta, unicode);
             var text: []const u8 = &.{};
-            if (unicode >= 0x20 and unicode != 0x7f and unicode <= 0x10FFFF) {
-                const cp: u21 = @intCast(unicode);
+            if (char >= 0x20 and char != 0x7f and char <= 0x10FFFF) {
+                const cp: u21 = @intCast(char);
                 if (std.unicode.utf8CodepointSequenceLength(cp)) |len| {
                     _ = std.unicode.utf8Encode(cp, &text_buf) catch 0;
                     text = text_buf[0..len];
@@ -3294,15 +3295,12 @@ pub const Pane = struct {
             }
             // A character typed without a key goes with the one that types it (#1326): Kitty's protocol and win32
             // records name the key, and with none the encoder writes the character alone, its modifiers lost. Legacy
-            // goes by the character, and asks for the key only when it types no text, as Enter does.
-            const by_key = kitty_flags != 0 or win32 or text.len == 0;
-            const chord: Keys.Chord = (if (key_code == 0 and by_key) Keys.chordOf(unicode, meta) else null) orelse
-                .{ .code = key_code, .unshifted = Keys.mapKey(key_code).unshifted, .meta = meta, .char = unicode };
-            if (chord.char != unicode) {
-                // A full-width character went as its ASCII one.
-                text_buf[0] = @intCast(chord.char);
-                text = text_buf[0..1];
-            }
+            // goes by the character, and asks for the key only when it types no text, as Enter does, and for a letter,
+            // whose capital without a key would be no control character: Ctrl+Ｃ is Ctrl+C.
+            const letter = char < 0x80 and std.ascii.isAlphabetic(@intCast(char));
+            const by_key = kitty_flags != 0 or win32 or text.len == 0 or letter;
+            const chord: Keys.Chord = (if (key_code == 0 and by_key) Keys.chordOf(char, meta) else null) orelse
+                .{ .code = key_code, .unshifted = Keys.mapKey(key_code).unshifted, .meta = meta };
             const mods = Keys.mapMods(chord.meta);
             _ = c.ghostty_key_event_set_key(ev, Keys.mapKey(chord.code).key);
             _ = c.ghostty_key_event_set_mods(ev, mods);
