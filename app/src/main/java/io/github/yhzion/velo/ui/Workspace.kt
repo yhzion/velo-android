@@ -1101,9 +1101,9 @@ internal fun Workspace(
         resetting != null ||
         linkQuestion != null || forwardPort != null || files.download?.shown == true || files.question != null || overview.paneMove != null
     val canAcceptInput = keyboardPanes.isNotEmpty() && !overlayOpen
-    // Also without a pane, while what is typed is held for the first one of a session the person asked for (#1362). Read
-    // again at each key, by the input's target below.
-    val takesTyping = canAcceptInput || !overlayOpen && !panesHidden && terminalPanes.isEmpty() && conn.heldPane() != null
+    // Also without a pane, while what is typed is held for the first one of a session the person asked for (#1362), but
+    // not behind the overview, which shows nothing of it (#1372). Read again at each key, by the input's target below.
+    val takesTyping = canAcceptInput || !overlayOpen && viewingTerminals && !panesHidden && terminalPanes.isEmpty() && conn.heldPane() != null
     // Whether a finger is down anywhere in the workspace's window: every pointer of the workspace passes the
     // root's view, so pressedNow follows them all (#384). It also sees the system bars, the cut-out and the
     // outer margin, where a thumb rests as a hand holds the phone. Nothing in composition reads pressedNow,

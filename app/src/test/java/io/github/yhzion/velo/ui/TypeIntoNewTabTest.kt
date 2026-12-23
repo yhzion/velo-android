@@ -207,6 +207,22 @@ class TypeIntoNewTabTest {
         assertEquals(emptyList<Pair<String, String>>(), ShadowVeloCore.texts)
     }
 
+    /** The core still holds what is typed for the new tab as the overview opens over its pane (#1372). */
+    @Test fun behindTheOverviewANewTabGetsNothing() {
+        workspace()
+        val editor = compose.runOnUiThread { input.onCreateInputConnection(EditorInfo()) }
+        ShadowVeloCore.heldPane = "old-pane"
+        beforeItIsDrawn(after) {}
+        compose.runOnUiThread { assertTrue("the tab takes it while it is on screen", input.acceptsFocusedInput) }
+        compose.onNodeWithTag("rail-overview").performClick()
+        settle()
+        compose.runOnUiThread {
+            assertFalse(editor.commitText("a", 1))
+            assertFalse("a hardware key is the overview's", input.acceptsFocusedInput)
+        }
+        assertEquals(emptyList<Pair<String, String>>(), ShadowVeloCore.texts)
+    }
+
     @Test fun aSyllableBegunInTheOldTabStaysThere() {
         workspace()
         val editor = compose.runOnUiThread { input.onCreateInputConnection(EditorInfo()).also { assertTrue(it.setComposingText("ㅎ", 1)) } }
