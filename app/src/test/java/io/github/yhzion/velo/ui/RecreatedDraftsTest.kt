@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.isActive
 import android.content.Context
@@ -54,6 +55,8 @@ import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
+import io.github.yhzion.velo.updates.AppRelease
+import io.github.yhzion.velo.updates.UpdateChannel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -67,6 +70,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -279,7 +283,7 @@ class RecreatedDraftsTest {
             if (!open) return@show
             val session = rememberSettingsSession()
             form = session.slot(KeyFormSlot) { KeyForm() }
-            work = session.retained.scope
+            work = session.scope
             CompositionLocalProvider(LocalSettingsSession provides session) {
                 Column(Modifier.verticalScroll(rememberScrollState())) { SshKeySettings(secrets) }
             }
@@ -301,5 +305,33 @@ class RecreatedDraftsTest {
         open = false
         settle()
         assertFalse("the work ends with the settings", work.isActive)
+    }
+
+    @Test fun anUpdateBeingDownloadedIsStillDownloadedAndOffered() {
+        val release = AppRelease("v9.0.0", 9_000_000, UpdateChannel.Stable, "https://example.invalid/velo.apk", "a".repeat(64), "")
+        val host = FakeSettingsHost(ApplicationProvider.getApplicationContext<Context>()).apply { releases = listOf(release) }
+        val apk = CompletableDeferred<File>()
+        var fetches = 0
+        lateinit var controller: UpdateController
+        show {
+            val session = rememberSettingsSession()
+            controller = session.slot(UpdateSlot) {
+                UpdateController(ApplicationProvider.getApplicationContext(), host, 1, session.scope, fetch = { _, _ -> fetches++; apk.await() }, kept = { null })
+            }
+            CompositionLocalProvider(LocalSettingsSession provides session) {
+                Column(Modifier.verticalScroll(rememberScrollState())) { AppUpdateSettings(host) }
+            }
+        }
+        compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); !controller.checking }
+        settle()
+        compose.onNodeWithText("Download update").performScrollTo().performClick()
+        settle()
+        assertTrue(controller.downloading)
+        makeAgain()
+        assertTrue("the download goes on", controller.downloading)
+        apk.complete(File("velo.apk"))
+        settle()
+        compose.onNodeWithText("Install update").assertExists()
+        assertEquals("it was asked for once", 1, fetches)
     }
 }

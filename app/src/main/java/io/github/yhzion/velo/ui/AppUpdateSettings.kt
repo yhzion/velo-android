@@ -151,8 +151,9 @@ internal fun AppUpdateSettings(host: SettingsHost) {
     val ctx = LocalContext.current
     val session = LocalSettingsSession.current
     val installed = remember(ctx) { ctx.packageManager.getPackageInfo(ctx.packageName, 0) }
-    // The check, the download and the verified APK belong to the open settings, not to this page: folding the screen
-    // or leaving Updates and coming back keep a finished download, and GitHub is not asked twice for a channel (H1).
+    // The check, the download and the verified APK belong to the open settings, not to this page: folding the screen,
+    // leaving Updates and coming back, or a new font size (#1376) keep a finished download, and GitHub is not asked twice
+    // for a channel (H1).
     val pageScope = rememberCoroutineScope()
     val controller = session?.slot(UpdateSlot) { UpdateController(ctx.applicationContext, host, installed.longVersionCode, session.scope) }
         ?: remember(ctx, host) { UpdateController(ctx.applicationContext, host, installed.longVersionCode, pageScope) }
@@ -268,8 +269,8 @@ internal const val SCHEDULE_FAILED = "Velo couldn't schedule background update c
  * Updates' work while the settings stay open (#923): the check of the selected channel, the download of its release
  * and the APK that passed. A page keeps it in the [SettingsSession] ([UpdateSlot]), so folding the screen, leaving
  * Updates and coming back find a finished download where it was and never ask GitHub again for a channel they asked;
- * a download under way goes on while another page is shown. Its jobs run in the session's [scope] and stop when the
- * settings close. Written on the main thread.
+ * a download under way goes on while another page is shown, and in an activity made again (#1376). Its jobs run in the
+ * session's [scope] and stop when the settings close. Its [host] is the app's, not an activity's. Written on the main thread.
  */
 @Stable
 internal class UpdateController(

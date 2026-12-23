@@ -4,7 +4,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -20,10 +19,10 @@ import kotlinx.coroutines.cancel
 /**
  * A kind of state a settings page keeps in the [SettingsSession] rather than in its own composition ([SettingsSession.slot]):
  * a controller whose work outlives the page, as a download does when the page is left. A page names its slot with a
- * value of its own ([name] says whose it is), so pages in different files never share one by accident. A [retained] one
- * is there in an activity made again too, as for a new system font size (#1367): what it keeps holds nothing of the activity.
+ * value of its own ([name] says whose it is), so pages in different files never share one by accident. It is there in an
+ * activity made again too, as for a new system font size (#1367): what it keeps holds nothing of the activity.
  */
-internal class SettingsSlot<T : Any>(val name: String, val retained: Boolean = false)
+internal class SettingsSlot<T : Any>(val name: String)
 
 /**
  * Where the open settings are and what they hold while they are open (#918): the category, the page under it, the
@@ -78,13 +77,11 @@ internal class SettingsSession(start: SettingsRoute, generation: Int) {
         internal set
 
     /**
-     * The scope of the open settings: work started in it lasts while they are open, whatever page is shown, and stops
-     * when they close.
+     * The scope of the open settings: work started in it lasts while they are open, whatever page is shown and in an
+     * activity made again (#1373), and stops when they close.
      */
-    lateinit var scope: CoroutineScope
-        internal set
+    val scope: CoroutineScope get() = retained.scope
 
-    private val slots = HashMap<SettingsSlot<*>, Any>()
     /** What an activity made again has too: [rememberSettingsSession] hands it on. */
     internal var retained = RetainedSettings()
 
@@ -93,7 +90,7 @@ internal class SettingsSession(start: SettingsRoute, generation: Int) {
     /** What the page keeps under [key]: made by [create] the first time it is asked for, then the same until the settings close. */
     fun <T : Any> slot(key: SettingsSlot<T>, create: () -> T): T {
         @Suppress("UNCHECKED_CAST")
-        return (if (key.retained) retained.slots else slots).getOrPut(key, create) as T
+        return retained.slots.getOrPut(key, create) as T
     }
 
     /**
@@ -206,8 +203,8 @@ internal class SettingsSession(start: SettingsRoute, generation: Int) {
 }
 
 /**
- * What the open settings hand on to an activity made again: the [slots] that are [SettingsSlot.retained], and the [scope]
- * of the work on them, which goes on meanwhile and stops when the settings close (#1373).
+ * What the open settings hand on to an activity made again: what their pages keep ([SettingsSlot]), and the [scope] of
+ * the work on it, which goes on meanwhile and stops when the settings close (#1373).
  */
 internal class RetainedSettings {
     val slots = HashMap<SettingsSlot<*>, Any>()
@@ -218,8 +215,6 @@ internal class RetainedSettings {
 @Composable
 internal fun rememberSettingsSession(start: SettingsRoute = SettingsRoute(), generation: Int = 0): SettingsSession {
     val session = rememberSaveable(saver = SettingsSession.Saver) { SettingsSession(start, generation) }
-    val scope = rememberCoroutineScope()
-    session.scope = scope
     val retained = retain { RetainedSettings() }
     RetainedEffect(retained) { onRetire { retained.scope.cancel() } }
     session.retained = retained

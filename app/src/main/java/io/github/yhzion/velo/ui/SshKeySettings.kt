@@ -369,7 +369,7 @@ internal class KeyForm {
     var reads by mutableIntStateOf(0)
 }
 
-internal val KeyFormSlot = SettingsSlot<KeyForm>("ssh-key", retained = true)
+internal val KeyFormSlot = SettingsSlot<KeyForm>("ssh-key")
 
 /** What the page says while a key is worked on: opening a key with a passphrase takes a few seconds. */
 internal const val KEY_BUSY = "Working on the key. A passphrase can take a few seconds."
@@ -406,7 +406,7 @@ internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatch
     // A change of the keys runs in the settings' scope and its state is the settings' too (H1): leaving the page, folding the
     // screen or a new font size (#1373) keeps a key being opened (its bcrypt work takes seconds) and the question waiting for
     // its passphrase.
-    val scope = session?.retained?.scope ?: ownScope
+    val scope = session?.scope ?: ownScope
     val form = session?.slot(KeyFormSlot) { KeyForm() } ?: remember { KeyForm() }
     val feedback = rememberCopyFeedback()
     val c = VeloTheme.surface

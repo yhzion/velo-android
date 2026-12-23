@@ -845,6 +845,8 @@ class UpdatesStateTest {
 
             compose.runOnIdle { controller.select(UpdateChannel.Edge) }
             assertTrue("the check left behind was canceled", github.jobs.first().isCancelled)
+            // The new check begins with the main thread's next turn, which the wait below would hold up.
+            compose.waitForIdle()
             assertTrue("Edge was asked", edgeBegun.await(10, TimeUnit.SECONDS))
             compose.waitForIdle()
             assertEquals(2, checks.get())
