@@ -15,6 +15,7 @@ class RemoteFilesTest {
         assertEquals("/tmp/한글.txt", remoteFilePath("file:///tmp/%ED%95%9C%EA%B8%80.txt", names))
         assertEquals("src/a.kt", remoteFilePath("src/a.kt", names))
         assertEquals("~/shot.png", remoteFilePath("~/shot.png", names))
+        assertEquals("/home/me/My Docs/a.txt", remoteFilePath("/home/me/My Docs/a.txt", names))
         assertNull(remoteFilePath("file://", names))
         assertNull(remoteFilePath("", names))
     }

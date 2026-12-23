@@ -40,6 +40,8 @@ test {
     // When the SSH pool's questions are read, and when a first dial waits (#580).
     _ = @import("rex/SshQuestionPoll.zig");
     _ = @import("rex/PaneOpen.zig");
+    // The web links in a message a host wrote while its login waits (#1328).
+    _ = @import("rex/HostLinks.zig");
     // The reply rules of a pane notification, its buttons and keys (#303).
     _ = @import("rex/PaneReply.zig");
     // The geometry of a pane's move: a tab's pane rectangles, and where a drop lands (#780).

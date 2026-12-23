@@ -13,10 +13,10 @@ object QrCodesTable {
         val body = source.substringAfter("const stand_in = struct {").substringAfter("const frames = [_]").substringAfter("{\n")
             .substringBefore("\n    };")
         val row = Regex("""\.codes = &\.\{ ?(.*?) ?\}, \.pick = (-?\d+) \}""")
-        val code = Regex(""""([^"\\]*)"""")
+        val code = Regex(""""((?:[^"\\]|\\[rn])*)"""")
         body.lines().filter { it.trimStart().startsWith(".{") }.associate { line ->
             val m = row.find(line) ?: throw AssertionError("stand_in.frames: a row this reader cannot read: $line")
-            code.findAll(m.groupValues[1]).map { it.groupValues[1] }.toList() to m.groupValues[2].toInt()
+            code.findAll(m.groupValues[1]).map { it.groupValues[1].replace("\\r", "\r").replace("\\n", "\n") }.toList() to m.groupValues[2].toInt()
         }
     }
 

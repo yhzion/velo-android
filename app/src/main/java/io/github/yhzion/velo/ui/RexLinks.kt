@@ -2,6 +2,7 @@ package io.github.yhzion.velo.ui
 
 import android.content.Intent
 import android.net.Uri
+import io.github.yhzion.velo.core.VeloCore
 import java.net.URI
 
 /**
@@ -85,6 +86,17 @@ private fun sessionLink(uri: String): RexLink.Session? {
     return RexLink.Session(session, instance, window)
 }
 
+/**
+ * Whether [uri] is a pairing link, the one behind the code of Rex for Mac's "Pair from Another Device": the core tells
+ * one as it does a scanned code ([VeloCore.qrCodes], #659). Velo cannot pair with it yet, and says so
+ * ([PairingLinkRefused], #1329). It holds a one-time token: nothing logs, keeps or shows the link.
+ */
+internal fun isPairingLink(uri: String): Boolean = VeloCore.qrCodes(arrayOf(uri)) == QrRefusal.Pairing.wire
+
+/** What Velo says of a pairing link, wherever it came from: the scanner's words for its code, and what to do instead. */
+internal val PairingLinkRefused = QrRefusal.Pairing.sentence +
+    " Run it on the computer, then add a remote in Velo: scan the code or type the address."
+
 /** A server still identifying itself cannot share; an older server can explicitly have no instance ID. */
 internal fun copyableRexSessionLink(session: String, instance: String?, window: String? = null): String? {
     val s = typedLinkId("session", session) ?: return null
@@ -100,8 +112,12 @@ internal object RexLinks {
      * The link [intent] brings: one that opens a link as a browser does (`ACTION_VIEW`, the link its data), when Velo
      * opens that link. Null for any other intent, and for a link Velo does not open: such an intent changes nothing.
      */
-    fun target(intent: Intent?): RexLink? =
-        intent?.takeIf { it.action == Intent.ACTION_VIEW }?.dataString?.let(::rexLink)
+    fun target(intent: Intent?): RexLink? = link(intent)?.let(::rexLink)
+
+    /** Whether [intent] brings a pairing link ([isPairingLink]), which opens nothing. */
+    fun bringsPairing(intent: Intent?): Boolean = link(intent)?.let(::isPairingLink) == true
+
+    private fun link(intent: Intent?): String? = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.dataString
 }
 
 /** [name] as Rex's settings spell a slug, whatever a link puts between its words: small letters, without dashes and underscores. */

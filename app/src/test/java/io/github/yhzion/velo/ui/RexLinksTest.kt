@@ -6,12 +6,16 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.HomeShortcuts
+import io.github.yhzion.velo.fidelity.CorePackage
+import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * The `rex://` links Velo opens itself (#860): what each form of them is, where a settings link opens Settings, what
@@ -19,9 +23,14 @@ import org.robolectric.RobolectricTestRunner
  * one. Where a tab's link then opens is [RexLinkGateTest].
  */
 @RunWith(RobolectricTestRunner::class)
+@Config(shadows = [ShadowVeloCore::class], instrumentedPackages = [CorePackage])
 class RexLinksTest {
     private val window = "window:01234567-89ab-cdef-0123-456789abcde1"
     private val pairing = "rex://pair?a=rxAQEgNyZXgtcmVsYXktYS5leGFtcGxlLmNvbTo0NDM&n=studio&t=Xq3vR8pL2mN0aB7cD4eF"
+    /** What the core takes for a pairing link, scanned or not (`net/QrCode.zig`), and what it does not. */
+    private val pairingSpellings = listOf(pairing, "rex://pair", "rex://pair?a=x&n=studio&t=y", "REX://PAIR?a=x&n=studio&t=y", "rex://Pair/?t=y",
+        "rex://pair/x?t=y", "rex://pair#t=y", "rex://user@pair?t=y", "rex://pair:443/?t=y", "  REX://PAIR?a=x&n=studio&t=y\r\n")
+    private val unknownLinks = listOf("rex://pairing?t=y", "rex://x/pair?t=y", "rex:pair?t=y", "rex://unknown/path", "rex://tab", "rex://session/bad")
     private val sessionId = "session:01234567-89ab-cdef-0123-456789abcde2"
     private val instanceId = "01234567-89ab-cdef-0123-456789abcde3"
     // Sanitized fixtures for the URLComponents builder in Rex for Mac 2420 (path + query items).
@@ -181,11 +190,28 @@ class RexLinksTest {
         assertEquals(RexTap.Rex(settings("terminal", "cursor")), linkTap(TerminalLink("url", "rex://settings/terminal/cursor")))
     }
 
-    @Test fun aTapOnAPairingLinkOrAnUnknownPathIsRefused() {
-        assertEquals(RexTap.Refused(REX_LINK_REFUSED), linkTap(TerminalLink("url", pairing)))
-        assertEquals(RexTap.Refused(REX_LINK_REFUSED), linkTap(TerminalLink("url", "rex://unknown/path")))
-        // A link a program set under other text, which shows none of its target: no question, the same refusal.
-        assertEquals(LinkTap.Hidden(RexTap.Refused(REX_LINK_REFUSED)), linkTap(TerminalLink("url", pairing, set = true, shown = false)))
+    @Test fun aPairingLinkIsKnownInEverySpellingTheScannerTakes() {
+        for (spelling in pairingSpellings) {
+            assertEquals(spelling, RexTap.Refused(PairingLinkRefused), linkTap(TerminalLink("url", spelling)))
+            // Set by a program under other text, which shows none of it: no question, whose words would show the token.
+            assertEquals(spelling, LinkTap.Hidden(RexTap.Refused(PairingLinkRefused)), linkTap(TerminalLink("url", spelling, set = true, shown = false)))
+            assertTrue(spelling, RexLinks.bringsPairing(intent(Intent.ACTION_VIEW, spelling)))
+        }
+        for (unknown in unknownLinks) {
+            assertEquals(unknown, RexTap.Refused(REX_LINK_REFUSED), linkTap(TerminalLink("url", unknown)))
+            assertFalse(unknown, RexLinks.bringsPairing(intent(Intent.ACTION_VIEW, unknown)))
+        }
+        // Another link with a blank before it stays what it was: a scheme no app knows, asked about.
+        assertEquals(LinkTap.Ask(" rex://unknown/path", " rex"), linkTap(TerminalLink("url", " rex://unknown/path")))
+    }
+
+    @Test fun aPairingLinkIsRefusedInTheScannersWordsAndThenWithWhatToDoInstead() {
+        assertEquals(
+            "Velo cannot pair with this code yet. Use the address code from `rex server tailscale pair`. " +
+                "Run it on the computer, then add a remote in Velo: scan the code or type the address.",
+            PairingLinkRefused,
+        )
+        assertTrue(PairingLinkRefused.startsWith(QrRefusal.Pairing.sentence))
     }
 
     @Test fun aHiddenRexLinkOpensWhatTheShownOneDoes() {
@@ -206,6 +232,13 @@ class RexLinksTest {
         assertNull(RexLinks.target(intent(HomeShortcuts.OPEN, "rex://tab/$window")))
         assertNull(RexLinks.target(intent(Intent.ACTION_VIEW, null)))
         assertNull(RexLinks.target(null))
+    }
+
+    @Test fun onlyAnIntentThatOpensAPairingLinkBringsOne() {
+        assertTrue(RexLinks.bringsPairing(intent(Intent.ACTION_VIEW, pairing).addCategory(Intent.CATEGORY_BROWSABLE)))
+        assertFalse(RexLinks.bringsPairing(intent(HomeShortcuts.OPEN, pairing)))
+        assertFalse(RexLinks.bringsPairing(intent(Intent.ACTION_VIEW, null)))
+        assertFalse(RexLinks.bringsPairing(null))
     }
 
     @Test fun theManifestLetsABrowserSendRexLinks() {

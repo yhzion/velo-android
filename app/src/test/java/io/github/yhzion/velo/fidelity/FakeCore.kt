@@ -93,6 +93,9 @@ class ShadowVeloCore {
         /** The core's QR rule (`net/QrCode.zig`, #659), for the frames its stand-in rows hold ([QrCodesTable]). */
         @JvmStatic @Implementation fun qrCodes(codes: Array<String>): Int = QrCodesTable.answer(codes)
 
+        /** The core's rule for the links in a host's message (`rex/HostLinks.zig`, #1328), for the messages its stand-in rows hold ([HostLinksTable]). */
+        @JvmStatic @Implementation fun hostLinks(message: String): IntArray? = HostLinksTable.answer(message)
+
         /** The core's rule for a remote on the phone's local network (`net/LocalNet.zig`, #716): the private addresses the tests dial. */
         var localNetworkAnswer: (String) -> Boolean = { it.contains("192.168.") || it.contains("10.0.2.2") }
         @JvmStatic @Implementation fun localNetworkLookup(url: String): String? = null

@@ -36,6 +36,7 @@ import io.github.yhzion.velo.ui.LocalMacroKeys
 import io.github.yhzion.velo.ui.LocalAppearanceFade
 import io.github.yhzion.velo.ui.MovePaneModifiers
 import io.github.yhzion.velo.ui.PairingConnection
+import io.github.yhzion.velo.ui.PairingLinkRefused
 import io.github.yhzion.velo.ui.PairingScreen
 import io.github.yhzion.velo.ui.PaneShortcutModifiers
 import io.github.yhzion.velo.ui.PaneMenuShortcut
@@ -74,6 +75,7 @@ import io.github.yhzion.velo.ui.icon.LocalShellIconTheme
 import io.github.yhzion.velo.ui.icon.LocalTabIconColorMode
 import io.github.yhzion.velo.ui.theme.SystemBarBackground
 import io.github.yhzion.velo.ui.theme.VeloColors
+import io.github.yhzion.velo.ui.theme.VeloDialog
 import io.github.yhzion.velo.ui.theme.VeloPalettes
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.allowsDarkNavigationIcons
@@ -108,6 +110,8 @@ class MainActivity : ComponentActivity() {
     private var receivedNotification: String? = null
     /** The path of the `rex://settings/…` link the activity's intent brought (#860), which the screens have not opened yet. */
     private var broughtSettingsLink by mutableStateOf<String?>(null)
+    /** The activity's intent brought a pairing link (#1329), which the screens have not told the person about yet. */
+    private var broughtPairingLink by mutableStateOf(false)
     /** A home-screen shortcut's rules (#545): the core's. */
     private val shortcuts: ShortcutRules = NativeShortcutRules
     /** The cold start's splash is playing over the screens ([showSplash]). */
@@ -125,6 +129,7 @@ class MainActivity : ComponentActivity() {
         WindowCompat.enableEdgeToEdge(window)
         input = TerminalInputView(this)
         val received = launchTarget(intent)
+        if (received == LaunchTarget.Pairing) forgetLink(intent)
         // A `rex://settings/…` link is no launch the notice shows: Settings opens at its page, below, once.
         val opening = received as? LaunchTarget.Opening
         receivedNotification = opening?.value
@@ -202,6 +207,8 @@ class MainActivity : ComponentActivity() {
         // A recreated activity still holds its first intent: what it asked for was done then.
         if (savedInstanceState == null) {
             (received as? LaunchTarget.Settings)?.let { broughtSettingsLink = it.link.asText() }
+            // The list of recent apps starts a closed Velo with the intent that first made its task: the link was told then.
+            broughtPairingLink = received == LaunchTarget.Pairing && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
             sshQuestionIntent(intent)
             debugIntent(intent)
         }
@@ -255,6 +262,9 @@ class MainActivity : ComponentActivity() {
         // A settings link another app's intent brought ([onNewIntent]) opens when the screens are next drawn, once.
         val brought = broughtSettingsLink
         if (brought != null) SideEffect { openSettings(brought); broughtSettingsLink = null }
+        // A pairing link was brought, and the dialog that says what to do instead is open.
+        var pairingLink by rememberSaveable { mutableStateOf(false) }
+        if (broughtPairingLink) SideEffect { pairingLink = true; broughtPairingLink = false }
         var tailscale by rememberSaveable { mutableStateOf(false) }
         var pairing by rememberSaveable { mutableStateOf(false) }
         val paired = app.pairingRemoteId?.let(app::savedConnection)
@@ -333,6 +343,9 @@ class MainActivity : ComponentActivity() {
             app.connectOffer?.let { remote ->
                 ConnectRemoteDialog(remote, connect = { app.connectRemote(remote.id, makeActive = true) }, onDismiss = app::dismissConnectOffer)
             }
+            // Another app opened Velo with a pairing link: over whatever screen is up, too.
+            if (pairingLink) VeloDialog("Pairing link", onDismissRequest = { pairingLink = false }, text = PairingLinkRefused,
+                cancelText = null, confirmText = "OK", onConfirm = { pairingLink = false })
         }
     }
 
@@ -510,6 +523,10 @@ class MainActivity : ComponentActivity() {
                 notificationLaunches.open(target.value, target.kind)
             }
             is LaunchTarget.Settings -> broughtSettingsLink = target.link.asText()
+            LaunchTarget.Pairing -> {
+                forgetLink(intent)
+                broughtPairingLink = true
+            }
             null -> Unit
         }
         sshQuestionIntent(intent)
@@ -517,8 +534,15 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
+     * Keeps [intent] as the activity's without its link: a pairing link's token is for one use, and Android gives an
+     * activity's intent to the phone's assistant.
+     */
+    private fun forgetLink(intent: Intent) = setIntent(Intent(intent).setData(null))
+
+    /**
      * What [intent] asks to open: a pane notification, a home-screen shortcut, or a Rex link
-     * to a session, tab or Settings page. Other intents do not start an opening.
+     * to a session, tab or Settings page; or that it brings a pairing link, which opens nothing.
+     * Other intents do not start an opening.
      */
     private fun launchTarget(intent: Intent?): LaunchTarget? =
         PaneNotifications.token(intent)?.let { LaunchTarget.Opening(it, LaunchKind.Pane) }
@@ -530,6 +554,7 @@ class MainActivity : ComponentActivity() {
                     is RexLink.Settings -> LaunchTarget.Settings(link)
                 }
             }
+            ?: LaunchTarget.Pairing.takeIf { RexLinks.bringsPairing(intent) }
 
     /** "REMOTE needs your answer to connect" was tapped: its remote is shown, with the question if it still waits. */
     private fun sshQuestionIntent(intent: Intent?) {
@@ -590,9 +615,11 @@ internal fun HoldWindowInsets() {
 /**
  * What an intent asks to open ([MainActivity.launchTarget]). [Opening] is a launch the notice shows in the place of
  * the screens ([PaneNotificationLaunches]): [value] is the token or the address, of its [kind]. [Settings] is a
- * `rex://settings/…` link (#860), whose page Settings opens at.
+ * `rex://settings/…` link (#860), whose page Settings opens at. [Pairing] is a pairing link (#1329), of which nothing is
+ * kept: Velo only says what to do instead.
  */
 private sealed interface LaunchTarget {
     data class Opening(val value: String, val kind: LaunchKind) : LaunchTarget
     data class Settings(val link: RexLink.Settings) : LaunchTarget
+    data object Pairing : LaunchTarget
 }

@@ -17,7 +17,8 @@ import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.fakeConnection
 import io.github.yhzion.velo.fidelity.publish
-import io.github.yhzion.velo.ui.REX_LINK_REFUSED
+import io.github.yhzion.velo.ui.LinkTap
+import io.github.yhzion.velo.ui.PairingLinkRefused
 import io.github.yhzion.velo.ui.RexLink
 import io.github.yhzion.velo.ui.RexTap
 import io.github.yhzion.velo.ui.TerminalLink
@@ -257,10 +258,18 @@ class RexLinkGateTest {
     @Test fun aTapOnAPairingLinkSaysSoOnTheNoticeAndOpensNothing() {
         val settings = mutableListOf<RexLink.Settings>()
         val tabs = mutableListOf<String>()
-        val c = fakeConnection(ApplicationProvider.getApplicationContext<Application>(), UiState(status = "connected"))
-        openRexTap(c, linkTap(TerminalLink("url", "rex://pair?a=1&n=studio&t=2")) as RexTap,
-            { settings += it }, { error("pairing is not navigation") }, { tabs += it })
-        assertEquals(REX_LINK_REFUSED, c.error)
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val other = fakeConnection(app, UiState(status = "connected"))
+        val target = "rex://pair?a=rxAQEgNyZXgtcmVsYXktYS5leGFtcGxlLmNvbTo0NDM&n=studio&t=Xq3vR8pL2mN0aB7cD4eF"
+        // The link as text, and under other words, where a program set it: the workspace takes what [LinkTap.Hidden] hides.
+        val shown = linkTap(TerminalLink("url", target))
+        val hidden = (linkTap(TerminalLink("url", target, set = true, shown = false)) as LinkTap.Hidden).then
+        for (tap in listOf(shown, hidden)) {
+            val c = fakeConnection(app, UiState(status = "connected"))
+            openRexTap(c, tap as RexTap, { settings += it }, { error("pairing is not navigation") }, { tabs += it })
+            assertEquals(PairingLinkRefused, c.error)
+        }
+        assertNull("another remote's notice", other.error)
         assertTrue(settings.isEmpty())
         assertTrue(tabs.isEmpty())
     }

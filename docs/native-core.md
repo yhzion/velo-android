@@ -3623,6 +3623,7 @@ Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
 `Java_io_github_yhzion_velo_core_VeloCore_{questionPollMs,firstDialWaits,dialsWhenSshReady,reconnectingSince}`
 (`rex/SshQuestionPoll.zig`; on Kotlin `object VeloCore`, and they need no core),
 `Java_io_github_yhzion_velo_core_VeloCore_qrCodes` (`net/QrCode.zig`; on Kotlin `object VeloCore`, no core),
+`Java_io_github_yhzion_velo_core_VeloCore_hostLinks` (`rex/HostLinks.zig`; on Kotlin `object VeloCore`, no core),
 `Java_io_github_yhzion_velo_core_VeloCore_keptFolds` (`sidebar/Folds.zig`; on Kotlin `object VeloCore`, and it needs no core),
 `Java_io_github_yhzion_velo_core_VeloCore_tabSwipe` (`sidebar/TabSwipe.zig`; on Kotlin `object VeloCore`, and it needs no core),
 `Java_io_github_yhzion_velo_core_VeloCore_arrowStick` (`input/ArrowStick.zig`; on Kotlin `object VeloCore`, and it
@@ -3832,9 +3833,23 @@ the root's trailing dot (Rex's App Store code); otherwise other. Spaces around a
 letter case of its scheme and host, do not count. `pick(codes)` takes one camera frame: the first
 address, else a pairing link's refusal, else an install link's, else the plain one. `qrCodes`
 returns the address's index, or -1 (no address), -2 (App Store code), -3 (pairing link); Kotlin's
-`QrRefusal` has the sentences. Tests in the file (`zig build test -Dtest-filter=QrCode`); the JVM
+`QrRefusal` has the sentences. A `rex://` link from another app or a tap in a terminal is asked
+about here too (`isPairingLink`, #1329), so that both know the same pairing links. Tests in the file (`zig build test -Dtest-filter=QrCode`); the JVM
 tests' `ShadowVeloCore` answers only the frames of its `stand_in` rows, which those tests check
 against the rule.
+
+## `rex/HostLinks.zig` (the links in a host's login message)
+
+A host may write a message while its SSH login waits, such as the page where the person approves
+it. The dialog that shows it asks `hostLinks(message)` which parts of it may be tapped (#1328).
+`find` lists the URLs that `term/Links.zig` finds in the text (`nextUrl`) and keeps the ones
+`UrlOpen.read` calls a web link: `http` and `https`, no user name before the host, no loopback, no
+host beyond ASCII. An address that goes on after its last link character is no link: one before "…"
+(`hostNoticeText` ends a long message with it), and one with a letter beyond ASCII in its host. The
+result is a list of Ints: the place of the link that the Open button opens, or -1, then each link's
+start and end in UTF-16 units. Open is for a message whose only `https` address is a link. Tests in
+the file (`zig build test -Dtest-filter=HostLinks`); the JVM tests' `ShadowVeloCore` answers only
+the messages of its `stand_in` rows, which those tests check against the rule.
 
 ## `net/LocalNet.zig` (a remote on the phone's local network)
 

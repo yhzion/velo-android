@@ -1686,6 +1686,23 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_qrCodes(env: Env, _: c.jclass
     return qr_code.wire.code(qr_code.pick(strings));
 }
 
+// ---- io.github.yhzion.velo.core.VeloCore: the links in a host's login message (rex/HostLinks.zig, #1328) ----
+
+const host_links = @import("rex/HostLinks.zig");
+
+/// hostLinks(message: String): IntArray?
+/// The web links in what a host wrote while its login waits, as `HostLinks.find` gives them; null
+/// without memory. Needs no core.
+export fn Java_io_github_yhzion_velo_core_VeloCore_hostLinks(env: Env, _: c.jclass, message: c.jstring) callconv(.c) c.jintArray {
+    const text = jni.stringToUtf8(gpa, env, message) catch return null;
+    defer gpa.free(text);
+    const found = host_links.find(gpa, text) catch return null;
+    defer gpa.free(found);
+    const out = env.*.*.NewIntArray.?(env, @intCast(found.len)) orelse return null;
+    env.*.*.SetIntArrayRegion.?(env, out, 0, @intCast(found.len), found.ptr);
+    return out;
+}
+
 // ---- io.github.yhzion.velo.core.VeloCore: the sidebar's folds Velo keeps (sidebar/Folds.zig, #668) ----
 
 const sidebar_folds = @import("sidebar/Folds.zig");

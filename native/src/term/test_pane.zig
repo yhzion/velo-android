@@ -4116,6 +4116,58 @@ test "a tap on a URL that wraps onto the next row finds the whole URL" {
     first.deinit(std.testing.allocator);
 }
 
+/// A tap on each of `cells` finds the file `target`, which the pane shows from the cell `start` to the cell `end`.
+fn expectFileAt(p: *Pane, cells: []const [2]u16, target: []const u8, start: [2]u16, end: [2]u16) !void {
+    for (cells) |cell| {
+        const link = try expectLinkAt(p, tapCell(cell[0], cell[1]), .file, target);
+        defer link.deinit(std.testing.allocator);
+        try std.testing.expectEqual(start, .{ link.start.x, @as(u16, @intCast(link.start.y)) });
+        try std.testing.expectEqual(end, .{ link.end.x, @as(u16, @intCast(link.end.y)) });
+    }
+}
+
+test "a tap on a spaced path that wraps finds the whole path" {
+    const Case = struct { text: []const u8, cells: []const [2]u16, target: []const u8, start: [2]u16, end: [2]u16 };
+    for ([_]Case{
+        // The space inside a row, in its last cell and in the first cell of the next.
+        .{ .text = "cat /home/me/My Docs/a.txt", .cells = &.{ .{ 5, 0 }, .{ 15, 0 }, .{ 17, 0 }, .{ 2, 1 } }, .target = "/home/me/My Docs/a.txt", .start = .{ 4, 0 }, .end = .{ 5, 1 } },
+        .{ .text = "see /home/me/Office Docs/a.txt", .cells = &.{ .{ 6, 0 }, .{ 19, 0 }, .{ 3, 1 } }, .target = "/home/me/Office Docs/a.txt", .start = .{ 4, 0 }, .end = .{ 9, 1 } },
+        .{ .text = "see /home/me/Project Docs/a.txt", .cells = &.{ .{ 6, 0 }, .{ 0, 1 }, .{ 3, 1 } }, .target = "/home/me/Project Docs/a.txt", .start = .{ 4, 0 }, .end = .{ 10, 1 } },
+        // A wide letter that does not fit leaves a blank cell, which is no space of the name.
+        .{ .text = "/home/me/My Docs/한글.txt", .cells = &.{ .{ 0, 0 }, .{ 3, 1 } }, .target = "/home/me/My Docs/한글.txt", .start = .{ 0, 0 }, .end = .{ 5, 1 } },
+        // The closing quote is on the next row.
+        .{ .text = "cat: '/home/me/My File.txt': No such file or directory", .cells = &.{ .{ 7, 0 }, .{ 17, 0 }, .{ 2, 1 } }, .target = "/home/me/My File.txt", .start = .{ 6, 0 }, .end = .{ 5, 1 } },
+        // Alone on its line, which the pane fills with blanks.
+        .{ .text = "/home/me/Team Meeting Notes.pdf", .cells = &.{ .{ 1, 0 }, .{ 13, 0 }, .{ 9, 1 } }, .target = "/home/me/Team Meeting Notes.pdf", .start = .{ 0, 0 }, .end = .{ 10, 1 } },
+    }) |case| {
+        const p = try linkPane();
+        defer p.destroy();
+        p.write(case.text);
+        try expectFileAt(p, case.cells, case.target, case.start, case.end);
+        // The underline covers the same cells, the space among them.
+        for (case.cells) |cell| {
+            try std.testing.expect(p.markLink(tapCell(cell[0], cell[1])[0], tapCell(cell[0], cell[1])[1]));
+            const mark = p.link_mark orelse return error.NoMark;
+            try std.testing.expectEqual(case.start, .{ mark.start.x, @as(u16, @intCast(mark.start.y)) });
+            try std.testing.expectEqual(case.end, .{ mark.end.x, @as(u16, @intCast(mark.end.y)) });
+        }
+    }
+}
+
+test "the end of a line and a wrap between two paths do not make them one" {
+    const p = try linkPane();
+    defer p.destroy();
+    p.write("see /home/me/Office\r\nDocs/a.txt");
+    try expectFileAt(p, &.{ .{ 6, 0 }, .{ 18, 0 } }, "/home/me/Office", .{ 4, 0 }, .{ 18, 0 });
+    try expectFileAt(p, &.{ .{ 0, 1 }, .{ 9, 1 } }, "Docs/a.txt", .{ 0, 1 }, .{ 9, 1 });
+    p.write("\x1b[2J\x1b[Hcp /home/me/app src/a.kt"); // wraps after "src/"
+    try expectFileAt(p, &.{.{ 5, 0 }}, "/home/me/app", .{ 3, 0 }, .{ 14, 0 });
+    try expectFileAt(p, &.{ .{ 17, 0 }, .{ 1, 1 } }, "src/a.kt", .{ 16, 0 }, .{ 3, 1 });
+    p.write("\x1b[2J\x1b[H/home/me/Docs2/a.kt"); // one blank to the edge
+    try expectFileAt(p, &.{ .{ 3, 0 }, .{ 18, 0 } }, "/home/me/Docs2/a.kt", .{ 0, 0 }, .{ 18, 0 });
+    try std.testing.expect((try p.linkAt(std.testing.allocator, tapCell(19, 0)[0], tapCell(19, 0)[1])) == null);
+}
+
 test "a tap off any link finds none" {
     const p = try linkPane();
     defer p.destroy();

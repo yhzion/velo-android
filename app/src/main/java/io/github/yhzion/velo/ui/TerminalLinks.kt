@@ -96,18 +96,20 @@ private fun shownLinkTap(link: TerminalLink): LinkTap? {
     val colon = link.target.indexOf(':')
     if (colon <= 0) return null
     val scheme = link.target.substring(0, colon).lowercase()
-    if (scheme == "rex") return rexTap(link.target)
+    // A program can set a pairing link with blanks around it, as the core still reads one: the question would show its token.
+    if (scheme == "rex" || scheme.trim() == "rex" && isPairingLink(link.target)) return rexTap(link.target)
     return if (scheme in directSchemes) LinkTap.Open(link.target) else LinkTap.Ask(link.target, scheme)
 }
 
-/** The notice for a `rex://` link Velo does not open, such as a pairing link's: it says what Velo does open. */
+/** The notice for a `rex://` link Velo does not open: it says what Velo does open. A pairing link has words of its own ([PairingLinkRefused]). */
 internal const val REX_LINK_REFUSED = "Velo opens a rex link only to a session, a tab or a Settings page."
 
 /**
  * What a tap on a `rex://` link does ([RexLink]): Velo opens the link itself, as Rex's clients do, and asks no app
  * for it. A link of a form Velo does not open, a pairing link's or an unknown path's, opens nowhere.
  */
-internal fun rexTap(uri: String): RexTap = rexLink(uri)?.let(RexTap::Rex) ?: RexTap.Refused(REX_LINK_REFUSED)
+internal fun rexTap(uri: String): RexTap =
+    rexLink(uri)?.let(RexTap::Rex) ?: RexTap.Refused(if (isPairingLink(uri)) PairingLinkRefused else REX_LINK_REFUSED)
 
 /**
  * Where the workspace sends a tap on a `rex://` link: one Velo opens goes to [settings], or to [tab] with the window
@@ -180,8 +182,17 @@ internal fun hiddenFileText(path: String, remote: String): String =
  */
 internal class LinkQuestion(val title: String, val text: String, val confirm: String = "Open", val dismissed: () -> Unit = {}, val open: () -> Unit)
 
-/** How a try to open a link in another app ended ([launchTerminalLink]). */
+/** How a try to open a link in another app ended ([launchLink]). */
 internal enum class LinkLaunch { Opened, NoApp, Refused }
+
+/** What the person reads of a try to open [uri]; null once it is open. */
+internal fun LinkLaunch.notice(uri: String): String? = when (this) {
+    LinkLaunch.Opened -> null
+    LinkLaunch.NoApp -> "No app on this phone opens ${linkScheme(uri)} links."
+    LinkLaunch.Refused -> "This phone did not let Velo open the link."
+}
+
+private fun linkScheme(uri: String) = uri.substringBefore(':').lowercase()
 
 /**
  * Opens [uri] in the app this phone uses for it, as a browser opens a link: only an app that takes
@@ -192,9 +203,17 @@ internal fun openTerminalLink(context: Context, conn: HostConnection, uri: Strin
 }
 
 /** [openTerminalLink], and how it ended: a link a Rex user asked for answers with it ([UrlOpens]). */
-internal fun launchTerminalLink(context: Context, conn: HostConnection, uri: String, privateLink: Boolean = false): LinkLaunch {
-    val scheme = uri.substringBefore(':').lowercase()
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addCategory(Intent.CATEGORY_BROWSABLE)
+internal fun launchTerminalLink(context: Context, conn: HostConnection, uri: String, privateLink: Boolean = false): LinkLaunch =
+    launchLink(context, uri, privateLink).also { launch -> launch.notice(uri)?.let { conn.error = it } }
+
+/**
+ * Opens [uri] as [openTerminalLink] does, without a word to the person. The log names its scheme alone, and of a
+ * [privateLink] not what Android says when it refuses, which may quote it.
+ */
+internal fun launchLink(context: Context, uri: String, privateLink: Boolean): LinkLaunch {
+    val scheme = linkScheme(uri)
+    // Android compares a scheme letter by letter: no app takes "HTTPS://".
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri).normalizeScheme()).addCategory(Intent.CATEGORY_BROWSABLE)
     if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     try {
         context.startActivity(intent)
@@ -202,11 +221,9 @@ internal fun launchTerminalLink(context: Context, conn: HostConnection, uri: Str
         return LinkLaunch.Opened
     } catch (_: ActivityNotFoundException) {
         Log.i("velo.link", "no app opens $scheme links")
-        conn.error = "No app on this phone opens $scheme links."
         return LinkLaunch.NoApp
     } catch (e: SecurityException) {
         if (privateLink) Log.w("velo.link", "the $scheme link was refused") else Log.w("velo.link", "the $scheme link was refused", e)
-        conn.error = "This phone did not let Velo open the link."
         return LinkLaunch.Refused
     }
 }

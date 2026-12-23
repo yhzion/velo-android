@@ -6,42 +6,71 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.round
 import io.github.yhzion.velo.ConnectionFailure
 import io.github.yhzion.velo.SshQuestion
 import io.github.yhzion.velo.SshQuestions
+import io.github.yhzion.velo.core.VeloCore
+import io.github.yhzion.velo.ui.theme.DialogExtra
 import io.github.yhzion.velo.ui.theme.VeloButton
 import io.github.yhzion.velo.ui.theme.VeloDialog
 import io.github.yhzion.velo.ui.theme.VeloTextField
@@ -249,11 +278,23 @@ internal fun shareText(context: Context, text: String) {
 /** A command, a fingerprint or a key, in a monospaced block that can be selected. */
 @Composable
 internal fun CodeBlock(text: String, modifier: Modifier = Modifier, textTag: String? = null) {
+    CodeBlock(AnnotatedString(text), modifier, if (textTag != null) Modifier.testTag(textTag) else Modifier)
+}
+
+/** A [CodeBlock] of a [text] with looks of its own; [under] lies under the text, from the same corner. */
+@Composable
+private fun CodeBlock(
+    text: AnnotatedString, modifier: Modifier, textModifier: Modifier, onTextLayout: (TextLayoutResult) -> Unit = {}, under: @Composable () -> Unit = {},
+) {
     val s = VeloTheme.sizes
     SelectionContainer(modifier.fillMaxWidth().clip(rounded(VeloTheme.radii.tile)).background(VeloTheme.surface.glass)
         .padding(horizontal = s.rowPadding, vertical = s.menuPadding)) {
-        Text(text, if (textTag != null) Modifier.testTag(textTag) else Modifier,
-            style = VeloTheme.type.caption.copy(fontFamily = FontFamily.Monospace), color = VeloTheme.surface.text)
+        Box {
+            under()
+            // As wide as the block, so that a press beside a short line selects in it.
+            Text(text, Modifier.fillMaxWidth().then(textModifier), style = VeloTheme.type.caption.copy(fontFamily = FontFamily.Monospace),
+                color = VeloTheme.surface.text, onTextLayout = onTextLayout)
+        }
     }
 }
 
@@ -272,16 +313,106 @@ internal fun SshQuestionDialog(questions: SshQuestions) {
     key(q.id) {
         when (q.kind) {
             "hostkey" -> HostKeyDialog(q, send)
-            "notice" -> {
-                val context = LocalContext.current
-                VeloDialog("This host is waiting", onDismissRequest = { questions.hideNotice(q.id) },
-                    text = sshLogin(q.target), cancelText = "Hide", confirmText = "Copy message",
-                    onConfirm = { copyPlainText(context, q.text) }, keyFocus = { true }) {
-                    CodeBlock(q.text)
-                }
-            }
+            "notice" -> HostNoticeDialog(q, hide = { questions.hideNotice(q.id) })
             else -> AnswerDialog(q, send)
         }
+    }
+}
+
+/** A web link in a host's message: from [start] to [end] of it, where [address] is written out. */
+internal class HostLink(val start: Int, val end: Int, val address: String)
+
+/** The web [links] in a host's message, and the one of them the Open button opens; null for no button. */
+internal class HostLinks(val links: List<HostLink>, val open: HostLink?)
+
+/** The links the core finds in a host's [message] ([VeloCore.hostLinks]). */
+internal fun hostLinks(message: String): HostLinks {
+    val found = VeloCore.hostLinks(message) ?: return HostLinks(emptyList(), null)
+    val links = found.drop(1).chunked(2) { (start, end) -> HostLink(start, end, message.substring(start, end)) }
+    return HostLinks(links, links.getOrNull(found[0]))
+}
+
+/**
+ * "This host is waiting": what a host wrote while its login waits, such as the page where the person approves it.
+ * Hide and Copy message stay on the phone and answer nothing. A tap on a web link of the message opens it, as Open
+ * does with the one `https` address (#1328). The host is not trusted: the message shows each address whole, and as
+ * the dialog comes up uninvited, keys typed for the terminal reach neither a link nor Open ([rememberUninvitedKeys]).
+ */
+@Composable
+private fun HostNoticeDialog(q: SshQuestion, hide: () -> Unit) {
+    val context = LocalContext.current
+    val keys = rememberUninvitedKeys()
+    val found = remember(q.text) { hostLinks(q.text) }
+    val doubleTapMillis = LocalViewConfiguration.current.doubleTapTimeoutMillis
+    val taps = remember { LinkTapGate(doubleTapMillis) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    var failures by remember { mutableIntStateOf(0) }
+    fun open(link: HostLink) {
+        if (!taps.take(SystemClock.uptimeMillis())) return
+        failure = launchLink(context, link.address, privateLink = true).notice(link.address)
+        if (failure != null) failures++
+    }
+    val openIt = found.open?.let { link ->
+        DialogExtra("Open", Modifier.keyFocusAfterTouch(keys.canFocus), contentDescription = "Open ${link.address}") { open(link) }
+    }
+    VeloDialog("This host is waiting", onDismissRequest = hide, modifier = keys.touch, text = sshLogin(q.target),
+        cancelText = "Hide", confirmText = "Copy message", onConfirm = { copyPlainText(context, q.text) }, keyFocus = { true }, extra = openIt) {
+        // A screen reader hears why a link did not open, as it hears of a copy.
+        val said = remember { BringIntoViewRequester() }
+        WithCopiedNote(failure, VeloTheme.space.s8, Modifier.padding(horizontal = VeloTheme.sizes.menuPadding).bringIntoViewRequester(said), Modifier.fillMaxWidth()) {
+            HostMessage(q.text, found.links, keys.canFocus, ::open)
+        }
+        // Open stands beside a long message, whose end is out of sight.
+        LaunchedEffect(failures) { if (failures > 0) said.bringIntoView() }
+    }
+}
+
+/**
+ * A host's [message], in a block where a tap on an address of [links] calls [open]: the finger comes down on it and
+ * leaves it there. A long press selects, as in every [CodeBlock]. A screen reader gets the links as Compose's own
+ * ([LinkAnnotation]); in the text drawn, those take every press on and near them, so that the address could not be
+ * selected and a long press opened it. Keys reach each link while [canFocus] says so ([LinkKeyStop]).
+ */
+@Composable
+private fun HostMessage(message: String, links: List<HostLink>, canFocus: () -> Boolean, open: (HostLink) -> Unit) {
+    val look = SpanStyle(color = VeloTheme.surface.actionText, textDecoration = TextDecoration.Underline)
+    val shown = buildAnnotatedString {
+        append(message)
+        for (link in links) addStyle(look, link.start, link.end)
+    }
+    val spoken = buildAnnotatedString {
+        append(message)
+        for (link in links) addLink(LinkAnnotation.Url(link.address) { open(link) }, link.start, link.end)
+    }
+    var layout by remember(message) { mutableStateOf<TextLayoutResult?>(null) }
+    fun linkAt(at: Offset) = layout?.let { text -> links.find { link -> (link.start until link.end).any { at in text.getBoundingBox(it) } } }
+    val taps = Modifier.pointerInput(links) {
+        awaitEachGesture {
+            val pressed = linkAt(awaitFirstDown().position)
+            // Null once the press selects or scrolls.
+            val up = waitForUpOrCancellation()
+            if (pressed != null && up != null && linkAt(up.position) == pressed) open(pressed)
+        }
+    }
+    CodeBlock(shown, Modifier, taps.semantics { text = spoken }, onTextLayout = { layout = it }) {
+        layout?.let { text -> for (link in links) LinkKeyStop(text.getPathForRange(link.start, link.end), Modifier.keyFocusAfterTouch(canFocus)) { open(link) } }
+    }
+}
+
+/**
+ * Where Tab stops at a link of a host's message: a button of the link's [outline], for keys alone. It lies under the
+ * text, which takes the touches, and a screen reader has the link in the text.
+ */
+@Composable
+private fun LinkKeyStop(outline: Path, modifier: Modifier, open: () -> Unit) {
+    val at = outline.getBounds()
+    val extent = with(LocalDensity.current) { at.size.toDpSize() }
+    val shape = remember(outline) { GenericShape { _, _ -> addPath(outline, -at.topLeft) } }
+    // Compose lets a short button take touches around it too, and so beside the text.
+    val rules = LocalViewConfiguration.current
+    val exact = remember(rules) { object : ViewConfiguration by rules { override val minimumTouchTargetSize get() = DpSize.Zero } }
+    CompositionLocalProvider(LocalViewConfiguration provides exact) {
+        Box(Modifier.offset { at.topLeft.round() }.size(extent).clip(shape).clearAndSetSemantics {}.then(modifier).clickable(onClick = open))
     }
 }
 
