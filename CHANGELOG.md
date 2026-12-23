@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.57.1 - 2026-12-23
+
 ### Changed
 
 - Panes that print colored text or run a full-screen program use less processor time.
