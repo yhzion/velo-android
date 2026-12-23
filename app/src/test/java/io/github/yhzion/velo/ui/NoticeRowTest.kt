@@ -2,6 +2,9 @@ package io.github.yhzion.velo.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
@@ -184,5 +187,27 @@ class NoticeRowTest {
         val words = compose.onNodeWithText("Closed a-name-that-is-much-longer-than-the-sidebar", useUnmergedTree = true).getBoundsInRoot()
         assertTrue(!whole("Closed a-name-that-is-much-longer-than-the-sidebar"))
         assertTrue(compose.onNodeWithText("Undo Close", useUnmergedTree = true).getBoundsInRoot().top < words.bottom)
+    }
+
+    /** The pane column asks how high a notice is before it measures it, to choose the notices that wait ([PaneNotices]). */
+    @Test fun aNoticeSaysBeforeItIsMeasuredHowHighItIs() {
+        val fontScale = mutableStateOf(1f)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale.value)) {
+                VeloTheme(UiSize.Medium) {
+                    Column {
+                        NoticeRow(Modifier.width(281.dp).testTag("measured"), "Closed notes", "Undo Close", onDismiss = {}) {}
+                        NoticeRow(Modifier.width(281.dp).height(IntrinsicSize.Max).testTag("said"), "Closed notes", "Undo Close", onDismiss = {}) {}
+                    }
+                }
+            }
+        }
+        for (scale in listOf(1f, 1.3f, 2f)) {
+            fontScale.value = scale
+            compose.waitForIdle()
+            fun height(tag: String) = compose.onNodeWithTag(tag).getBoundsInRoot().height.value
+            assertEquals("x$scale", height("measured"), height("said"), 0.5f)
+        }
     }
 }

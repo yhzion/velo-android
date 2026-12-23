@@ -60,7 +60,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasurePolicy
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -1114,20 +1120,36 @@ private const val WordsShare = 0.45f
 /** The [words] of a notice with its [buttons] beside them, or under them where the words would keep less than [WordsShare] of it. */
 @Composable
 private fun NoticeParts(modifier: Modifier, words: @Composable () -> Unit, buttons: @Composable RowScope.() -> Unit) {
-    val above = VeloTheme.space.s12
     Layout({
         Box { words() }
         Row(verticalAlignment = Alignment.CenterVertically, content = buttons)
-    }, modifier) { (text, actions), constraints ->
+    }, modifier, NoticePartsPolicy(VeloTheme.space.s12))
+}
+
+/**
+ * [NoticeParts], with [above] over words that have a line of their own. It says itself how high it is at a width:
+ * [PaneNotices] asks that before it measures, to choose the notices that wait, and what Compose makes up from
+ * [measure] takes the buttons to be as wide as the notice.
+ */
+private data class NoticePartsPolicy(private val above: Dp) : MeasurePolicy {
+    /** Whether the words go above buttons [end] wide in a notice [width] wide. */
+    private fun under(words: IntrinsicMeasurable, end: Int, width: Int): Boolean {
+        val room = (width - end).coerceAtLeast(0)
+        return width != Constraints.Infinity && end > 0 && room < width * WordsShare && words.maxIntrinsicWidth(Constraints.Infinity) > room
+    }
+
+    private fun beside(width: Int, end: Int) = if (width == Constraints.Infinity) width else (width - end).coerceAtLeast(0)
+
+    override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
+        val (words, buttons) = measurables
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val end = actions.measure(loose)
-        val room = if (constraints.hasBoundedWidth) (constraints.maxWidth - end.width).coerceAtLeast(0) else Constraints.Infinity
-        val under = end.width > 0 && room < constraints.maxWidth * WordsShare && text.maxIntrinsicWidth(Constraints.Infinity) > room
-        val start = text.measure(if (under) loose else loose.copy(maxWidth = room))
+        val end = buttons.measure(loose)
+        val under = under(words, end.width, constraints.maxWidth)
+        val start = words.measure(if (under) loose else loose.copy(maxWidth = beside(constraints.maxWidth, end.width)))
         val top = if (under) above.roundToPx() else 0
         val width = constraints.constrainWidth(if (under) maxOf(start.width, end.width) else start.width + end.width)
         val height = constraints.constrainHeight(if (under) top + start.height + end.height else maxOf(start.height, end.height))
-        layout(width, height) {
+        return layout(width, height) {
             if (under) {
                 start.placeRelative(0, top)
                 end.placeRelative(width - end.width, top + start.height)
@@ -1136,5 +1158,23 @@ private fun NoticeParts(modifier: Modifier, words: @Composable () -> Unit, butto
                 end.placeRelative(start.width, (height - end.height) / 2)
             }
         }
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int) =
+        measurables.sumOf { it.minIntrinsicWidth(height) }
+
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int) =
+        measurables.sumOf { it.maxIntrinsicWidth(height) }
+
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int) = height(measurables, width)
+
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int) = height(measurables, width)
+
+    private fun IntrinsicMeasureScope.height(measurables: List<IntrinsicMeasurable>, width: Int): Int {
+        val (words, buttons) = measurables
+        val end = buttons.maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(width)
+        val low = buttons.maxIntrinsicHeight(width)
+        return if (under(words, end, width)) above.roundToPx() + words.maxIntrinsicHeight(width) + low
+            else maxOf(words.maxIntrinsicHeight(beside(width, end)), low)
     }
 }
