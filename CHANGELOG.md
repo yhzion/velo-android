@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.58.0 - 2026-12-23
+
 ### Added
 
 - Rex Blocks has Open File on servers with Rex's file viewer. It shows a remote file or folder in a split beside the focused pane.
@@ -17,17 +19,17 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Fixed
 
+- Closing a tab asks first when a script runs in its shell, and while Velo shows that its program works, failed or is done.
 - Port forwards and Upload to Shell Folder use the machine the pane runs on, also when that is another host of the Rex server. This needs Rex API revision 48.
+- A tap on a path such as /home/My Docs/a.txt finds all of it, not one side of the space. A name in small letters, such as my docs/a.txt, is still cut there, in quotes too.
+- The sidebar scrolls to a session you just made on this phone, also when you open the sidebar right after.
 - Ctrl or Alt on the key bar now works with Space, [, é and other characters typed on the on-screen keyboard in programs that use the Kitty keyboard protocol.
+- Hardware keyboard: Ctrl+[, Ctrl+I, Ctrl+M, Ctrl+- and most Ctrl+Shift chords now reach every program. The key bar sends the same: Ctrl+[ is Escape in a shell.
 - With Ctrl, Alt or Shift on the key bar, Enter or Tab from a keyboard that types it as text now arrives as that key. Before, nothing was sent.
+- Hardware keyboard: with no layout picked, left Alt with E, I, N, U, C, S or ` is now an Alt shortcut, as in bash, and no accent or special letter.
 - Hardware keyboard: a character typed with AltGr, such as @ on a French layout, no longer arrives with Escape in front of it.
 - A Rex pairing link opened from another app no longer does nothing: Velo says that it cannot pair with it yet, and what to do instead. A tap on one in the terminal says the same.
-- A tap on a path such as /home/My Docs/a.txt finds all of it, not one side of the space. A name in small letters, such as my docs/a.txt, is still cut there, in quotes too.
 - The icon of a tab that waits for you or failed is no longer cut at the corners, nor its dot at the top, when it jumps in the sidebar and in Activity.
-- The sidebar scrolls to a session you just made on this phone, also when you open the sidebar right after.
-- Closing a tab asks first when a script runs in its shell, and while Velo shows that its program works, failed or is done.
-- Hardware keyboard: Ctrl+[, Ctrl+I, Ctrl+M, Ctrl+- and most Ctrl+Shift chords now reach every program. The key bar sends the same: Ctrl+[ is Escape in a shell.
-- Hardware keyboard: with no layout picked, left Alt with E, I, N, U, C, S or ` is now an Alt shortcut, as in bash, and no accent or special letter.
 
 ## 2.57.1 - 2026-12-23
 
