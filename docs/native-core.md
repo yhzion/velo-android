@@ -1093,7 +1093,8 @@ Behaviour:
   is CR, Ctrl+Shift+C is Ctrl+C, and Ctrl+`-`, which has no control byte, is `-`. The layout's own
   character counts before the one of a US keyboard, unless it is no ASCII one. With Alt, Ctrl+`[`,
   Ctrl+I and Ctrl+M send ESC before the byte. Ctrl+Shift with Z, P, comma or period from a hardware
-  keyboard is the app's own chord: when the app has no use for it, such a program gets nothing. modifyOtherKeys 2 gets `CSI 27` with the character.
+  keyboard is the app's own chord: when the app has no use for it, such a program gets nothing. modifyOtherKeys 2
+  gets `CSI 27` with the character; a program that asked for modifyOtherKeys 1 gets the plain bytes.
 - With Ctrl or Alt of the key bar armed, one character the keyboard starts to compose goes with
   the modifier at once when no input method converts it (`armedKeyText`): ASCII, and a Latin,
   Greek or Cyrillic letter. Any other is composed, and goes with the modifier when the keyboard

@@ -2136,6 +2136,8 @@ test "encodeEvent: a Ctrl chord Android gives no character for sends xterm's byt
             .{ Keys.KEYCODE_A + 25, 'Z' }, .{ Keys.KEYCODE_A + 15, 'P' },
             .{ Keys.KEYCODE_COMMA, '<' },  .{ Keys.KEYCODE_PERIOD, '>' },
         }) |own| try std.testing.expectEqualStrings("", p.encodeEvent(&out, own[0], ctrl | shift, 0, own[1], 0));
+        // A macro's chord never goes to the app.
+        try std.testing.expectEqualStrings(if (other_keys) "\x1b[27;6;90~" else "\x1a", p.encodeEvent(&out, Keys.KEYCODE_A + 25, ctrl | shift, 0, 0, 0));
         try std.testing.expectEqualStrings("\x1a", p.encodeEvent(&out, Keys.KEYCODE_A + 25, ctrl, 0, 'z', 0));
         // Meta makes another chord, which had no bytes and has none.
         try std.testing.expectEqualStrings("", p.encodeEvent(&out, key_i, ctrl | Keys.META_META_ON, 0, 'i', 0));
@@ -2154,6 +2156,8 @@ test "encodeEvent: a Ctrl chord Android gives no character for sends xterm's byt
     try std.testing.expectEqualStrings("\x1b\x1b", p.encodeKey(&out, 0, ctrl | alt, '[', 0));
     try std.testing.expectEqualStrings("\x1b[45;7u", p.encodeKey(&out, 0, ctrl | alt, '-', 0));
 
+    // The Greek Q key types ; and :, and is Q with Ctrl.
+    try std.testing.expectEqualStrings("\x11", p.encodeEvent(&out, Keys.KEYCODE_A + 16, ctrl | shift, 0, ':', 0));
     // The layout's own character counts before the US one: AZERTY's Shift+2 types 2. One that is no ASCII character,
     // as ü or a dead accent on the [ key, leaves the US one.
     try std.testing.expectEqualStrings("\x00", p.encodeEvent(&out, Keys.KEYCODE_0 + 2, ctrl | shift, 0, '2', 0));

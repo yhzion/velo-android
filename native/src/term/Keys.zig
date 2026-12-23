@@ -146,11 +146,13 @@ pub fn ctrlChar(code: i32, meta: i32, char: u32, plain: u32) ?u8 {
     if (meta & META_CTRL_ON == 0 or meta & META_META_ON != 0) return null;
     const shift = meta & META_SHIFT_ON != 0;
     const typed = if (char < 0x20) typed: {
-        if (shift and appChord(code)) return null;
+        if (shift and plain != 0 and appChord(code)) return null;
         const us = usChar(code, shift) orelse return null;
         // The encoder has the byte of the other keys, by the US key, and only without Shift.
         if (!shift and std.mem.indexOfScalar(u8, "`-=[;',.im", us) == null) return null;
-        break :typed ascii(plain) orelse us;
+        const own = ascii(plain) orelse break :typed us;
+        // A letter key that types a sign, as the Greek Q types : with Shift, goes as its letter, as it does without Shift.
+        break :typed if (std.ascii.isAlphabetic(us) and !std.ascii.isAlphabetic(own)) us else own;
     } else ascii(char) orelse return null;
     if (meta & META_ALT_ON != 0 and (shift or std.mem.indexOfScalar(u8, "[iImM", typed) == null)) return null;
     return typed;
@@ -158,7 +160,8 @@ pub fn ctrlChar(code: i32, meta: i32, char: u32, plain: u32) ?u8 {
 
 /// The keys whose Ctrl+Shift chord the app takes itself (`dispatchKeyEvent` of MainActivity.kt): undo the last close,
 /// the palette, the previous and the next place. Such a chord comes here when the app has nothing to do for it, and
-/// must not suspend a program for a close that cannot be undone. It sends what it sent before #1339, nothing.
+/// must not suspend a program for a close that cannot be undone. It sends what it sent before #1339, nothing. A macro's
+/// chord never goes to the app, and has no `plain`.
 fn appChord(code: i32) bool {
     return code == KEYCODE_A + 'z' - 'a' or code == KEYCODE_A + 'p' - 'a' or code == KEYCODE_COMMA or code == KEYCODE_PERIOD;
 }
