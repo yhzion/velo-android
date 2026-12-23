@@ -29,6 +29,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.runtime.*
+import androidx.compose.runtime.retain.retain
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -265,22 +266,21 @@ internal fun Workspace(
     // The whole message of an error notice that was cut, once it was tapped (#1304).
     var wholeError by remember(conn) { mutableStateOf<String?>(null) }
     // Upload to Shell Folder… of the palette (#1057): the focused pane it was chosen for, taken as Compose takes it.
-    var shellUpload by remember { mutableStateOf<ShellUploadTarget?>(null) }
     fun openShellUpload(session: String, block: String) {
         // A shell's folder alone takes an upload (#1220): a pane of another creator has none.
-        if (notification?.canUsePane() == false || shellUpload != null || app.composing != null || app.active !== conn || app.removed != null ||
+        if (notification?.canUsePane() == false || app.drafting || app.active !== conn || app.removed != null ||
             !conn.state.showsComposerPane(session, block) || !conn.state.shellBlock(block)) return
         val epoch = conn.composerTarget(session, block)
         if (epoch == 0L) conn.error = "The pane is no longer available. Reopen the command here."
         else {
             // A notification opened meanwhile would make the workspace again and end the run (#1311): it waits, as behind a draft.
             launches.draftOpened()
-            shellUpload = ShellUploadTarget(conn, session, block, epoch, composerTargetLabel(app.activeRemote?.label, conn.state, block))
+            app.openShellUpload(ShellUploadTarget(conn, session, block, epoch, composerTargetLabel(app.activeRemote?.label, conn.state, block)))
         }
     }
     fun openComposer(session: String, block: String) {
         // Compose types into a shell and sends its files to the shell's host (#1220): a pane of another creator takes neither.
-        if (notification?.canUsePane() != false && app.composing == null && shellUpload == null && app.active === conn && app.removed == null &&
+        if (notification?.canUsePane() != false && !app.drafting && app.active === conn && app.removed == null &&
             conn.state.showsComposerPane(session, block) && conn.state.shellBlock(block)) {
             val epoch = conn.composerTarget(session, block)
             if (epoch != 0L) {
@@ -291,7 +291,8 @@ internal fun Workspace(
     }
     // Insert Photo… and Insert File… of the palette (#656): the pane they were chosen for, taken as Compose takes it,
     // until the document picker answers. What it picks goes there as a draft of that one file, with no draft opened.
-    var inserting by remember(conn) { mutableStateOf<ComposerTarget?>(null) }
+    // Retained: the picker answers to the activity that is there then, which can be one made again meanwhile (#1359).
+    var inserting by retain(conn) { mutableStateOf<ComposerTarget?>(null) }
     val insertContext = LocalContext.current.applicationContext
     val insertPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val target = inserting
@@ -324,7 +325,8 @@ internal fun Workspace(
     // The Forward Port picker (#633) and its question act on the connection, the link, the session and the pane they
     // opened on, and end when any of those goes. A port chosen there goes on to the forward question, as a tapped link does.
     var forwardPort by remember(conn) { mutableStateOf<ForwardTarget?>(null) }
-    var blocks by remember(conn, state.session, conn.linkGeneration) { mutableStateOf<RexPanel?>(null) }
+    // Retained: an activity made again, as for a new system font size, shows the page that was open (#1359).
+    var blocks by retain(conn, state.session, conn.linkGeneration) { mutableStateOf<RexPanel?>(null) }
     // The Rex audio streams outlive the Rex Blocks dialog that starts them: they belong to this remote's
     // workspace, so switching session or closing the dialog keeps a speaker playing while Velo stays on screen.
     val rexAudioContext = LocalContext.current.applicationContext
@@ -358,7 +360,7 @@ internal fun Workspace(
     // opens at once, one to the remote's loopback asks with the forward question, as a tap on one does, and a file
     // of the remote or a mail link asks first too (#791). The file dialogs are questions as well: a request that comes
     // while the question before an app package or a download's dialog waits is answered `busy` (#791).
-    val callbackScreen by rememberUpdatedState(!settingsOpen && !palette && confirm == null && app.composing == null && shellUpload == null && !overview.isOpen)
+    val callbackScreen by rememberUpdatedState(!settingsOpen && !palette && confirm == null && !app.drafting && !overview.isOpen)
     val blocksOpen by rememberUpdatedState(blocks != null)
     val urlOpens = remember(conn) {
         UrlOpens(question = { linkQuestionOnScreen(linkQuestion, forwardPort) }, ask = { linkQuestion = it },
@@ -1004,13 +1006,22 @@ internal fun Workspace(
             }, onClose = { app.closeComposer(open) }, draft = open.draft, reads = open.reads)
         }
     }
-    shellUpload?.let { target ->
-        key(target) {
-            DisposableEffect(target) { onDispose { launches.draftClosed() } }
+    app.shellUploading?.let { open ->
+        val target = open.target
+        key(open) {
+            // As for an open draft, above.
+            val activity = LocalLifecycleOwner.current.lifecycle
+            DisposableEffect(open) {
+                launches.draftOpened()
+                onDispose {
+                    launches.draftClosed()
+                    if (activity.currentState != Lifecycle.State.DESTROYED) app.closeShellUpload(open)
+                }
+            }
             ShellUploadDialog(target, waiting = launches.pending?.let { launches.pendingKind.said }, isCurrent = {
                 notification?.canUsePane() != false && app.active === target.conn && app.removed == null &&
                     target.conn.state.showsComposerPane(target.session, target.block)
-            }, onClose = { if (shellUpload === target) shellUpload = null })
+            }, onClose = { app.closeShellUpload(open) }, queue = open.queue)
         }
     }
 
@@ -2113,7 +2124,9 @@ internal fun Workspace(
         val commands = unitItems.map { item -> PaletteCommand(item.label, item.enabled, item.note) { run(item.action) } } + listOfNotNull(
             if (connected && session != null) PaletteCommand("Rex Blocks…", description = "Shell, file browser and viewer, transfers, ports, audio and setup") {
                 if (app.active === conn && !removedActive && conn.steady.session == session) {
-                    blocks = RexPanel(conn, session, remoteName) { workspaceLive && app.active === conn && app.removed == null }
+                    // Nothing of this workspace is asked for: the panel can go on in the one of an activity made again,
+                    // and is closed when it leaves the screen for any other reason.
+                    blocks = RexPanel(conn, session, remoteName) { app.active === conn && app.removed == null }
                 }
             } else null,
             if (fullScreen) PaletteCommand(ExitTabFullScreen) { setFullScreen(false) }

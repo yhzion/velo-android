@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- Insert File, Rex Blocks and Upload to Shell Folder go on when Android restarts the screen, such as after you change the system font size. Before, the file you picked or the open list was gone.
+
 ## 2.58.3 - 2026-12-24
 
 ### Fixed

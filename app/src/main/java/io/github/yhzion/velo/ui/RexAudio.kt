@@ -26,6 +26,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -981,8 +982,8 @@ internal fun AudioPanel(panel: RexPanel, options: RexCatalog, audio: RexAudioRun
     val mic = audio.microphone
     val speaker = audio.speaker
     val context = LocalContext.current
-    var asking by remember { mutableStateOf(false) }
-    var sendAfterPermission by remember { mutableStateOf(false) }
+    var asking by retain { mutableStateOf(false) }
+    var sendAfterPermission by retain { mutableStateOf(false) }
     val replaced = scopeReplaced(panel)
     // Permission only enables the button. Returning from a system dialog never starts capture.
     val grant = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->

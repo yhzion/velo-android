@@ -12,6 +12,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.retain.RetainedEffect
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
@@ -31,6 +33,10 @@ import io.github.yhzion.velo.ui.theme.VeloButton
 import io.github.yhzion.velo.ui.theme.VeloDialog
 import io.github.yhzion.velo.ui.theme.VeloTextField
 import io.github.yhzion.velo.ui.theme.VeloTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -245,12 +251,24 @@ internal fun rexActionLifetime(stop: () -> Unit) =
         if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_PAUSE) stop()
     }
 
+/**
+ * A scope for the work of a page, which goes on when Android makes the activity again, as for a new system font size
+ * (#1359). It ends when the page leaves the screen for any other reason.
+ */
+@Composable
+internal fun retainedScope(): CoroutineScope {
+    val scope = retain { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
+    RetainedEffect(scope) { onRetire { scope.cancel() } }
+    return scope
+}
+
 // The actions of a dialog page end with the page and when Velo leaves the screen. A Rex speaker is no
 // page action: it lives in the connection's [RexAudioRuns] and outlasts the dialog that started it.
+// What an action last said stays on a page that an activity made again shows.
 @Composable
-internal fun rememberRexAction(panel: RexPanel): RexAction {
-    val action = remember(panel) { RexAction(panel) }
-    DisposableEffect(action) { onDispose(action::dispose) }
+internal fun retainedRexAction(panel: RexPanel): RexAction {
+    val action = retain(panel) { RexAction(panel) }
+    RetainedEffect(action) { onRetire(action::dispose) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, action) {
         val observer = rexActionLifetime { action.stop() }
@@ -282,10 +300,12 @@ internal fun RexBlocks(
     panel: RexPanel, audio: RexAudioRuns, beside: String?, splitRoom: suspend (block: String) -> SplitRoom,
     onClose: () -> Unit, onForward: (String) -> Unit,
 ) = key(panel) {
-    var page by remember { mutableStateOf(Page.Blocks) }
-    var catalog by remember { mutableStateOf<RexCatalog?>(null) }
-    val load = rememberRexAction(panel)
-    DisposableEffect(panel) { onDispose(panel::close) }
+    // Retained, as every page's fields are: an activity made again shows the page that was open, and a file or a folder
+    // picked meanwhile is given to it (#1359).
+    var page by retain { mutableStateOf(Page.Blocks) }
+    var catalog by retain { mutableStateOf<RexCatalog?>(null) }
+    val load = retainedRexAction(panel)
+    RetainedEffect(panel) { onRetire(panel::close) }
     fun close() {
         panel.close(); onClose()
     }
@@ -296,7 +316,7 @@ internal fun RexBlocks(
             catalog = answer?.let { runCatching { blockJson.decodeFromString<RexCatalog>(it) }.getOrNull() }
         }
     }
-    LaunchedEffect(panel) { refresh() }
+    LaunchedEffect(panel) { if (catalog == null) refresh() }
     val replaced = scopeReplaced(panel)
     val back = { page = Page.Blocks }
     val conn = panel.conn
@@ -426,8 +446,8 @@ private fun remotePathProblem(path: String, what: String): String? {
 
 @Composable
 private fun BrowserPanel(panel: RexPanel, back: () -> Unit, close: () -> Unit) {
-    var folder by remember { mutableStateOf("") }
-    val action = rememberRexAction(panel)
+    var folder by retain { mutableStateOf("") }
+    val action = retainedRexAction(panel)
     val valid = folder.isEmpty() || browserProblem(folder) == null
     val replaced = scopeReplaced(panel)
     VeloDialog("File Browser", back, "Open", {
@@ -464,10 +484,10 @@ private fun BrowserPanel(panel: RexPanel, back: () -> Unit, close: () -> Unit) {
  */
 @Composable
 private fun ViewerPanel(panel: RexPanel, beside: String?, splitRoom: suspend (block: String) -> SplitRoom, back: () -> Unit, close: () -> Unit) {
-    var typed by remember { mutableStateOf("") }
+    var typed by retain { mutableStateOf("") }
     // Keyboards add a space after a word: one at either end is no part of the path.
     val path = typed.trim(' ')
-    val action = rememberRexAction(panel)
+    val action = retainedRexAction(panel)
     val problem = viewerProblem(path)
     val replaced = scopeReplaced(panel)
     val scope = rememberCoroutineScope()
@@ -548,7 +568,7 @@ internal val guidePages = listOf(
 
 @Composable
 private fun GuidePanel(panel: RexPanel, back: () -> Unit) {
-    val action = rememberRexAction(panel)
+    val action = retainedRexAction(panel)
     LaunchedEffect(action) { action.start("guide") }
     val replaced = scopeReplaced(panel)
     val state = action.status
@@ -608,10 +628,10 @@ private fun GuidePanel(panel: RexPanel, back: () -> Unit) {
 
 @Composable
 private fun ReversePanel(panel: RexPanel, back: () -> Unit) {
-    val action = rememberRexAction(panel)
+    val action = retainedRexAction(panel)
     val replaced = scopeReplaced(panel)
-    var remote by remember { mutableStateOf("") }
-    var phone by remember { mutableStateOf("") }
+    var remote by retain { mutableStateOf("") }
+    var phone by retain { mutableStateOf("") }
     val from = typedPort(remote)
     val to = typedPort(phone)
     VeloDialog(

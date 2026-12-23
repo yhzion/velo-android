@@ -43,6 +43,8 @@ import io.github.yhzion.velo.ui.RailTapJudge
 import io.github.yhzion.velo.ui.PlaceMemory
 import io.github.yhzion.velo.ui.ComposerTarget
 import io.github.yhzion.velo.ui.OpenComposer
+import io.github.yhzion.velo.ui.OpenShellUpload
+import io.github.yhzion.velo.ui.ShellUploadTarget
 import io.github.yhzion.velo.ui.AppearanceFade
 import io.github.yhzion.velo.ui.AppearancePictures
 import io.github.yhzion.velo.ui.PixelCopyAppearancePictures
@@ -95,6 +97,11 @@ class AppController(
     /** Compose as it is open, with its draft; null while it is closed. Here, so that an activity made again shows it (#1312). */
     internal var composing by mutableStateOf<OpenComposer?>(null)
         private set
+    /** Upload to Shell Folder… as it is open, with its list and its run; as [composing] (#1359). */
+    internal var shellUploading by mutableStateOf<OpenShellUpload?>(null)
+        private set
+    /** Whether something is open that a launch waits behind ([PaneNotificationLaunches.draftOpened]). */
+    internal val drafting get() = composing != null || shellUploading != null
     private val main = Handler(Looper.getMainLooper())
     // The CA export comes first, on a thread of its own, so it runs beside the rest of start-up;
     // the cores connect once it ends (#253). See [TrustedCas.coreDirs]. What waits for it only
@@ -1177,8 +1184,22 @@ class AppController(
         if (composing === open) composing = null
     }
 
-    fun destroy() {
+    internal fun openShellUpload(target: ShellUploadTarget) { shellUploading = OpenShellUpload(target, resolver) }
+
+    /** [open] is over: what of its list still waits or is under way is not uploaded. */
+    internal fun closeShellUpload(open: OpenShellUpload) {
+        open.close()
+        if (shellUploading === open) shellUploading = null
+    }
+
+    /** Closes what a launch waits behind ([drafting]). */
+    internal fun closeDrafts() {
         composing?.let(::closeComposer)
+        shellUploading?.let(::closeShellUpload)
+    }
+
+    fun destroy() {
+        closeDrafts()
         // A switch under way tells the cores its palette before they go, and holds no picture past the controller.
         appearanceFade.settle()
         destroyed = true

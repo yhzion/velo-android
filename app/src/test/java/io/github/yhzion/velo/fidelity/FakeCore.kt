@@ -20,6 +20,7 @@ import org.robolectric.annotation.Implements
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -386,6 +387,36 @@ class ShadowVeloCore {
 
         @JvmStatic @Implementation fun selectSession(core: Long, sessionId: String) {
             selected += sessionId
+        }
+
+        /** The token an upload to a shell folder starts with: 0, none, unless a test sets it. */
+        var shellUploadToken = 0L
+        /** The name of each archive an upload handed the core, and each token it was told to cancel. */
+        val shellUploads = CopyOnWriteArrayList<String>()
+        val shellUploadCancels = CopyOnWriteArrayList<Long>()
+        /** Where a test sets it, the upload's worker waits for it before it answers. */
+        var shellUploadHold: CountDownLatch? = null
+
+        @JvmStatic @Implementation fun shellUploadStart(core: Long): Long = shellUploadToken
+
+        @JvmStatic @Implementation fun shellUploadCancel(core: Long, token: Long) {
+            shellUploadCancels += token
+            shellUploadHold?.countDown()
+        }
+
+        @JvmStatic @Implementation fun shellUpload(core: Long, epoch: Long, session: String, block: String, token: Long, name: String,
+            archive: ByteArray, entries: Int, size: Int): String? {
+            shellUploads += name
+            shellUploadHold?.await(30, TimeUnit.SECONDS)
+            return if (token in shellUploadCancels) null else """{"status":"ok","path":"/tmp/$name"}"""
+        }
+
+        fun resetShellUploads() {
+            shellUploadHold?.countDown()
+            shellUploadHold = null
+            shellUploadToken = 0L
+            shellUploads.clear()
+            shellUploadCancels.clear()
         }
 
         /** What [composerTarget] answers for a pane: 0, no target, unless a test sets it and puts it back. */

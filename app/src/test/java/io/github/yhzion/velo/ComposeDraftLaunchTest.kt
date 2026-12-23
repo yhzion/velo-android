@@ -14,11 +14,12 @@ import io.github.yhzion.velo.ui.FakeGlobalTabRules
 import io.github.yhzion.velo.ui.FakeRailRules
 import io.github.yhzion.velo.ui.FakeRailShake
 import io.github.yhzion.velo.ui.FakeRailTapJudges
+import io.github.yhzion.velo.ui.ShellUploadTarget
 import io.github.yhzion.velo.ui.SplashSeen
 import io.github.yhzion.velo.updates.UpdateSettings
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -29,7 +30,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
 
-/** What waited behind a draft when no workspace is left to show the draft in the activity made again (#1312). */
+/** What waited behind a draft or an upload when no workspace is left to show it in the activity made again (#1312, #1359). */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = VeloApplication::class, qualifiers = "w393dp-h894dp-420dpi", instrumentedPackages = [CorePackage],
@@ -57,16 +58,24 @@ class ComposeDraftLaunchTest {
         app.controller.release(this, forGood = true)
     }
 
-    @Test fun theDraftOfARemoteThatWentIsClosedAndTheLaunchBehindItOpens() {
+    @Test fun theDraftOfARemoteThatWentIsClosedAndTheLaunchBehindItOpens() = opensBehind {
+        host.openComposer(ComposerTarget(conn, "s", "pane", 1L, "studio · build"))
+    }
+
+    @Test fun theUploadOfARemoteThatWentIsClosedAndTheLaunchBehindItOpens() = opensBehind {
+        host.openShellUpload(ShellUploadTarget(conn, "s", "pane", 1L, "studio · build"))
+    }
+
+    private fun opensBehind(open: () -> Unit) {
         val saved = Bundle()
         PaneNotificationLaunches().apply { draftOpened(); open("token") }.saveTo(saved, received = null)
-        host.openComposer(ComposerTarget(conn, "s", "pane", 1L, "studio · build"))
+        open()
         val activity = Robolectric.buildActivity(MainActivity::class.java).create(saved)
         // Nothing is drawn yet: the activity knows of the draft, and the launch goes on waiting behind it.
         assertEquals("token", ReflectionHelpers.getField<PaneNotificationLaunches>(activity.get(), "notificationLaunches").pending)
         activity.start().postCreate(null).resume().visible().topActivityResumed(true)
         compose.waitForIdle()
-        assertNull(host.composing)
+        assertFalse(host.drafting)
         // The pane of the notification is on a remote that is not saved any more: its notice says so.
         compose.onNodeWithText("The original pane is unavailable.").assertExists()
         activity.pause().stop().destroy()

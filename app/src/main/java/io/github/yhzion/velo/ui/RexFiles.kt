@@ -19,6 +19,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.retain.RetainedEffect
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -69,20 +71,18 @@ internal fun sendFolderProblem(folder: String): String? {
 
 @Composable
 internal fun SendPanel(panel: RexPanel, back: () -> Unit) {
-    val resolver = LocalContext.current.contentResolver
-    val scope = rememberCoroutineScope()
-    val action = rememberRexAction(panel)
-    var archive by remember { mutableStateOf<ShellArchive?>(null) }
-    var reading by remember { mutableStateOf(false) }
-    var folder by remember { mutableStateOf("") }
-    var replace by remember { mutableStateOf(false) }
+    val resolver = LocalContext.current.applicationContext.contentResolver
+    val scope = retainedScope()
+    val action = retainedRexAction(panel)
+    var archive by retain { mutableStateOf<ShellArchive?>(null) }
+    var reading by retain { mutableStateOf(false) }
+    var folder by retain { mutableStateOf("") }
+    var replace by retain { mutableStateOf(false) }
     val replaced = scopeReplaced(panel)
     val safe = panel.conn.steady.canUploadToShellFolder
     // A picker's answer belongs to the screen and the session it was opened for.
-    val disposed = remember { java.util.concurrent.atomic.AtomicBoolean() }
-    DisposableEffect(panel) {
-        onDispose { disposed.set(true) }
-    }
+    val disposed = retain { java.util.concurrent.atomic.AtomicBoolean() }
+    RetainedEffect(panel) { onRetire { disposed.set(true) } }
     // A scope replaced while this dialog is open ends its work: the item and any approval go, and the
     // page's first line says why. Nothing is left under it.
     fun scopeGone() {
@@ -327,16 +327,16 @@ internal suspend fun retractEmptyDocument(resolver: ContentResolver, uri: Uri) {
  * provider sees no bytes until the stream ended normally and the user chose Save. */
 @Composable
 internal fun ReceivePanel(panel: RexPanel, back: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val action = rememberRexAction(panel)
-    var path by remember { mutableStateOf("") }
-    var pending by remember { mutableStateOf<File?>(null) }
-    var saving by remember { mutableStateOf(false) }
+    val context = LocalContext.current.applicationContext
+    val scope = retainedScope()
+    val action = retainedRexAction(panel)
+    var path by retain { mutableStateOf("") }
+    var pending by retain { mutableStateOf<File?>(null) }
+    var saving by retain { mutableStateOf(false) }
     val replaced = scopeReplaced(panel)
-    val disposed = remember { java.util.concurrent.atomic.AtomicBoolean() }
-    DisposableEffect(panel) {
-        onDispose {
+    val disposed = retain { java.util.concurrent.atomic.AtomicBoolean() }
+    RetainedEffect(panel) {
+        onRetire {
             // A receive still in flight, or an archive still waiting to be saved, leaves nothing behind.
             disposed.set(true)
             pending?.delete()

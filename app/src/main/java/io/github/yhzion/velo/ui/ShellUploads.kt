@@ -70,6 +70,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -247,6 +249,21 @@ private class TargetShellUploadHost(private val target: ShellUploadTarget) : She
     override fun cancel(token: Long) = conn.cancelShellUpload(token)
     override fun upload(token: Long, archive: ShellArchive, done: (ShellUploadOutcome) -> Unit) =
         conn.shellUpload(target.session, target.block, target.epoch, token, archive.name, archive.bytes, archive.entries, archive.size, done)
+}
+
+/**
+ * Upload to Shell Folder… while it is open: the pane it is for, and its list with the run under way. The controller holds
+ * it ([io.github.yhzion.velo.AppController.shellUploading]) as it holds an open Compose ([OpenComposer]), so both go on
+ * in an activity that Android makes again (#1359).
+ */
+internal class OpenShellUpload(val target: ShellUploadTarget, resolver: ContentResolver) {
+    private val scope: CoroutineScope = MainScope()
+    val queue = shellUploadQueue(TargetShellUploadHost(target), resolver, scope)
+
+    fun close() {
+        queue.dispose()
+        scope.cancel()
+    }
 }
 
 /**
@@ -561,6 +578,16 @@ internal fun shellUploadQueue(host: ShellUploadHost, resolver: ContentResolver, 
         archiveUpload(name, root, read)
     }
 
+/** A queue that goes with the dialog it is made in. */
+@Composable
+private fun ownUploadQueue(target: ShellUploadTarget, host: ShellUploadHost?, onQueue: (ShellUploadQueue) -> Unit): ShellUploadQueue {
+    val scope = rememberCoroutineScope()
+    val resolver = LocalContext.current.applicationContext.contentResolver
+    val queue = remember(target) { shellUploadQueue(host ?: TargetShellUploadHost(target), resolver, scope).also(onQueue) }
+    DisposableEffect(queue) { onDispose { queue.dispose() } }
+    return queue
+}
+
 /** Why the dialog stays open during a run, and what ends it (#1300). */
 internal const val UPLOAD_RUNNING = "This stays open until the upload ends. To stop it, choose Cancel All."
 
@@ -592,12 +619,10 @@ internal fun ShellUploadDialog(
     host: ShellUploadHost? = null,
     /** Hears the dialog's queue, for a test that adds items without a picker. */
     onQueue: (ShellUploadQueue) -> Unit = {},
+    /** The list and its run: an [OpenShellUpload]'s, which outlives this dialog's activity. */
+    queue: ShellUploadQueue = ownUploadQueue(target, host, onQueue),
 ) {
-    val scope = rememberCoroutineScope()
     val resolver = LocalContext.current.applicationContext.contentResolver
-    val uploadHost = host ?: remember(target) { TargetShellUploadHost(target) }
-    val queue = remember(target) { shellUploadQueue(uploadHost, resolver, scope).also(onQueue) }
-    DisposableEffect(queue) { onDispose { queue.dispose() } }
     val current = isCurrent()
     if (!current) SideEffect { queue.stop() }
     fun take(uris: List<Uri>, folder: Boolean) {
