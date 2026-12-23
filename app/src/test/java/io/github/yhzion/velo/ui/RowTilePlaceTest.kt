@@ -13,9 +13,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.TailnetState
@@ -200,6 +202,8 @@ class RowTilePlaceTest {
         assertEquals("where a tile reaches the outline, or goes under it", emptyList<String>(), touching)
     }
 
+    private fun differs(a: Color, b: Color) = maxOf(abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue)) > 0.1f
+
     /**
      * The x, over the tile, at which something other than the row's fill lies just inside the shown tab's outline, 2 dp wide
      * along the row's round start. The outline is drawn over the tile, so a part that goes under it shows there too. The
@@ -209,7 +213,6 @@ class RowTilePlaceTest {
     private fun touchesOutline(row: PixelMap): List<Int> {
         val radius = row.height / 2f
         val r = radius - 2.7f * compose.density.density
-        fun differs(a: Color, b: Color) = maxOf(abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue)) > 0.1f
         return (px(6f).roundToInt()..px(12f + 41f).roundToInt()).filter { x ->
             val across = (radius - x - 0.5f).coerceAtLeast(0f)
             val y = (radius - sqrt((r * r - across * across).coerceAtLeast(0f))).toInt()
@@ -232,6 +235,69 @@ class RowTilePlaceTest {
             assertTrue("$size, Activity $activity: it jumps, from $rest to ${tops.min()}", tops.min() < rest - px(8f))
             // Up to a pixel is the rounding of the row's padding and height.
             assertTrue("$size, Activity $activity: its top at the highest, below the row's: ${tops.min()}", tops.min() > -1f)
+        }
+    }
+
+    /** The row's round corners cut the icon's own, and its dot, at the top of the jump: nothing of the tile may be lost there. */
+    @Test fun aWaitingTabsTileIsDrawnWholeAtTheTopOfItsJump() {
+        show()
+        val cut = mutableListOf<String>()
+        for (activity in listOf(false, true)) for (size in UiSize.entries) {
+            // The tab above, of two panes, is not the shown one: nothing but the surface is behind the jump.
+            draw(size, tabs(listOf(3, 2, 1), shown = 3, activity = "blocked", kind = "question"), activity)
+            val tag = if (activity) "tab-tile-r/s/w1" else "tab-tile-w1"
+            val face = node("$tag-face")
+            val list = compose.onNodeWithTag("sidebar")
+            val rest = list.captureToImage().toPixelMap()
+            val origin = list.fetchSemanticsNode().positionInRoot
+            val row = (node(if (activity) "activity-row-r/s/w1" else "tab-row-w1").top - origin.y).roundToInt()
+            val left = (face.positionInRoot.x - origin.x).roundToInt() - px(2f).roundToInt()
+            val across = left..left + face.size.width + px(8f).roundToInt()
+            val bottom = (face.bottom - origin.y).roundToInt() + px(1f).roundToInt()
+            val fill = rest[left, (face.middle - origin.y).roundToInt()]
+            // The tile covers what differs from the row's fill, and above the row from what was there at rest.
+            fun covered(image: PixelMap) = across.sumOf { x ->
+                (row - px(8f).roundToInt()..bottom).count { y -> differs(image[x, y], if (y < row) rest[x, y] else fill) }
+            }
+            val whole = covered(rest)
+            var highest = face.top
+            var least = whole
+            for (frame in 1..30) {
+                compose.mainClock.advanceTimeByFrame()
+                compose.waitForIdle()
+                val top = node("$tag-face").top
+                if (top >= highest) continue
+                highest = top
+                least = minOf(least, covered(list.captureToImage().toPixelMap()))
+            }
+            assertTrue("$size, Activity $activity: it jumps", highest < face.top - px(8f))
+            // Smoothed edges differ by a few pixels where the jump stands between two of them.
+            if (least < whole * 0.985f) cut += "$size, Activity $activity: $least of $whole px"
+        }
+        assertEquals("where a part of the tile is cut", emptyList<String>(), cut)
+    }
+
+    /**
+     * The row cuts none of its parts, so the mark of a press has to keep to the row's round corners by itself. A mouse over
+     * the row draws the same mark; a press is drawn by the system, which leaves it out of a picture here.
+     */
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun aPressShowsInsideTheRowsRoundCornersAlone() {
+        show()
+        for (activity in listOf(false, true)) {
+            draw(UiSize.Medium, tabs(listOf(2, 1), shown = 2, activity = "done"), activity)
+            val row = compose.onNodeWithTag(if (activity) "activity-row-r/s/w1" else "tab-row-w1")
+            val rest = row.captureToImage().toPixelMap()
+            row.performMouseInput { enter(center) }
+            repeat(40) { compose.mainClock.advanceTimeByFrame(); compose.waitForIdle() }
+            val marked = row.captureToImage().toPixelMap()
+            row.performMouseInput { exit(center) }
+            fun changed(x: Int, y: Int) = rest[x, y] != marked[x, y]
+            // An Activity row's tag stands around the 8 dp beside it.
+            val left = if (activity) px(8f).roundToInt() else 0
+            assertTrue("Activity $activity: the mark shows", changed(rest.width / 2, 3))
+            for (x in listOf(left, rest.width - 1 - left)) for (y in listOf(0, rest.height - 1))
+                assertTrue("Activity $activity: the mark shows in the corner at $x, $y", !changed(x, y))
         }
     }
 }
