@@ -186,6 +186,13 @@ class RecreatedDraftsTest {
         assertEquals("", host.settings.newSessionFolder)
     }
 
+    @Test fun theAddressTypedOnTheStartScreensPageStays() {
+        show { PairingScreen(add = { null }, onDone = {}, onBack = {}) }
+        compose.onNode(hasSetTextAction()).performTextInput("https://attic.example.ts.net")
+        makeAgain()
+        field("https://attic.example.ts.net").assertExists()
+    }
+
     @Test fun theControlServerBeingTypedStays() {
         show { Column { ControlLoginAction(saved = "", locked = false, label = "Log in", submit = {}) } }
         compose.onNodeWithTag("tailscale-advanced-row").performClick()

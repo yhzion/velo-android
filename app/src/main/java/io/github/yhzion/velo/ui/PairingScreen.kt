@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,7 +74,8 @@ fun pairingStacks(widthDp: Float, heightDp: Float): Boolean = isCompact(widthDp,
 @Composable
 fun PairingScreen(add: (url: String) -> String?, onDone: () -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
-    var address by remember { mutableStateOf(RemoteAddressInput()) }
+    // An activity made again has the address as it was typed (#1367).
+    var address by retain { mutableStateOf(RemoteAddressInput()) }
     var taken by remember { mutableStateOf<String?>(null) }
     var scanning by remember { mutableStateOf(false) }
     var cameraUnavailable by remember { mutableStateOf(false) }
