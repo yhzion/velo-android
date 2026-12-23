@@ -28646,6 +28646,29 @@ test "Core: keys and text for a block of another creator go as block.event key a
     try testing.expectEqual(@as(usize, 0), queuedFor(core, protocol.methods.terminalWrite, plugin_block));
 }
 
+test "Core: a block of another creator gets the press and the release of a character without a key, by the letter it is (#1326)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withPlugin(&recorder, "");
+    defer core.destroy();
+    const ctrl: i32 = 0x1000 | 0x2000;
+
+    core.key(plugin_block, 0, ctrl | 0x1, 'É', 0);
+    core.key(plugin_block, 0, ctrl | 0x1, 'É', 1);
+    // A key Velo cannot name that types nothing still tells nothing.
+    core.key(plugin_block, 0, ctrl, 0, 0);
+    core.key(plugin_block, 0, ctrl, 0, 1);
+
+    const key = "{\"session_id\":\"session:a\",\"block_id\":\"block:p\",\"event\":{\"type\":\"key\",\"payload\":{\"key\":\"unidentified\",\"mods\":\"shift+ctrl\",";
+    const events = try blockEventsFor(core, a, plugin_block);
+    try testing.expectEqual(@as(usize, 2), events.len);
+    try testing.expectEqualStrings(key ++ "\"consumed_mods\":\"shift\",\"text\":\"É\",\"unshifted_codepoint\":233,\"composing\":false,\"action\":\"press\"}}}", events[0]);
+    try testing.expectEqualStrings(key ++ "\"consumed_mods\":\"\",\"text\":\"\",\"unshifted_codepoint\":233,\"composing\":false,\"action\":\"release\"}}}", events[1]);
+}
+
 test "Core: a block of another creator is told when the focus comes to it and leaves it, and Rex's own terminal is told nothing (#1220)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();

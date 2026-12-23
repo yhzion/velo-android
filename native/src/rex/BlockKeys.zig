@@ -200,11 +200,11 @@ pub fn action(android: u8) ?[]const u8 {
 /// the letter it makes to come.
 pub fn key(scratch: *Scratch, code: i32, meta: i32, unicode: u32, act: []const u8) protocol.BlockKey {
     const chord: Keys.Chord = (if (code == 0) Keys.chordOf(unicode, meta) else null) orelse
-        .{ .code = code, .unshifted = physical(code).unshifted, .meta = meta };
+        .{ .code = code, .unshifted = physical(code).unshifted, .meta = meta, .char = unicode };
     const held = mods(&scratch.mods, chord.meta);
     const dead = unicode & combining_accent != 0;
     const types = !dead and !std.mem.eql(u8, act, "release");
-    const text: []const u8 = if (types) typed(&scratch.text, unicode) else "";
+    const text: []const u8 = if (types) typed(&scratch.text, chord.char) else "";
     return .{
         .key = physical(chord.code).name,
         .mods = held,

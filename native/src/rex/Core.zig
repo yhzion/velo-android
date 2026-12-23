@@ -4145,13 +4145,14 @@ pub const Core = struct {
 
     /// A key pressed, let go or held on `entry`'s block of another creator, with every field
     /// `client.key` names (`block_keys.key`). A key Velo cannot name that types nothing tells the
-    /// block nothing. A press takes the block, as typing into a terminal does.
+    /// block nothing, but the release of a character without a key does: it says which it is.
+    /// A press takes the block, as typing into a terminal does.
     fn keyIntoBlock(self: *Core, entry: *Entry, key_code: i32, meta: i32, unicode: u32, action: u8) void {
         const session = self.blockInputSession(entry) orelse return;
         const act = block_keys.action(action) orelse return;
         var scratch: block_keys.Scratch = .{};
         const k = block_keys.key(&scratch, key_code, meta, unicode, act);
-        if (std.mem.eql(u8, k.key, "unidentified") and k.text.len == 0 and !k.composing) return;
+        if (std.mem.eql(u8, k.key, "unidentified") and k.text.len == 0 and k.unshifted_codepoint == 0 and !k.composing) return;
         if (action != 1) self.sizeStep(entry, .used);
         _ = self.sendBlockInput(entry, protocol.blockKey(self.gpa, session, entry.id, k));
     }

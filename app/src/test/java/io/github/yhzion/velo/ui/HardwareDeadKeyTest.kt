@@ -170,17 +170,105 @@ class HardwareDeadKeyTest {
         )
     }
 
-    @Test fun aCharacterTypedWhileAModifierIsArmedGoesWithIt() {
+    private fun setupFocusedView(): Pair<TerminalInputView, RecordingConnection> {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val (view, conn) = setupView()
         controller.get().setContentView(view)
         controller.windowFocusChanged(true)
         view.requestFocus()
         shadowOf(Looper.getMainLooper()).idle()
+        return view to conn
+    }
+
+    /** The press and the release a character typed without a key goes as. */
+    private fun typedKey(code: Int, meta: Int, unicode: Int) =
+        listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).map { SentKey("pane-1", code, meta, unicode, it) }
+
+    @Test fun aCharacterTypedWithAltGrThroughTheEditorGoesWithTheSideOfAltOnEveryEvent() {
+        val (view, conn) = setupFocusedView()
+        val editor = view.onCreateInputConnection(EditorInfo())
+        val altGr = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON
+        val zero: (Int) -> Int = { m -> if (m and KeyEvent.META_ALT_RIGHT_ON != 0) '@'.code else 'à'.code }
+        for ((action, repeat) in listOf(KeyEvent.ACTION_DOWN to 0, KeyEvent.ACTION_DOWN to 1, KeyEvent.ACTION_UP to 0)) {
+            assertTrue(editor.sendKeyEvent(MappedKeyEvent(action, KeyEvent.KEYCODE_0, altGr, zero, repeat)))
+        }
+        assertEquals(listOf(0, 2, 1).map { SentKey("pane-1", KeyEvent.KEYCODE_0, altGr, '@'.code, it) }, conn.sentKeys)
+    }
+
+    @Test fun shiftArmedWithASoftKeyboardCharacterGoesWithTheShiftedOne() {
+        val (view, conn) = setupFocusedView()
+        val editor = view.onCreateInputConnection(EditorInfo())
+        for (armed in listOf(setOf("Shift"), setOf("Ctrl", "Shift"))) for ((text, shifted) in listOf("[" to '{', "é" to 'É')) {
+            conn.sentKeys.clear()
+            view.stickyMeta = stickyMeta(armed)
+            assertTrue(editor.commitText(text, 1))
+            assertEquals("$armed with $text", typedKey(0, stickyMeta(armed), shifted.code), conn.sentKeys)
+        }
+        assertTrue(conn.sentTexts.isEmpty())
+    }
+
+    @Test fun aCharacterTheKeyboardComposesGoesWithTheArmedModifierOnce() {
+        val (view, conn) = setupFocusedView()
+        for (modifier in listOf("Ctrl", "Alt")) for (text in listOf("é", "с", "[", "😀")) {
+            conn.sentKeys.clear()
+            conn.sentTexts.clear()
+            val meta = stickyMeta(setOf(modifier))
+            val editor = view.onCreateInputConnection(EditorInfo()) as TerminalEditor
+            view.stickyMeta = meta
+            assertTrue(editor.setComposingText(text, 1))
+            val sent = typedKey(0, meta, text.codePointAt(0))
+            assertEquals("$modifier with $text", sent, conn.sentKeys)
+            assertEquals("the modifier is used up", 0, view.stickyMeta)
+            // The keyboard ends the composition it still holds: that editor is closed, and nothing goes again.
+            editor.commitText(text, 1)
+            editor.finishComposingText()
+            assertEquals(sent, conn.sentKeys)
+            assertTrue("$modifier with $text", conn.sentTexts.isEmpty())
+            // The next text starts afresh.
+            val next = view.onCreateInputConnection(EditorInfo()) as TerminalEditor
+            assertEquals("", next.editable.toString())
+            next.commitText("x", 1)
+            assertEquals(listOf("pane-1" to "x"), conn.sentTexts)
+        }
+    }
+
+    @Test fun whatIsNoTypedCharacterIsComposedWhileAModifierIsArmed() {
+        val (view, conn) = setupFocusedView()
+        // Hangul changes as it is typed, several characters are text, and half of a character is none.
+        for (text in listOf("한", "か", "々", "éa", "\uD83D")) {
+            val editor = view.onCreateInputConnection(EditorInfo()) as TerminalEditor
+            view.stickyMeta = stickyMeta(setOf("Ctrl"))
+            assertTrue(editor.setComposingText(text, 1))
+            assertTrue(text, conn.sentKeys.isEmpty())
+            assertEquals(text, editor.editable.toString())
+            editor.setComposingText("", 1)
+        }
+        // Shift alone takes no composed key.
+        val editor = view.onCreateInputConnection(EditorInfo()) as TerminalEditor
+        view.stickyMeta = stickyMeta(setOf("Shift"))
+        assertTrue(editor.setComposingText("é", 1))
+        assertTrue(conn.sentKeys.isEmpty())
+    }
+
+    @Test fun aCharacterThatReplacesOneTheRemoteHasIsNoKeyOfTheArmedModifier() {
+        val (view, conn) = setupFocusedView()
+        val editor = view.onCreateInputConnection(EditorInfo()) as TerminalEditor
+        assertTrue(editor.commitText("e", 1))
+        // The keyboard takes the e back into its composition and makes é of it.
+        view.stickyMeta = stickyMeta(setOf("Ctrl"))
+        assertTrue(editor.setComposingRegion(0, 1))
+        assertTrue(editor.setComposingText("é", 1))
+        assertTrue("no Ctrl+é beside the e", conn.sentKeys.none { it.unicode == 'é'.code })
+        assertEquals(listOf(KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_DEL), conn.sentKeys.map { it.keyCode })
+        assertEquals(listOf("pane-1" to "e", "pane-1" to "é"), conn.sentTexts)
+    }
+
+    @Test fun aCharacterTypedWhileAModifierIsArmedGoesWithIt() {
+        val (view, conn) = setupFocusedView()
         val editor = view.onCreateInputConnection(EditorInfo())
         val typed = mapOf<String, (String) -> Unit>("soft keyboard" to { editor.commitText(it, 1) }, "key bar" to view::sendText)
         // Android names no key for these: they go with key code 0, and the core finds the key. A letter brings its own.
-        val codes = mapOf(" " to 0, "[" to 0, "/" to 0, "?" to 0, "é" to 0, "한" to 0, "\n" to 0, "c" to KeyEvent.KEYCODE_C)
+        val codes = mapOf(" " to 0, "[" to 0, "/" to 0, "?" to 0, "é" to 0, "［" to 0, "１" to 0, "한" to 0, "\n" to 0, "c" to KeyEvent.KEYCODE_C)
         for ((from, type) in typed) for (modifier in listOf("Ctrl", "Alt")) for ((text, code) in codes) {
             val meta = stickyMeta(setOf(modifier))
             conn.sentKeys.clear()
@@ -188,7 +276,7 @@ class HardwareDeadKeyTest {
             type(text)
             assertEquals(
                 "$modifier with \"$text\" from the $from",
-                listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).map { SentKey("pane-1", code, meta, text[0].code, it) },
+                typedKey(code, meta, text[0].code),
                 conn.sentKeys,
             )
         }

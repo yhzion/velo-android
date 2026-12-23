@@ -2611,6 +2611,14 @@ test "BlockKeys: a character typed without a key and with a modifier names the k
     try testing.expectEqualStrings("ctrl", k.mods);
     try testing.expectEqualStrings("é", k.text);
     try testing.expectEqual(@as(u21, 'é'), k.unshifted_codepoint);
+    // A full-width character is its ASCII one.
+    k = block_keys.key(&scratch, 0, ctrl, '？', "press");
+    try testing.expectEqualStrings("slash", k.key);
+    try testing.expectEqualStrings("shift+ctrl", k.mods);
+    try testing.expectEqualStrings("shift", k.consumed_mods);
+    try testing.expectEqualStrings("?", k.text);
+    k = block_keys.key(&scratch, 0, ctrl, 'ｃ', "press");
+    try testing.expectEqualStrings("key_c", k.key);
     // Hangul stays text.
     k = block_keys.key(&scratch, 0, ctrl, 0xD55C, "press");
     try testing.expectEqualStrings("unidentified", k.key);

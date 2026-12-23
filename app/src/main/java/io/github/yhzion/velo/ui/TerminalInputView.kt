@@ -559,14 +559,15 @@ class TerminalInputView(context: Context) : View(context) {
     /**
      * With Ctrl or Alt of the key bar armed, [text] the keyboard composes — one jamo of the
      * two-set Korean layout or one Latin letter — is sent as that modifier with the Latin key
-     * of its place ([armedLatinKey]): Ctrl with the Korean C key is Ctrl+C, and so is the c a predicting
-     * English keyboard composes. True when it was sent. The keyboard still holds the text as
+     * of its place ([armedKeyText]): Ctrl with the Korean C key is Ctrl+C, and so is the c a predicting
+     * English keyboard composes. One other character that no keyboard changes, such as é or с, goes with the
+     * modifier too, as when it is committed. True when it was sent. The keyboard still holds the text as
      * its composition, so the editor is restarted and the next key starts afresh.
      */
     private fun sendArmedKey(text: String): Boolean {
-        val key = armedLatinKey(text, stickyMeta) ?: return false
+        val key = armedKeyText(text, stickyMeta) ?: return false
         // The armed modifier takes the key of the jamo or the letter, as it takes a direct commit.
-        sendText(key.toString())
+        sendText(key)
         restartEditor()
         return true
     }

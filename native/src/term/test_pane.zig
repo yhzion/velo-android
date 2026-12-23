@@ -2014,11 +2014,13 @@ test "encodeKey: letters, composed text and text without a modifier are as they 
 
     // A letter brings its key code. Its case tells the program no Shift.
     try std.testing.expectEqualStrings("\x03", p.encodeKey(&out, key_c, ctrl, 'c', 0));
+    // Legacy tells Alt with any character, one that an input method composes too.
+    try std.testing.expectEqualStrings("\x1b한", p.encodeKey(&out, 0, Keys.META_ALT_ON, '한', 0));
     p.write("\x1b[>1u");
     try std.testing.expectEqualStrings("\x1b[99;5u", p.encodeKey(&out, key_c, ctrl, 'c', 0));
     try std.testing.expectEqualStrings("\x1b[99;5u", p.encodeKey(&out, key_c, ctrl, 'C', 0));
     // What an input method composes is text with a modifier armed too: Hangul, kana, bopomofo and Han.
-    for ([_][]const u8{ "한", "ㅎ", "\u{1112}", "\u{A960}", "\u{D7B0}", "\u{FFA1}", "か", "ボ", "ㇰ", "\u{FF76}", "ㄅ", "ㆠ", "漢", "㐀", "⺀", "\u{F900}", "𠀀" }) |text| {
+    for ([_][]const u8{ "한", "ㅎ", "\u{1112}", "\u{A960}", "\u{D7B0}", "\u{FFA1}", "か", "ボ", "ㇰ", "\u{FF76}", "ㄅ", "ㆠ", "漢", "㐀", "⺀", "\u{F900}", "𠀀", "々", "〇", "〡", "〩", "〸", "〻" }) |text| {
         const char = try std.unicode.utf8Decode(text);
         try std.testing.expectEqualStrings(text, p.encodeKey(&out, 0, ctrl, char, 0));
     }
@@ -2076,7 +2078,6 @@ test "encodeKey: a character typed with AltGr goes alone, and right Alt that typ
     try std.testing.expectEqualStrings("\x1b[99;3u", p.encodeKey(&out, key_c, left_alt, 'ç', 0));
     try std.testing.expectEqualStrings("\x1b[48;7u", p.encodeKey(&out, Keys.KEYCODE_0, alt_gr | Keys.META_CTRL_ON, 0, 0));
     try std.testing.expectEqualStrings("\x1b[48;5u", p.encodeKey(&out, Keys.KEYCODE_0, alt_gr | Keys.META_CTRL_ON, '@', 0));
-    try std.testing.expectEqualStrings("\x1b[771u", p.encodeKey(&out, Keys.KEYCODE_0 + 2, alt_gr, dead_tilde, 0));
     p.write("\x1b[<u");
     // Asked for every key as an escape code, with its text.
     p.write("\x1b[>25u");
@@ -2088,6 +2089,110 @@ test "encodeKey: a character typed with AltGr goes alone, and right Alt that typ
     try std.testing.expectEqualStrings("\x1b[48;11;64;1;0;1_", p.encodeKey(&out, Keys.KEYCODE_0, alt_gr, '@', 0));
     try std.testing.expectEqualStrings("\x1b[48;11;48;1;2;1_", p.encodeKey(&out, Keys.KEYCODE_0, alt_gr, 0, 0));
     try std.testing.expectEqualStrings("", p.encodeKey(&out, Keys.KEYCODE_0 + 2, alt_gr, dead_tilde, 0));
+}
+
+test "encodeKey: a dead key typed with AltGr keeps its Alt, as it types no character (#1327)" {
+    const p = try newPane();
+    defer p.destroy();
+    var out: [64]u8 = undefined;
+    const alt_gr = Keys.META_ALT_ON | Keys.META_ALT_RIGHT_ON;
+    const dead_tilde = Keys.COMBINING_ACCENT | 0x02DC;
+    // French AltGr+2. Without the Alt a program takes the code for a typed accent.
+    p.write("\x1b[>3u");
+    try std.testing.expectEqualStrings("\x1b[771;3u", p.encodeKey(&out, Keys.KEYCODE_0 + 2, alt_gr, dead_tilde, 0));
+    try std.testing.expectEqualStrings("\x1b[771;3:2u", p.encodeKey(&out, Keys.KEYCODE_0 + 2, alt_gr, dead_tilde, 2));
+    try std.testing.expectEqualStrings("\x1b[771;3:3u", p.encodeKey(&out, Keys.KEYCODE_0 + 2, alt_gr, dead_tilde, 1));
+}
+
+test "encodeKey: a capital typed without a key goes by the letter its key types without Shift (#1326)" {
+    const p = try newPane();
+    defer p.destroy();
+    var out: [64]u8 = undefined;
+    const ctrl = Keys.META_CTRL_ON;
+    p.write("\x1b[>1u");
+    try std.testing.expectEqualStrings("\x1b[233;6u", p.encodeKey(&out, 0, ctrl | Keys.META_SHIFT_ON, 'É', 0));
+    try std.testing.expectEqualStrings("\x1b[1089;5u", p.encodeKey(&out, 0, ctrl, 'С', 0)); // Cyrillic
+    p.write("\x1b[<u");
+
+    // Each a capital and its small letter: the ends of every range, and the pairs that keep to no rule.
+    const pairs = [_][2]u21{
+        .{ 'À', 'à' },
+        .{ 'Ö', 'ö' },
+        .{ 'Ø', 'ø' },
+        .{ 'Þ', 'þ' },
+        .{ 'Ā', 'ā' },
+        .{ 'Į', 'į' },
+        .{ 'İ', 'i' },
+        .{ 'Ĳ', 'ĳ' },
+        .{ 'Ķ', 'ķ' },
+        .{ 'Ĺ', 'ĺ' },
+        .{ 'Ň', 'ň' },
+        .{ 'Ŋ', 'ŋ' },
+        .{ 'Ŷ', 'ŷ' },
+        .{ 'Ÿ', 'ÿ' },
+        .{ 'Ź', 'ź' },
+        .{ 'Ž', 'ž' },
+        .{ 'Ά', 'ά' },
+        .{ 'Έ', 'έ' },
+        .{ 'Ί', 'ί' },
+        .{ 'Ό', 'ό' },
+        .{ 'Ύ', 'ύ' },
+        .{ 'Ώ', 'ώ' },
+        .{ 'Α', 'α' },
+        .{ 'Ρ', 'ρ' },
+        .{ 'Σ', 'σ' },
+        .{ 'Ϋ', 'ϋ' },
+        .{ 'Ѐ', 'ѐ' },
+        .{ 'Џ', 'џ' },
+        .{ 'А', 'а' },
+        .{ 'Я', 'я' },
+        .{ 'Ѡ', 'ѡ' },
+        .{ 'Ҁ', 'ҁ' },
+        .{ 'Ҋ', 'ҋ' },
+        .{ 'Ҿ', 'ҿ' },
+        .{ 'Ӏ', 'ӏ' },
+        .{ 'Ӂ', 'ӂ' },
+        .{ 'Ӎ', 'ӎ' },
+        .{ 'Ӑ', 'ӑ' },
+        .{ 'Ԯ', 'ԯ' },
+    };
+    for (pairs) |pair| for (pair) |char| {
+        try std.testing.expectEqual(@as(u32, pair[1]), Keys.chordOf(char, ctrl).?.unshifted);
+    };
+    // No capital: a sign among the letters, and small letters without a pair.
+    for ([_]u21{ '×', '÷', 'ß', 'ı', 'ĸ', 'ŉ', 'ſ', 'ς', '҂', '€' }) |char| {
+        try std.testing.expectEqual(@as(u32, char), Keys.chordOf(char, ctrl).?.unshifted);
+    }
+}
+
+test "encodeKey: a full-width character typed without a key is its ASCII one to a program told the key (#1326)" {
+    const p = try newPane();
+    defer p.destroy();
+    var out: [64]u8 = undefined;
+    var ascii: [64]u8 = undefined;
+    const ctrl = Keys.META_CTRL_ON;
+    const alt = Keys.META_ALT_ON | Keys.META_ALT_LEFT_ON;
+    // Legacy goes by the character as it came.
+    try std.testing.expectEqualStrings("\x1b［", p.encodeKey(&out, 0, alt, '［', 0));
+    try std.testing.expectEqualStrings("\x1b\u{3000}", p.encodeKey(&out, 0, alt, 0x3000, 0));
+
+    for ([_][2][]const u8{ .{ "\x1b[>1u", "\x1b[<u" }, .{ "\x1b[>25u", "\x1b[<u" }, .{ "\x1b[?9001h", "\x1b[?9001l" } }) |mode| {
+        p.write(mode[0]);
+        for ([_]i32{ ctrl, alt }) |meta| {
+            try std.testing.expectEqualStrings(p.encodeKey(&ascii, 0, meta, ' ', 0), p.encodeKey(&out, 0, meta, 0x3000, 0));
+            for (0x21..0x7F) |char| {
+                const wide: u32 = @intCast(char + 0xFEE0);
+                // An ASCII letter brings its key code.
+                const code: i32 = if (std.ascii.isAlphabetic(@intCast(char))) Keys.KEYCODE_A + std.ascii.toLower(@intCast(char)) - 'a' else 0;
+                try std.testing.expectEqualStrings(p.encodeKey(&ascii, code, meta, @intCast(char), 0), p.encodeKey(&out, 0, meta, wide, 0));
+            }
+        }
+        // Without Ctrl or Alt it is the text it is.
+        try std.testing.expectEqualStrings("［", p.encodeKey(&out, 0, 0, '［', 0));
+        try std.testing.expectEqualStrings("［", p.encodeKey(&out, 0, Keys.META_SHIFT_ON, '［', 0));
+        try std.testing.expectEqualStrings("\u{3000}", p.encodeKey(&out, 0, Keys.META_SHIFT_ON, 0x3000, 0));
+        p.write(mode[1]);
+    }
 }
 
 var window_a: u8 = 0;

@@ -287,7 +287,9 @@ internal class TerminalEditor(
         // Only while this editor writes at once: an interrupted one defers what it gets. Of a
         // composition the remote has the front of, the key is what was typed after it: the jamo,
         // not the digit taken back (#282), and the letter, not the word streamed before it (#18).
-        if (active() && armedKey(remoteEdit(text.toString(), state.sent).second)) return true
+        // A text that changes what the remote has, as é made of the e taken back, is no key typed after it.
+        val (erase, typed) = remoteEdit(text.toString(), state.sent)
+        if (active() && erase == 0 && armedKey(typed)) return true
         if (!super.setComposingText(text, newCursorPosition)) return false
         follow()
         state.setComposing(this)

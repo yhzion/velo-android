@@ -135,8 +135,9 @@ pub const Pane = struct {
     /// Encode an Android key event with libghostty-vt's key encoder using the terminal's
     /// current modes. Returns bytes to send with com.superlogical.terminal.write
     /// (empty for keys that produce nothing). `key_code` is 0 for a character typed without a
-    /// key: with a modifier it goes as the key that types it (`Keys.chordOf`). Right Alt that
-    /// typed `unicode`, as AltGr does, is not told (`Keys.altGrTyped`).
+    /// key: with a modifier it goes as the key that types it (`Keys.chordOf`) under Kitty's
+    /// protocol and in win32 records, and by the character everywhere else. Right Alt that
+    /// typed the character `unicode`, as AltGr does, is not told (`Keys.altGrTyped`).
     /// action: 0 down, 1 up, 2 repeat.
     pub fn encodeKey(self: *Pane, out: []u8, key_code: i32, meta_state: i32, unicode: u32, action: u8) []const u8;
 };

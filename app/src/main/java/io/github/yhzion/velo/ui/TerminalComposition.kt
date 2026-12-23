@@ -50,6 +50,19 @@ fun armedLatinKey(text: String, stickyMeta: Int): Char? =
     if (takesComposedKey(stickyMeta)) twoSetLatinKey(text) ?: asciiLetter(text) else null
 
 /**
+ * What to send with the armed modifiers ([stickyMeta]) in place of the composing [text]: its Latin key
+ * ([armedLatinKey]), or [text] itself when it is one other character that is final as typed, such as é, с or [
+ * (#1326). Null when it is composed as usual: also for half of a character, and for one that a keyboard may
+ * still change ([composesInPlace]).
+ */
+fun armedKeyText(text: String, stickyMeta: Int): String? {
+    armedLatinKey(text, stickyMeta)?.let { return it.toString() }
+    if (!takesComposedKey(stickyMeta) || text.isEmpty() || text.codePointCount(0, text.length) != 1) return null
+    val point = text.codePointAt(0)
+    return text.takeUnless { point in Char.MIN_SURROGATE.code..Char.MAX_SURROGATE.code || composesInPlace(point) }
+}
+
+/**
  * How the remote follows a composition that is now [text] when it already has [taken]: what it
  * was sent of that composition. That is the character before the cursor that the keyboard took
  * back into it (Samsung Keyboard does so with a digit or a letter before the next jamo, #282), or

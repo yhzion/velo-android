@@ -1037,15 +1037,20 @@ Behaviour:
   2 up: map 0→0, 2→1, 1/3→2.
 - A character without a key code (the soft keyboard sends a code only with letters and digits)
   that comes with a modifier goes as the key that types it on a US keyboard (`Keys.chordOf`,
-  #1326). Kitty's protocol tells a modifier only with a key: Ctrl+`?` is Ctrl+Shift+`/` there.
-  Without that protocol the bytes go by the character, so Ctrl+`?` is DEL. A character no US key
-  types goes by its own code point, and one that an input method composes (Hangul, kana,
-  bopomofo, Han) stays text.
+  #1326) to a program that asked for Kitty's protocol or for win32 records (mode 9001): both
+  tell a modifier only with a key, so Ctrl+`?` is Ctrl+Shift+`/` there. With Ctrl or Alt a
+  full-width character is its ASCII one. Kitty's protocol tells a character no US key types by
+  its own code point, a capital by its small letter's; a win32 record has no key for it, and it
+  goes as text. What an input method composes (Hangul, kana, bopomofo, Han) is text in both.
+  Everywhere else the bytes go by the character as it came, composed text included: Ctrl+`?` is
+  DEL, and Alt+한 is ESC and 한. Enter and Tab type no text and go as their keys.
 - Right Alt that typed a character is AltGr: the program gets the character and no Alt
   (`Keys.altGrTyped`, #1327). Android gives a character with right Alt held only when the layout
-  names one for it, so right Alt on a US layout stays Alt. Left Alt always does. In a block of
-  another creator both rules hold too (`BlockKeys.key`): its `client.key` tells the Alt as held
-  and as used for the character (`consumed_mods`).
+  names one for it. The English (US) layout names none, so right Alt stays Alt there. Android's
+  default map, used while no layout is picked, names ç, ß and dead accents for either Alt: right
+  Alt+C is ç on it. Left Alt always stays Alt, and a dead key keeps its Alt, as it types no
+  character. In a block of another creator both rules hold too (`BlockKeys.key`): its
+  `client.key` tells the Alt as held and as used for the character (`consumed_mods`).
 - Intents: split → `com.superlogical.terminal.pwd` of the anchor pane (when known as a
   terminal), then `session.new_split` with the directory it names, else the absolute
   directory Velo keeps for that pane (#646); float → `session.float_block` with bounds: the

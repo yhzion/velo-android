@@ -3297,7 +3297,12 @@ pub const Pane = struct {
             // goes by the character, and asks for the key only when it types no text, as Enter does.
             const by_key = kitty_flags != 0 or win32 or text.len == 0;
             const chord: Keys.Chord = (if (key_code == 0 and by_key) Keys.chordOf(unicode, meta) else null) orelse
-                .{ .code = key_code, .unshifted = Keys.mapKey(key_code).unshifted, .meta = meta };
+                .{ .code = key_code, .unshifted = Keys.mapKey(key_code).unshifted, .meta = meta, .char = unicode };
+            if (chord.char != unicode) {
+                // A full-width character went as its ASCII one.
+                text_buf[0] = @intCast(chord.char);
+                text = text_buf[0..1];
+            }
             const mods = Keys.mapMods(chord.meta);
             _ = c.ghostty_key_event_set_key(ev, Keys.mapKey(chord.code).key);
             _ = c.ghostty_key_event_set_mods(ev, mods);
