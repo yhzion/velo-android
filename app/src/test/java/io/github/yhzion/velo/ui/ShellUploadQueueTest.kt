@@ -106,19 +106,30 @@ class ShellUploadQueueTest {
     }
 
     @Test fun itemsGoOneAtATimeEachUnderItsOwnTokenAndTheConnectionIsClaimedForTheRun() {
+        // Held, since a read that ends at once can be sent before start() returns.
+        val held = HeldRead()
+        reading = { item, read ->
+            if (item.name == "a.txt") held.waitForRelease()
+            read(3)
+            ShellArchive(item.name, ByteArray(1536), 1, 3)
+        }
         host.answer = ShellUploadOutcome.Inserted("/srv/a")
         val queue = queue("a.txt", "b.txt")
         assertEquals(2, queue.queued)
         assertNull(host.uploadOwner)
         queue.start()
-        // The first item is read under the claim: nothing is sent before its archive is in, and the claim holds the connection.
-        assertTrue(queue.running)
-        assertNotNull(host.uploadOwner)
-        assertEquals("Uploading a.txt…", host.uploading)
-        assertTrue(queue.inFlight === queue.items[0])
-        assertTrue(queue.items[0].state is UploadState.Reading)
-        assertEquals(UploadState.Queued, queue.items[1].state)
-        assertTrue(host.sends.isEmpty())
+        try {
+            // The first item is read under the claim: nothing is sent before its archive is in, and the claim holds the connection.
+            assertTrue(queue.running)
+            assertNotNull(host.uploadOwner)
+            assertEquals("Uploading a.txt…", host.uploading)
+            assertTrue(queue.inFlight === queue.items[0])
+            assertTrue(queue.items[0].state is UploadState.Reading)
+            assertEquals(UploadState.Queued, queue.items[1].state)
+            assertTrue(host.sends.isEmpty())
+        } finally {
+            held.release.countDown()
+        }
         await { !queue.running }
         assertEquals(listOf(1L, 2L), host.sends.map { it.token })
         assertEquals(listOf("a.txt", "b.txt"), host.sends.map { it.archive.name })
@@ -154,8 +165,10 @@ class ShellUploadQueueTest {
 
     @Test fun cancelOfAnItemBeingReadDropsItsLateResultAndTheRunGoesOn() {
         val held = HeldRead()
+        // Held too, since a read that ends at once can be sent before cancel() returns.
+        val next = HeldRead()
         reading = { item, _ ->
-            if (item.name == "slow.txt") held.waitForRelease()
+            (if (item.name == "slow.txt") held else next).waitForRelease()
             ShellArchive(item.name, ByteArray(1536), 1, 0)
         }
         host.answer = ShellUploadOutcome.Inserted("/srv/fast.txt")
@@ -163,12 +176,16 @@ class ShellUploadQueueTest {
         val slow = queue.items[0]
         queue.start()
         await { held.entered.count == 0L }
-        queue.cancel(slow)
-        assertEquals(UploadResult.NotUploaded(UPLOAD_CANCELED), slow.done())
-        assertEquals(UPLOAD_CANCELED, (slow.state as UploadState.Done).result.let { (it as UploadResult.NotUploaded).reason })
-        // The next item starts at once; nothing of the slow one is ever sent.
-        assertTrue(queue.inFlight === queue.items[1])
-        held.assertInterrupted()
+        try {
+            queue.cancel(slow)
+            assertEquals(UploadResult.NotUploaded(UPLOAD_CANCELED), slow.done())
+            assertEquals(UPLOAD_CANCELED, (slow.state as UploadState.Done).result.let { (it as UploadResult.NotUploaded).reason })
+            // The next item starts at once; nothing of the slow one is ever sent.
+            assertTrue(queue.inFlight === queue.items[1])
+            held.assertInterrupted()
+        } finally {
+            next.release.countDown()
+        }
         await { !queue.running }
         assertEquals(listOf("fast.txt"), host.sends.map { it.archive.name })
         assertEquals(UploadResult.Inserted("/srv/fast.txt"), queue.items[1].done())
