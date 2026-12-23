@@ -4,6 +4,14 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- Ctrl or Alt on the key bar now works with Space, [, / and other symbols typed on the on-screen keyboard in programs that use the Kitty keyboard protocol.
+- With Ctrl, Alt or Shift on the key bar, Enter or Tab from a keyboard that types it as text now arrives as that key. Before, nothing was sent.
+- Hardware keyboard: a character typed with AltGr, such as @ on a French layout, no longer arrives with Escape in front of it.
+
+## 2.57.1 - 2026-12-23
+
 ### Changed
 
 - Panes that print colored text or run a full-screen program use less processor time.
@@ -11,9 +19,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Fixed
 
-- Ctrl or Alt on the key bar now works with Space, [, / and other symbols typed on the on-screen keyboard in programs that use the Kitty keyboard protocol.
-- With Ctrl, Alt or Shift on the key bar, Enter or Tab from a keyboard that types it as text now arrives as that key. Before, nothing was sent.
-- Hardware keyboard: a character typed with AltGr, such as @ on a French layout, no longer arrives with Escape in front of it.
+- Tab icons in the sidebar and in Activity no longer sit too low in their row. In the sidebar, the icon of a tab with four or more panes stays a little below the middle.
 
 ## 2.57.0 - 2026-12-23
 

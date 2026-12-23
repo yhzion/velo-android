@@ -73,6 +73,7 @@ import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.naturalLines
 import io.github.yhzion.velo.ui.theme.rounded
 import io.github.yhzion.velo.ui.theme.tabRowFill
+import io.github.yhzion.velo.ui.theme.tileRowRoom
 import io.github.yhzion.velo.ui.theme.MenuItem as VeloMenuItem
 import kotlinx.coroutines.delay
 
@@ -127,6 +128,7 @@ internal fun ActivityRow(
     val wellSays = activity.indicator.takeIf { reason != null && third?.contains(reason) == true }
     val said = tabRowTileSpeech(tile, activity.icon ?: row.icon, row.name, activity.badge, wellSays)
     val gap = 12.bd
+    val pad = 7.bd
     // The group's title says it works; the percent of a pie is said with the session (#251).
     val sessionSaid = progressSaid(tile, entry.sessionLabel, PercentAt.First)
     // The row says all of it, its parts hidden, so that its words stay with it half under the Filter field (#279).
@@ -137,9 +139,12 @@ internal fun ActivityRow(
             .background(if (row.shown) c.selected else Color.Transparent)
             .combinedClickable(onLongClick = { menu = true }, onClick = onSelect)
             .semantics { contentDescription = description; if (row.shown) selected = true }
-            .padding(start = 12.bd, end = 10.bd, top = 7.bd, bottom = 7.bd)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
-                TabTile(tile.icon, tileConfiguration(TabTilePlace.Activity), panes = tile.panes, behind = tile.behind,
+            .padding(start = 12.bd, end = 10.bd, top = pad, bottom = pad)) {
+            // With the row's padding, as high as a tab's row: the tile stands there by its face, and what is above the face
+            // (the tiles behind it, their count, its jump) needs that much to stay inside the row.
+            Row(Modifier.heightIn(min = VeloTheme.sizes.tabRow - pad * 2), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+                TabTile(tile.icon, tileConfiguration(TabTilePlace.Activity), Modifier.tileRowRoom(),
+                    byFace = true, panes = tile.panes, behind = tile.behind,
                     dot = tile.dot, ring = tabRowFill(row.shown), tag = "tab-tile-$id", contentDescription = null,
                     progress = tile.progress, attentionScale = if (bouncesIcon(activity.badge)) motion else 0f)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.bd)) {

@@ -2,6 +2,7 @@ package io.github.yhzion.velo.ui.theme
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -62,11 +63,33 @@ fun tileBox(size: Float): Float = size + ceil(tileStep(size) * 3)
 
 /**
  * The part of the tile's box a tile is laid out by when it lines up by its face (the caption under
- * the panes): the face alone. The layers stand above the face and draw outside it.
+ * the panes, a tab's row in the sidebar and in Activity): the face alone. The layers stand above the
+ * face and draw outside it.
  */
 fun tileFaceBounds(size: Float): Rect {
     val top = tileBox(size) - size
     return Rect(0f, top, size, top + size)
+}
+
+/**
+ * The room a row of text keeps beside a tile that is laid out by its face ([TabTile]'s byFace): what the tile's box has
+ * past the face's end, where the state dot reaches. The row's text stands where the whole box would put it.
+ */
+@Composable
+fun Modifier.tileRowRoom(): Modifier {
+    val face = VeloTheme.sizes.tabTile / VeloTheme.sizes.unit
+    return padding(end = VeloTheme.sizes.unit * (tileBox(face) - face))
+}
+
+/**
+ * How far below the middle of its row in the sidebar's list the face of a tab of [panes] panes stands, in the face's
+ * units. With the face at the middle, the shown tab's outline touches the farthest of four tiles, and it covers a part of
+ * the pane count, which stands at the tile's start, where the row's end is round.
+ */
+fun tileRowDrop(panes: Int): Int = when {
+    tilePaneCountShown(panes) -> 4
+    panes == MaxTileLayers -> 2
+    else -> 0
 }
 
 /** A layer behind the face. [number] is the board's name for it: 2 is just behind the face, 4 the farthest. */
@@ -188,7 +211,7 @@ fun TabTile(
     val mono = icon.neutral(configuration)
     val ringColor = if (mono) (if (configuration.darkSurface) Color(0xFF202020) else Color(0xFFEAEAEA)) else ring
     val count = panes.coerceAtLeast(1)
-    val motion = tileAttention(configuration, attentionScale)
+    val motion = tileAttention(configuration, attentionScale, size)
     val all = configuration.attentionScope == TileAttentionScope.All
     fun u(v: Float): Dp = (v * unit).dp
     fun Modifier.tagged(part: String) = if (tag != null) testTag(if (part.isEmpty()) tag else "$tag-$part") else this

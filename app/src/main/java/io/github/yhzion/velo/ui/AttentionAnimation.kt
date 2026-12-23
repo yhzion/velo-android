@@ -35,6 +35,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.yhzion.velo.ui.icon.TabTileConfiguration
@@ -79,7 +80,7 @@ internal fun bounceProgress(elapsedMs: Long, style: TabTileConfiguration = defau
     return if (t < duration) t / duration.toFloat() else 1f
 }
 
-/** The measured jump and two smaller rebounds. Ripple expands in place. */
+/** The measured jump and two smaller rebounds, as a share of the icon's height. Ripple expands in place. */
 internal fun bounceLift(progress: Float, style: TabTileConfiguration = defaultMotion): Float {
     val p = progress.coerceIn(0f, 1f)
     if (p >= 1f || style.attentionAnimation != TileAttention.Bounce) return 0f
@@ -179,9 +180,11 @@ internal fun rememberAnimatorScale(): Float {
 }
 
 /** An unread wait or failure starts the cycle. Reading it, disconnecting, or turning
- * off animations removes the moving layer immediately. No frames run during the rest. */
+ * off animations removes the moving layer immediately. No frames run during the rest.
+ * The jump is a share of [height], the icon's own. The layer is higher: it also holds the room
+ * above the icon for the tiles behind it, and a share of that would take the icon out of its row. */
 @Composable
-internal fun tileAttention(style: TabTileConfiguration, animatorScale: Float): Modifier {
+internal fun tileAttention(style: TabTileConfiguration, animatorScale: Float, height: Dp): Modifier {
     val duration = style.motionDuration()
     if (!animates(animatorScale) || duration == 0L) return Modifier
     val progress = remember(style, animatorScale) { mutableFloatStateOf(1f) }
@@ -200,7 +203,7 @@ internal fun tileAttention(style: TabTileConfiguration, animatorScale: Float): M
         val p = progress.floatValue
         val squash = bounceSquash(p, style)
         val ripple = rippleScale(p, style)
-        translationY = -bounceLift(p, style) * size.height
+        translationY = -bounceLift(p, style) * height.toPx()
         scaleX = ripple + 0.55f * squash
         scaleY = ripple - squash
     }
