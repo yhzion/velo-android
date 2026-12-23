@@ -1072,10 +1072,10 @@ const Pending = union(enum) {
     /// `com.superlogical.terminal.pwd` of the focused pane before `session.new_window` makes
     /// a tab there, or `session.new_layer` a floating pane in tab `window` when `floating`
     /// (#664; "": the active tab). `cwd` is the directory the pane's tab shows, sent when the
-    /// answer names none, and `rex_host` the host both are on (#1343; "": the server's own machine);
+    /// answer names none, `block` the pane, and `rex_host` the host both are on (#1343; "": the server's own machine);
     /// `tag` is the number the intent was sent with (#634); `start` is what
     /// the tab runs in place of the default shell (#672). Owned.
-    new_tab_pwd: struct { session: []u8, rex_host: []u8, cwd: []u8, tag: ?i64, floating: bool, window: []u8, start: ?protocol.TabStart },
+    new_tab_pwd: struct { session: []u8, block: []u8, rex_host: []u8, cwd: []u8, tag: ?i64, floating: bool, window: []u8, start: ?protocol.TabStart },
     /// `session.new_window` of the intent `newWindow`: the tab it makes is told to the app by the id its answer
     /// names, for the number `tag` the intent was sent with (`Host.onCreated`). Owned.
     new_tab: struct { session: []u8, tag: ?i64 },
@@ -2137,6 +2137,8 @@ pub const Core = struct {
     /// The creates on their way, by request id (#796): what is sent again when a connection
     /// ends without its answer (`CreateAgain`).
     creates_sent: std.AutoHashMapUnmanaged(u64, SentCreate) = .empty,
+    /// The creates on their way that ask for a shell on another host (`markHostCreate`).
+    host_creates: std.AutoHashMapUnmanaged(u64, void) = .empty,
     /// The creates whose answer the link took with it (#796): sent once more, with the key
     /// of the first attempt, on the next connection to their remote that honours the key
     /// within `create_again_ms`, and never after that.
@@ -2478,6 +2480,7 @@ pub const Core = struct {
         for (self.creates_again.items) |kept| freeCreateAgain(gpa, kept);
         self.creates_again.deinit(gpa);
         self.creates_sent.deinit(gpa);
+        self.host_creates.deinit(gpa);
         self.owed_restores.deinit(gpa);
         self.outbox.deinit(gpa);
         self.pending.deinit(gpa);
@@ -4822,14 +4825,16 @@ pub const Core = struct {
             const tab = window orelse self.floatingTab(session, block);
             return self.sendCreateFor(session, protocol.methods.newLayer, protocol.newLayer(gpa, session, rex_host, tab, float_move.floated, null, &self.createKey()), .command);
         }
-        const question = newTabQuestion(gpa, session, rex_host, cwd, tag, floating, window, start) catch return;
+        const question = newTabQuestion(gpa, session, block, rex_host, cwd, tag, floating, window, start) catch return;
         const payload = protocol.blockCall(gpa, session, block) catch return freePending(gpa, question);
         if (!self.sendRequest(protocol.methods.terminalPwd, payload, question)) freePending(gpa, question);
     }
 
-    fn newTabQuestion(gpa: Allocator, session: []const u8, rex_host: ?model.Id, cwd: ?[]const u8, tag: ?i64, floating: bool, window: ?[]const u8, start: ?protocol.TabStart) Allocator.Error!Pending {
+    fn newTabQuestion(gpa: Allocator, session: []const u8, block: []const u8, rex_host: ?model.Id, cwd: ?[]const u8, tag: ?i64, floating: bool, window: ?[]const u8, start: ?protocol.TabStart) Allocator.Error!Pending {
         const owner = try gpa.dupe(u8, session);
         errdefer gpa.free(owner);
+        const from = try gpa.dupe(u8, block);
+        errdefer gpa.free(from);
         const machine = try gpa.dupe(u8, rex_host orelse "");
         errdefer gpa.free(machine);
         const shown = try gpa.dupe(u8, cwd orelse "");
@@ -4837,7 +4842,7 @@ pub const Core = struct {
         const tab = try gpa.dupe(u8, window orelse "");
         errdefer gpa.free(tab);
         const runs: ?protocol.TabStart = if (start) |s| try s.dupe(gpa) else null;
-        return .{ .new_tab_pwd = .{ .session = owner, .rex_host = machine, .cwd = shown, .tag = tag, .floating = floating, .window = tab, .start = runs } };
+        return .{ .new_tab_pwd = .{ .session = owner, .block = from, .rex_host = machine, .cwd = shown, .tag = tag, .floating = floating, .window = tab, .start = runs } };
     }
 
     /// The host of the server a shell made from the pane `block` of `session` runs on (`paneHost`):
@@ -7758,6 +7763,7 @@ pub const Core = struct {
         switch (p) {
             .new_tab_pwd => |question| {
                 gpa.free(question.session);
+                gpa.free(question.block);
                 gpa.free(question.rex_host);
                 gpa.free(question.cwd);
                 gpa.free(question.window);
@@ -7871,10 +7877,27 @@ pub const Core = struct {
         self.keptCreate(request, method, copy);
     }
 
-    /// Whether the create `request` asks for a shell on another host of the server (`shellHost`).
-    fn createsOnHost(self: *const Core, request: u64) bool {
-        const kept = self.creates_sent.get(request) orelse return false;
-        return protocol.shellOnHost(kept.payload);
+    /// Remember a create on its way that asks for a shell on another host of the server
+    /// (`shellHost`), for the words of its failure. Without memory for it the server's stand.
+    fn markHostCreate(self: *Core, request: u64, payload: []const u8) void {
+        if (protocol.shellOnHost(payload)) self.host_creates.put(self.gpa, request, {}) catch {};
+    }
+
+    /// Whether an error with `code` may say that another host of the server did not answer: measured
+    /// (#1330, #1343) `conflict` for one never reached, `internal` for one that fell silent.
+    fn hostUnreached(code: []const u8) bool {
+        for ([_][]const u8{ "conflict", "internal", "block_unavailable" }) |unreached| if (std.mem.eql(u8, code, unreached)) return true;
+        return false;
+    }
+
+    /// Whether the shell made from the pane `block` still goes to `kept`, the host read before the pane
+    /// was asked where it is: not when the pane went unavailable meanwhile, by a view or by `err` in
+    /// the answer's place, as `shellHost` has it. The folder goes with the host: it is one of that
+    /// machine. With no other host ("") there is nothing to take back.
+    fn stillThere(self: *const Core, block: []const u8, kept: []const u8, err: ?protocol.ResponseError) bool {
+        if (kept.len == 0) return true;
+        if (err) |e| if (std.mem.eql(u8, e.code, "block_unavailable")) return false;
+        return !self.knownUnavailable(block);
     }
 
     /// Keep the payload of the create queued as request `request` (#796), when a copy of it was
@@ -7885,6 +7908,7 @@ pub const Core = struct {
     fn keptCreate(self: *Core, request: u64, method: []const u8, copy: ?[]u8) void {
         const gpa = self.gpa;
         const payload = copy orelse return;
+        self.markHostCreate(request, payload);
         const target: ?[]u8 = if (self.server.len > 0) gpa.dupe(u8, self.server) catch {
             gpa.free(payload);
             return;
@@ -7917,6 +7941,7 @@ pub const Core = struct {
         const gpa = self.gpa;
         var sent = self.creates_sent;
         self.creates_sent = .empty;
+        self.host_creates.clearRetainingCapacity();
         defer sent.deinit(gpa);
         var it = sent.iterator();
         while (it.next()) |entry| {
@@ -7970,7 +7995,9 @@ pub const Core = struct {
             if (now - kept.sent_ms >= create_again_ms) continue;
             if (!std.mem.eql(u8, kept.target, self.server)) continue;
             const text = gpa.dupe(u8, kept.payload) catch continue;
+            const request = self.next_id;
             handed = self.sendRequest(kept.method, text, kept.pending);
+            if (handed) self.markHostCreate(request, kept.payload);
         }
     }
 
@@ -8348,7 +8375,7 @@ pub const Core = struct {
                 // The server words why a shell of another host did not start for its developers, with
                 // that host's address in it (#1343).
                 var err = r.err;
-                if (err) |*e| if (self.createsOnHost(r.id)) {
+                if (self.host_creates.remove(r.id)) if (err) |*e| if (hostUnreached(e.code)) {
                     e.message = no_shell_there;
                 };
                 // Sent again it is not, answered or refused (#796).
@@ -8990,12 +9017,14 @@ pub const Core = struct {
                     model.reportedPath(&buf, model.str(model.get(payload orelse .null, "pwd")) orelse "")
                 else
                     null;
-                const cwd = reported orelse (if (question.cwd.len > 0) question.cwd else null);
+                const there = self.stillThere(question.block, question.rex_host, err);
+                const rex_host = if (there) hostNamed(question.rex_host) else null;
+                const cwd = if (there) reported orelse (if (question.cwd.len > 0) question.cwd else null) else null;
                 if (question.floating) {
                     const tab = if (question.window.len > 0) question.window else null;
-                    self.sendCreateFor(question.session, protocol.methods.newLayer, protocol.newLayer(gpa, question.session, hostNamed(question.rex_host), tab, float_move.floated, cwd, &self.createKey()), .command);
+                    self.sendCreateFor(question.session, protocol.methods.newLayer, protocol.newLayer(gpa, question.session, rex_host, tab, float_move.floated, cwd, &self.createKey()), .command);
                 } else {
-                    self.sendNewTab(question.session, hostNamed(question.rex_host), cwd, question.tag, question.start);
+                    self.sendNewTab(question.session, rex_host, cwd, question.tag, question.start);
                 }
             },
             .new_split_pwd => |question| {
@@ -9005,9 +9034,11 @@ pub const Core = struct {
                     model.reportedPath(&buf, model.str(model.get(payload orelse .null, "pwd")) orelse "")
                 else
                     null;
-                const cwd = reported orelse (if (question.cwd.len > 0) question.cwd else null);
+                const there = self.stillThere(question.anchor, question.rex_host, err);
+                const rex_host = if (there) hostNamed(question.rex_host) else null;
+                const cwd = if (there) reported orelse (if (question.cwd.len > 0) question.cwd else null) else null;
                 const request = self.next_id;
-                const split = protocol.newSplit(gpa, question.session, hostNamed(question.rex_host), question.anchor, question.direction, cwd, &self.createKey());
+                const split = protocol.newSplit(gpa, question.session, rex_host, question.anchor, question.direction, cwd, &self.createKey());
                 self.sendCreateFor(question.session, protocol.methods.newSplit, split, self.splitAsked(question.session));
                 if (self.view) |v| if (std.mem.eql(u8, v.session, question.session)) {
                     self.expectBalance(request, question.anchor, true);

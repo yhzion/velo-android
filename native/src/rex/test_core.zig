@@ -31192,10 +31192,59 @@ test "Core: a shell that another machine did not start is told in Velo's words, 
         var quoted: [32]u8 = undefined;
         try answer(core, try requestId(core, pwd_method, try std.fmt.bufPrint(&quoted, "\"{s}\"", .{from.block})), "{}");
         try answerError(core, try requestId(core, "session.new_window", "\"session:a\""), "conflict");
-        try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
         const there = "The pane runs on another machine, and Rex could not start a shell there. It may be out of reach.";
         try testing.expectEqualStrings(if (from.host == null) "no" else there, recorder.messages.items[0]);
+        // What has nothing to do with the machine keeps the server's words.
+        core.command("{\"op\":\"newWindow\"}");
+        try answer(core, try requestId(core, pwd_method, try std.fmt.bufPrint(&quoted, "\"{s}\"", .{from.block})), "{}");
+        try answerError(core, try requestId(core, "session.new_window", "\"session:a\""), "not_found");
+        try testing.expectEqual(@as(usize, 2), recorder.messages.items.len);
+        try testing.expectEqualStrings("no", recorder.messages.items[1]);
+        try testing.expectEqual(@as(u32, 0), core.host_creates.count());
     }
+}
+
+test "Core: a shell asked of another machine once more after the link fell is told in the same words when it fails (#1343)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var network: NoNetwork = .{};
+    const core = try withHosts(&recorder, protocol.block_host_revision, &.{pane_on_b});
+    defer core.destroy();
+    try namedRemote(core, &network, remote_one);
+    core.command("{\"op\":\"newWindow\"}");
+    try answer(core, try requestId(core, pwd_method, "\"" ++ term_block ++ "\""), "{}");
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try testing.expectEqual(@as(u32, 0), core.host_creates.count());
+    try bootstrapAt(core, 48);
+    const before = recorder.messages.items.len;
+    try answerError(core, try requestId(core, "session.new_window", "\"host:b\""), "internal");
+    try testing.expectEqual(before + 1, recorder.messages.items.len);
+    try testing.expect(std.mem.startsWith(u8, recorder.messages.items[before], "The pane runs on another machine"));
+}
+
+test "Core: a machine that goes while its pane is asked for the folder leaves the shell to the server's own (#1343)" {
+    const lost: HostPane = .{ .block = term_block, .says = ",\"host\":\"host:b\",\"availability\":{\"state\":\"unavailable\"}" };
+    for ([_]bool{ true, false }) |told_by_view| for ([_][2][]const u8{
+        .{ "{\"op\":\"newWindow\"}", "session.new_window" },
+        .{ "{\"op\":\"newFloating\"}", "session.new_layer" },
+        .{ "{\"op\":\"split\",\"block\":\"block:t\",\"dir\":\"right\"}", "session.new_split" },
+    }) |made| {
+        errdefer std.debug.print("{s}, told by the view: {}\n", .{ made[1], told_by_view });
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try withHosts(&recorder, protocol.block_host_revision, &.{ pane_on_b, own_pane });
+        defer core.destroy();
+        core.new_layer_offered = true;
+        core.command(made[0]);
+        const id = try requestId(core, pwd_method, "\"" ++ term_block ++ "\"");
+        if (told_by_view) {
+            try answerHosts(core, 2, &.{ lost, own_pane });
+            try answer(core, id, "{\"pwd\":\"/srv/there\"}");
+        } else try answerError(core, id, "block_unavailable");
+        try expectShellOn(core, made[1], null, null);
+    };
 }
 
 test "Core: a new tab in a session that is only followed is on the machine of its focused pane (#1343)" {
