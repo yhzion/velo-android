@@ -179,6 +179,8 @@ class NoticeRowTest {
             assertTrue("x$scale: the words are whole", whole("Closed notes"))
             assertEquals("x$scale: the button is under the words", scale > 1f, undo.top >= words.bottom)
             assertTrue("x$scale: all of it is in the notice: $notice $words $undo", words.top > notice.top && undo.bottom < notice.bottom && undo.right < notice.right)
+            val close = compose.onNodeWithContentDescription(DismissNotice).getBoundsInRoot()
+            assertTrue("x$scale: the close button has its room under it: ${notice.bottom - close.bottom}", (notice.bottom - close.bottom).value > 3.5f)
         }
     }
 

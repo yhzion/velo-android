@@ -12,9 +12,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import io.github.yhzion.velo.core.LayoutNode
@@ -118,6 +121,32 @@ class LargestTextTest {
             val action = compose.onNodeWithText("Send and submit", useUnmergedTree = true).getBoundsInRoot()
             assertEquals("x$scale: the action is under the title", scale > 1f, action.top >= title.bottom)
             assertTrue("x$scale: the action is read whole", !drawn("Send and submit").cut())
+        }
+    }
+
+    @Test fun composesTitleStaysWhereItIsWhenTheActionGoes() {
+        show {
+            val conn = rememberFakeConnection(UiState(status = "connected", server = "studio", session = "s", window = "w", focused = "pane",
+                windows = listOf(WindowInfo("w", layout = LayoutNode(block = "pane")))))
+            val target = remember(conn) { ComposerTarget(conn, "s", "pane", 1L, "studio · zsh") }
+            OverlayLayerBox(remember { OverlayLayer() }, Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize())
+                ComposerDialog(target, notificationPending = false, isCurrent = { true }, onClose = {})
+            }
+        }
+        compose.onNode(hasSetTextAction()).performTextInput("ls")
+        for (scale in listOf(1f, 2f)) {
+            at(scale)
+            fun rows() = listOf("Compose", "studio · zsh").map { compose.onNodeWithText(it, useUnmergedTree = true).getUnclippedBoundsInRoot() }
+            val (title, target) = rows()
+            compose.onNodeWithText("Cancel").performClick()
+            compose.waitForIdle()
+            compose.onNodeWithText("Discard this draft?").assertExists()
+            compose.onNodeWithText("Send and submit").assertDoesNotExist()
+            val (titleThen, targetThen) = rows()
+            assertEquals("x$scale: the title is as far over the draft", (target.top - title.top).value, (targetThen.top - titleThen.top).value, 0.5f)
+            compose.onNodeWithText("Keep").performClick()
+            compose.waitForIdle()
         }
     }
 }

@@ -1123,15 +1123,16 @@ private fun NoticeParts(modifier: Modifier, words: @Composable () -> Unit, butto
     Layout({
         Box { words() }
         Row(verticalAlignment = Alignment.CenterVertically, content = buttons)
-    }, modifier, NoticePartsPolicy(VeloTheme.space.s12))
+    }, modifier, NoticePartsPolicy(VeloTheme.space.s12, VeloTheme.space.s4))
 }
 
 /**
- * [NoticeParts], with [above] over words that have a line of their own. It says itself how high it is at a width:
+ * [NoticeParts], with [above] over words that have a line of their own and [below] under the buttons then, the room they
+ * have in a capsule (#1378). It says itself how high it is at a width:
  * [PaneNotices] asks that before it measures, to choose the notices that wait, and what Compose makes up from
  * [measure] takes the buttons to be as wide as the notice.
  */
-private data class NoticePartsPolicy(private val above: Dp) : MeasurePolicy {
+private data class NoticePartsPolicy(private val above: Dp, private val below: Dp) : MeasurePolicy {
     /** Whether the words go above buttons [end] wide in a notice [width] wide. */
     private fun under(words: IntrinsicMeasurable, end: Int, width: Int): Boolean {
         val room = (width - end).coerceAtLeast(0)
@@ -1148,7 +1149,7 @@ private data class NoticePartsPolicy(private val above: Dp) : MeasurePolicy {
         val start = words.measure(if (under) loose else loose.copy(maxWidth = beside(constraints.maxWidth, end.width)))
         val top = if (under) above.roundToPx() else 0
         val width = constraints.constrainWidth(if (under) maxOf(start.width, end.width) else start.width + end.width)
-        val height = constraints.constrainHeight(if (under) top + start.height + end.height else maxOf(start.height, end.height))
+        val height = constraints.constrainHeight(if (under) top + start.height + end.height + below.roundToPx() else maxOf(start.height, end.height))
         return layout(width, height) {
             if (under) {
                 start.placeRelative(0, top)
@@ -1174,7 +1175,7 @@ private data class NoticePartsPolicy(private val above: Dp) : MeasurePolicy {
         val (words, buttons) = measurables
         val end = buttons.maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(width)
         val low = buttons.maxIntrinsicHeight(width)
-        return if (under(words, end, width)) above.roundToPx() + words.maxIntrinsicHeight(width) + low
+        return if (under(words, end, width)) above.roundToPx() + words.maxIntrinsicHeight(width) + low + below.roundToPx()
             else maxOf(words.maxIntrinsicHeight(beside(width, end)), low)
     }
 }
