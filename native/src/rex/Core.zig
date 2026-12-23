@@ -30,6 +30,7 @@ const download = @import("Download.zig");
 const tunnel = @import("Tunnel.zig");
 const blocks_mod = @import("Blocks.zig");
 const url_open = @import("UrlOpen.zig");
+const HeldInput = @import("HeldInput.zig");
 const client_actions = @import("Actions.zig");
 const script_prompt = @import("Prompt.zig");
 const log = std.log.scoped(.forward);
@@ -2134,6 +2135,8 @@ pub const Core = struct {
     /// the writer gives a lost one up by its rule (`loseAwaited`). An entry goes with its
     /// answer, its giving up, the link, and the mark it timed (`unawait`): none outlives it.
     awaited: std.AutoArrayHashMapUnmanaged(u64, Awaited) = .empty,
+    /// What is typed for the tab the person asked for last, while it is on its way (#1353).
+    held_input: ?HeldInput = null,
     /// The creates on their way, by request id (#796): what is sent again when a connection
     /// ends without its answer (`CreateAgain`).
     creates_sent: std.AutoHashMapUnmanaged(u64, SentCreate) = .empty,
@@ -2476,6 +2479,8 @@ pub const Core = struct {
         forwards.deinit(self.gpa);
 
         const gpa = self.gpa;
+        if (self.held_input) |*held| held.deinit(gpa);
+        self.held_input = null;
         self.clearLink();
         for (self.creates_again.items) |kept| freeCreateAgain(gpa, kept);
         self.creates_again.deinit(gpa);
@@ -2600,6 +2605,7 @@ pub const Core = struct {
         // Before the list is known this is a wish; the bootstrap answer decides.
         if (self.ready and !self.exists(session)) return;
         self.auto_pick = true;
+        self.leaveHeldInput();
         self.showAsked(session);
     }
 
@@ -2723,7 +2729,10 @@ pub const Core = struct {
     fn commandLocked(self: *Core, intent: protocol.Intent) void {
         const gpa = self.gpa;
         switch (intent) {
-            .focus, .select_window, .new_window, .new_floating, .new_session, .split, .close, .close_last_pane, .close_other_panes, .close_window, .close_other_windows, .close_session => self.invalidateComposerLocked(),
+            .focus, .select_window, .new_window, .new_floating, .new_session, .split, .close, .close_last_pane, .close_other_panes, .close_window, .close_other_windows, .close_session => {
+                self.invalidateComposerLocked();
+                self.leaveHeldInput();
+            },
             else => {},
         }
         switch (intent) {
@@ -2774,11 +2783,11 @@ pub const Core = struct {
             .ports_unfollow => self.unfollowPorts(),
             .send_text => |t| {
                 if (self.sessionForCommand() == null) return;
-                _ = self.writeText(t.block, t.text);
+                _ = self.typeText(t.block, t.text);
             },
             .pane_write => |w| self.paneWrite(w),
             .pane_screen => |s| self.paneScreen(s),
-            .paste => |p| _ = self.pasteLocked(p.block, p.text, p.confirmed),
+            .paste => |p| _ = self.pasteOrHold(p.block, p.text, p.confirmed),
             // Reports about a pane, not requests of the user: never an error.
             .fit => |block| if (self.entries.get(block)) |entry| self.sizeStep(entry, .fit),
             .touch => |block| if (self.entries.get(block)) |entry| self.sizeStep(entry, .used),
@@ -2876,8 +2885,10 @@ pub const Core = struct {
                 const rex_host = self.shellHost(n.session, self.focusedPaneOf(n.session)) catch return;
                 defer if (rex_host) |record| gpa.free(record);
                 if (self.sessionFor(n.session)) |session| {
+                    const request = self.next_id;
                     // A pane the core does not know gets its tab at once, in the home directory.
                     if (focused) |block| self.askNewTab(session, block, rex_host, cwd, n.tag, false, null, n.start) else self.sendNewTab(session, rex_host, null, n.tag, n.start);
+                    if (self.next_id != request) self.holdInput(request);
                 }
             },
             .new_floating => |named| {
@@ -4151,14 +4162,36 @@ pub const Core = struct {
         self.lock.lock();
         defer self.release();
         if (self.quit or self.sessionForCommand() == null) return false;
-        return self.writeText(block, text);
+        return self.typeText(block, text);
     }
 
-    /// True once the core has queued the paste, not merely because the UI requested it.
+    fn typeText(self: *Core, block: []const u8, text: []const u8) bool {
+        const held = self.holdFor(block) orelse return self.writeText(block, text);
+        if (held.arrived) |new| return self.writeText(new, text);
+        const copy = self.gpa.dupe(u8, text) catch return false;
+        held.items.append(self.gpa, .{ .text = copy }) catch {
+            self.gpa.free(copy);
+            return false;
+        };
+        return true;
+    }
+
+    /// True once the core has queued the paste, or holds it for a tab on its way (`held_input`), not merely because the UI requested it.
     pub fn paste(self: *Core, block: []const u8, text: []const u8, confirmed: bool) bool {
         self.lock.lock();
         defer self.release();
-        return !self.quit and self.pasteLocked(block, text, confirmed);
+        return !self.quit and self.pasteOrHold(block, text, confirmed);
+    }
+
+    fn pasteOrHold(self: *Core, block: []const u8, text: []const u8, confirmed: bool) bool {
+        const held = self.holdFor(block) orelse return self.pasteLocked(block, text, confirmed);
+        if (held.arrived) |new| return self.pasteLocked(new, text, confirmed);
+        const copy = self.gpa.dupe(u8, text) catch return false;
+        held.items.append(self.gpa, .{ .paste = .{ .text = copy, .confirmed = confirmed } }) catch {
+            self.gpa.free(copy);
+            return false;
+        };
+        return true;
     }
 
     fn pasteLocked(self: *Core, block: []const u8, text: []const u8, confirmed: bool) bool {
@@ -4185,15 +4218,86 @@ pub const Core = struct {
     /// An Android key event for a terminal block (action: 0 down, 1 up, 2 repeat).
     /// `plain` is what the key types with Ctrl, Alt and Meta let go, 0 for a character without a key event.
     pub fn key(self: *Core, block: []const u8, key_code: i32, meta: i32, unicode: u32, action: u8, plain: u32) void {
-        const pane_action = keyAction(action) orelse return;
+        const pressed: HeldInput.Key = .{ .code = key_code, .meta = meta, .unicode = unicode, .action = keyAction(action) orelse return, .plain = plain };
         self.lock.lock();
         defer self.release();
+        const held = self.holdFor(block) orelse return self.keyLocked(block, pressed);
+        if (!held.takesKey(pressed)) return self.keyLocked(block, pressed);
+        held.items.append(self.gpa, .{ .key = pressed }) catch return;
+        if (held.arrived) |new| self.keyLocked(new, pressed);
+    }
+
+    fn keyLocked(self: *Core, block: []const u8, k: HeldInput.Key) void {
         const entry = self.entries.get(block) orelse return;
         if (entry.unavailable) return;
-        if (!entry.shell) return self.keyIntoBlock(entry, key_code, meta, pane.Keys.eventChar(meta, unicode, plain), pane_action);
+        if (!entry.shell) return self.keyIntoBlock(entry, k.code, k.meta, pane.Keys.eventChar(k.meta, k.unicode, k.plain), k.action);
         var buf: [128]u8 = undefined;
-        const bytes = entry.pane.encodeEvent(&buf, key_code, meta, unicode, plain, pane_action);
+        const bytes = entry.pane.encodeEvent(&buf, k.code, k.meta, k.unicode, k.plain, k.action);
         if (bytes.len > 0) _ = self.queueInput(entry, bytes);
+    }
+
+    // ------------------------------------- what is typed for a tab on its way (#1353, `HeldInput`)
+
+    /// New Tab was asked for by `request`: what the focused pane gets from here on is for the new tab.
+    fn holdInput(self: *Core, request: u64) void {
+        _ = self.dropHeldInput("conflict", "another new tab was asked for");
+        const focused = focusedBlock(self.view) orelse return;
+        const copy = self.gpa.dupe(u8, focused) catch return;
+        self.held_input = .{ .request = request, .pane = copy, .asked_ms = ds.nowMs(self.io) };
+    }
+
+    /// What takes the input for `block` in its place now, if anything does.
+    fn holdFor(self: *Core, block: []const u8) ?*HeldInput {
+        const held = if (self.held_input) |*h| h else return null;
+        return if (held.takes(block, focusedBlock(self.view))) held else null;
+    }
+
+    /// The person went to another tab or pane: what is typed from here on is for that one. What
+    /// is held already is still the new tab's.
+    fn leaveHeldInput(self: *Core) void {
+        if (self.held_input) |*held| held.taking = false;
+    }
+
+    /// The new tab is known and a view shows it: its pane gets what was held for it, before
+    /// anything the app sends there itself. What the app still sends to the pane before, until it
+    /// has the state that names the tab, follows (`holdFor`).
+    fn settleHeldInput(self: *Core) void {
+        const held = if (self.held_input) |*h| h else return;
+        if (held.arrived != null) return;
+        const window = held.window orelse return;
+        const view = self.view orelse return;
+        if (!self.isSelected(view.session)) return;
+        const block = for (view.windows) |w| {
+            if (std.mem.eql(u8, w.id, window)) break windowPane(w) orelse return;
+        } else return;
+        if (!self.entries.contains(block)) return;
+        held.arrived = self.gpa.dupe(u8, block) catch return;
+        for (held.items.items) |item| switch (item) {
+            .key => |k| self.keyLocked(block, k),
+            .text => |text| _ = self.writeText(block, text),
+            .paste => |p| _ = self.pasteLocked(block, p.text, p.confirmed),
+        };
+    }
+
+    /// No tab comes for what is held, for `reason`: it is dropped, never typed into the tab
+    /// before, and the person is told. Whether there was any; with none nothing is said.
+    fn dropHeldInput(self: *Core, code: []const u8, reason: []const u8) bool {
+        var held = self.held_input orelse return false;
+        self.held_input = null;
+        defer held.deinit(self.gpa);
+        if (held.items.items.len == 0 or held.arrived != null) return false;
+        const message = std.fmt.allocPrint(self.gpa, "{s}; what you typed for the new tab was not sent", .{reason}) catch return false;
+        defer self.gpa.free(message);
+        self.noteError(code, message);
+        return true;
+    }
+
+    /// Whether the hold ended at `now`, the tab not being there in time.
+    fn heldInputOver(self: *Core, now: i64) bool {
+        const held = if (self.held_input) |*h| h else return false;
+        if (held.left(now) > 0) return false;
+        _ = self.dropHeldInput("new_tab_late", "the new tab did not open in time");
+        return true;
     }
 
     // ------------------------------------- input for a block of another creator (#1220)
@@ -4744,6 +4848,11 @@ pub const Core = struct {
         const window = for (v.windows) |w| {
             if (std.mem.eql(u8, v.active_window orelse "", w.id)) break w;
         } else v.windows[0];
+        return windowPane(window);
+    }
+
+    /// The pane of the tab that has its focus, else its first tiled one.
+    fn windowPane(window: model.Window) ?[]const u8 {
         if (window.focused) |id| return id;
         var layout = window.layout orelse return null;
         while (layout.* == .split) layout = layout.split.first;
@@ -7589,6 +7698,7 @@ pub const Core = struct {
         if (self.undoHoldOver(now)) return .deliver;
         // The server stopped waiting for the question the app shows: it closes, once.
         if (self.promptOver(now)) return .deliver;
+        if (self.heldInputOver(now)) return .deliver;
         if (quiet >= link_probe_ms and self.ready and !self.probed) {
             self.probed = true;
             self.requestList();
@@ -7614,6 +7724,8 @@ pub const Core = struct {
         if (self.askedLostIn(now)) |left| next = @min(next, left);
         // And while a float is on its way: the state may draw the pane torn off until then (#680).
         if (self.floatLostIn(now)) |left| next = @min(next, left);
+        // And while input waits for a new tab (#1353).
+        if (self.held_input) |*held| next = @min(next, held.left(now));
         return .{ .wait = next };
     }
 
@@ -8982,8 +9094,17 @@ pub const Core = struct {
             },
             // The tab the `newWindow` intent asked for: the app is told the id its answer named (#634).
             .new_tab => |asked| {
-                if (err) |e| return self.noteResponseError(e);
-                if (model.str(model.get(payload orelse .null, "window_id"))) |window| self.noteCreated(asked.session, window, asked.tag);
+                const held = if (self.held_input) |*h| (if (h.request == request_id) h else null) else null;
+                if (err) |e| {
+                    if (held == null or !self.dropHeldInput(e.code, e.message)) self.noteResponseError(e);
+                    return;
+                }
+                const window = model.str(model.get(payload orelse .null, "window_id")) orelse return;
+                self.noteCreated(asked.session, window, asked.tag);
+                if (held) |h| {
+                    h.window = gpa.dupe(u8, window) catch return;
+                    self.settleHeldInput();
+                }
             },
             .layer_box => {
                 self.layerBoxAnswered(request_id, payload);
@@ -9024,6 +9145,9 @@ pub const Core = struct {
                     const tab = if (question.window.len > 0) question.window else null;
                     self.sendCreateFor(question.session, protocol.methods.newLayer, protocol.newLayer(gpa, question.session, rex_host, tab, float_move.floated, cwd, &self.createKey()), .command);
                 } else {
+                    if (self.held_input) |*held| if (held.request == request_id) {
+                        held.request = self.next_id;
+                    };
                     self.sendNewTab(question.session, rex_host, cwd, question.tag, question.start);
                 }
             },
@@ -11305,6 +11429,7 @@ pub const Core = struct {
             if (buffered) self.flushInput(entry.*);
         }
         self.syncFocus();
+        self.settleHeldInput();
         if (self.want_revision > view.revision or (reattached and self.view_again)) self.requestView();
     }
 
@@ -12382,6 +12507,8 @@ pub const Core = struct {
         if (self.shell_upload) |op| op.link_lost = true;
         self.invalidateComposerLocked();
         self.leaveFocusTold(false);
+        // With the code that is no reason for the remote being down.
+        _ = self.dropHeldInput("not_connected", "the connection ended");
         // A request that another thread waits for ends: no answer comes on a new link.
         self.lock.signal();
         // A new link takes no tunnel block.

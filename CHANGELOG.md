@@ -7,6 +7,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Fixed
 
 - The first letter typed right after New Tab or New Session is no longer lost when it comes just before the new tab is drawn.
+- What you type before a new tab has opened goes to that tab, not the one before it. If it does not open within 2 seconds, the text is dropped and you are told.
 
 ## 2.58.1 - 2026-12-23
 

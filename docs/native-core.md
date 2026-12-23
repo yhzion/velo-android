@@ -8,7 +8,7 @@ file-disjoint. Every file imports only what its row lists.
 | Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig`, `native/src/sys/Dots.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`, `sidebar/RemoteTap.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Reorder.zig`, `sidebar/Folds.zig`, `sidebar/TabSwipe.zig`, `audio/KeyStream.zig`, `audio/KeyGate.zig`, `audio/KeySynth.zig`, `audio/KeyMixer.zig` (relative), `pane`, `c`, `jni_c`, std |
 | Net | `native/src/net/Conn.zig`, `net/WebSocket.zig`, `net/Endpoint.zig`, `net/Ports.zig`, `net/Reach.zig`, `net/Lookup.zig`, `net/test_net.zig`, `net/test_reach.zig` | std only |
 | Model | `native/src/rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `rex/Tokens.zig`, `rex/test_model.zig`, `rex/testdata/*` | std only |
-| Core | `native/src/rex/Core.zig`, `rex/DataStream.zig`, `rex/PaneMove.zig`, `rex/PaneReply.zig`, `rex/test_core.zig`, `rex/test_size_rules.zig`, `native/src/probe.zig` | `net/*`, `rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `pane` (named module), std |
+| Core | `native/src/rex/Core.zig`, `rex/DataStream.zig`, `rex/HeldInput.zig`, `rex/PaneMove.zig`, `rex/PaneReply.zig`, `rex/test_core.zig`, `rex/test_size_rules.zig`, `native/src/probe.zig` | `net/*`, `rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `pane` (named module), std |
 | Input | `native/src/input/*.zig` (`input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`; `KeyFeel.zig` reads `KeyLayout.zig` and `KeyStroke.zig` relatively, `KeySound.zig` those two, `KeyFeel.zig` and `audio/KeySynth.zig`, `TypingFeel.zig` `KeyStroke.zig` and `audio/KeyGate.zig`) | each other (relative), `audio/KeySynth.zig` and `audio/KeyGate.zig` (relative), std |
 | Sidebar | `native/src/sidebar/*.zig` (`sidebar/RemoteTap.zig`, `sidebar/Reorder.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Folds.zig`, `sidebar/TabSwipe.zig`) | std only |
 | Audio | `native/src/audio/*.zig`: the key sounds (`audio/KeySynth.zig`, `audio/KeyMixer.zig`, `audio/KeyQueue.zig`, `audio/KeyPlayer.zig`, `audio/KeyGate.zig`) and their AAudio output (`audio/KeyStream.zig`) | each other (relative), std; `audio/KeyStream.zig` also `input/KeyFeel.zig` and `input/KeyStroke.zig` (relative), `sys/jni.zig` (logcat) and `pane` (its thread's name) |
@@ -22,7 +22,7 @@ every root that needs Core sits in `src/` and imports `rex/Core.zig` relatively:
 `src/jni.zig` (the library), `src/probe.zig` (host executable), `src/tests.zig` (host test
 root importing the tests of net/ (`test_net.zig`, `test_reach.zig`, `test_endpoint.zig`, `test_tls.zig`,
 `TlsClient.zig`), rex/ (`test_model.zig`, `Tokens.zig`, `test_core.zig`, `test_size_rules.zig`, `Download.zig`, `TabMetadata.zig`,
-`Balance.zig`, `FloatMove.zig`, `FloatResize.zig`, `PaneMove.zig`, `PaneReply.zig`, `Tunnel.zig`), the pure parts of `sys/ssh.zig`, `sys/tailnet.zig` and
+`Balance.zig`, `FloatMove.zig`, `FloatResize.zig`, `HeldInput.zig`, `PaneMove.zig`, `PaneReply.zig`, `Tunnel.zig`), the pure parts of `sys/ssh.zig`, `sys/tailnet.zig` and
 `sys/shake.zig`, `sys/Dots.zig`, input/ (`RailSide.zig`, `DoubleTap.zig`, `RailShake.zig`, `KeyLayout.zig`, `KeyStroke.zig`, `KeyFeel.zig`, `KeySound.zig`, `TypingFeel.zig`), `jni_rail.zig`,
 sidebar/ (`RemoteTap.zig`, `RemoteIcon.zig`, `Reorder.zig`, `Folds.zig`, `TabSwipe.zig`), and audio/ (`KeySynth.zig`, `KeyMixer.zig`, `KeyQueue.zig`,
 `KeyPlayer.zig`, `KeyGate.zig`, the pure part of `KeyStream.zig`)). The term
@@ -1497,6 +1497,27 @@ Behaviour:
   is lost (#602, below) is told as a lost view request is: `no_answer` for the shown
   session while no view is held, and it stays selected; nothing for one that is not shown.
   One notice at most a turn: an attach and a view request lost at once say it once.
+
+### Input for a tab on its way (#1353)
+
+Until the server has made the tab `newWindow` asked for, the tab before is on screen and has the focus. A letter typed at once
+ran in that tab's shell, and the rest in the new one. So the core holds what is typed from the intent on (`Core.held_input`, the
+rules in `rex/HeldInput.zig`) and sends it to the new tab.
+
+- Held are `key`, `sendText` and `paste` for the pane that had the focus when the tab was asked for, and for the pane that has it
+  now: the new tab's own may be shown before the answer names the tab, and what the app types there must not pass what is held.
+  Input for another pane goes at once. So does a key let go whose press came before the intent.
+- It goes to the tab whose id the answer named, once a view shows it, in the order it was typed and before anything the app sends
+  there itself (`settleHeldInput`). It is kept as events, not bytes: the new terminal's modes decide how each is written, and a
+  paste of several lines it does not take as a paste is refused with `paste_needs_confirm`, as any other.
+- The app gets the state that names the tab a moment after the core has it, and sends what is typed meanwhile to the pane before.
+  Until `hold_ms` is over that goes to the new pane as well, while the new pane has the focus (`HeldInput.arrived`).
+- It never goes to the tab before. When the server refuses the tab, when the tab is not there within `HeldInput.hold_ms` (two
+  seconds) of the intent, when the link ends, or when another new tab is asked for first, it is dropped and an error says so.
+  With nothing held nothing is said. After that the pane on screen takes its input again.
+- Picking a tab, a pane or a session, and every intent that makes or closes one, ends the holding (`leaveHeldInput`): input from
+  there on goes where it is addressed. What is held already still waits for its tab.
+- Only `newWindow` holds input. A split, a floating pane and a new session do not.
 
 ### Creates and their keys (#796)
 

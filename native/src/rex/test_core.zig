@@ -31696,3 +31696,269 @@ test "live: a pane of another host has its port forwarded and its upload made th
     defer gpa.free(uploaded);
     try testing.expect(std.mem.startsWith(u8, uploaded, "{\"status\":\"ok\",\"path\":"));
 }
+
+// ------------------------------------------- what is typed for a tab on its way (#1353)
+
+/// `newWindow` of a core that shows `block:t`, whose shell said where it is: the id of the `session.new_window`.
+fn askTab(core: *Core) !u64 {
+    core.command("{\"op\":\"newWindow\"}");
+    try answer(core, try requestId(core, pwd_method, "\"" ++ term_block ++ "\""), "{}");
+    return requestId(core, protocol.methods.newWindow, "\"session:a\"");
+}
+
+const tab_made = "{\"window_id\":\"window:n\",\"block_ids\":[\"block:n\"]}";
+const old_tab: Tab = .{ .window = "window:w", .blocks = &.{term_block}, .focused = term_block };
+const new_tab: Tab = .{ .window = "window:n", .blocks = &.{"block:n"}, .focused = "block:n" };
+
+/// The server's view of `session:a` changed: `tabs`, with `active` shown.
+fn tabsChanged(core: *Core, a: std.mem.Allocator, revision: i64, active: []const u8, tabs: []const Tab) !void {
+    try sessionEvent(core, "session:a", "session_view_changed", try std.fmt.allocPrint(a, "{{\"revision\":{d}}}", .{revision}));
+    try answer(core, (try pendingId(core, .view)) orelse return error.NoViewRequest, try tabsView(a, "session:a", revision, active, tabs, true));
+}
+
+/// Everything written to the terminal `block`, each write answered so that the next one goes.
+fn typedInto(core: *Core, a: std.mem.Allocator, block: []const u8) ![]const u8 {
+    const needle = try std.fmt.allocPrint(a, "\"block_id\":\"{s}\"", .{block});
+    var answered: usize = 0;
+    while (queuedFor(core, terminal_write, block) > answered) : (answered += 1) {
+        try answer(core, try requestId(core, terminal_write, needle), "{}");
+    }
+    core.lock.lock();
+    defer core.lock.unlock();
+    var all: std.ArrayList(u8) = .empty;
+    for (core.outbox.items) |text| {
+        if (std.mem.find(u8, text, terminal_write) == null or std.mem.find(u8, text, needle) == null) continue;
+        const start = (std.mem.find(u8, text, "\"data\":\"") orelse continue) + 8;
+        try all.appendSlice(a, text[start..std.mem.findScalarPos(u8, text, start, '"').?]);
+    }
+    return all.items;
+}
+
+test "Core: what is typed after New Tab goes to the tab once it is there, in order (#1353)" {
+    // The answer that names the tab and the view that shows it come in either order.
+    for ([_]bool{ true, false }) |answer_first| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const core = try withTerminal(&recorder, me);
+        defer core.destroy();
+
+        core.command("{\"op\":\"newWindow\"}");
+        // Before the pane said where it is, before the tab is asked for, and before it is there.
+        try testing.expect(core.sendText(term_block, "l"));
+        try answer(core, try requestId(core, pwd_method, "\"" ++ term_block ++ "\""), "{}");
+        const made = try requestId(core, protocol.methods.newWindow, "\"session:a\"");
+        try testing.expect(core.sendText(term_block, "s"));
+        core.key(term_block, 66, 0, 0, 0, 0); // KEYCODE_ENTER
+        core.key(term_block, 66, 0, 0, 1, 0);
+        if (answer_first) try answer(core, made, tab_made);
+        try testing.expect(core.sendText(term_block, "p"));
+        try testing.expectEqual(@as(usize, 0), queued(core, terminal_write));
+
+        try tabsChanged(core, a, 2, "window:n", &.{ old_tab, new_tab });
+        // The app types to the new pane as soon as the state names it: after what was held.
+        try testing.expect(core.sendText("block:n", "wd"));
+        if (!answer_first) try answer(core, made, tab_made);
+        try testing.expect(core.sendText("block:n", "!"));
+
+        try testing.expectEqualStrings("ls\\rpwd!", try typedInto(core, a, "block:n"));
+        try testing.expectEqualStrings("", try typedInto(core, a, term_block));
+        try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+        // Gone back to, the tab before takes its own input again.
+        core.command("{\"op\":\"selectWindow\",\"window\":\"window:w\"}");
+        try testing.expect(core.sendText(term_block, "q"));
+        try testing.expectEqualStrings("q", try typedInto(core, a, term_block));
+    }
+}
+
+test "Core: input the app still sends to the tab before, not knowing yet of the new one, goes to the new one (#1353)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+
+    try answer(core, try askTab(core), tab_made);
+    try tabsChanged(core, a, 2, "window:n", &.{ old_tab, new_tab });
+    // The state that names the tab is on its way to the app.
+    try testing.expect(core.sendText(term_block, "a"));
+    core.key(term_block, 66, 0, 0, 0, 0);
+    try testing.expect(core.paste(term_block, "b", false));
+    try testing.expect(core.sendText("block:n", "c"));
+    try testing.expectEqualStrings("a\\rbc", try typedInto(core, a, "block:n"));
+    try testing.expectEqualStrings("", try typedInto(core, a, term_block));
+
+    // Another client shows the tab before: what is typed there is its own.
+    try tabsChanged(core, a, 3, "window:w", &.{ old_tab, new_tab });
+    try testing.expect(core.sendText(term_block, "d"));
+    try testing.expectEqualStrings("d", try typedInto(core, a, term_block));
+    try tabsChanged(core, a, 4, "window:n", &.{ old_tab, new_tab });
+    // Two seconds on, nothing is sent elsewhere than it is addressed to, and nothing is said.
+    try testing.expect(core.watchLink(ds.nowMs(core.io) + 2_000) == .deliver);
+    try testing.expect(core.sendText(term_block, "e"));
+    try testing.expectEqualStrings("de", try typedInto(core, a, term_block));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a tab another client made meanwhile gets nothing of what was typed for ours (#1353)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+
+    const made = try askTab(core);
+    try testing.expect(core.sendText(term_block, "ls"));
+    const theirs: Tab = .{ .window = "window:x", .blocks = &.{"block:x"}, .focused = "block:x" };
+    try tabsChanged(core, a, 2, "window:w", &.{ old_tab, theirs });
+    try answer(core, made, tab_made);
+    try testing.expectEqual(@as(usize, 0), queued(core, terminal_write));
+    try tabsChanged(core, a, 3, "window:n", &.{ old_tab, theirs, new_tab });
+    try testing.expectEqualStrings("ls", try typedInto(core, a, "block:n"));
+    try testing.expectEqualStrings("", try typedInto(core, a, "block:x"));
+}
+
+test "Core: what was typed for a tab the server refused is dropped, and that is told once (#1353)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+
+    const made = try askTab(core);
+    try testing.expect(core.sendText(term_block, "rm x"));
+    try answerError(core, made, "internal");
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try testing.expectEqualStrings("internal", recorder.errors.items[0]);
+    try testing.expectEqualStrings("no; what you typed for the new tab was not sent", recorder.messages.items[0]);
+    try testing.expectEqual(@as(usize, 0), queued(core, terminal_write));
+    // The next letter is for the pane on screen again.
+    try testing.expect(core.sendText(term_block, "a"));
+    try testing.expectEqualStrings("a", try typedInto(core, a, term_block));
+
+    // With nothing typed, the server's word stands alone.
+    try answerError(core, try askTab(core), "internal");
+    try testing.expectEqual(@as(usize, 2), recorder.errors.items.len);
+    try testing.expectEqualStrings("no", recorder.messages.items[1]);
+}
+
+test "Core: a tab not there two seconds after New Tab gets nothing typed before (#1353)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+
+    const before = ds.nowMs(core.io);
+    const made = try askTab(core);
+    try testing.expect(core.sendText(term_block, "ls"));
+    const after = ds.nowMs(core.io);
+    // The writer wakes for it.
+    try testing.expect(core.watchLink(after).wait <= 2_000);
+    try testing.expect(core.watchLink(before + 1_999) == .wait);
+    try testing.expect(core.watchLink(after + 2_000) == .deliver);
+    core.command("{\"op\":\"unknown\"}"); // As the writer's turn does, a core call hands the notes over.
+    try testing.expectEqualStrings("new_tab_late", recorder.errors.items[0]);
+    try testing.expectEqualStrings("the new tab did not open in time; what you typed for the new tab was not sent", recorder.messages.items[0]);
+
+    try testing.expect(core.sendText(term_block, "a"));
+    try answer(core, made, tab_made);
+    try tabsChanged(core, a, 2, "window:n", &.{ old_tab, new_tab });
+    try testing.expectEqualStrings("a", try typedInto(core, a, term_block));
+    try testing.expectEqualStrings("", try typedInto(core, a, "block:n"));
+}
+
+test "Core: a pane or tab picked while a new tab is on its way takes the keys from there on (#1353)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTwoTerminals(&recorder);
+    defer core.destroy();
+
+    const made = try askTab(core);
+    try testing.expect(core.sendText(term_block, "ls"));
+    // A pane that did not have the focus is written to at once: only what the focused pane gets waits.
+    try testing.expect(core.sendText("block:u", "u"));
+    try testing.expectEqualStrings("u", try typedInto(core, a, "block:u"));
+    core.command("{\"op\":\"focus\",\"block\":\"" ++ term_block ++ "\"}");
+    try testing.expect(core.sendText(term_block, "a"));
+    try testing.expectEqualStrings("a", try typedInto(core, a, term_block));
+
+    // What was typed before is still the new tab's.
+    try answer(core, made, tab_made);
+    try tabsChanged(core, a, 2, "window:n", &.{ .{ .window = "window:w", .blocks = &.{ term_block, "block:u" }, .focused = term_block }, new_tab });
+    try testing.expectEqualStrings("ls", try typedInto(core, a, "block:n"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a second New Tab before the first is there says what the first will not get (#1353)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+
+    const first = try askTab(core);
+    try testing.expect(core.sendText(term_block, "one"));
+    const second = try askTab(core);
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try testing.expect(core.sendText(term_block, "two"));
+    try answer(core, first, "{\"window_id\":\"window:x\",\"block_ids\":[\"block:x\"]}");
+    try answer(core, second, tab_made);
+    const x: Tab = .{ .window = "window:x", .blocks = &.{"block:x"}, .focused = "block:x" };
+    try tabsChanged(core, a, 2, "window:n", &.{ old_tab, x, new_tab });
+    try testing.expectEqualStrings("two", try typedInto(core, a, "block:n"));
+    try testing.expectEqualStrings("", try typedInto(core, a, "block:x"));
+}
+
+test "Core: a link that ends drops what was typed for the new tab, and says so (#1353)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+
+    _ = try askTab(core);
+    try testing.expect(core.sendText(term_block, "ls"));
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    core.command("{\"op\":\"unknown\"}");
+    // The code that is no reason for the remote being down.
+    try testing.expectEqualStrings("not_connected", recorder.errors.items[0]);
+    try testing.expectEqualStrings("the connection ended; what you typed for the new tab was not sent", recorder.messages.items[0]);
+}
+
+test "Core: a paste for a new tab goes by the paste rule of its own terminal (#1353)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+
+    bracketedPasteOn(core, term_block);
+    const made = try askTab(core);
+    try testing.expect(core.paste(term_block, "one", false));
+    // The new shell has not said yet that it takes lines as a paste: they are not run there unasked.
+    try testing.expect(core.paste(term_block, "two\nthree", false));
+    try answer(core, made, tab_made);
+    try tabsChanged(core, a, 2, "window:n", &.{ old_tab, new_tab });
+    try testing.expectEqualStrings("one", try typedInto(core, a, "block:n"));
+    try testing.expectEqualStrings("", try typedInto(core, a, term_block));
+    try testing.expectEqualStrings("paste_needs_confirm", recorder.errors.items[0]);
+}
