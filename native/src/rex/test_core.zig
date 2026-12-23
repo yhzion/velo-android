@@ -16684,8 +16684,12 @@ test "Core: a core that goes closes the blocks of its forwards first" {
     const t = try std.Thread.spawn(.{}, Destroyer.run, .{core});
     defer t.join();
     // Closing its link ends this client on the server: nothing would know the blocks as its own.
-    // The core is freed once the answer arrives: nothing reads it after.
-    try answerAsk(core, protocol.methods.closeBlock, "\"block_id\":\"block:fwd\"", "{\"block_id\":\"block:fwd\",\"revision\":2}");
+    // The core is freed once the answer arrives: nothing reads it after, so not `answer`, which checks it then.
+    const id = try waitAsk(core, protocol.methods.closeBlock);
+    try expectQueued(core, protocol.methods.closeBlock, "\"block_id\":\"block:fwd\"");
+    const closed = try std.fmt.allocPrint(testing.allocator, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{{\"block_id\":\"block:fwd\",\"revision\":2}}}}", .{id});
+    defer testing.allocator.free(closed);
+    core.receive(closed);
 }
 
 /// The id of the request `method` that another thread waits for, among several such.
