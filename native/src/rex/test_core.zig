@@ -30733,7 +30733,6 @@ test "Rex Blocks: Open File makes one split beside the pane it is given, with th
         const core = try withHosts(&recorder, protocol.block_ui_revision, &.{ own_pane, .{ .block = term_block } });
         defer core.destroy();
         try onScreen(core, true);
-        const others = core.outbox.items.len;
         try testing.expectEqual(@as(?anyerror, null), try runBlockOnce(core, try viewerRequest(a, case.path, case.side), viewer_listed, viewer_made));
         const create = try lastQueued(core, protocol.methods.newSplit);
         defer testing.allocator.free(create);
@@ -30747,8 +30746,11 @@ test "Rex Blocks: Open File makes one split beside the pane it is given, with th
         const key = try queuedKey(core, protocol.methods.newSplit);
         defer testing.allocator.free(key);
         try testing.expectEqual(@as(usize, protocol.create_key_len), key.len);
-        // The list and the split, and nothing at the end of the run: the pane is the session's.
-        try testing.expectEqual(others + 2, core.outbox.items.len);
+        // One split, and nothing at the end of the run: the pane is the session's. Not every message
+        // counts: the shown panes ask for their streams in their own time.
+        try testing.expectEqual(@as(usize, 1), queued(core, protocol.methods.newSplit));
+        for ([_][]const u8{ protocol.methods.newBlock, protocol.methods.newWindow, protocol.methods.closeBlock }) |method|
+            try testing.expectEqual(@as(usize, 0), queued(core, method));
     }
 }
 
