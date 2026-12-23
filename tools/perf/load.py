@@ -11,7 +11,7 @@
   load.py file PATH SECONDS LINES_PER_S     the lines of a text file, looped
   load.py title SECONDS HZ                  OSC 0 title changes and nothing else
   load.py ansi SECONDS LINES_PER_S COLS     half the time words in colors of their own, half the
-                                            time the whole screen painted again 10 times a second
+                                            time every row but the last painted again 10 times a second
 """
 import random
 import shutil
@@ -85,7 +85,8 @@ def colored(cols):
 
 
 def repaint(cols, rows):
-    """The whole screen painted again, as a full-screen program does it."""
+    """Every row but the last painted again, as a full-screen program does it. The line break that
+    `paced` adds would scroll the screen from the last row."""
     body = "\r\n".join(f"\x1b[K{colored(cols)}" for _ in range(rows - 1))
     return f"\x1b[?25l\x1b[H{body}\x1b[?25h"
 

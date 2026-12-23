@@ -1038,8 +1038,9 @@ pub const Pane = struct {
         // because Ghostty applies the default only while the cursor follows it.
         self.applyCursorStyleLocked();
         self.bump();
-        // Refresh a live search immediately on alternate-screen switch, else throttled to at most
-        // every `search_sync_interval_ns` so eviction or in-place overwrites do not paint stale cells.
+        // Refresh a live search immediately when the write ends on the other screen, else throttled
+        // to at most every `search_sync_interval_ns` so eviction or in-place overwrites do not paint
+        // stale cells. A write that switches the screen and back counts as an overwrite.
         if (self.opt_search.active) {
             self.syncOptSearchOnWriteLocked(screen_changed);
         } else {

@@ -3467,7 +3467,7 @@ test "find refreshes hit coordinates on resize, alt-screen switch, and throttled
     try std.testing.expectEqual(@as(usize, 0), pane.search_hits.items.len);
 }
 
-test "a live search is right after one write that switches the screen and back (#1318)" {
+test "find counts what each screen holds after one write that switched the screen and back (#1318)" {
     for ([_]u32{ 0, P.search_opt_case }) |options| {
         const pane = try newPane();
         defer pane.destroy();
@@ -3481,7 +3481,8 @@ test "a live search is right after one write that switches the screen and back (
         try std.testing.expectEqual(@as(usize, 1), pane.search_hits.items.len);
         try std.testing.expectEqual(@as(u32, 1), (try findCompleteOpts(pane, "needle", 0, 0, options)).count);
 
-        // From the alternate screen to the primary, which gets a second match, and back.
+        // From the alternate screen to the primary, which gets a second match, and back. The old
+        // highlight may stay until this `find`, as after any overwrite.
         pane.write("\x1b[?1049h\x1b[Hneedle needle");
         try std.testing.expectEqual(@as(u32, 2), (try findCompleteOpts(pane, "needle", 0, 0, options)).count);
         pane.write("\x1b[?1049l\r\nneedle\x1b[?1049h");

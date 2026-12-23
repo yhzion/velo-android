@@ -860,8 +860,8 @@ pub const RexMessage = union(enum) {
 };
 pub const Sink = struct {
     ctx: *anyopaque,
-    /// Bytes of program output (Rex APCs with the channel nonce removed). The output of one
-    /// chunk between two messages comes in one call, whatever escape sequences are in it.
+    /// Bytes of program output (Rex APCs with the channel nonce removed). One chunk's output
+    /// comes in one call, split only at a Rex message, at another `ESC _` and at a last ESC.
     bytes: *const fn (ctx: *anyopaque, data: []const u8) void,
     message: *const fn (ctx: *anyopaque, msg: RexMessage) void,
 };

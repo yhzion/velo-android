@@ -44,7 +44,7 @@ Each scene starts from a cold start of the app, so the glyph atlases start empty
 | `ko2350` | 8 s of random common Hangul, 30 lines a second | glyph atlas misses |
 | `prose` | 8 s of Korean text, 30 lines a second | misses as a document has them |
 | `ascii` | 8 s of random ASCII, 30 lines a second | the steady state |
-| `ansi` | 4 s of words in colors of their own, 30 lines a second, then 4 s of the whole screen painted again, 10 times a second | output full of escape sequences |
+| `ansi` | 4 s of words in colors of their own, 30 lines a second, then 4 s of every row but the last painted again, 10 times a second | output full of escape sequences |
 | `textsize` | Text Size Larger, then Reset | every glyph drawn again |
 | `title` | 30 title changes a second for 8 s | state delivery and Compose |
 | `overview` | the tab overview, four swipes each way | the overview's frames |
@@ -484,7 +484,7 @@ each in turn, a pane of 95 columns and 14 rows, the server reached over HTTP thr
 | Main-thread frames over 16.7 ms | 2, 2, 2, 2 | 2, 2, 2, 2 |
 
 - `ascii`, which has no escape sequences, is the control: data thread CPU 106 and 106 ms, render
-  thread CPU 1839 and 1801 ms.
+  thread CPU 1838 and 1800 ms.
 - The saving is processor time. The main thread's frames did not change, and the longest waits and
   locks of the two builds overlap from run to run.
 - A TLS connection was not measured.

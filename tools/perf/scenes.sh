@@ -7,8 +7,8 @@
 #   ko2350        8 s of random common Hangul, 30 lines a second (glyph atlas misses)
 #   prose         8 s of Korean text, 30 lines a second ($VELO_PERF_TEXT, or `load.py prose`)
 #   ascii         8 s of random ASCII, 30 lines a second (the atlas has it after a few lines)
-#   ansi          4 s of colored words, 30 lines a second, then 4 s of the whole screen painted
-#                 again 10 times a second (output full of escape sequences)
+#   ansi          4 s of colored words, 30 lines a second, then 4 s of every row but the last
+#                 painted again 10 times a second (output full of escape sequences)
 #   textsize      Text Size Larger, then Reset, from the pane menu (every glyph drawn again)
 #   title         30 title changes a second for 8 s and nothing else (state and redraw path)
 #   overview      the tab overview: four swipes each way, then back to a tab
