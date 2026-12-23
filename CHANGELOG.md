@@ -8,6 +8,13 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - Web links in the message a host sends while its SSH login waits can be tapped, and Open opens the message's only https address in the browser.
 
+### Fixed
+
+- A Rex pairing link opened from another app no longer does nothing: Velo says that it cannot pair with it yet, and what to do instead. A tap on one in the terminal says the same.
+- A tap on a path such as /home/My Docs/a.txt finds all of it, not one side of the space. A name in small letters, such as my docs, is still cut there unless the path is in quotes.
+
+## 2.57.1 - 2026-12-23
+
 ### Changed
 
 - Panes that print colored text or run a full-screen program use less processor time.
@@ -15,8 +22,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Fixed
 
-- A Rex pairing link opened from another app no longer does nothing: Velo says that it cannot pair with it yet, and what to do instead. A tap on one in the terminal says the same.
-- A tap on a path such as /home/My Docs/a.txt finds all of it, not one side of the space. A name in small letters, such as my docs, is still cut there unless the path is in quotes.
+- Tab icons in the sidebar and in Activity no longer sit too low in their row. In the sidebar, the icon of a tab with four or more panes stays a little below the middle.
 
 ## 2.57.0 - 2026-12-23
 
