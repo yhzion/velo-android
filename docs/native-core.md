@@ -3844,9 +3844,12 @@ A host may write a message while its SSH login waits, such as the page where the
 it. The dialog that shows it asks `hostLinks(message)` which parts of it may be tapped (#1328).
 `find` lists the URLs that `term/Links.zig` finds in the text (`nextUrl`) and keeps the ones
 `UrlOpen.read` calls a web link: `http` and `https`, no user name before the host, no loopback, no
-host beyond ASCII. An address that goes on after its last link character is no link: one before "…"
-(`hostNoticeText` ends a long message with it), and one with a letter beyond ASCII in its host. The
-result is a list of Ints: the place of the link that the Open button opens, or -1, then each link's
+host beyond ASCII. An address that goes on after its last link character is no link, as a tap would
+open only a part of it (`isCut`): one before "…" (`hostNoticeText` ends a long message with it), before
+a letter with a mark, a Greek or a Cyrillic one (`/café`), before other text beyond ASCII whose word
+holds a mark of an address or an ASCII letter or digit, and before an ASCII mark that a letter, a digit
+or `/` follows (`/a|b`). Korean written right after an address (`https://example.org에서`) leaves it a
+link. The result is a list of Ints: the place of the link that the Open button opens, or -1, then each link's
 start and end in UTF-16 units. Open is for a message whose only `https` address is a link. Tests in
 the file (`zig build test -Dtest-filter=HostLinks`); the JVM tests' `ShadowVeloCore` answers only
 the messages of its `stand_in` rows, which those tests check against the rule.

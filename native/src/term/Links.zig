@@ -8,6 +8,15 @@
 //! it (`findSpaced`). Nothing here checks that a path exists: the caller asks the machine the
 //! terminal runs on.
 const std = @import("std");
+const builtin = @import("builtin");
+
+/// The bytes read for paths that hold spaces. Only tests count them: a line can hold 26,000 bytes,
+/// and a finger that comes down waits for the answer.
+pub var looked: usize = 0;
+
+fn look(bytes: usize) void {
+    if (builtin.is_test) looked += bytes;
+}
 
 pub const Kind = enum {
     /// A URL to open as it is: web, mail, or a scheme another app handles.
@@ -35,11 +44,10 @@ pub const Match = struct {
 /// The link around the byte `at` of `text`, if any.
 pub fn find(text: []const u8, at: usize) ?Match {
     if (at >= text.len) return null;
-    if (findSpaced(text, at)) |m| return m;
-    const run = runAround(text, at) orelse return null;
+    const run = runAround(text, at) orelse return findSpaced(text, at); // on a space
     if (findUrl(text, run, at)) |m| return m;
     if (findLoopback(text, run, at)) |m| return m;
-    return findPath(text, run, at);
+    return findSpaced(text, at) orelse findPath(text, run, at);
 }
 
 /// The first URL with a scheme in `text` at or after the byte `from`, for a text whose links are
@@ -289,11 +297,17 @@ fn isExtension(ext: []const u8) bool {
     return letter;
 }
 
+/// The longest path with spaces, in bytes, as macOS has it. Every search for one ends there, so that
+/// a long line of hostile text is not read again for each of its words.
+const max_spaced = 1024;
+
 /// The path around `at` that holds spaces: one between quotes (`quotedPath`), or one that goes on
 /// after a space (`joinedPath`). Null for a path without a space, which `findPath` reads.
 fn findSpaced(text: []const u8, at: usize) ?Match {
     var from: usize = 0;
     while (nextRun(text, from)) |run| : (from = run.end) {
+        if (run.start > at) break;
+        if (run.end + max_spaced < at) continue;
         const m = quotedPath(text, run.start) orelse joinedPath(text, run) orelse continue;
         if (at >= m.start and at < m.end) return m;
     }
@@ -313,7 +327,12 @@ fn joinedPath(text: []const u8, run: Run) ?Match {
         if (text[i] == '=' or text[i] == ',') start = i + 1;
     }
     while (start < run.end and (text[start] == '(' or text[start] == '[')) start += 1;
+    if (!isRooted(text[start..run.end]) or run.end - start > max_spaced) return null;
+    if (run.end == text.len or text[run.end] != ' ') return null;
+    look(run.end - start);
     if (trimEnd(text, start, run.end) != run.end or isArgument(text[0..start])) return null;
+    // A path inside an address: `https://x.com/login?next=/app/Home`.
+    if (findUrl(text, run, start) != null or findLoopback(text, run, start) != null) return null;
 
     var end = run.end;
     var before = nameOf(text[start..end]);
@@ -321,7 +340,8 @@ fn joinedPath(text: []const u8, run: Run) ?Match {
     var found: ?Match = null;
     while (mayGoOn(text[start..end]) and isName(before) and end < text.len and text[end] == ' ') {
         const word = nextRun(text, end + 1) orelse break;
-        if (word.start != end + 1) break;
+        if (word.start != end + 1 or word.end - start > max_spaced) break;
+        look(word.end - start);
         const m = withPosition(text, start, trimEnd(text, start, word.end));
         const next = text[word.start..m.target_end];
         if (!goesOn(before, next)) break;
@@ -347,7 +367,9 @@ const path_commands = [_][]const u8{ "cp", "mv", "ln", "diff", "cmp", "rsync", "
 /// Whether the path after `text` is a command's argument, which another may follow: the word before
 /// it is an option or such a command.
 fn isArgument(text: []const u8) bool {
-    const line = std.mem.trimEnd(u8, text, " ");
+    const near = text[text.len -| max_spaced..];
+    look(near.len);
+    const line = std.mem.trimEnd(u8, near, " ");
     const word = line[if (std.mem.lastIndexOfScalar(u8, line, ' ')) |i| i + 1 else 0..];
     if (std.mem.startsWith(u8, word, "-") and hasLetter(word)) return true;
     for (path_commands) |c| if (std.mem.eql(u8, word, c)) return true;
@@ -359,8 +381,10 @@ const quotes = [_][2][]const u8{ .{ "\\\"", "\\\"" }, .{ "\"", "\"" }, .{ "'", "
 
 /// The path from `start` to the quote that closes the one right before it, when it holds a space.
 /// Quotes also hold commands and sentences: null for a word that starts as an argument does, for a
-/// character of the shell or of a pattern, and when the last word does not end a path.
+/// word in small letters that may be one (`mayBeArgument`), for a character of the shell or of a
+/// pattern, and when the last word does not end a path.
 fn quotedPath(text: []const u8, start: usize) ?Match {
+    if (!isRooted(text[start..])) return null;
     const open, const close = for (quotes) |q| {
         if (std.mem.endsWith(u8, text[0..start], q[0])) break q;
     } else return null;
@@ -368,7 +392,9 @@ fn quotedPath(text: []const u8, start: usize) ?Match {
     if (start > open.len and isAlnum(text[start - open.len - 1])) return null;
     // A command: `sh -c '/home/me/build src/main.c'`.
     if (std.mem.endsWith(u8, text[0 .. start - open.len], " -c ")) return null;
-    const end = std.mem.indexOfPos(u8, text, start, close) orelse return null;
+    const near = text[start..@min(text.len, start + max_spaced + close.len)];
+    look(near.len);
+    const end = start + (std.mem.indexOf(u8, near, close) orelse return null);
     if (trimEnd(text, start, end) != end) return null;
     const m = withPosition(text, start, end);
     const path = text[start..m.target_end];
@@ -384,10 +410,31 @@ fn quotedPath(text: []const u8, start: usize) ?Match {
         if (word.len == 0 or std.mem.indexOfScalar(u8, "/~.", word[0]) != null) return null;
         // An option; a dash alone stands between two names.
         if (word[0] == '-' and word.len > 1) return null;
+        const only = space == null and std.mem.indexOfScalar(u8, path[0..i], ' ') == null;
+        if (mayBeArgument(nameOf(path[0..i]), word, only)) return null;
         capitals = capitals and isCapitalized(nameOf(path[0..i])) and isCapitalized(word);
     }
     // `'/c/Program Files'` is a folder; `'/home/me is missing'` is a sentence.
     return if (capitals or isFileName(word) or std.mem.indexOfScalar(u8, word, '/') != null) m else null;
+}
+
+/// Whether `word`, after the name `before` in quotes, may be a command's argument or a word of a
+/// sentence as well as the rest of the name. A word that starts as a name does (`startsName`) is the
+/// rest of it, and so is one after a capital: `My docs/a.txt`. Without a capital nothing tells
+/// `my file.txt` from `run file.txt`: the `only` word after a space counts as a file's own name, but
+/// one in a folder only after a single letter, which names no program: `b c/d.txt`, not
+/// `run dist/server.js`.
+fn mayBeArgument(before: []const u8, word: []const u8, only: bool) bool {
+    if (startsName(word) or word[0] == '-' or word[0] == '[') return false;
+    if (std.mem.indexOfScalar(u8, word, '/') == null) return !(hasCapital(before) or (only and isFileName(word)));
+    // `Makefile is older than src/a.c`: the capital must stand right before the word.
+    const last = before[if (std.mem.lastIndexOfScalar(u8, before, ' ')) |i| i + 1 else 0..];
+    return !(hasCapital(last) or (only and before.len == 1));
+}
+
+fn hasCapital(text: []const u8) bool {
+    for (text) |b| if (std.ascii.isUpper(b)) return true;
+    return false;
 }
 
 /// Whether a path between quotes may hold all of `path`: no mark of the shell, of a pattern or of
@@ -405,13 +452,12 @@ fn isQuotable(path: []const u8) bool {
 }
 
 /// Folders of programs: what follows a program's path is its argument.
-const program_folders = [_][]const u8{ "bin", "sbin", "libexec", "MacOS" };
+const program_folders = [_][]const u8{ "bin", ".bin", "sbin", "libexec", "MacOS" };
 
 /// Whether a space after `path` can stand inside its last name: the path is from the root or the
 /// home folder, and that name is no file with an extension and no program.
 fn mayGoOn(path: []const u8) bool {
-    if (std.mem.startsWith(u8, path, "//")) return false; // a comment
-    if (!std.mem.startsWith(u8, path, "/") and !std.mem.startsWith(u8, path, "~/")) return false;
+    if (!isRooted(path)) return false;
     const name = nameOf(path);
     const folder = path[0 .. path.len - name.len - 1];
     // One name below the root is rather an option or a route: `/F Makefile.vc`.
@@ -420,12 +466,36 @@ fn mayGoOn(path: []const u8) bool {
     return !isExtension(extensionOf(name));
 }
 
+/// Whether `path` starts at the root or in the home folder, and is no comment (`//`).
+fn isRooted(path: []const u8) bool {
+    return (std.mem.startsWith(u8, path, "/") and !std.mem.startsWith(u8, path, "//")) or std.mem.startsWith(u8, path, "~/");
+}
+
+/// Korean particles that a sentence writes onto the name before them.
+const particles = [_][]const u8{ "에서", "에", "와", "과", "를", "을", "는", "은", "의", "로", "으로", "이", "가", "도", "만", "까지", "부터" };
+
+/// Whether `name` ends in a particle after another Hangul syllable: `프로젝트에서`. The next path
+/// follows it. A name can end in the same syllable (`회의`): then its space stays the end.
+fn hasParticle(name: []const u8) bool {
+    for (particles) |particle| {
+        if (!std.mem.endsWith(u8, name, particle)) continue;
+        const stem = name[0 .. name.len - particle.len];
+        if (stem.len < 3) continue;
+        const end = stem[stem.len - 3 ..];
+        if (end[0] & 0xF0 != 0xE0) continue; // not one letter of three bytes, as Hangul is
+        const last = std.unicode.utf8Decode(end) catch continue;
+        if (last >= 0xAC00 and last <= 0xD7A3) return true;
+    }
+    return false;
+}
+
 /// Whether `next`, one space after the name `before`, reads as the rest of that name and what is
 /// below it: `Docs/a.txt`.
 fn goesOn(before: []const u8, next: []const u8) bool {
     if (!isName(next)) return false;
     // A file's whole name without an extension: `Makefile`, `Dockerfile`.
     if (std.mem.endsWith(u8, before, "file")) return false;
+    if (hasParticle(before)) return false;
     if (std.mem.count(u8, next, "(") != std.mem.count(u8, next, ")")) return false;
     // The same name again is a second path: `Makefile Makefile.bak`, `Data Backup/Data.tar`.
     var names = std.mem.splitScalar(u8, next, '/');
@@ -458,12 +528,17 @@ fn isFileName(word: []const u8) bool {
     return ext.len >= 2 or (hasLetter(stem) and (stem.len >= 2 or name.len < word.len));
 }
 
-/// Whether `word` reads as a part of a name: it holds only what names hold, and starts with a
-/// capital, a digit, a letter beyond ASCII, whose case is not read, or a bracket (`(x86)`).
+/// Whether `word` reads as a part of a name: it holds only what names hold, and starts as one
+/// does: with a capital, a digit, a letter beyond ASCII, whose case is not read, or a bracket
+/// (`(x86)`).
 fn isName(word: []const u8) bool {
     for (word) |b| {
         if (b < 0x80 and !isAlnum(b) and std.mem.indexOfScalar(u8, "/-_.~+&()", b) == null) return false;
     }
+    return startsName(word);
+}
+
+fn startsName(word: []const u8) bool {
     return word.len > 0 and (word[0] >= 0x80 or word[0] == '(' or std.ascii.isUpper(word[0]) or std.ascii.isDigit(word[0]));
 }
 

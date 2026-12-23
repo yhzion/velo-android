@@ -401,8 +401,7 @@ test "a quoted path may hold spaces" {
     for ([_][2][]const u8{ .{ "\"", "\"" }, .{ "'", "'" }, .{ "`", "`" }, .{ "‘", "’" }, .{ "“", "”" } }) |q| {
         for ([_][]const u8{
             "/home/u/my notes.pdf",
-            "~/new folder/a",
-            "/path/to/test file/test.sh",
+            "~/New folder/a",
             "/Users/me/Screenshot 2026-12-23 at 10.15.22.png",
             "/music/Some Artist - A Title [Live].mp3",
             "/home/me/Doe, John/a.pdf",
@@ -416,7 +415,7 @@ test "a quoted path may hold spaces" {
         }
     }
     try expectWhole("\"/home/me/Sam's song.ogg\"", "/home/me/Sam's song.ogg", "/home/me/Sam's song.ogg");
-    try expectWhole("File \"/home/me/my docs/a.py:12\"", "/home/me/my docs/a.py:12", "/home/me/my docs/a.py");
+    try expectWhole("File \"/home/me/My docs/a.py:12\"", "/home/me/My docs/a.py:12", "/home/me/My docs/a.py");
     // Every byte between the quotes, and neither the quotes nor a word around them.
     try expectLinks("cat: '/home/me/My File.txt': No such file or directory", &.{"/home/me/My File.txt"});
     try expectLinks("  File \"/home/me/My Docs/app.py\", line 12, in <module>", &.{"/home/me/My Docs/app.py"});
@@ -450,7 +449,7 @@ test "a quoted command or sentence stays as it is without quotes" {
     // Quotes after `-c` hold a command, whatever its words look like.
     try expectLinks("sh -c '/home/me/build src/main.c'", &.{ "/home/me/build", "src/main.c" });
     try expectLinks("sh -c \"/home/me/build src/main.c\"", &.{ "/home/me/build", "src/main.c" });
-    try expectLinks("tar -xc '/home/me/my docs/a.txt'", &.{"/home/me/my docs/a.txt"});
+    try expectLinks("tar -xc '/home/me/My docs/a.txt'", &.{"/home/me/My docs/a.txt"});
     try expectLinks("say '/home/one.txt,/home/two.txt'", &.{ "/home/one.txt", "/home/two.txt" });
     try expectLinks("say '/home/me: no in.txt'", &.{ "/home/me", "in.txt" });
     try expectLinks("say '/home/me is missing'", &.{"/home/me"});
@@ -465,6 +464,119 @@ test "a quoted command or sentence stays as it is without quotes" {
     // The quotes tell no more than the words do: what they hold is read as without them.
     try expectWhole("say '/home/My Docs/a.txt is missing'", "/home/My Docs/a.txt", "/home/My Docs/a.txt");
     try expectWhole("say \"/home/My Docs/a.txt.\"", "/home/My Docs/a.txt", "/home/My Docs/a.txt");
+}
+
+test "words in small letters in quotes stay apart from a path, as a command's and a sentence's do" {
+    try expectLinks("\"/app/node_modules/.bin/eslint src/App.tsx\"", &.{ "/app/node_modules/.bin/eslint", "src/App.tsx" });
+    try expectLinks("\"/app/node_modules/.bin/eslint Config.json\"", &.{ "/app/node_modules/.bin/eslint", "Config.json" });
+    try expectLinks("\"~/.claude/hooks/format src/a.ts\"", &.{ "~/.claude/hooks/format", "src/a.ts" });
+    try expectLinks("\"/opt/node/run dist/server.js\"", &.{ "/opt/node/run", "dist/server.js" });
+    try expectLinks("\"/opt/node/run @scope/a.js\"", &.{ "/opt/node/run", "@scope/a.js" });
+    try expectLinks("'/etc/hosts is newer than docs/x.md'", &.{ "/etc/hosts", "docs/x.md" });
+    try expectLinks("'/etc/hosts is newer than Docs/x.md'", &.{ "/etc/hosts", "Docs/x.md" });
+    try expectLinks("'/etc/hosts and src/a.c'", &.{ "/etc/hosts", "src/a.c" });
+    try expectLinks("'/etc/nginx is missing nginx.conf'", &.{ "/etc/nginx", "nginx.conf" });
+    try expectLinks("'/home/me/Makefile is older than src/a.c'", &.{ "/home/me/Makefile", "src/a.c" });
+    try expectLinks("'/home/me/my docs/a.txt'", &.{ "/home/me/my", "docs/a.txt" });
+    try expectLinks("'/home/me/my file c/d.txt'", &.{ "/home/me/my", "c/d.txt" });
+    try expectLinks("'/opt/node/run 8080 app.js'", &.{ "/opt/node/run", "app.js" });
+    try expectLinks("'/srv/b c/D notes.txt'", &.{ "/srv/b", "c/D", "notes.txt" });
+    // A capital right before the word makes it one name, and so does one before a file's own name.
+    try expectLinks("'/home/me/My docs/a.txt'", &.{"/home/me/My docs/a.txt"});
+    try expectLinks("'/music/Queen - We are the champions.mp3'", &.{"/music/Queen - We are the champions.mp3"});
+    // No program is named with one letter.
+    try expectLinks("'/srv/b c/d.txt'", &.{"/srv/b c/d.txt"});
+}
+
+test "a Korean name with a particle ends its path" {
+    try expectLinks("/home/me/프로젝트에서 문서/설계.md를 고쳤습니다", &.{ "/home/me/프로젝트에서", "문서/설계.md" });
+    try expectLinks("~/문서/회의록과 보고서/a.md를", &.{ "~/문서/회의록과", "보고서/a.md" });
+    for ([_][]const u8{ "에서", "에", "와", "과", "를", "을", "는", "은", "의", "로", "으로", "이", "가", "도", "만", "까지", "부터" }) |particle| {
+        var buf: [128]u8 = undefined;
+        const first = try std.fmt.bufPrint(buf[64..], "~/문서/계획{s}", .{particle});
+        const text = try std.fmt.bufPrint(buf[0..64], "{s} 새것/a.md", .{first});
+        try expectLinks(text, &.{ first, "새것/a.md" });
+    }
+    for ([_][]const u8{
+        "~/내 문서/a.txt",
+        "~/문서/가 나/a.txt", // a syllable of its own is a name
+        "~/문서/漢이 나/a.txt",
+        "~/문서/éé이 나/a.txt",
+        "~/문서/계획 새것/a.txt",
+    }) |path| try expectLinks(path, &.{path});
+    // The quotes tell that it is one path.
+    try expectLinks("'~/문서/회의록과 보고서/a.md'", &.{"~/문서/회의록과 보고서/a.md"});
+}
+
+test "a path in an address is a part of the address, whatever follows a space" {
+    const next = "https://x.com/login?next=/app/Home";
+    try expectLinks(next ++ " Docs/a.txt", &.{ next, "Docs/a.txt" });
+    try expectLinks("https://x.com/maps/a,/b/C Docs/a.txt", &.{ "https://x.com/maps/a,/b/C", "Docs/a.txt" });
+    try expectLinks("localhost:3000/a?b=/app/Home Docs/a.txt", &.{ "localhost:3000/a?b=/app/Home", "Docs/a.txt" });
+    try expectNone(next ++ " Docs/a.txt", " Docs");
+}
+
+test "a long line of hostile text is not read again for each of its words" {
+    const line = 26_000;
+    for ([_][]const u8{
+        "\"id\":1234,\"name\":\"value\",",
+        "‘a ",
+        "‘/a ",
+        "\"/a ",
+        "'/a/b ",
+        "/a/B ",
+        "/a/B B/C ",
+        "/a/B C ",
+        "/a/B,",
+        "(",
+        "/a/B)",
+        "/a/B(C ",
+        "B ",
+        "\"/a b ",
+        "'/a/B C ",
+        "=/a/B C",
+        "/",
+        "/a/한글에 ",
+        " ",
+        "~/A/B ",
+        "\"/",
+    }) |part| for ([_][]const u8{ "", "-", "‘/a/B " }) |head| {
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(std.testing.allocator);
+        try text.appendSlice(std.testing.allocator, head);
+        while (text.items.len < line) try text.appendSlice(std.testing.allocator, part);
+        for ([_]usize{ 0, text.items.len / 2, text.items.len - 1 }) |i| {
+            Links.looked = 0;
+            _ = Links.find(text.items, i);
+            // Every word in reach reads the longest path once. Reading the line for each word takes 67,000,000.
+            std.testing.expect(Links.looked <= 600_000) catch |err| {
+                std.debug.print("{d} bytes read for \"{s}{s}…\" at {d}\n", .{ Links.looked, head, part, i });
+                return err;
+            };
+        }
+    };
+}
+
+test "a word that starts no path, or is too long for one, is not read for a path with spaces" {
+    const long = "/a/" ++ @as([2000]u8, @splat('b')) ++ " ";
+    for ([_][]const u8{ "\"id\":1234,\"name\":\"value\" ", "‘a ", "B ", "\"src/a ", long }) |part| {
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(std.testing.allocator);
+        for (0..8) |_| try text.appendSlice(std.testing.allocator, part);
+        for (0..text.items.len) |i| {
+            Links.looked = 0;
+            _ = Links.find(text.items, i);
+            try std.testing.expectEqual(0, Links.looked);
+        }
+    }
+}
+
+test "a path longer than any on a line is not looked for" {
+    const long = "/home/" ++ @as([500]u8, @splat('a')) ++ "/" ++ @as([500]u8, @splat('b'));
+    try expectLinks("'" ++ long ++ "/My File.txt'", &.{long ++ "/My File.txt"});
+    try expectLinks("'" ++ long ++ "/My Longer Name.txt'", &.{ long ++ "/My", "Name.txt" });
+    try expectLinks(long ++ "/My Docs/a.txt", &.{long ++ "/My Docs/a.txt"});
+    try expectLinks(long ++ "/My Docs/Older.txt", &.{ long ++ "/My", "Docs/Older.txt" });
 }
 
 test "quotes around more than one path leave its links as they were" {

@@ -287,6 +287,12 @@ class SshHostNoticeTest {
             press()
             assertEquals(what, listOf(ADDRESS), opened())
             later()
+            // The second tap selected the word under it, as in any text: a tap ends that first.
+            if (what == "the link") {
+                press()
+                assertEquals("the tap that ends the selection", emptyList<String>(), opened())
+                later()
+            }
             press()
             assertEquals("$what, later", listOf(ADDRESS), opened())
             later()
@@ -518,6 +524,21 @@ class SshHostNoticeTest {
             compose.waitForIdle()
             assertEquals(selected, copied())
         }
+    }
+
+    @Test fun aTapWhileTextIsSelectedOnlyEndsTheSelection() {
+        show(ONE_LINK)
+        val device = place(ONE_LINK, "device")
+        compose.onNodeWithText(ONE_LINK).performTouchInput { longClick(device) }
+        later()
+        tap(ONE_LINK, ADDRESS)
+        assertEquals("the tap that ends the selection", emptyList<String>(), opened())
+        later()
+        compose.onNodeWithText(ONE_LINK).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.C) } }
+        compose.waitForIdle()
+        assertEquals("nothing is selected any more", null, copied())
+        tap(ONE_LINK, ADDRESS)
+        assertEquals("the next one", listOf(ADDRESS), opened())
     }
 
     @Test fun aLongPressBesideAShortLineSelectsToo() {

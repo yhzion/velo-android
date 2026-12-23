@@ -25,6 +25,8 @@ import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.SelectionState
+import androidx.compose.foundation.text.selection.rememberSelectionState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -284,10 +286,11 @@ internal fun CodeBlock(text: String, modifier: Modifier = Modifier, textTag: Str
 /** A [CodeBlock] of a [text] with looks of its own; [under] lies under the text, from the same corner. */
 @Composable
 private fun CodeBlock(
-    text: AnnotatedString, modifier: Modifier, textModifier: Modifier, onTextLayout: (TextLayoutResult) -> Unit = {}, under: @Composable () -> Unit = {},
+    text: AnnotatedString, modifier: Modifier, textModifier: Modifier, selection: SelectionState = rememberSelectionState(),
+    onTextLayout: (TextLayoutResult) -> Unit = {}, under: @Composable () -> Unit = {},
 ) {
     val s = VeloTheme.sizes
-    SelectionContainer(modifier.fillMaxWidth().clip(rounded(VeloTheme.radii.tile)).background(VeloTheme.surface.glass)
+    SelectionContainer(selection, modifier.fillMaxWidth().clip(rounded(VeloTheme.radii.tile)).background(VeloTheme.surface.glass)
         .padding(horizontal = s.rowPadding, vertical = s.menuPadding)) {
         Box {
             under()
@@ -369,7 +372,7 @@ private fun HostNoticeDialog(q: SshQuestion, hide: () -> Unit) {
 
 /**
  * A host's [message], in a block where a tap on an address of [links] calls [open]: the finger comes down on it and
- * leaves it there. A long press selects, as in every [CodeBlock]. A screen reader gets the links as Compose's own
+ * leaves it there. A long press selects, as in every [CodeBlock], and the tap that ends a selection opens nothing. A screen reader gets the links as Compose's own
  * ([LinkAnnotation]); in the text drawn, those take every press on and near them, so that the address could not be
  * selected and a long press opened it. Keys reach each link while [canFocus] says so ([LinkKeyStop]).
  */
@@ -386,15 +389,17 @@ private fun HostMessage(message: String, links: List<HostLink>, canFocus: () -> 
     }
     var layout by remember(message) { mutableStateOf<TextLayoutResult?>(null) }
     fun linkAt(at: Offset) = layout?.let { text -> links.find { link -> (link.start until link.end).any { at in text.getBoundingBox(it) } } }
-    val taps = Modifier.pointerInput(links) {
+    val selection = rememberSelectionState()
+    val taps = Modifier.pointerInput(links, selection) {
         awaitEachGesture {
-            val pressed = linkAt(awaitFirstDown().position)
+            val down = awaitFirstDown().position
+            val pressed = if (selection.selectedTexts.isEmpty()) linkAt(down) else null
             // Null once the press selects or scrolls.
             val up = waitForUpOrCancellation()
             if (pressed != null && up != null && linkAt(up.position) == pressed) open(pressed)
         }
     }
-    CodeBlock(shown, Modifier, taps.semantics { text = spoken }, onTextLayout = { layout = it }) {
+    CodeBlock(shown, Modifier, taps.semantics { text = spoken }, selection, onTextLayout = { layout = it }) {
         layout?.let { text -> for (link in links) LinkKeyStop(text.getPathForRange(link.start, link.end), Modifier.keyFocusAfterTouch(canFocus)) { open(link) } }
     }
 }

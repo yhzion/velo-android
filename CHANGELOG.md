@@ -11,7 +11,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Fixed
 
 - A Rex pairing link opened from another app no longer does nothing: Velo says that it cannot pair with it yet, and what to do instead. A tap on one in the terminal says the same.
-- A tap on a path such as /home/My Docs/a.txt finds all of it, not one side of the space. A name in small letters, such as my docs, is still cut there unless the path is in quotes.
+- A tap on a path such as /home/My Docs/a.txt finds all of it, not one side of the space. A name in small letters, such as my docs/a.txt, is still cut there, in quotes too.
 
 ## 2.57.1 - 2026-12-23
 

@@ -27,7 +27,7 @@ pub fn find(gpa: std.mem.Allocator, message: []const u8) ![]i32 {
         const url = message[m.start..m.end];
         const start = units + try utf16Len(message[at..m.start]);
         const end = start + try utf16Len(url);
-        const opens = isWeb(url) and !isCut(message[m.end..]);
+        const opens = isWeb(url) and !isCut(message, m.start, m.end);
         if (std.ascii.startsWithIgnoreCase(url, "https:")) {
             if (secure) |first| {
                 if (!std.mem.eql(u8, first, url)) found.items[0] = none;
@@ -52,16 +52,43 @@ fn isWeb(url: []const u8) bool {
 
 const sentence_marks = ".,;:!?)]";
 
-/// Whether the address before `rest` goes on after it, so that a tap would open only a part of it.
-fn isCut(rest: []const u8) bool {
+/// Whether the address `message[start..end]` goes on after its last link character, so that a tap
+/// would open only a part of it. A guess: when unsure it is cut, and stays text.
+fn isCut(message: []const u8, start: usize, end: usize) bool {
+    const rest = std.mem.trimStart(u8, message[end..], sentence_marks);
+    if (rest.len == 0) return false;
+    if (std.ascii.isAscii(rest[0])) {
+        // `/wiki/한글2` ends before the 2; `/a|b/approve` before a mark that no link holds.
+        if (std.ascii.isAlphanumeric(rest[0])) return true;
+        if (std.ascii.isWhitespace(rest[0]) or rest.len == 1) return false;
+        if (!std.ascii.isAlphanumeric(rest[1]) and rest[1] != '/') return false;
+        // The mark closes what one right before the address opened: `<https://example.org/a>`.
+        const opening: u8 = if (rest[0] == '>') '<' else rest[0];
+        const quoted = std.mem.indexOfScalar(u8, "\"'`>", rest[0]) != null and start > 0 and message[start - 1] == opening;
+        return !quoted;
+    }
     // The pool ends a message of more than 8 KiB with "…" (`hostNoticeText`), as a host does with
     // an address it shortens.
-    if (std.mem.startsWith(u8, std.mem.trimStart(u8, rest, sentence_marks), "…")) return true;
-    // `Links` ends an address at a letter beyond ASCII, as Korean writes its particles onto one
-    // (`https://example.org에서`). Inside a host such a letter imitates another: `https://bаnk.example`.
-    if (rest.len == 0 or std.ascii.isAscii(rest[0])) return false;
-    const word = rest[0 .. std.mem.indexOfAny(u8, rest, " \n") orelse rest.len];
-    return std.mem.indexOfAny(u8, std.mem.trimEnd(u8, word, sentence_marks), "./:@") != null;
+    if (std.mem.startsWith(u8, rest, "…")) return true;
+    // `Links` ends an address at a letter beyond ASCII after an ASCII one: `/café`, or a letter that
+    // imitates another, `https://bаnk.example`. Korean, Japanese and Chinese write on after an
+    // address without a space (`https://example.org에서`), but then in their own letters alone.
+    const len = std.unicode.utf8ByteSequenceLength(rest[0]) catch return true;
+    if (rest.len < len or goesOnAddress(std.unicode.utf8Decode(rest[0..len]) catch return true)) return true;
+    const word = std.mem.trimEnd(u8, rest[0 .. std.mem.indexOfAny(u8, rest, " \t\r\n") orelse rest.len], sentence_marks);
+    for (word) |b| if (std.ascii.isAlphanumeric(b) or std.mem.indexOfScalar(u8, "./:@?=&#%", b) != null) return true;
+    return false;
+}
+
+/// Whether the character `cp` beyond ASCII, right after an address, belongs to it: no script that
+/// writes on without a space has it, or it does not show.
+fn goesOnAddress(cp: u21) bool {
+    return switch (cp) {
+        0x00AD, 0x200B...0x200F, 0x202A...0x202E, 0x2060...0x206F, 0xFEFF => true, // not seen
+        0x00C0...0x10FF, 0x1200...0x1FFF => true, // letters with marks, Greek, Cyrillic, and so on
+        0x2100...0x214F, 0xFF10...0xFF19, 0xFF21...0xFF3A, 0xFF41...0xFF5A, 0x1D400...0x1D7FF => true, // other forms of ASCII letters
+        else => false,
+    };
 }
 
 fn utf16Len(text: []const u8) !i32 {
@@ -162,6 +189,52 @@ test "a host's address that reads as another one stays text" {
     }) |message| try expectFound(message, &.{}, null);
     // A browser reads a backslash as a slash and goes to the first host, the one the link shows.
     try expectFound("https://bank.example\\@evil.example/a", &.{"https://bank.example"}, 0);
+}
+
+test "an address that goes on after a character no link holds stays text" {
+    for ([_][]const u8{
+        "https://example.org/approve?user=josé&code=1",
+        "https://example.org/café?code=12",
+        "https://example.org/café",
+        "https://bаnk", // a Cyrillic а
+        "https://example.org/aλ",
+        "https://example.org/Việt",
+        "https://example.org/a\u{301}b",
+        "https://example.org/a\u{200b}b",
+        "https://example.org/a\u{ff42}",
+        "https://example.org/a|b/approve",
+        "https://example.org/a'b/approve",
+        "https://example.org/a{b}/approve",
+        "https://example.org/a^/approve",
+        "https://example.org/a.|b",
+        "https://example.org/a\"b/approve",
+        "https://example.org/wiki/한글2?code=1",
+        "https://example.org/a에?code=1",
+        "https://example.org/a에=1",
+        "https://example.org/a에&b",
+        "https://example.org/a에#b",
+        "https://example.org/a에%20",
+        "https://example.org/a–b",
+        "https://example.org/a에?이름=값",
+        "https://example.org/a에&이름",
+        "https://example.org/a에#이름",
+        "https://example.org/a에%값",
+        "https://example.org/a에=값",
+        "https://example.org/a\u{200b}승인",
+        "https://example.org/a\u{202e}승인",
+        "see https://example.org/a\"b/approve",
+    }) |message| try expectFound(message, &.{}, null);
+    for ([_][]const u8{
+        "https://example.org/a에서 승인",
+        "https://example.org/a에서.",
+        "https://example.org/a👍",
+        "https://example.org/a\tb",
+        "https://example.org/a\r\nb",
+        "https://example.org/a | b",
+        "'https://example.org/a'/>",
+        "`https://example.org/a`b",
+        "<https://example.org/a>b",
+    }) |message| try expectFound(message, &.{"https://example.org/a"}, 0);
 }
 
 test "an address cut at the end of a host's message stays text" {
