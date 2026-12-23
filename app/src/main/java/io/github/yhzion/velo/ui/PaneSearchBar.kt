@@ -85,6 +85,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -117,6 +118,8 @@ internal const val SEARCH_SPINNER_DELAY_MS = 150L
 internal const val SEARCH_TICK_DELAY_MS = 120L
 internal const val SEARCH_IDLE_REFRESH_MS = 250L
 internal const val SEARCH_ANIM_MS = 150
+/** The letters of a pane's name that make the empty field's "Find in …" worth more than "Find". */
+private const val HINT_NAME_LETTERS = 3
 internal val SEARCH_NARROW_PANE_WIDTH = 264.dp
 
 /** The bit each search option sets in the mask handed to the native `paneFind` (#928). */
@@ -598,10 +601,13 @@ internal fun PaneSearchBarContent(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Box(Modifier.weight(1f).testTag("pane-search-query"), contentAlignment = Alignment.CenterStart) {
-                                        if (query.isEmpty()) {
+                                        // With no room for the start of the name, "Find" alone says more than "Find i…" (#1380).
+                                        if (query.isEmpty()) BoxWithConstraints(Modifier.clearAndSetSemantics {}) {
+                                            val measurer = rememberTextMeasurer()
+                                            val least = "Find in ${label.take(HINT_NAME_LETTERS)}…"
+                                            val fits = { words: String -> measurer.measure(words, fieldTextStyle, softWrap = false).size.width <= constraints.maxWidth }
                                             Text(
-                                                text = placeholder,
-                                                modifier = Modifier.clearAndSetSemantics {},
+                                                text = if (fits(placeholder) || fits(least)) placeholder else "Find",
                                                 style = fieldTextStyle,
                                                 color = overlay.secondary,
                                                 maxLines = 1,

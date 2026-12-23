@@ -3,7 +3,10 @@ package io.github.yhzion.velo.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -17,12 +20,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -93,14 +98,21 @@ class LargestTextTest {
             "Move Tab Forward", "Move Tab Backward", "Close Other Tabs…", "Remove Remote…", "Pane notifications…", EnterTabFullScreen)
         val name = "a-name-that-is-much-longer-than-the-menu"
         var room = 0f
+        var widest = 0f
         show {
             room = VeloTheme.sizes.menuPadding.value
-            MenuSurface {
-                for (command in commands) MenuItem(command, {}, Modifier.testTag(command))
-                MenuItem(name, {}, lines = 1)
+            widest = VeloTheme.sizes.menuWidth.value
+            // As wide a place as an open menu has, and an icon before the words, as most of them have.
+            Box(Modifier.padding(horizontal = VeloTheme.sizes.overlayMargin)) {
+                MenuSurface(Modifier.testTag("menu")) {
+                    for (command in commands) MenuItem(command, {}, Modifier.testTag(command), icon = Icons.Default.Search)
+                    MenuItem(name, {}, lines = 1)
+                }
             }
         }
         at(1f)
+        fun menu() = compose.onNodeWithTag("menu").getUnclippedBoundsInRoot().let { (it.right - it.left).value }
+        assertEquals("the menu is as wide as it was", widest, menu(), 0.5f)
         for (command in commands) {
             val row = compose.onNodeWithTag(command).getUnclippedBoundsInRoot()
             assertEquals("$command: one line at the usual size", 1, drawn(command).lineCount)
@@ -108,6 +120,7 @@ class LargestTextTest {
         }
         assertTrue("a name is cut to its line", drawn(name).cut())
         at(2f)
+        assertTrue("the menu keeps to its place: ${menu()}", menu() > widest && menu() <= 360f)
         for (command in commands) {
             assertTrue("$command is read whole", !drawn(command).cut())
             assertTrue("$command breaks between its words", !drawn(command).breaksAWord(command))
@@ -116,6 +129,27 @@ class LargestTextTest {
             assertTrue("$command has room above and under it: $row $words", (words.top - row.top).value >= room - 0.5f && (row.bottom - words.bottom).value >= room - 0.5f)
         }
         assertTrue("a name is cut to its line", drawn(name).cut())
+    }
+
+    @Test fun theFindBarSaysWhatItDoesWhereTheNameDoesNotFit() {
+        val label = mutableStateOf("zsh")
+        show {
+            Box(Modifier.width(300.dp)) {
+                PaneSearchBarContent("", PaneSearchState(), label.value, onQueryChange = {}, onPrev = {}, onNext = {}, onClose = {})
+            }
+        }
+        fun says(hint: String) = placed(hint).assertExists()
+        at(1f)
+        says("Find in zsh")
+        label.value = "a-name-that-is-much-longer-than-the-bar"
+        compose.waitForIdle()
+        // The start of a long name still says which pane.
+        says("Find in a-name-that-is-much-longer-than-the-bar")
+        at(2f)
+        compose.onNode(hasText("Find") and SemanticsMatcher("is placed") { it.layoutInfo.isPlaced }, useUnmergedTree = true)
+            .assertTextEquals("Find")
+        assertTrue("it is read whole", !drawn("Find").cut())
+        compose.onNodeWithContentDescription("Find in a-name-that-is-much-longer-than-the-bar").assertExists()
     }
 
     @Test fun composesTitleKeepsItsWordAndStandsBesideTheActionWhereBothFit() {

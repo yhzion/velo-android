@@ -18,6 +18,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - An SSH key being imported is still imported when Android restarts the screen, and a wrong passphrase is still said. Before, the window closed without a word.
 - The download of an update goes on when Android restarts the screen, such as after you change the system font size. Before, it was gone and had to begin again.
 - A font you import is used even if you leave the Font page before it is read. Before, it was stored but not used, and nothing said so.
+- At a large font size a menu is wider, so its words are not broken, and the empty find bar says "Find" instead of "Find i…".
 
 ## 2.58.3 - 2026-12-24
 

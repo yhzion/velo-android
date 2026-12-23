@@ -308,12 +308,13 @@ fun VeloMenu(
 
 /**
  * The surface of a menu and its items ([MenuItem], [MenuDivider], [SelectMenuItem]): a pill of
- * the overlay (Overlays board: radius 24, 8 above and below the items). Taller than its place, it scrolls.
+ * the overlay (Overlays board: radius 24, 8 above and below the items). Taller than its place, it scrolls. It gets wider
+ * with the font size, as far as its place lets it, so a long word of a command is not broken (#1380).
  */
 @Composable
 fun MenuSurface(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val s = VeloTheme.sizes
-    OverlaySurface(modifier.widthIn(min = s.menuMinWidth, max = s.menuWidth), shape = rounded(VeloTheme.radii.pill)) {
+    OverlaySurface(modifier.widthIn(min = s.menuMinWidth, max = s.menuWidth * LocalDensity.current.fontScale.coerceAtLeast(1f)), shape = rounded(VeloTheme.radii.pill)) {
         Column(Modifier.boundedHeight().verticalScroll(rememberScrollState()).padding(vertical = VeloTheme.space.s8), content = content)
     }
 }
