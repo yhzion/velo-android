@@ -4,8 +4,13 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Rex Blocks has Open File on servers with Rex's file viewer. It shows a remote file or folder in a split beside the focused pane.
+
 ### Fixed
 
+- Port forwards and Upload to Shell Folder use the machine the pane runs on, also when that is another host of the Rex server. This needs Rex API revision 48.
 - Ctrl or Alt on the key bar now works with Space, [, é and other characters typed on the on-screen keyboard in programs that use the Kitty keyboard protocol.
 - With Ctrl, Alt or Shift on the key bar, Enter or Tab from a keyboard that types it as text now arrives as that key. Before, nothing was sent.
 - Hardware keyboard: a character typed with AltGr, such as @ on a French layout, no longer arrives with Escape in front of it.

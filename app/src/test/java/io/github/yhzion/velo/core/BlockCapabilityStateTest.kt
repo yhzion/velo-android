@@ -49,6 +49,17 @@ class BlockCapabilityStateTest {
         assertFalse(state.shellBlock("audio"))
     }
 
+    /** The machine a pane runs on (#1330): the server's own when nothing is said, else the server's record of another host. */
+    @Test fun aPaneOfAnotherHostNamesItAndIsAShellThatTakesInputLikeAnyOther() {
+        val delivery = checkNotNull(StateAccumulator { error("unexpected resync") }.accept(1, true,
+            full("""{"shell":{},"there":{"rexHost":"host:1"}}""")))
+        for (state in listOf(delivery.state, delivery.steady)) {
+            assertNull(state.blocks.getValue("shell").rexHost)
+            assertEquals("host:1", state.blocks.getValue("there").rexHost)
+            assertTrue(state.shellBlock("there") && state.takesInput("there"))
+        }
+    }
+
     /** The reason travels in the blocks group: a patch of the scalars keeps it, and the server's next blocks take it away. */
     @Test fun anUnavailablePluginTakesInputAgainOnceTheServerStopsSayingWhy() {
         val stream = StateAccumulator { error("unexpected resync") }

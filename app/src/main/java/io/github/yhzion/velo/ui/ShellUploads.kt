@@ -117,6 +117,8 @@ internal const val UPLOAD_BUSY = "Another send is still in progress."
 internal const val UPLOAD_NO_MEMORY = "Not uploaded. There was not enough memory to start it."
 internal const val UPLOAD_EXISTS = "Not uploaded. A file or folder with this name is already there, and it was left as it is."
 internal const val UPLOAD_UNSUPPORTED = "Not uploaded. This server cannot receive uploads to its shell folder."
+/** Not uploaded: the pane runs on another machine of the remote, which could not be reached or cannot take an upload (#1330). */
+internal const val UPLOAD_OTHER_HOST = "Not uploaded. This pane runs on another machine, and that machine could not take the upload."
 internal const val UPLOAD_UNCONFIRMED = "Not confirmed. Look in the folder before trying again."
 internal const val UPLOAD_NO_PICKER = "No document picker is available."
 internal const val UPLOAD_HINT = "Each item is uploaded to this pane's current shell folder, and its path is typed into the pane. A name that is already there is left as it is."
@@ -188,6 +190,7 @@ internal fun ShellUploadOutcome.toResult(): UploadResult = when (this) {
         "TargetChanged" -> UploadResult.NotUploaded(UPLOAD_TARGET_CHANGED)
         "FileExists" -> UploadResult.NotUploaded(UPLOAD_EXISTS)
         "Unsupported" -> UploadResult.NotUploaded(UPLOAD_UNSUPPORTED)
+        "OtherHost" -> UploadResult.NotUploaded(UPLOAD_OTHER_HOST)
         "Busy" -> UploadResult.NotUploaded(UPLOAD_BUSY)
         "FileTooLarge" -> UploadResult.NotUploaded(UPLOAD_TOO_LARGE)
         "BadFileName" -> UploadResult.NotUploaded(UPLOAD_BAD_NAME)

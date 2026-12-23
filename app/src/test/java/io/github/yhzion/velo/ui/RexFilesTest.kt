@@ -307,7 +307,7 @@ class RexFilesTest {
                 if (conn.connected && shown.value) {
                     val panel = remember(conn) { RexPanel(conn, "s", "Laptop") { active } }
                     val audio = remember(conn) { RexAudioRuns(conn, audioContext) }
-                    RexBlocks(panel, audio, {}, {})
+                    RexBlocks(panel, audio, null, { SplitRoom(null, null) }, {}, {})
                 }
             }
         }

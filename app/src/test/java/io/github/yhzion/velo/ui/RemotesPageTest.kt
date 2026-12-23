@@ -363,6 +363,28 @@ class RemotesPageTest {
         assertEquals(listOf("a" to "blk-1"), host.stopped)
     }
 
+    /** The same port of two machines (#1330): the row, what stops it and the question name each, and Stop ends the one named. */
+    @Test fun theForwardsOfOnePortOnTwoMachinesAreNamedAndStoppedApart() {
+        show()
+        compose.runOnIdle { host.forwardList = mapOf("a" to listOf(ForwardInfo("blk-1", "localhost", 3000, 3000), ForwardInfo("blk-2", "localhost", 3000, 41000, rexHost = "host:0199abcd"))) }
+        compose.waitForIdle()
+        compose.onNodeWithText("localhost:3000", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("localhost:3000 on another machine", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("Stop forwarding localhost:3000").assertExists()
+        compose.onNodeWithContentDescription("Stop forwarding localhost:3000 on another machine").performScrollTo().performClick()
+        compose.onNodeWithText("Stop forwarding localhost:3000 on another machine?").assertIsDisplayed()
+        compose.onNodeWithTag("stop-forward-confirm").performClick()
+        assertEquals(listOf("a" to "blk-2"), host.stopped)
+        // Two other machines read the same but for the phone's port, in the row, its button and the question alike.
+        compose.runOnIdle { host.forwardList = mapOf("a" to listOf(ForwardInfo("blk-2", "localhost", 3000, 41000, rexHost = "host:1"), ForwardInfo("blk-3", "localhost", 3000, 41001, rexHost = "host:2"))) }
+        compose.waitForIdle()
+        for (port in listOf(41000, 41001)) compose.onNodeWithText("localhost:3000 on another machine (phone port $port)", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("Stop forwarding localhost:3000 on another machine (phone port 41001)").performScrollTo().performClick()
+        compose.onNodeWithText("Stop forwarding localhost:3000 on another machine (phone port 41001)?").assertIsDisplayed()
+        compose.onNodeWithTag("stop-forward-confirm").performClick()
+        assertEquals(listOf("a" to "blk-2", "a" to "blk-3"), host.stopped)
+    }
+
     @Test fun theGlobalClipboardPermissionIsItsOwnGroupAfterTheSavedRemotesWithinTheBudget() {
         show(remotes = emptyList())
         // Under the saved remotes and their note, a standard heading over the three switches (#1289), then the note that

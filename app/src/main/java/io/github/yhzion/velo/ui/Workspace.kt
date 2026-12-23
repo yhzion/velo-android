@@ -276,7 +276,7 @@ internal fun Workspace(
         else {
             // A notification opened meanwhile would make the workspace again and end the run (#1311): it waits, as behind a draft.
             launches.draftOpened()
-            shellUpload = ShellUploadTarget(conn, session, block, epoch, composerTargetLabel(app.activeRemote?.label, conn.state))
+            shellUpload = ShellUploadTarget(conn, session, block, epoch, composerTargetLabel(app.activeRemote?.label, conn.state, block))
         }
     }
     fun openComposer(session: String, block: String) {
@@ -286,7 +286,7 @@ internal fun Workspace(
             val epoch = conn.composerTarget(session, block)
             if (epoch != 0L) {
                 launches.draftOpened()
-                composer = ComposerTarget(conn, session, block, epoch, composerTargetLabel(app.activeRemote?.label, conn.state))
+                composer = ComposerTarget(conn, session, block, epoch, composerTargetLabel(app.activeRemote?.label, conn.state, block))
             } else conn.error = "The pane is no longer available. Reopen its menu."
         }
     }
@@ -309,7 +309,7 @@ internal fun Workspace(
             conn.error = "The pane is no longer available."
             return
         }
-        inserting = ComposerTarget(conn, session, block, epoch, composerTargetLabel(app.activeRemote?.label, conn.state))
+        inserting = ComposerTarget(conn, session, block, epoch, composerTargetLabel(app.activeRemote?.label, conn.state, block))
         try { insertPicker.launch(arrayOf(mime)) } catch (_: ActivityNotFoundException) {
             inserting = null
             conn.error = "No document picker is available."
@@ -853,6 +853,17 @@ internal fun Workspace(
     }
     val targetInsets = WindowInsets.imeAnimationTarget.unlessWholeWindow()
     val workspaceFocus = LocalWindowInfo.current
+    /**
+     * Where Split Auto puts a pane beside [block], from the size the pane settles in once [ready] takes the bottom inset
+     * of the input method: a keyboard that opens or closes squeezes the panes on its way.
+     */
+    suspend fun splitRoom(block: String, ready: (ime: Int) -> Boolean): SplitRoom {
+        val size = withTimeoutOrNull(3000) {
+            snapshotFlow { if (ready(imeInsets.getBottom(density))) conn.shownPaneSize(block) else null }.debounce(200).filterNotNull().first()
+        } ?: return SplitRoom(null, "The pane is not visible yet. Try again.")
+        val side = automaticSplit(size.width / density.density, size.height / density.density, gap.value)
+        return SplitRoom(side, if (side == null) "This pane is too small to split automatically." else null)
+    }
     // A compact sidebar removes the target surface. Wait for its real size after the
     // palette closes. Leaving this tab or losing the target cancels the pending action.
     LaunchedEffect(autoSplitTarget, panesHidden, palette, visiblePanes, connected) {
@@ -862,21 +873,13 @@ internal fun Workspace(
             return@LaunchedEffect
         }
         if (panesHidden || palette) return@LaunchedEffect
-        val size = withTimeoutOrNull(3000) {
-            // The palette owns its IME. Its closing animation can briefly give a restored
-            // portrait pane a landscape-shaped surface. Read the settled terminal layout.
-            snapshotFlow {
-                val inset = imeInsets.getBottom(density)
-                val ready = autoSplitIme == null || (workspaceFocus.isWindowFocused &&
-                    (inset > 0) == autoSplitIme && inset == targetInsets.getBottom(density))
-                if (ready) conn.shownPaneSize(block) else null
-            }.debounce(200).filterNotNull().first()
+        // The palette owns its IME. Its closing animation can briefly give a restored
+        // portrait pane a landscape-shaped surface. Read the settled terminal layout.
+        val room = splitRoom(block) { ime ->
+            autoSplitIme == null || (workspaceFocus.isWindowFocused && (ime > 0) == autoSplitIme && ime == targetInsets.getBottom(density))
         }
-        val direction = size?.let { automaticSplit(it.width / density.density, it.height / density.density, gap.value) }
         autoSplitTarget = null
-        if (direction != null) conn.op("split", "block" to block, "dir" to direction.wireName)
-        else conn.error = if (size == null) "The pane is not visible yet. Try again."
-            else "This pane is too small to split automatically."
+        if (room.side != null) conn.op("split", "block" to block, "dir" to room.side.wireName) else conn.error = room.refusal
     }
     var searchFor by remember(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
     var pendingSearch by remember(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
@@ -1519,7 +1522,7 @@ internal fun Workspace(
                                     // The remote's loopback: forwarded to the phone first, then opened there. A new forward
                                     // lets every app on this phone reach that port of the remote, so it asks first (#28).
                                     fun forward(link: LoopbackLink, hidden: Boolean) {
-                                        forwardTap(link, hidden, c.state.forwards, remote()) {
+                                        forwardTap(link, hidden, c.state.forwards, remote(), rexHost = c.state.blocks[block]?.rexHost) {
                                             c.openForward(block, link) { answer ->
                                                 val failure = forwardFailure(answer, link)
                                                 if (failure != null) c.error = failure else openTerminalLink(linkContext, c, link.onPhone(answer.port))
@@ -1544,7 +1547,7 @@ internal fun Workspace(
                                                     if (!shell) return notAFile()
                                                     // A link to another machine's file is no file here, as for a shown one.
                                                     val path = remoteFilePath(then.target, remoteNames(c.url)) ?: return notAFile()
-                                                    linkQuestion = LinkQuestion(HIDDEN_FILE_TITLE, hiddenFileText(path, remote())) { open(then) }
+                                                    linkQuestion = LinkQuestion(HIDDEN_FILE_TITLE, hiddenFileText(path, remote(), c.state.blocks[block]?.rexHost)) { open(then) }
                                                 }
                                                 is LinkTap.Forward -> if (shell) forward(then.link, hidden = true) else notAFile()
                                                 else -> open(then)
@@ -2097,7 +2100,7 @@ internal fun Workspace(
         }
         val (unitItems, acrossItems) = paletteItems(units).partition { !it.action.isAcrossRemotes() }
         val commands = unitItems.map { item -> PaletteCommand(item.label, item.enabled, item.note) { run(item.action) } } + listOfNotNull(
-            if (connected && session != null) PaletteCommand("Rex Blocks…", description = "Shell, file browser, transfers, ports, audio and setup") {
+            if (connected && session != null) PaletteCommand("Rex Blocks…", description = "Shell, file browser and viewer, transfers, ports, audio and setup") {
                 if (app.active === conn && !removedActive && conn.steady.session == session) {
                     blocks = RexPanel(conn, session, remoteName) { workspaceLive && app.active === conn && app.removed == null }
                 }
@@ -2149,7 +2152,10 @@ internal fun Workspace(
     }
     blocks?.let { panel ->
         if (!connected || settingsOpen || !panel.current()) LaunchedEffect(panel) { if (blocks === panel) blocks = null }
-        else RexBlocks(panel, rexAudio, onClose = { if (blocks === panel) blocks = null }, onForward = ::forwardPortFor)
+        else RexBlocks(panel, rexAudio, beside = focused,
+            // The page's own keyboard, which it closes for this, must be gone: this window has no focus while the page is up.
+            splitRoom = { block -> splitRoom(block) { ime -> ime == 0 && targetInsets.getBottom(density) == 0 } },
+            onClose = { if (blocks === panel) blocks = null }, onForward = ::forwardPortFor)
     }
     // A question a Rex action asks the person (#657), over the command palette when that is open.
     ScriptPromptHost(app)

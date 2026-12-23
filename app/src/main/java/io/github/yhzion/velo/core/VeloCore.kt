@@ -161,6 +161,11 @@ object VeloCore {
     @JvmStatic external fun downloadCancel(core: Long)
     /** Blocking: forwards [host]:[port] of the remote to the phone (`Core.forwardOpen`); answers JSON. */
     @JvmStatic external fun forwardOpen(core: Long, block: String, host: String, port: Int): String?
+    /**
+     * [forwardOpen] for a link Rex was asked to open: its port is one of the machine [rexHost], the server's record of
+     * another host, or "" for the server's own (`Core.forwardRequested`). [block] is the shown pane it goes through.
+     */
+    @JvmStatic external fun forwardRequested(core: Long, block: String, rexHost: String, host: String, port: Int): String?
     @JvmStatic external fun callbackForward(core: Long, call: String, block: String, host: String, port: Int, address: String, pid: Long): String?
     @JvmStatic external fun callbackForwardLive(core: Long, block: String): Boolean
     @JvmStatic external fun callbackReady(core: Long, call: String): Boolean

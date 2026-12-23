@@ -83,7 +83,7 @@ the dots of the sidebar's rows and the overview's cards, which draw into the win
 - WebSocket (RFC 6455) client in Zig: HTTP/1.1 upgrade, masked client frames,
   text/binary/ping/pong/close, fragmentation, no compression.
 - Control: `wss://rex.example.ts.net/api/control`, subprotocol `rex.control.v1`, one JSON object per
-  text message. Hello (< 512 bytes): `{"type":"hello","api_revision":47,"client":{"kind":
+  text message. Hello (< 512 bytes): `{"type":"hello","api_revision":48,"client":{"kind":
   "app","platform":"other","name":"Velo","version":"…"}}` plus `reconnect_token` when
   resuming. First request `session.bootstrap` with `event_scope:"all"` and
   `data_tickets:[{creator_name:"com.superlogical.terminal",data_ref_id:"terminal",
@@ -96,7 +96,7 @@ the dots of the sidebar's rows and the overview's cards, which draw into the win
   `ESC _ rex1;<nonce>;<json> ESC \` (`resize`, `theme`, `child_exited`). APCs with another
   nonce are program output.
 - Full protocol reference: `GET https://rex.example.ts.net/llms.txt`, which describes the server's own API revision
-  (31 on Rex Server 1.0.1, 57 on 1.1.0-preview.1). Velo announces 47 (`protocol.api_revision`) and the connection runs at
+  (31 on Rex Server 1.0.1, 57 on 1.1.0-preview.1). Velo announces 48 (`protocol.api_revision`) and the connection runs at
   the lower of the two ([native-core.md](native-core.md#the-announced-control-api-revision-626)).
 - Move to Session uses [`session.transfer_window`](https://www.superlogical.com/rex/docs/reference/api#sessiontransfer_window), first shipped in [server preview.24](https://dl.superlogical.com/public/changelog/server/0.1.0-preview.24.json). It requires **negotiated** revision 22; a newer server still refuses it on a revision-21 connection.
 
@@ -131,7 +131,8 @@ Handles are opaque `Long`s. Every call returns quickly; work happens on core thr
 | `paneHasSelection(core, block: String): Boolean` | Whether the pane has a selection, which `paneCopy` then copies. A long press on such a pane opens the pane menu without the touch-down that would replace the selection; a move after the press sends it and starts a new selection. A tap on such a pane clears the selection (`paneClearSelection`); a tap on a pane without one sends nothing. |
 | `paneSwaps(core, block: String): Long` | How many frames the pane's surfaces have taken: the render thread counts each swap of a frame that drew something new (`Pane.swaps`). The same number again is the same picture on the surface, so the overview draws a preview's last still again instead of copying the surface (`ui/PaneStill.kt`). 0 for no such pane. |
 | `paneClearSelection(core, block: String)` | Ends the pane's selection: `paneCopy` copies the screen again. |
-| `forwardOpen(core, block: String, host: String, port: Int): String` | Blocking, on an app thread: forwards `host`:`port` of the remote, which a link in the terminal `block` names, to the phone (see "Port forwards"). Answers `{"status":"ok","port":N}` for the phone's `127.0.0.1:N`, or `{"status":"error","code","message"?}` (`too_old` for a server without tunnel blocks). A forward of the same host and port is used again. |
+| `forwardOpen(core, block: String, host: String, port: Int): String` | Blocking, on an app thread: forwards `host`:`port` of the remote, which a link in the terminal `block` names, to the phone (see "Port forwards"). Answers `{"status":"ok","port":N}` for the phone's `127.0.0.1:N`, or `{"status":"error","code","message"?}` (`too_old` for a server without tunnel blocks, `OtherHost` when the pane runs on another host of the server and Rex made no tunnel there). The port is one of the machine the pane runs on. A forward of the same host and port of the same machine is used again. |
+| `forwardRequested(core, block: String, rexHost: String, host: String, port: Int): String` | `forwardOpen` for a link Rex was asked to open: `block` is the shown pane it goes through, and the port is one of `rexHost`, the server's record of the machine the asking pane runs on, or `""` for the server's own (#1330). |
 | `forwardClose(core, block: String)` | Blocking: ends the forward of the tunnel block `block`, its connections, and the block. |
 | `forwardSweep(core): Boolean` | Blocking: closes the tunnel blocks in the sessions whose `last_owner` is this client and that are no forward of this core: the forwards of an app that was stopped. False when the core could not look. |
 
@@ -265,7 +266,8 @@ A tap on a link to the remote's own loopback (`localhost`, `127.0.0.1`, `[::1]`,
 `*.localhost`; `ui/LocalForwards.kt`) opens it in the phone's browser through the remote's Rex connection:
 
 1. The core makes a `com.superlogical.tunnel.dial` block in the selected session
-   (`session.new_block`, `{host, port, client_address}`) and listens on the phone's
+   (`session.new_block`, `{host, port, client_address}`; for a pane on another host of the server
+   also that `host` record beside the options, so that the other machine dials) and listens on the phone's
    `127.0.0.1:<the same port>`, or on a free port when that one is taken or below 1024.
    The same port keeps the page's origin, and the cookies and OAuth callbacks tied to it.
 2. The app opens the link with its port changed to the one the phone listens on.
@@ -273,6 +275,10 @@ A tap on a link to the remote's own loopback (`localhost`, `127.0.0.1`, `[::1]`,
    `data_ref_id` `conn:<random>` and `rex.data.bytes.v1`, then `native/src/rex/Tunnel.zig`
    relays it both ways. An empty message is a half-close; a stream closed before both
    halves ended, with any code, resets the other side.
+
+A forward belongs to a machine and a target (#1330): port 3000 of the server and port 3000 of another host
+of it are two forwards, with two questions, and the lists call the second one "on another machine". A server
+below API revision 48 does not name a pane's host, so there the server's own machine is still dialed.
 
 Only the block's owner may open its streams (the server closes another client's with 4006),
 and `data.connect` needs the block's session attached (`session.attach`; `attach_all` is

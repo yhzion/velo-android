@@ -6,12 +6,16 @@ import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Looper
+import android.view.inputmethod.InputMethodManager
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.core.BlockInfo
 import io.github.yhzion.velo.core.ForwardInfo
@@ -22,6 +26,11 @@ import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.rememberFakeConnection
 import io.github.yhzion.velo.ui.theme.VeloTheme
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -33,13 +42,16 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowViewRootImpl
 import java.util.concurrent.CopyOnWriteArrayList
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], shadows = [ShadowVeloCore::class], instrumentedPackages = [CorePackage])
 class RexBlocksTest {
-    private val compose = createComposeRule()
+    private val compose = createAndroidComposeRule<ComponentActivity>()
 
     @get:Rule
     val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
@@ -47,6 +59,12 @@ class RexBlocksTest {
     private var active = true
     private var closed = 0
     private val forwarded = CopyOnWriteArrayList<String>()
+
+    /** What the dialog draws, the pane the tab draws in focus, and what Split Auto finds beside it, with each pane measured. */
+    private val shownState = mutableStateOf(UiState())
+    private val beside = mutableStateOf<String?>(null)
+    private var room: suspend (String) -> SplitRoom = { SplitRoom(PaneSplit.Right, null) }
+    private val measured = CopyOnWriteArrayList<String>()
     private val app = ApplicationProvider.getApplicationContext<Application>()
 
     @Before
@@ -59,6 +77,7 @@ class RexBlocksTest {
         asks.clear()
         forwarded.clear()
         ShadowVeloCore.commands.clear()
+        ShadowVeloCore.forwardsClosed.clear()
         ShadowVeloCore.resetRex()
     }
 
@@ -74,7 +93,10 @@ class RexBlocksTest {
         catalog: String,
         shown: UiState = uiState(),
         hold: ((String, String) -> Boolean)? = null,
+        beside: String? = shown.focused,
     ) {
+        shownState.value = shown
+        this.beside.value = beside
         ShadowVeloCore.rexReply = { session, request ->
             asks += "$session:$request"
             if (request.contains("catalog")) catalog else """{"code":"ServerRefused"}"""
@@ -88,12 +110,12 @@ class RexBlocksTest {
         } else ShadowVeloCore.rexHold = null
         compose.setContent {
             activity = LocalContext.current.activity()
-            val conn = rememberFakeConnection(shown)
+            val conn = rememberFakeConnection(shownState.value)
             VeloTheme {
                 if (conn.connected) {
                     val panel = remember(conn) { RexPanel(conn, "s", "Laptop") { active } }
                     val audio = remember(conn) { RexAudioRuns(conn, activity.applicationContext) }
-                    RexBlocks(panel, audio, { closed++ }, { forwarded += it })
+                    RexBlocks(panel, audio, this.beside.value, { room(it) }, { closed++ }, { forwarded += it })
                 }
             }
         }
@@ -402,6 +424,8 @@ class RexBlocksTest {
         compose.onNodeWithText("Open a tab").assertExists()
         for (label in listOf(
             "File Browser…",
+            "Open a split",
+            "Open File…",
             "Send to Remote…",
             "Save to This Device…",
             ForwardPortCommand,
@@ -431,6 +455,294 @@ class RexBlocksTest {
         compose.onNodeWithText("Setup Guide", useUnmergedTree = true).assertDoesNotExist()
     }
 
+    /** What the pane [shell] holds decides nothing for Open File: a shell, by default. */
+    private val shell = "block:shell"
+    private val overShell = uiState(focused = shell, blocks = mapOf(shell to BlockInfo()))
+
+    @Test
+    fun openFileIsASplitWhereTheServerListsTheViewer() {
+        open("""{"viewer":true}""", shown = overShell)
+        waitFor("Open File…")
+        compose.onNodeWithText("Open File…").assertIsEnabled()
+        compose.onNodeWithText("Beside the pane in focus", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Open a split").assertExists()
+        // It opens no tab, unlike the file browser, and is a supported block of its own.
+        compose.onNodeWithText("Open a tab").assertDoesNotExist()
+        compose.onNodeWithText("This server didn't list any supported blocks.").assertDoesNotExist()
+        compose.onNodeWithText("Session tools").assertDoesNotExist()
+    }
+
+    @Test
+    fun openFileIsOffWhileTheTabDrawsNoPane() {
+        // The server's focus is a pane that is minimized: the tab draws none to open the file beside.
+        open("""{"viewer":true}""", shown = overShell, beside = null)
+        waitFor("Open File…")
+        compose.onNodeWithText("Open File…").assertIsNotEnabled()
+        compose.onNodeWithText("Select a pane first", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Open File…").performTouchInput { click() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("viewer-path-input", useUnmergedTree = true).assertDoesNotExist()
+        // It comes on with a pane, and off again on the page itself when the last one goes.
+        beside.value = shell
+        compose.waitForIdle()
+        compose.onNodeWithText("Open File…").performClick()
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("/etc/hosts")
+        compose.onNodeWithText("Open").assertIsEnabled()
+        beside.value = null
+        compose.waitForIdle()
+        compose.onNodeWithText("Open").assertIsNotEnabled()
+        compose.onNodeWithText("This tab shows no pane to open the file beside.").assertExists()
+        assertEquals(1, asks.size)
+    }
+
+    @Test
+    fun aFileOpensBesideAPaneThatIsNoShellAndBesideOneThatIsUnavailable() {
+        for (block in listOf(BlockInfo(terminalApi = false), BlockInfo(unavailableReason = "The shell plugin stopped."))) {
+            // The dialog of the pane before goes with its content.
+            shownState.value = uiState(focused = shell, blocks = mapOf(shell to block))
+            if (asks.isEmpty()) open("""{"viewer":true,"dial":true}""", shown = shownState.value) else compose.waitForIdle()
+            waitFor("Open File…")
+            compose.onNodeWithText(ForwardPortCommand).performScrollTo().assertIsNotEnabled()
+            compose.onNodeWithText("Select a shell pane first", useUnmergedTree = true).assertExists()
+            compose.onNodeWithText("Open File…").performScrollTo().assertIsEnabled().performClick()
+            compose.onAllNodes(hasSetTextAction())[0].performTextInput("/etc/hosts")
+            val before = asks.size
+            compose.onNodeWithText("Open").performClick()
+            compose.waitUntil(5000) { shadowOf(Looper.getMainLooper()).idle(); asks.size > before }
+            assertEquals("""s:{"action":"viewer","path":"/etc/hosts","block":"$shell","side":"right"}""", asks.last())
+            compose.onNodeWithText("Back").performClick()
+            compose.waitForIdle()
+        }
+    }
+
+    /** Opens the page of Open File… and answers with its field. */
+    private fun openFile(): SemanticsNodeInteraction {
+        open("""{"viewer":true}""", shown = overShell)
+        waitFor("Open File…")
+        compose.onNodeWithText("Open File…").performScrollTo().performClick()
+        return compose.onAllNodes(hasSetTextAction())[0]
+    }
+
+    /** Taps Open and waits for the request it makes: its path. */
+    private fun openedPath(): String {
+        val before = asks.size
+        compose.onNodeWithText("Open").performClick()
+        compose.waitUntil(5000) { shadowOf(Looper.getMainLooper()).idle(); asks.size > before }
+        assertEquals(before + 1, asks.size)
+        return Json.parseToJsonElement(asks.last().removePrefix("s:")).jsonObject.getValue("path").jsonPrimitive.content
+    }
+
+    @Test
+    fun openFileSendsThePathThePaneAndItsSideAndClosesThePanel() {
+        val field = openFile()
+        // Nothing to open yet: the page names what is missing, and the field finds no fault.
+        compose.onNodeWithText("Enter the remote file or folder to open.").assertExists()
+        field.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+        compose.onNodeWithText("Open").assertIsNotEnabled().performTouchInput { click() }
+        compose.waitForIdle()
+        assertEquals(1, asks.size)
+        room = { block -> measured += block; SplitRoom(PaneSplit.Below, null) }
+        ShadowVeloCore.rexReply = { session, request ->
+            asks += "$session:$request"
+            """{"status":"ok"}"""
+        }
+        field.performTextInput("~/notes one.md")
+        compose.onNodeWithText("Enter the remote file or folder to open.").assertDoesNotExist()
+        compose.onNodeWithText("Shows a file without changing it. A folder, zip or tar lists what is inside.").assertExists()
+        compose.onNodeWithText("Open").assertIsEnabled().performClick()
+        compose.waitUntil(5000) { shadowOf(Looper.getMainLooper()).idle(); closed == 1 }
+        // The core reads this very text: "Open File makes one split beside the pane it is given" in rex/test_core.zig.
+        assertEquals("""s:{"action":"viewer","path":"~/notes one.md","block":"block:shell","side":"below"}""", asks.last())
+        assertEquals(2, asks.size)
+        assertEquals(listOf(shell), measured)
+    }
+
+    @Test
+    fun aPathTheViewerTakesIsSentAsTypedButForTheSpacesAroundIt() {
+        val field = openFile()
+        for (path in listOf(
+            "~", "~/", "/", "~/notes.md", "/C:/Users/me/a b.txt", "/srv/app/[slug]/page.tsx", "/tmp/what?*.log",
+            "/tmp/a\\b.txt", "/home/me/../me/x", "/home/me/한글 \"q\".md", "/" + "가".repeat(1365)
+        )) {
+            field.performTextReplacement(path)
+            field.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+            assertEquals(path, openedPath())
+        }
+        // A keyboard's space after the word, and one before it, are no part of the path. The field keeps what was typed.
+        field.performTextReplacement("  /etc/a b  ")
+        field.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+        assertEquals("/etc/a b", openedPath())
+        field.assertTextEquals("  /etc/a b  ")
+        field.performTextReplacement("   ")
+        field.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+        compose.onNodeWithText("Open").assertIsNotEnabled()
+    }
+
+    @Test
+    fun aPathToOpenIsRefusedForItsOwnReason() {
+        for ((path, reason) in listOf(
+            "notes.txt" to "Start with / or ~/.",
+            "./a" to "Start with / or ~/.",
+            "~user/a" to "Start with / or ~/.",
+            "C:\\Users\\me\\a.txt" to "Start with / or ~/.",
+            "/var/log/" to "Omit the trailing slash.",
+            "/tmp/a\u0007" to "Remove control characters from the path.",
+            "/tmp/a\u0085" to "Remove control characters from the path.",
+            "/" + "가".repeat(1366) to "The path is too long."
+        )) assertEquals(path, reason, viewerProblem(path))
+        // The browser's words still speak of its folder.
+        assertEquals("The folder path is too long.", browserProblem("/" + "가".repeat(1366)))
+        assertEquals("Remove control characters from the folder path.", browserProblem("/tmp/a\u0007"))
+        val field = openFile()
+        for (path in listOf("notes.txt", "/tmp/a\u0007", "/" + "가".repeat(1366))) {
+            field.performTextReplacement(path)
+            // The reason stands in place of the field's label, over it, and a screen reader hears it of the field.
+            compose.onNodeWithTag("viewer-path-caption:${viewerProblem(path)}", useUnmergedTree = true).assertExists()
+            compose.onNodeWithTag("viewer-path-caption:Remote file or folder", useUnmergedTree = true).assertDoesNotExist()
+            field.assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, viewerProblem(path)!!))
+            compose.onNodeWithText("Open").assertIsNotEnabled().performTouchInput { click() }
+        }
+        compose.waitForIdle()
+        assertEquals(1, asks.size)
+    }
+
+    @Test
+    fun aSecondTapOpensNoSecondFileAndThePathStaysWhileItOpens() {
+        val measuring = CompletableDeferred<SplitRoom>()
+        room = { block -> measured += block; measuring.await() }
+        ShadowVeloCore.rexHold = { _, request -> "viewer" in request }
+        val field = openFile()
+        ShadowVeloCore.rexHold = { _, request -> ("viewer" in request).also { if (it) asks += request } }
+        field.performTextInput("/etc/hosts")
+        compose.onNodeWithText("Open").performClick()
+        fun stillWaits() {
+            compose.waitForIdle()
+            compose.onNodeWithText("Opening…").assertExists()
+            compose.onNodeWithText("Open").assertIsNotEnabled().performTouchInput { click() }
+            field.performTextInput("x")
+            field.assertTextEquals("/etc/hosts")
+        }
+        // The pane is being measured, then the server is asked.
+        stillWaits()
+        assertEquals(1, asks.size)
+        measuring.complete(SplitRoom(PaneSplit.Right, null))
+        compose.waitUntil(5000) { shadowOf(Looper.getMainLooper()).idle(); asks.size == 2 }
+        stillWaits()
+        assertEquals(listOf(shell), measured)
+        assertEquals(2, asks.size)
+    }
+
+    @Test
+    fun leavingThePageWhileThePaneIsMeasuredOpensNothing() {
+        val measuring = CompletableDeferred<SplitRoom>()
+        room = { measuring.await() }
+        openFile().performTextInput("/etc/hosts")
+        compose.onNodeWithText("Open").performClick()
+        waitFor("Opening…")
+        compose.onNodeWithText("Back").performClick()
+        waitFor("Open File…")
+        measuring.complete(SplitRoom(PaneSplit.Right, null))
+        repeat(3) { shadowOf(Looper.getMainLooper()).idle(); compose.waitForIdle() }
+        assertEquals(1, asks.size)
+    }
+
+    @Test
+    fun aPaneWithNoRoomForAnotherIsNotAskedForAndThePathStays() {
+        val field = openFile()
+        field.performTextInput("/etc/hosts")
+        room = { SplitRoom(null, "This pane is too small to split automatically.") }
+        compose.onNodeWithText("Open").performClick()
+        waitFor("This pane is too small to split automatically.")
+        assertEquals(1, asks.size)
+        assertEquals(0, closed)
+        field.assertTextEquals("/etc/hosts")
+        // With room again, as after the phone was turned, the same path opens. The refusal is over with the tap.
+        val measuring = CompletableDeferred<SplitRoom>()
+        room = { measuring.await() }
+        compose.onNodeWithText("Open").performClick()
+        waitFor("Opening…")
+        compose.onNodeWithText("This pane is too small to split automatically.").assertDoesNotExist()
+        measuring.complete(SplitRoom(PaneSplit.Right, null))
+        compose.waitUntil(5000) { shadowOf(Looper.getMainLooper()).idle(); asks.size == 2 }
+    }
+
+    @Test
+    fun thePagesKeyboardIsClosedBeforeThePaneIsMeasured() {
+        val field = openFile()
+        val ime = shadowOf(activity.getSystemService(InputMethodManager::class.java))
+        // Robolectric attaches a dialog without the focus event that lets its field open the keyboard.
+        compose.runOnIdle {
+            Shadow.extract<ShadowViewRootImpl>(ShadowDialog.getLatestDialog().window!!.decorView.parent).callWindowFocusChanged(true)
+        }
+        field.performClick()
+        field.performTextInput("/etc/hosts")
+        compose.waitUntil(5000) { shadowOf(Looper.getMainLooper()).idle(); ime.isSoftInputVisible }
+        room = { while (ime.isSoftInputVisible) delay(10); SplitRoom(PaneSplit.Right, null) }
+        assertEquals("/etc/hosts", openedPath())
+    }
+
+    @Test
+    fun aRefusedFileKeepsThePageAndIsNotTriedAgainByItself() {
+        val field = openFile()
+        for ((code, words) in listOf(
+            "ServerRefused" to "The server refused the request. Check the path, port or permissions.",
+            "Unsupported" to "This server doesn't support that action.",
+            // No matter of the path: the tab or server is full, or another client closed the pane.
+            "NoRoom" to "This tab or this server is at its limit of panes. Close one, then try again.",
+            "PaneGone" to "The pane was closed. Try again to open the file beside the one in focus now.",
+            "Timeout" to "The server didn't confirm the result. Check the remote before trying again.",
+        )) {
+            ShadowVeloCore.rexReply = { session, request -> asks += "$session:$request"; """{"code":"$code"}""" }
+            field.performTextReplacement("/tmp/a")
+            assertEquals("/tmp/a", openedPath())
+            waitFor(words)
+            compose.onAllNodesWithText(words).assertCountEquals(1)
+            field.assertTextEquals("/tmp/a")
+            compose.onNodeWithText("Open").assertIsEnabled()
+            // Another path is another request, which that refusal does not name: the help stands again.
+            field.performTextInput("b")
+            compose.onAllNodesWithText(words).assertCountEquals(0)
+            compose.onNodeWithText("Shows a file without changing it.", substring = true).assertExists()
+        }
+        assertEquals(6, asks.size)
+        assertEquals(0, closed)
+    }
+
+    @Test
+    fun openFileOnAReplacedScopeSaysSoAndSendsNothing() {
+        val field = openFile()
+        field.performTextInput("/tmp/\u0007")
+        fieldOff("viewer-path").assertCountEquals(0)
+        // The remote replaced its blocks while the page was open: found when the person comes back to it.
+        ShadowVeloCore.rexScope = 20L
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED).moveToState(Lifecycle.State.RESUMED)
+        waitFor("connection changed")
+        compose.onNodeWithText("Open").assertIsNotEnabled()
+        fieldOff("viewer-path").assertCountEquals(1)
+        assertTrue(
+            "said first",
+            compose.onNodeWithText(rexFailure("TargetChanged")).getBoundsInRoot().bottom <=
+                    compose.onNodeWithTag("viewer-path-input", useUnmergedTree = true).getBoundsInRoot().top
+        )
+        // What was typed can still be read; the field has its name again, and the page neither asks for a path nor says what opening one does.
+        compose.onNodeWithTag("viewer-path-caption:Remote file or folder", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("/tmp/\u0007").assertExists()
+        compose.onNodeWithText("Enter the remote file or folder to open.").assertDoesNotExist()
+        compose.onNodeWithText("Shows a file without changing it.", substring = true).assertDoesNotExist()
+        assertEquals(0, closed)
+        assertEquals(1, asks.size)
+    }
+
+    @Test
+    fun aScopeReplacedAtTheTapSendsNothing() {
+        openFile().performTextInput("/notes.md")
+        ShadowVeloCore.rexScope = 20L
+        compose.onNodeWithText("Open").performClick()
+        waitFor("connection changed")
+        compose.onNodeWithText("Open").assertIsNotEnabled()
+        assertEquals(1, asks.size)
+    }
+
     @Test
     fun aServerWithoutBlocksSaysSo() {
         open("""{}""")
@@ -438,6 +750,7 @@ class RexBlocksTest {
         for (label in listOf(
             "New Shell",
             "File Browser…",
+            "Open File…",
             ForwardPortCommand,
             "Reverse Forward…",
             "Rex Audio…",
@@ -588,6 +901,22 @@ class RexBlocksTest {
         open("""{"shell":true}""", uiState().copy(forwards = listOf(ForwardInfo("block:t", "127.0.0.1", 3000, 3000))))
         waitFor("Forwards to this remote, from any of its sessions")
         compose.onNodeWithText("Stop forwarding port 3000").performScrollTo().assertIsDisplayed()
+    }
+
+    /** One port of three machines (#1330): each row says whether it is the server's own, and its phone port tells two others apart. */
+    @Test
+    fun theForwardsOfOnePortOnThreeMachinesAreNamedAndStoppedApart() {
+        open("""{"shell":true}""", uiState().copy(forwards = listOf(
+            ForwardInfo("block:a", "localhost", 3000, 3000),
+            ForwardInfo("block:b", "localhost", 3000, 41000, rexHost = "host:0199abcd"),
+            ForwardInfo("block:c", "localhost", 3000, 41001, rexHost = "host:6f1c1d4e"),
+        )))
+        waitFor("Forwards to this remote, from any of its sessions")
+        compose.onNodeWithText("Stop forwarding port 3000").assertExists()
+        compose.onAllNodesWithText("Stop forwarding port 3000 of another machine").assertCountEquals(2)
+        compose.onNode(hasText("Stop forwarding port 3000 of another machine") and hasText("On this phone at 127.0.0.1:41001")).performScrollTo().performClick()
+        compose.waitUntil(5000) { shadowOf(Looper.getMainLooper()).idle(); ShadowVeloCore.forwardsClosed.isNotEmpty() }
+        assertEquals(listOf("block:c"), ShadowVeloCore.forwardsClosed)
     }
 
     @Test

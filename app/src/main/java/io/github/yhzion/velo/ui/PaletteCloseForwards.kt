@@ -39,7 +39,7 @@ fun closeForwardCommands(
         val remoteLabel = paletteRemoteLabel(entry.remote)
         for (forward in entry.state.forwards) {
             targets.add(PaletteForward(entry.remote, forward))
-            val label = closeForwardLabel(forward.label, remoteLabel)
+            val label = closeForwardLabel(forwardLabel(forward, entry.state.forwards), remoteLabel)
             rows.add(MenuItem(PaletteAction.CloseForward(entry.remote, forward), label), label)
         }
     }

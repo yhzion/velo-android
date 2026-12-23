@@ -89,10 +89,11 @@ internal fun forwardFailure(answer: ForwardAnswer, link: LoopbackLink): String? 
 
 /**
  * True when [forwards], the remote's forwards the core reports, has the one a tap on [link] would
- * use: the core keeps one forward per host and port as the link writes them (`findForward`).
+ * use: the core keeps one forward per host and port as the link writes them (`findForward`), and per
+ * machine they are on: [rexHost] is the pane's ([io.github.yhzion.velo.core.BlockInfo.rexHost]).
  */
-internal fun hasForward(forwards: List<ForwardInfo>, link: LoopbackLink): Boolean =
-    forwards.any { it.callbackHost == null && it.host == link.remoteHost && it.port == link.port }
+internal fun hasForward(forwards: List<ForwardInfo>, link: LoopbackLink, rexHost: String? = null): Boolean =
+    forwards.any { it.callbackHost == null && it.rexHost == rexHost && it.host == link.remoteHost && it.port == link.port }
 
 /**
  * The remote's [port] typed in Forward Port… (#633), as the link a tap on `http://localhost:<port>` would make: it asks
@@ -116,10 +117,20 @@ internal fun forwardQuestionTitle(link: LoopbackLink): String = "Forward port ${
  * The link (cut after [LINK_QUESTION_CHARS]) and what a forward of its port of the remote named
  * [remote] means: any program can print such a link, and any app on the phone can use the forward.
  * With [asked] the link is one a Rex user asked for, and with [source] a port nothing printed.
+ * With [rexHost] the port is on another machine of [remote] (#1330).
  */
-internal fun forwardQuestionText(link: LoopbackLink, remote: String, asked: Boolean = false, source: ForwardPortSource? = null): String =
-    "${cutForQuestion(link.url)}\n\n${forwardQuestionSource(remote, asked, source)} To open it, Velo forwards port ${link.port} of $remote to this phone. " +
-        "While the forward is open, apps on this phone can reach that port of $remote. It stays open until you stop it in Settings › Remote Hosts."
+internal fun forwardQuestionText(
+    link: LoopbackLink, remote: String, asked: Boolean = false, source: ForwardPortSource? = null, rexHost: String? = null,
+): String =
+    "${cutForQuestion(link.url)}\n\n${forwardQuestionSource(remote, asked, source)} To open it, Velo forwards port ${link.port} of ${machineName(remote, rexHost)} to this phone. " +
+        "While the forward is open, apps on this phone can reach that port of ${if (rexHost == null) remote else "that machine"}. It stays open until you stop it in Settings › Remote Hosts."
+
+/**
+ * The machine a question about a pane of the remote named [remote] means: the remote's own, or with [rexHost]
+ * ([io.github.yhzion.velo.core.BlockInfo.rexHost]) another one its server relays panes of (#1330). The server's
+ * record of that one is an id nobody can read, so it stays out of the words.
+ */
+internal fun machineName(remote: String, rexHost: String?): String = if (rexHost == null) remote else "another machine of $remote"
 
 /** Where the port came from: the terminal's text, a Rex user's `rex open` on [remote] (#546), or Forward Port… ([source]). */
 private fun forwardQuestionSource(remote: String, asked: Boolean, source: ForwardPortSource?): String = when {
@@ -142,19 +153,27 @@ internal enum class ForwardPortSource { Listener, Typed }
  * null comes back. One question is enough for a hidden link: the forward's shows the link too.
  * With [asked] the link is one a Rex user asked for ([UrlOpens]): its question says so, and
  * [declined] hears the person dismiss it. With [source] the link is [portLink] of Forward Port…,
- * and the question says where that port came from.
+ * and the question says where that port came from. [rexHost] is the pane's machine ([hasForward]).
  */
 internal fun forwardTap(
     link: LoopbackLink, hidden: Boolean, forwards: List<ForwardInfo>, remote: String, asked: Boolean = false,
-    source: ForwardPortSource? = null, declined: () -> Unit = {},
+    source: ForwardPortSource? = null, rexHost: String? = null, declined: () -> Unit = {},
     open: () -> Unit,
 ): LinkQuestion? {
-    if (source == ForwardPortSource.Typed || !hasForward(forwards, link))
-        return LinkQuestion(forwardQuestionTitle(link), forwardQuestionText(link, remote, asked, source), confirm = "Forward", dismissed = declined, open = open)
+    if (source == ForwardPortSource.Typed || !hasForward(forwards, link, rexHost))
+        return LinkQuestion(forwardQuestionTitle(link), forwardQuestionText(link, remote, asked, source, rexHost), confirm = "Forward", dismissed = declined, open = open)
     if (hidden) return LinkTap.Open(link.url).let { LinkQuestion(hiddenLinkTitle(it), hiddenLinkText(it), open = open) }
     open()
     return null
 }
+
+/**
+ * [forward] as a list of the remote's [forwards] names it, and what stops it: its address, and the phone's port as
+ * well where the same port of two other machines would read the same (#1330).
+ */
+internal fun forwardLabel(forward: ForwardInfo, forwards: List<ForwardInfo>): String =
+    if (forward.rexHost == null || forwards.none { it.block != forward.block && it.label == forward.label }) forward.label
+    else "${forward.label} (phone port ${forward.localPort})"
 
 /** The line under a forward in the remote's list: where the phone reaches it, and what it relays. */
 internal fun forwardDetail(forward: ForwardInfo): String {
