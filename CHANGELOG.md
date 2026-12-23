@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- The first letter typed right after New Tab or New Session is no longer lost when it comes just before the new tab is drawn.
+
 ## 2.58.1 - 2026-12-23
 
 ### Fixed

@@ -289,7 +289,8 @@ class TerminalInputView(context: Context) : View(context) {
     }
 
     /**
-     * Binds the editors to the pane that takes the keys now, or to none. The editors stay open
+     * Binds the editors to the pane that takes the keys now, or to none: as the workspace is drawn,
+     * and before an editor writes. The editors stay open
      * and follow it: Android's connections to them are kept, and write to nothing while no pane
      * is bound. A composition was for the pane before: it is retired ([retireComposition]).
      */
@@ -393,7 +394,11 @@ class TerminalInputView(context: Context) : View(context) {
         fun bound() = !pasteAsking && editors === state && workspaceAcceptsInput && hasFocus() &&
             editorConnection != null && editorConnection === connection && editorBlock != null && editorBlock == target()
         return TerminalEditor(this,
-            accepts = { bound() && hasWindowFocus() && activityResumed },
+            // The pane that takes the keys can change before the workspace draws it and binds the editors to it (#1351).
+            accepts = {
+                refreshEditorTarget()
+                bound() && hasWindowFocus() && activityResumed
+            },
             interrupted = { state === interruptedEditors && bound() && activityResumed },
             state = state,
             commit = ::emitText,

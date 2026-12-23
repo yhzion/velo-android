@@ -1113,12 +1113,12 @@ internal fun Workspace(
             input.stickyMeta = 0
         }
         input.target = {
+            // The state now, not the one drawn: a new tab is in it a frame or more before the workspace has drawn it, and
+            // a key that comes between the two is for that tab, as it is once drawn (#1351).
             val live = conn.state
-            val tab = live.windows.firstOrNull { it.id == live.window }
-            val pane = focused?.takeIf { block ->
+            val pane = keyedPane(live)?.takeIf {
                 (!fullScreen || !overview.isOpen && !overview.showing && !overview.pinching) &&
-                    !overview.awaitingPage && notification?.canUsePane() != false && app.active === conn && live.session == state.session && live.window == state.window &&
-                    live.focused == state.focused && tab != null && block in tabBlocks(tab)
+                    !overview.awaitingPage && notification?.canUsePane() != false && app.active === conn
             }
             // No key goes to a pane the sidebar covers, nor to one whose connection is down, nor to one that takes no
             // input (a plugin the server says cannot run now, #1220). The status is read when a key comes, so the keys

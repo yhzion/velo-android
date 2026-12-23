@@ -752,6 +752,15 @@ fun shownWindow(state: UiState): WindowInfo? = state.windows.firstOrNull { it.id
 fun shownFirstPane(state: UiState): String? = shownWindow(state)?.let(::tabBlocks)?.firstOrNull()
 
 /**
+ * The pane of the state's tab that takes the keys: the one with the focus, else the first drawn. None while the state
+ * names no tab, or one it does not have yet.
+ */
+internal fun keyedPane(state: UiState): String? {
+    val panes = state.windows.firstOrNull { it.id == state.window }?.let(::keyboardPaneBlocks).orEmpty()
+    return state.focused?.takeIf { it in panes } ?: panes.firstOrNull()
+}
+
+/**
  * The block the terminal input (the soft keyboard, the key bar, a hardware keyboard) sends to:
  * [pane], the pane the workspace on screen takes input for, when it has one. There is none
  * while the sidebar covers the panes ([panesHidden]): no key goes to a pane the user does not
