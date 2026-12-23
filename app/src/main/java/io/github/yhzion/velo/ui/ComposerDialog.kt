@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,7 +27,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -46,18 +44,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.DpSize
 import io.github.yhzion.velo.ComposerFailure
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.ui.theme.ButtonKind
@@ -122,6 +119,14 @@ internal fun ContentResolver.loadDocument(uri: Uri, onName: (String) -> Unit = {
     val (name, size) = documentName(uri)
     onName(name)
     return ComposerAttachment(name, readDocument(uri, size))
+}
+
+internal const val SendAndSubmit = "Send and submit"
+
+/** Leaves the room of what it is on empty: that is measured, and neither drawn nor touched nor read. */
+private fun Modifier.roomOnly() = clearAndSetSemantics {}.layout { measurable, constraints ->
+    val room = measurable.measure(constraints)
+    layout(room.width, room.height) {}
 }
 
 /**
@@ -248,18 +253,16 @@ internal fun ComposerDialog(
                     // state, so neither the title nor the dialog moves when the action goes (#1378). Where both do not
                     // fit, as at a large font size, the action goes under the title, which would break inside its word
                     // else (#1371).
-                    var place by remember { mutableStateOf(DpSize.Zero) }
-                    val density = LocalDensity.current
                     FlowRow(Modifier.fillMaxWidth().heightIn(min = s.control), horizontalArrangement = Arrangement.SpaceBetween,
                         verticalArrangement = Arrangement.spacedBy(s.menuPadding, Alignment.CenterVertically), itemVerticalAlignment = Alignment.CenterVertically) {
                         Text("Compose", Modifier.padding(horizontal = s.menuPadding).semantics { heading() },
                             style = VeloTheme.type.overlayTitle, color = VeloTheme.surface.text)
-                        if (!draft.discarding && !draft.sent && !draft.copyable) VeloButton(
-                            if (draft.sending) "Sending…" else "Send and submit", ::sendAndSubmit,
-                            Modifier.onSizeChanged { if (!draft.sending) place = with(density) { DpSize(it.width.toDp(), it.height.toDp()) } }
-                                .then(if (draft.sending) Modifier.widthIn(min = place.width) else Modifier),
-                            enabled = current && draft.ready)
-                        else Spacer(Modifier.size(place))
+                        Box {
+                            Box(Modifier.roomOnly()) { VeloButton(SendAndSubmit, {}, enabled = false) }
+                            if (!draft.discarding && !draft.sent && !draft.copyable) VeloButton(
+                                if (draft.sending) "Sending…" else SendAndSubmit, ::sendAndSubmit, Modifier.matchParentSize(),
+                                enabled = current && draft.ready)
+                        }
                     }
                     // The scroll gives this area its content's height, or, in a short window, the space left.
                     Column(verticalArrangement = Arrangement.spacedBy(s.menuPadding)) {
