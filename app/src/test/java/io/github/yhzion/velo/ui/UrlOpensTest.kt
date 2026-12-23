@@ -19,6 +19,8 @@ class UrlOpensTest {
     /** A remote that records what [UrlOpens] asks of it; [answer] is what its forward gives. */
     private class Link(override var forwards: List<ForwardInfo> = emptyList(), var answer: ForwardAnswer? = ForwardAnswer("ok", 5173)) : UrlOpenLink {
         val forwarded = mutableListOf<Pair<String, LoopbackLink>>()
+        /** The machine each of [forwarded] was asked of, null for the server's own. */
+        val machines = mutableListOf<String?>()
         val answers = mutableListOf<Triple<String, UrlOpenOutcome, String>>()
         val notices = mutableListOf<String>()
         /** The forward that waits for its answer, when [answer] is null. */
@@ -28,6 +30,10 @@ class UrlOpensTest {
         val callbacks = mutableListOf<Triple<String, String, UrlOpenRequest.Callback>>()
         val closedCallbacks = mutableListOf<String>()
 
+        /** The panes that run on another host of the server, by the record the server gives of it. */
+        val hosts = mutableMapOf<String, String>()
+
+        override fun rexHost(block: String) = hosts[block]
         override fun callbackReady(call: String) = ready
         override fun openCallback(call: String, block: String, callback: UrlOpenRequest.Callback, done: (ForwardAnswer) -> Unit) {
             callbacks += Triple(call, block, callback)
@@ -35,8 +41,11 @@ class UrlOpensTest {
         }
         override fun closeCallback(block: String) { closedCallbacks += block }
 
-        override fun openForward(block: String, link: LoopbackLink, done: (ForwardAnswer) -> Unit) {
+        // The pane's own machine is Forward Port's to use: a requested link names its own ([UrlOpenRequest.rexHost]).
+        override fun openForward(block: String, link: LoopbackLink, done: (ForwardAnswer) -> Unit) = error("a requested link goes by its own machine")
+        override fun openRequested(block: String, rexHost: String?, link: LoopbackLink, done: (ForwardAnswer) -> Unit) {
             forwarded += block to link
+            machines += rexHost
             answer?.let(done) ?: run { pending = done }
         }
         override fun urlOpened(call: String, outcome: UrlOpenOutcome, detail: String) { answers += Triple(call, outcome, detail) }
@@ -163,6 +172,10 @@ class UrlOpensTest {
         assertEquals(notes, UrlOpenRequest.parse("""{"call":"7","url":"file:///home/u/my%20notes.pdf","file":{"path":"/home/u/my notes.pdf"},"block":"block:t"}"""))
         assertNull(notes.link)
         assertEquals(mail, UrlOpenRequest.parse("""{"call":"8","url":"mailto:a@b.c?subject=hi","mail":true}"""))
+        // A loopback link of another machine names it (#1330); one of the server's own names none.
+        assertNull(request.rexHost)
+        assertEquals("host:1", UrlOpenRequest.parse(
+            """{"call":"9","url":"http://localhost:1/","loopback":{"scheme":"http","host":"localhost","port":1,"rest":"/"},"block":"block:a","rexHost":"host:1"}""")!!.rexHost)
         assertNull(UrlOpenRequest.parse(null))
         assertNull(UrlOpenRequest.parse("{"))
         assertNull(UrlOpenRequest.parse("""{"url":"https://example.com/"}"""))
@@ -374,6 +387,53 @@ class UrlOpensTest {
     }
 
     @Test
+    fun aRequestedLinkIsOfTheMachineItNamesAndNotOfThePaneItGoesThrough() {
+        // The pane that asked is not shown, so the shown one, on another machine, carries the forward (#1330).
+        val conn = Link(forwards = listOf(ForwardInfo("block:f", "localhost", 5173, 5173, 0)))
+        conn.hosts["block:t"] = "host:2"
+        opens.take(conn, local, shown = true, remote = "workstation", browser)
+        // The server's own port, which is open already.
+        assertNull(question)
+        assertEquals(listOf<String?>(null), conn.machines)
+        assertEquals(listOf("http://localhost:5173/cb?code=1"), launched)
+
+        // The same port of another machine: that forward does not stand for it, so the person is asked, and hears whose it is.
+        opens.take(conn, local.copy(rexHost = "host:1"), shown = true, remote = "workstation", browser)
+        assertEquals("Forward port 5173?", question?.title)
+        assertTrue(question!!.text.contains("Rex on workstation asked Velo to open this link. To open it, Velo forwards port 5173 of another machine of workstation to this phone."))
+        assertEquals(1, conn.forwarded.size)
+        question!!.also { question = null }.open()
+        assertEquals(listOf(null, "host:1"), conn.machines)
+        assertEquals("block:t" to local.link!!, conn.forwarded.last())
+        // With a forward of that machine open, the next one opens at once, and one of a third machine asks.
+        conn.forwards += ForwardInfo("block:g", "localhost", 5173, 41000, 0, rexHost = "host:1")
+        opens.take(conn, local.copy(rexHost = "host:1"), shown = true, remote = "workstation", browser)
+        assertNull(question)
+        assertEquals(3, conn.forwarded.size)
+        opens.take(conn, local.copy(rexHost = "host:3"), shown = true, remote = "workstation", browser)
+        assertEquals("Forward port 5173?", question?.title)
+        assertEquals(3, conn.forwarded.size)
+    }
+
+    @Test
+    fun aSignInWhoseMachineForwardsNoPortSaysSoToThePersonAndTheCaller() {
+        val said = "The pane runs on another machine, and Rex could not forward a port from it."
+        for ((answer, words) in listOf(
+            ForwardAnswer("error", code = "OtherHost", message = said) to said,
+            // What a server says of its own machine is not for the person, as before.
+            ForwardAnswer("error", code = "ServerRefused", message = "tunnel refused") to "Velo couldn't forward the sign-in port.",
+        )) {
+            val conn = Link()
+            opens.take(conn, signIn, shown = true, remote = "workstation", browser)
+            question!!.also { question = null }.open()
+            conn.callbackAnswer!!(answer)
+            assertEquals(listOf(words), conn.notices)
+            assertEquals(listOf(Triple("sign-in", UrlOpenOutcome.ForwardFailed, words)), conn.answers)
+            assertTrue(launched.isEmpty())
+        }
+    }
+
+    @Test
     fun aLocalhostLinkOfARemoteThatIsNotOnScreenIsNotForwarded() {
         val conn = Link()
         opens.take(conn, local, shown = false, remote = "workstation", browser)
@@ -430,6 +490,11 @@ class UrlOpensTest {
         assertEquals(
             "/home/u/my notes.pdf\n\nRex on workstation asked Velo to open this file. Velo downloads it from workstation and opens it on this phone.",
             asked.text,
+        )
+        // Through a pane of another machine (#1330) the file is that machine's.
+        assertEquals(
+            "/home/u/my notes.pdf\n\nRex on workstation asked Velo to open this file. Velo downloads it from another machine of workstation and opens it on this phone.",
+            fileQuestionText("/home/u/my notes.pdf", "workstation", rexHost = "host:1"),
         )
         // Nothing is downloaded, launched or answered until the person answers.
         assertTrue(opener.opened.isEmpty())

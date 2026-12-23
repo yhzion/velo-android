@@ -191,7 +191,7 @@ internal class ForwardPortFlow(
         if (!current()) return
         forwardTap(
             port, hidden = false, forwards = link.forwards, remote = remote(), source = if (typed) ForwardPortSource.Typed else ForwardPortSource.Listener,
-            declined = { asked = null },
+            rexHost = link.rexHost(target.block), declined = { asked = null },
         ) {
             // On confirmation, or at once when a forward of the endpoint exists already.
             asked = null

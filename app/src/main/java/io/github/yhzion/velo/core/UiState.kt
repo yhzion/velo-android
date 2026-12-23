@@ -272,13 +272,17 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
 /**
  * A port of the remote that the phone forwards (#226): [host]:[port] on the remote, reached on
  * the phone at `127.0.0.1:`[localPort] through the tunnel block [block]. [connections] counts the
- * connections it relays now.
+ * connections it relays now. [rexHost] is the other machine of the remote that the port is on, as
+ * [BlockInfo.rexHost] names it; null for the server's own (#1330).
  */
 @Immutable
 @Serializable
-data class ForwardInfo(val block: String, val host: String, val port: Int, val localPort: Int, val connections: Int = 0, val callbackHost: String? = null) {
-    /** The remote's address as a link writes it, with an IPv6 host in brackets. */
-    val label: String get() = if (':' in host) "[$host]:$port" else "$host:$port"
+data class ForwardInfo(
+    val block: String, val host: String, val port: Int, val localPort: Int, val connections: Int = 0, val callbackHost: String? = null,
+    val rexHost: String? = null,
+) {
+    /** The address as a link writes it, with an IPv6 host in brackets; one of another machine says so. */
+    val label: String get() = (if (':' in host) "[$host]:$port" else "$host:$port") + if (rexHost == null) "" else " on another machine"
 }
 
 /**
@@ -449,6 +453,13 @@ data class BlockInfo(
      * available, and for every block the server says nothing of. The pane keeps its place and takes no input.
      */
     val unavailableReason: String? = null,
+    /**
+     * The machine the pane runs on (#1330): null for the server's own, else another host the server relays the pane
+     * of, by the server's record of it. A port forward of the pane, or an upload to it, is made there. The record is
+     * no name for the person ([io.github.yhzion.velo.ui.machineName]). A server below control API revision 48 does not
+     * say it, so there a pane of another host reads as one of the server's own.
+     */
+    val rexHost: String? = null,
 )
 
 /**

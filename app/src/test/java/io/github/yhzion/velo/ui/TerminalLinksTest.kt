@@ -118,6 +118,11 @@ class TerminalLinksTest {
             "/home/me/a.png\n\nA program in the terminal printed this link under other text. Velo downloads the file from workstation and opens it on this phone.",
             hiddenFileText("/home/me/a.png", "workstation"),
         )
+        // In a pane of another machine (#1330) the file is that machine's.
+        assertEquals(
+            "/home/me/a.png\n\nA program in the terminal printed this link under other text. Velo downloads the file from another machine of workstation and opens it on this phone.",
+            hiddenFileText("/home/me/a.png", "workstation", rexHost = "host:1"),
+        )
         val long = "/" + "a".repeat(500)
         assertEquals(long.take(LINK_QUESTION_CHARS) + "…", hiddenFileText(long, "workstation").substringBefore("\n"))
     }

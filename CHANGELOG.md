@@ -4,10 +4,18 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Rex Blocks has Open File on servers with Rex's file viewer. It shows a remote file or folder in a split beside the focused pane.
+
 ### Changed
 
 - Panes that print colored text or run a full-screen program use less processor time.
 - Tabs that show a program working, waiting, failed or done use less processor time.
+
+### Fixed
+
+- Port forwards and Upload to Shell Folder use the machine the pane runs on, also when that is another host of the Rex server. This needs Rex API revision 48.
 
 ## 2.57.0 - 2026-12-23
 

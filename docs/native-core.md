@@ -361,7 +361,7 @@ pub const Floating = struct { block: Id, layer: Id, x: f32, y: f32, w: f32, h: f
 /// A floating layer with a split (#572): its id and its layout, as the tiled layout is.
 /// A layer the server gave no box (`Floating.bounds`) has none: the layout is drawn in that box.
 pub const FloatingLayout = struct { layer: Id, layout: *Layout };
-pub const Block = struct { id: Id, label: []const u8, terminal: bool, title: []const u8 = "", owner: ?Id = null };
+pub const Block = struct { id: Id, label: []const u8, terminal: bool, title: []const u8 = "", owner: ?Id = null, host: ?Id = null }; // host: the other host it runs on (#1330)
 /// `blocks`: those of the layers that are drawn. `minimized`: at least one block sits in a
 /// minimized layer, which is not drawn and not in `blocks`. `floating_layouts`: the floating
 /// layers with an id, a box and a split, in layer order; a layer of one pane has none.
@@ -455,7 +455,8 @@ pub fn stateJson(gpa: std.mem.Allocator, state: UiState) ![]u8;
 pub const transfer_revision = 22; // session.transfer_window
 pub const format_area_revision = 37; // terminal.format honours area (#624)
 pub const block_ui_revision = 47; // block and flavor terminal UI declarations (#1220)
-pub const api_revision = block_ui_revision; // what the hello announces
+pub const block_host_revision = 48; // a block on another host of the server names it (#1330)
+pub const api_revision = block_host_revision; // what the hello announces
 pub fn hello(gpa, version: []const u8, reconnect_token: ?[]const u8, label: ?[]const u8) ![]u8; // < 512 bytes
 pub fn clientLabel(node_name: ?[]const u8, device_name: ?[]const u8, device_model: ?[]const u8) ?[]const u8; // the label the hello names the client by (#640)
 pub fn request(gpa, id: u64, method: []const u8, payload_json: []const u8) ![]u8; // payload_json is a JSON object text
@@ -570,8 +571,8 @@ throwaway client that sent each revision in its hello (evidence in #626).
 
 - The welcome carries two numbers. `api_revision` is the revision this connection runs at: the lower of the revision
   the hello announced and the newest the server supports. `api_server_revision` is the newest the server supports.
-  Velo announces 47 (`protocol.api_revision`, #1220; 37 since #624, 22 before). The welcome's `api_revision`
-  is 47 on newer servers and the server's own revision on an older one.
+  Velo announces 48 (`protocol.api_revision`, #1330; 47 since #1220, 37 since #624, 22 before). The welcome's `api_revision`
+  is 48 on newer servers and the server's own revision on an older one.
   A hello above the server's revision is lowered to the server's (37 and 99 on the API 31 server both gave 31).
 - `server.version` and `server.status` report the server's own `api_revision` (and `api_min_revision`). They do not
   depend on what the hello announced.
@@ -594,6 +595,40 @@ file browser block and terminal-capable flavors at 47. In that fixture the welco
 revision, and the observed `server.status`, data-ticket and audio block event shapes did not change after
 normalizing instance IDs and other volatile values. This did not exercise a remote host or a third-party plugin
 crash. `drag` and `drop` first appeared at 49 and are not used by Velo.
+
+**The host of a block (#1330).** Velo announces 48 because the server names the other host a block runs on only from
+there. Measured on 2026-12-23 with two isolated servers of 1.1.0-preview.3 (server API 65), the second registered on
+the first with `hosts.put`:
+
+- `host`, the record `host:<uuid>` of `hosts.list`, is told of a block at 48 and above, and at 47 and below it is not.
+  `session.new_block` takes `host` from 45. Below that it ignores the member without a word and makes the block on the
+  server itself, so a create that names a host is no proof that the block is there.
+- Announcing 48 in place of 47 changed three things in the 131 requests compared, which cover every method Velo calls:
+  the welcome's own `api_revision`, `host` on such a block in `session.view`, `session.attach` and
+  `session.list_blocks`, and `host` in the `block_created` and `block_closed` events of such a block. Stable 1.0.1
+  (API 31) answers both hellos alike.
+- A tunnel or an upload made without `host` for a pane of the other host worked on the first server's ports and files.
+  Made with it, both worked on the second one's, and the bytes go through the first server.
+- **A server that speaks 45 to 47 does not name the host.** Velo cannot tell such a pane from one of the server's own
+  machine, and its uploads and forwards still go to the server's own machine there.
+- While the other host is silent the server leaves `tunnel.info`, `terminal.process` and creates on it without an answer
+  for up to about a minute. Then they fail (`block_unavailable`; `conflict` for a create, with the host's address in the
+  message, so Velo shows words of its own).
+
+`Block.host` keeps the record, and it alone says where a block runs; a `host_id` decides nothing. `Core.paneHost` reads
+it for every block Velo makes for a pane: the dial tunnel of a forward, and the first helper, the stage helper, the
+`com.superlogical.fs.fs` block, the publish helper and the cleanup helper of Upload to Shell Folder. Where the other
+host cannot do it, the answer is `OtherHost`, and nothing is tried on the server's own machine. Forwards are kept per
+machine (`findForward`). A `localhost` link Rex was asked to open is one of the machine of the pane that asked, also
+when another pane carries it (`Core.forwardRequested`); with 48 or later, a request from a pane no view tells of yet is
+refused with "Try again". `forwardSweep` goes on after a tunnel whose host does not answer.
+
+**Open File (#1331).** `Blocks.Catalog.viewer` is true where `com.superlogical.viewer` lists the flavor
+`com.superlogical.viewer.file` with `ui: ["terminal"]`, which needs 47. The action `viewer` sends one
+`session.new_split` beside the pane it is given, on the side it is given, with the options `{path}` and the file's name
+as the label (at most 128 characters). The app gives the pane the tab draws in focus and the side Split Auto takes for
+it. A file that cannot be read is no refusal: the viewer says so in its own pane. The split is refused with
+`PaneGone` (`not_found`) or `NoRoom` (`conflict`). The viewer runs on the server's own machine.
 
 `ui` describes rendering, not support for the shell creator's methods. A file browser advertises `ui: ["terminal"]`
 but rejects shell `format`, `resize`, `title`, `write` and `input` calls. Velo uses its terminal stream and generic

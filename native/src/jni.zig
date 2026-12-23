@@ -700,6 +700,19 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_downloadCancel(_: Env, _: c.j
 /// to the phone. `{"status":"ok","port":N}` for the phone's 127.0.0.1:N, or
 /// `{"status":"error","code":…,"message"?:…}`.
 export fn Java_io_github_yhzion_velo_core_VeloCore_forwardOpen(env: Env, _: c.jclass, core: c.jlong, block: c.jstring, host: c.jstring, port: c.jint) callconv(.c) c.jstring {
+    return forward(env, core, block, null, host, port);
+}
+
+/// forwardRequested(core: Long, block: String, rexHost: String, host: String, port: Int): String
+/// `forwardOpen` for a link Rex was asked to open, whose port is one of the machine `rexHost`: the
+/// server's record of another host, or "" for the server's own (`Core.forwardRequested`).
+export fn Java_io_github_yhzion_velo_core_VeloCore_forwardRequested(env: Env, _: c.jclass, core: c.jlong, block: c.jstring, rex_host: c.jstring, host: c.jstring, port: c.jint) callconv(.c) c.jstring {
+    const r = Text.init(env, rex_host) orelse return null;
+    defer r.deinit();
+    return forward(env, core, block, r.bytes, host, port);
+}
+
+fn forward(env: Env, core: c.jlong, block: c.jstring, asked_on: ?[]const u8, host: c.jstring, port: c.jint) c.jstring {
     const self = handleFrom(core) orelse return null;
     const b = Text.init(env, block) orelse return null;
     defer b.deinit();
@@ -708,7 +721,7 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_forwardOpen(env: Env, _: c.jc
     const answer = blk: {
         const p = std.math.cast(u16, port) orelse break :blk error.BadPort;
         if (p == 0) break :blk error.BadPort;
-        break :blk self.core.forwardOpen(gpa, b.bytes, h.bytes, p);
+        break :blk if (asked_on) |machine| self.core.forwardRequested(gpa, b.bytes, machine, h.bytes, p) else self.core.forwardOpen(gpa, b.bytes, h.bytes, p);
     } catch |err| {
         var buf: [96]u8 = undefined;
         const text = std.fmt.bufPrint(&buf, "{{\"status\":\"error\",\"code\":\"{s}\"}}", .{@errorName(err)}) catch return null;

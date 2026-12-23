@@ -168,9 +168,12 @@ internal fun hiddenLinkText(open: LinkTap.Open): String {
 /** The question before a file opens whose link a program set under other text. */
 internal const val HIDDEN_FILE_TITLE = "Open file?"
 
-/** The file's [path] on the remote named [remote] (cut after [LINK_QUESTION_CHARS]), and what Open does. */
-internal fun hiddenFileText(path: String, remote: String): String =
-    "${cutForQuestion(path)}\n\n$HIDDEN_LINK_WHY Velo downloads the file from $remote and opens it on this phone."
+/**
+ * The file's [path] on the remote named [remote] (cut after [LINK_QUESTION_CHARS]), and what Open does. [rexHost] is
+ * the machine of the pane that shows the link ([machineName]).
+ */
+internal fun hiddenFileText(path: String, remote: String, rexHost: String? = null): String =
+    "${cutForQuestion(path)}\n\n$HIDDEN_LINK_WHY Velo downloads the file from ${machineName(remote, rexHost)} and opens it on this phone."
 
 /**
  * A question about a link from a pane, waiting for the person: [title] and [text] as
