@@ -26,6 +26,11 @@ const welcome = "{\"type\":\"welcome\",\"protocol\":\"rex.control.v1\",\"client\
 /// that says nothing for half of it gives way to the next.
 const timeout_ms: u32 = 600;
 const silent_ms: u32 = timeout_ms / 2;
+/// The time of a dial through TLS that has an answer to wait for: it ends as the answer comes, so a busy machine, where
+/// the handshake alone can take longer than `timeout_ms`, gets the time it needs (#1375).
+const answered_ms: u32 = 10 * timeout_ms;
+/// The same where the first address stays silent: half of it is waited out.
+const half_waited_ms: u32 = 4 * timeout_ms;
 /// The two ports of the `http` addresses here: the one `http://127.0.0.1` has, and 17297
 /// standing in for 7297.
 const port_a: u16 = 80;
@@ -1313,6 +1318,7 @@ test "https: an address without a port reaches Rex on 7297 over TLS, and a 443 t
         var found: reach_mod.Addresses = .{};
         var tls_net = net.net();
         tls_net.ca_dirs = &.{ca};
+        tls_net.reach_timeout_ms = answered_ms;
         const result = reach_mod.dial(gpa, io, tls_locator, tls_net, greeting.handshake(), null, &found);
         try testing.expect(result == .reached);
         const reached = result.reached;
@@ -1337,12 +1343,13 @@ test "https: an address without a port reaches Rex on 7297 over TLS, and a 443 t
         var found: reach_mod.Addresses = .{};
         var tls_net = net.net();
         tls_net.ca_dirs = &.{ca};
+        tls_net.reach_timeout_ms = half_waited_ms;
         const started = now();
         const result = reach_mod.dial(gpa, io, tls_locator, tls_net, greeting.handshake(), null, &found);
         try testing.expect(result == .reached);
         const reached = result.reached;
         errdefer reached.ws.deinit();
-        try expectWaited(now() - started, silent_ms - 150, 2 * timeout_ms);
+        try expectWaited(now() - started, half_waited_ms / 2 - 150, 2 * half_waited_ms);
         try testing.expectEqualStrings("https://localhost:7297", reached.address);
         try testing.expectEqualSlices(u16, &.{ first, second }, net.askedPorts());
         reached.ws.deinit();
@@ -1363,6 +1370,7 @@ test "https: an address without a port reaches Rex on 7297 over TLS, and a 443 t
         var found: reach_mod.Addresses = .{};
         var tls_net = net.net();
         tls_net.ca_dirs = &.{ca};
+        tls_net.reach_timeout_ms = answered_ms;
         const result = reach_mod.dial(gpa, io, tls_locator, tls_net, greeting.handshake(), null, &found);
         try testing.expect(result == .reached);
         const reached = result.reached;
@@ -1431,6 +1439,7 @@ test "https: a failure over TLS says whether the TLS handshake finished" {
         var found: reach_mod.Addresses = .{};
         var tls_net = net.net();
         tls_net.ca_dirs = &.{ca};
+        tls_net.reach_timeout_ms = answered_ms;
         const got = dialAndSay(tls_net, "https://studio.example", &text, &found);
         try testing.expectEqual(@as(anyerror, error.CertificateHostMismatch), got.failure.err);
         try testing.expectEqual(conn_mod.Stage.tls, got.failure.stage);
