@@ -86,22 +86,11 @@ class ComposerPhotoPickerTest {
         }
     }
 
-    /** A provider that names its one document and says nothing of its size. */
-    private class NamedProvider(private val name: String) : ContentProvider() {
-        override fun onCreate() = true
-        override fun getType(uri: Uri) = "image/png"
-        override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor =
-            MatrixCursor(projection!!).apply { addRow(projection.map { if (it == OpenableColumns.DISPLAY_NAME) name else null }.toTypedArray()) }
-        override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
-        override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
-    }
-
     private val photo = Uri.parse("content://test.photos/document/photo")
     private val resolver get() = RuntimeEnvironment.getApplication().contentResolver
 
     @Before fun nameThePhoto() {
-        ShadowContentResolver.registerProviderInternal("test.photos", NamedProvider("photo.png"))
+        ShadowContentResolver.registerProviderInternal("test.photos", NamedDocument("photo.png"))
     }
 
     private fun show(picker: ActivityResultContract<PickVisualMediaRequest, Uri?>) = compose.setContent {
@@ -208,4 +197,15 @@ class ComposerPhotoPickerTest {
         compose.onNodeWithText("Send").assertIsEnabled()
         compose.onAllNodesWithContentDescription("Attachment photo.png").assertCountEquals(0)
     }
+}
+
+/** A provider that names its one document and says nothing of its size. */
+internal class NamedDocument(private val name: String) : ContentProvider() {
+    override fun onCreate() = true
+    override fun getType(uri: Uri) = "image/png"
+    override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor =
+        MatrixCursor(projection!!).apply { addRow(projection.map { if (it == OpenableColumns.DISPLAY_NAME) name else null }.toTypedArray()) }
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
 }

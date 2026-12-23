@@ -3,6 +3,7 @@ package io.github.yhzion.velo.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.TextRange
 import io.github.yhzion.velo.ComposerFailure
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.UiState
@@ -115,6 +116,8 @@ internal fun failureOf(file: ComposerAttachment, failure: ComposerFailure): Comp
  */
 internal class ComposerDraft {
     var text by mutableStateOf("")
+    /** Where the cursor is in [text], for a dialog that shows the draft again (#1312). */
+    var selection = TextRange.Zero
     /** The files, sent in this order before the text. */
     var attachments by mutableStateOf<List<ComposerAttachment>>(emptyList())
         private set

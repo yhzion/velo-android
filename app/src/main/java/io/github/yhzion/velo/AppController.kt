@@ -41,6 +41,8 @@ import io.github.yhzion.velo.ui.RailShakeSource
 import io.github.yhzion.velo.ui.RailRules
 import io.github.yhzion.velo.ui.RailTapJudge
 import io.github.yhzion.velo.ui.PlaceMemory
+import io.github.yhzion.velo.ui.ComposerTarget
+import io.github.yhzion.velo.ui.OpenComposer
 import io.github.yhzion.velo.ui.AppearanceFade
 import io.github.yhzion.velo.ui.AppearancePictures
 import io.github.yhzion.velo.ui.PixelCopyAppearancePictures
@@ -49,6 +51,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.concurrent.Executors
+import kotlinx.coroutines.cancel
 
 /**
  * The app-level owner: the global [Settings], the shared [GlyphRasterizer], the [HostStore],
@@ -89,6 +92,9 @@ class AppController(
     appearancePictures: AppearancePictures = PixelCopyAppearancePictures,
 ) {
     internal val closeOffers = io.github.yhzion.velo.ui.CloseOffers<HostConnection>()
+    /** Compose as it is open, with its draft; null while it is closed. Here, so that an activity made again shows it (#1312). */
+    internal var composing by mutableStateOf<OpenComposer?>(null)
+        private set
     private val main = Handler(Looper.getMainLooper())
     // The CA export comes first, on a thread of its own, so it runs beside the rest of start-up;
     // the cores connect once it ends (#253). See [TrustedCas.coreDirs]. What waits for it only
@@ -1163,7 +1169,16 @@ class AppController(
 
     private fun pxPerSp(resources: Resources) = resources.displayMetrics.density * resources.configuration.fontScale
 
+    internal fun openComposer(target: ComposerTarget) { composing = OpenComposer(target) }
+
+    /** [open] is over: its draft is dropped, and so is a file still being read for it. */
+    internal fun closeComposer(open: OpenComposer) {
+        open.reads.cancel()
+        if (composing === open) composing = null
+    }
+
     fun destroy() {
+        composing?.let(::closeComposer)
         // A switch under way tells the cores its palette before they go, and holds no picture past the controller.
         appearanceFade.settle()
         destroyed = true

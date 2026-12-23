@@ -193,13 +193,14 @@ internal class PaneNotificationLaunches {
     }
 
     /**
-     * What the activity's `onSaveInstanceState` keeps of the launches into [out]: the target shown, or the one waiting
-     * behind a draft, with its kind and the [generation], and the launch the activity's intent brought ([received]).
+     * What the activity's `onSaveInstanceState` keeps of the launches into [out]: the target shown and the one waiting
+     * behind a draft, each with its kind, the [generation], and the launch the activity's intent brought ([received]).
      */
     fun saveTo(out: Bundle, received: String?) {
-        val waiting = pending
-        out.putString(TOKEN, waiting ?: token)
-        out.putString(KIND, (if (waiting != null) pendingKind else kind).name)
+        out.putString(TOKEN, token)
+        out.putString(KIND, kind.name)
+        out.putString(WAITING, pending)
+        out.putString(WAITING_KIND, pendingKind.name)
         out.putInt(GENERATION, generation)
         out.putString(RECEIVED, received)
     }
@@ -209,21 +210,31 @@ internal class PaneNotificationLaunches {
      * the activity before it kept ([saved], [saveTo]). A restored task may be launched
      * by a new notification or shortcut, which opens; an intent the previous activity already took is not opened again,
      * and what it left shows as it was. The generation is restored too: the screens are keyed by it, and a gate's saved
-     * state with them (#555).
+     * state with them (#555). With a draft still open ([drafting], #1312), what was shown under it shows again, and a
+     * launch, new or already waiting, waits behind it. A draft that went with the process holds nothing back.
      */
-    fun restoreFrom(saved: Bundle?, received: String?, receivedKind: LaunchKind) {
+    fun restoreFrom(saved: Bundle?, received: String?, receivedKind: LaunchKind, drafting: Boolean = false) {
         val generation = saved?.getInt(GENERATION) ?: 0
-        if (received != null && received != saved?.getString(RECEIVED)) restore(received, receivedKind, generation + 1)
-        else restore(saved?.getString(TOKEN), savedKind(saved), generation)
+        val brought = received?.takeIf { it != saved?.getString(RECEIVED) }
+        val waiting = saved?.getString(WAITING)
+        if (drafting) {
+            restore(saved?.getString(TOKEN), savedKind(saved, KIND), generation)
+            draftOpened()
+            if (brought != null) open(brought, receivedKind) else if (waiting != null) open(waiting, savedKind(saved, WAITING_KIND))
+        } else if (brought != null) restore(brought, receivedKind, generation + 1)
+        else if (waiting != null) restore(waiting, savedKind(saved, WAITING_KIND), generation)
+        else restore(saved?.getString(TOKEN), savedKind(saved, KIND), generation)
     }
 
-    /** The kind a restored state kept; none kept (a launch that ended) is a pane notification's. */
-    private fun savedKind(saved: Bundle?): LaunchKind =
-        saved?.getString(KIND)?.let { name -> LaunchKind.entries.firstOrNull { it.name == name } } ?: LaunchKind.Pane
+    /** The kind a restored state kept under [key]; none kept (a launch that ended) is a pane notification's. */
+    private fun savedKind(saved: Bundle?, key: String): LaunchKind =
+        saved?.getString(key)?.let { name -> LaunchKind.entries.firstOrNull { it.name == name } } ?: LaunchKind.Pane
 
     private companion object {
         const val TOKEN = "paneNotification"
         const val KIND = "paneNotificationKind"
+        const val WAITING = "waitingPaneNotification"
+        const val WAITING_KIND = "waitingPaneNotificationKind"
         const val GENERATION = "paneNotificationGeneration"
         const val RECEIVED = "receivedPaneNotification"
     }

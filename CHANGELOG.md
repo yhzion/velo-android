@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- Compose keeps your draft, its files and the cursor when Android restarts the screen, such as after you change the system font size. Before, the draft was gone.
+
 ## 2.58.2 - 2026-12-23
 
 ### Fixed

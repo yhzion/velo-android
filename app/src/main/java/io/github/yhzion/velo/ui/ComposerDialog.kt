@@ -50,6 +50,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import io.github.yhzion.velo.ComposerFailure
 import io.github.yhzion.velo.HostConnection
@@ -65,9 +66,11 @@ import io.github.yhzion.velo.ui.theme.glass
 import io.github.yhzion.velo.ui.theme.saidBy
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
@@ -75,6 +78,17 @@ import kotlinx.coroutines.withContext
 
 /** Where a draft goes. [label] names that pane for the user ([composerTargetLabel]), as it was when Compose opened. */
 internal class ComposerTarget(val conn: HostConnection, val session: String, val block: String, val epoch: Long, val label: String)
+
+/**
+ * Compose while it is open: where its draft goes, the draft, and the scope its picked files are read in. The controller
+ * holds it ([io.github.yhzion.velo.AppController.composing]), not the screens: Android makes the activity again for a
+ * change such as the system font size, and the new one shows the draft as it was (#1312). Nothing of it is saved, so
+ * it goes with the process, as the connection it is for does.
+ */
+internal class OpenComposer(val target: ComposerTarget) {
+    val draft = ComposerDraft()
+    val reads: CoroutineScope = MainScope()
+}
 
 /** How long the dialog shows the check and "Sent" after a confirmed send, before it closes by itself. */
 internal const val SENT_SHOWN_MS = 900L
@@ -116,15 +130,17 @@ internal fun ComposerDialog(
     target: ComposerTarget, notificationPending: Boolean, isCurrent: () -> Boolean, onClose: () -> Unit,
     /** The photo library's picker. A test puts the document picker AndroidX uses where a device has no photo picker. */
     photoPicker: ActivityResultContract<PickVisualMediaRequest, Uri?> = ActivityResultContracts.PickVisualMedia(),
+    /** The draft, and where its files are read: an [OpenComposer]'s, which outlive this dialog's activity. */
+    draft: ComposerDraft = remember(target) { ComposerDraft() },
+    reads: CoroutineScope = rememberCoroutineScope(),
 ) {
-    val draft = remember(target) { ComposerDraft() }
     val fieldFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { fieldFocus.requestFocus() }
     val context = LocalContext.current.applicationContext
-    val scope = rememberCoroutineScope()
     val current = isCurrent()
     if (!current) SideEffect { draft.invalidate() }
     val editable = draft.editable && current
+    // The field keeps its cursor and what a keyboard is composing; the draft has the text, which it also clears.
+    var field by remember(draft) { mutableStateOf(TextFieldValue(draft.text, draft.selection)) }
     val main = remember { Handler(Looper.getMainLooper()) }
     fun picked(uri: Uri?) {
         if (!isCurrent()) draft.invalidate()
@@ -151,7 +167,7 @@ internal fun ComposerDialog(
                 }
             }
             lateinit var reader: Job
-            reader = scope.launch(start = CoroutineStart.LAZY) {
+            reader = reads.launch(start = CoroutineStart.LAZY) {
                 val limit = Runnable {
                     settle(null)
                     reader.cancel()
@@ -212,6 +228,9 @@ internal fun ComposerDialog(
     val s = VeloTheme.sizes
     // A dialog as DialogSurface lays one out; its own, because the confirming button's place also holds the Sent mark.
     OverlayHost(::dismiss) {
+        // Asked in the overlay's own window, once the field is there: an activity made again draws this window later
+        // than the dialog's own effects run, and the field would be left without the keys (#1312).
+        LaunchedEffect(Unit) { fieldFocus.requestFocus() }
         OverlaySurface(Modifier.align(Alignment.Center).padding(s.overlayMargin).width(s.dialogWidth)) {
             Column(Modifier.padding(s.overlayPadding), verticalArrangement = Arrangement.spacedBy(s.overlayPadding)) {
                 // The title and the draft scroll when the window is short: they shrink to the space left above
@@ -233,7 +252,14 @@ internal fun ComposerDialog(
                         Text(target.label, style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
                         if (notificationPending) Text("The notification will open when you send or close this draft.",
                             style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
-                        OutlinedTextField(draft.text, { if (draft.editable && isCurrent()) draft.text = it }, readOnly = !editable,
+                        OutlinedTextField(if (field.text == draft.text) field else field.copy(text = draft.text), {
+                            // A draft that cannot change can still be selected from.
+                            if (it.text == draft.text || draft.editable && isCurrent()) {
+                                field = it
+                                draft.text = it.text
+                                draft.selection = it.selection
+                            }
+                        }, readOnly = !editable,
                             // Named by its label: a description of the same word was said with it (#174).
                             modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus),
                             minLines = 2, maxLines = 5, label = { Text("Draft") }, textStyle = VeloTheme.type.body)

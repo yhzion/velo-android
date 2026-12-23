@@ -130,6 +130,30 @@ class HomeShortcutRestoreTest {
         assertEquals(1, restored.generation)
     }
 
+    @Test fun aLaunchWaitingBehindADraftThatIsStillOpenGoesOnWaiting() {
+        val launches = PaneNotificationLaunches()
+        launches.open("token-1")
+        launches.draftOpened()
+        launches.open("velo-shortcut://open/remote:r1/session:a", kind = LaunchKind.Shortcut)
+        val saved = Bundle().also { launches.saveTo(it, received = "token-1") }
+        // What was shown under the draft shows again, under its generation, and the launch opens once the draft closes.
+        val restored = PaneNotificationLaunches().apply { restoreFrom(saved, "token-1", receivedKind = LaunchKind.Pane, drafting = true) }
+        assertEquals("token-1", restored.token)
+        assertEquals(LaunchKind.Pane, restored.kind)
+        assertEquals(1, restored.generation)
+        assertEquals("velo-shortcut://open/remote:r1/session:a", restored.pending)
+        assertEquals(LaunchKind.Shortcut, restored.pendingKind)
+        restored.draftClosed()
+        assertEquals("velo-shortcut://open/remote:r1/session:a", restored.token)
+        assertEquals(LaunchKind.Shortcut, restored.kind)
+        assertEquals(2, restored.generation)
+        // A new launch that brings the activity back waits too, in the place of the one before it.
+        val brought = PaneNotificationLaunches().apply { restoreFrom(saved, "token-2", receivedKind = LaunchKind.Pane, drafting = true) }
+        assertEquals("token-1", brought.token)
+        assertEquals("token-2", brought.pending)
+        assertEquals(LaunchKind.Pane, brought.pendingKind)
+    }
+
     @Test fun whetherALaunchIsAShortcutIsKeptWithIt() {
         val launches = PaneNotificationLaunches()
         launches.open("velo-shortcut://open/remote:r1/session:a", kind = LaunchKind.Shortcut)

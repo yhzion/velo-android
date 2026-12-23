@@ -135,7 +135,7 @@ class MainActivity : ComponentActivity() {
         receivedNotification = opening?.value
         // A restored task may be launched by a new notification or shortcut. Consume a new target,
         // but do not replay an intent the previous activity already finished handling.
-        notificationLaunches.restoreFrom(savedInstanceState, opening?.value, opening?.kind ?: LaunchKind.Pane)
+        notificationLaunches.restoreFrom(savedInstanceState, opening?.value, opening?.kind ?: LaunchKind.Pane, drafting = app.composing != null)
         // Once per process, and not for a restored activity or a notification: those go straight to their screen.
         splash = showSplash(shownInProcess = SplashSeen.inProcess, restored = savedInstanceState != null,
             deepLink = received != null || intent?.hasExtra(SshQuestionNotices.EXTRA_TARGET) == true)
@@ -278,6 +278,10 @@ class MainActivity : ComponentActivity() {
         BackHandler(pairing) { pairing = false }
         BackHandler(paired != null) { app.finishPairing() }
         val conn = app.active
+        // The remote of an open draft went while the activity was being made again: no workspace shows the draft, so it
+        // is closed, and what waited behind it opens.
+        val unshown = app.composing
+        if (conn == null && unshown != null) SideEffect { app.closeComposer(unshown); notificationLaunches.draftClosed() }
         // Each of these screens takes the workspace's place and its pane views go, which closes
         // no pane: back on the workspace they are shown as they were and take no terminal
         // (`PaneCover`). Told while composing, because the views ask as this composition removes them.

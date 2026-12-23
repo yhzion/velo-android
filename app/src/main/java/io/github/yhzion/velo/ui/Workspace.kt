@@ -262,14 +262,13 @@ internal fun Workspace(
     // (a notification) leaves the dialog out for a while, and it is still open.
     val openConfirm = confirm
     DisposableEffect(openConfirm) { onDispose { openConfirm?.end() } }
-    var composer by remember { mutableStateOf<ComposerTarget?>(null) }
     // The whole message of an error notice that was cut, once it was tapped (#1304).
     var wholeError by remember(conn) { mutableStateOf<String?>(null) }
     // Upload to Shell Folder… of the palette (#1057): the focused pane it was chosen for, taken as Compose takes it.
     var shellUpload by remember { mutableStateOf<ShellUploadTarget?>(null) }
     fun openShellUpload(session: String, block: String) {
         // A shell's folder alone takes an upload (#1220): a pane of another creator has none.
-        if (notification?.canUsePane() == false || shellUpload != null || composer != null || app.active !== conn || app.removed != null ||
+        if (notification?.canUsePane() == false || shellUpload != null || app.composing != null || app.active !== conn || app.removed != null ||
             !conn.state.showsComposerPane(session, block) || !conn.state.shellBlock(block)) return
         val epoch = conn.composerTarget(session, block)
         if (epoch == 0L) conn.error = "The pane is no longer available. Reopen the command here."
@@ -281,12 +280,12 @@ internal fun Workspace(
     }
     fun openComposer(session: String, block: String) {
         // Compose types into a shell and sends its files to the shell's host (#1220): a pane of another creator takes neither.
-        if (notification?.canUsePane() != false && composer == null && shellUpload == null && app.active === conn && app.removed == null &&
+        if (notification?.canUsePane() != false && app.composing == null && shellUpload == null && app.active === conn && app.removed == null &&
             conn.state.showsComposerPane(session, block) && conn.state.shellBlock(block)) {
             val epoch = conn.composerTarget(session, block)
             if (epoch != 0L) {
                 launches.draftOpened()
-                composer = ComposerTarget(conn, session, block, epoch, composerTargetLabel(app.activeRemote?.label, conn.state, block))
+                app.openComposer(ComposerTarget(conn, session, block, epoch, composerTargetLabel(app.activeRemote?.label, conn.state, block)))
             } else conn.error = "The pane is no longer available. Reopen its menu."
         }
     }
@@ -359,7 +358,7 @@ internal fun Workspace(
     // opens at once, one to the remote's loopback asks with the forward question, as a tap on one does, and a file
     // of the remote or a mail link asks first too (#791). The file dialogs are questions as well: a request that comes
     // while the question before an app package or a download's dialog waits is answered `busy` (#791).
-    val callbackScreen by rememberUpdatedState(!settingsOpen && !palette && confirm == null && composer == null && shellUpload == null && !overview.isOpen)
+    val callbackScreen by rememberUpdatedState(!settingsOpen && !palette && confirm == null && app.composing == null && shellUpload == null && !overview.isOpen)
     val blocksOpen by rememberUpdatedState(blocks != null)
     val urlOpens = remember(conn) {
         UrlOpens(question = { linkQuestionOnScreen(linkQuestion, forwardPort) }, ask = { linkQuestion = it },
@@ -985,13 +984,24 @@ internal fun Workspace(
     val keyStrokes = rememberKeyStrokes(rememberKeyFeel(s.haptics, s.keyFeelPreset), keySound,
         barSurface = { k -> surfaceLiftOnTime(k, surfaceDrewBar.value) })
 
-    composer?.let { target ->
-        key(target) {
-            DisposableEffect(target) { onDispose { launches.draftClosed() } }
+    app.composing?.let { open ->
+        val target = open.target
+        key(open) {
+            val activity = LocalLifecycleOwner.current.lifecycle
+            DisposableEffect(open) {
+                // An activity made again finds the draft open: what is launched waits behind it there too.
+                launches.draftOpened()
+                onDispose {
+                    launches.draftClosed()
+                    // The workspace went and the activity stays: the draft goes with it. When the activity goes, the
+                    // next one shows it (#1312).
+                    if (activity.currentState != Lifecycle.State.DESTROYED) app.closeComposer(open)
+                }
+            }
             ComposerDialog(target, notificationPending = launches.pending != null, isCurrent = {
                 notification?.canUsePane() != false && app.active === target.conn && app.removed == null &&
                     target.conn.state.showsComposerPane(target.session, target.block)
-            }, onClose = { if (composer === target) composer = null })
+            }, onClose = { app.closeComposer(open) }, draft = open.draft, reads = open.reads)
         }
     }
     shellUpload?.let { target ->
@@ -1029,11 +1039,11 @@ internal fun Workspace(
     val session = state.session
     // A menu takes window focus, but dismissing it isn't a new visit. Only the automatic
     // report receipts below depend on that focus or on changes to the report snapshots.
-    if (viewingTerminals && !panesHidden && composer == null && !settingsOpen && session != null && window != null) {
+    if (viewingTerminals && !panesHidden && app.composing == null && !settingsOpen && session != null && window != null) {
         ManualUnreadVisits(conn.activityReadState.manual, session, window.id, visiblePanes)
     }
     val windowFocused = LocalWindowInfo.current.isWindowFocused
-    val paneReports = if (session == null || window == null || !windowFocused || composer != null || settingsOpen) emptyMap() else keyboardPanes.associate { block ->
+    val paneReports = if (session == null || window == null || !windowFocused || app.composing != null || settingsOpen) emptyMap() else keyboardPanes.associate { block ->
         PaneAddress(session, window.id, block) to state.blocks[block]
     }
     LifecycleResumeEffect(conn, paneReports) {
@@ -1073,7 +1083,7 @@ internal fun Workspace(
     // keys and the soft keyboard. A pane being moved across the overview holds them back as well.
     val overlayOpen = openLocalView != null || pendingSearch != null || activeSearch != null || pickingPane || openPaneMenu != null || railTarget != null || palette || alertTarget != null ||
         copyModeFor != null || blocks != null ||
-        confirm != null || composer != null || renaming != null || transferring != null || adding || removing != null || keyboardPaste != null ||
+        confirm != null || app.composing != null || renaming != null || transferring != null || adding || removing != null || keyboardPaste != null ||
         resetting != null ||
         linkQuestion != null || forwardPort != null || files.download?.shown == true || files.question != null || overview.paneMove != null
     val canAcceptInput = keyboardPanes.isNotEmpty() && !overlayOpen
