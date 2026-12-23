@@ -193,17 +193,19 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
                         }
                     }
                     // The remote's ports forwarded to the phone (#226): they stay until stopped here.
-                    for (forward in host.forwards(remote)) {
+                    val forwards = host.forwards(remote)
+                    for (forward in forwards) {
                         key(forward.block) {
+                            val label = forwardLabel(forward, forwards)
                             Row(
                                 Modifier.groupBleed().fillMaxWidth().heightIn(min = VeloTheme.sizes.row).groupInset().padding(start = VeloTheme.space.s16),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(Modifier.weight(1f).padding(vertical = VeloTheme.space.s8)) {
-                                    Text(forward.label, style = VeloTheme.type.body, color = c.text)
+                                    Text(label, style = VeloTheme.type.body, color = c.text)
                                     Text(forwardDetail(forward), style = VeloTheme.type.caption, color = c.secondary)
                                 }
-                                RowIconButton(Icons.Default.Close, "Stop forwarding ${forward.label}", { stopping = remote.id to forward.block })
+                                RowIconButton(Icons.Default.Close, "Stop forwarding $label", { stopping = remote.id to forward.block })
                             }
                             GroupDivider()
                         }
@@ -247,9 +249,10 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
     }
     stopping?.let { (id, block) ->
         val remote = host.saved.firstOrNull { it.id == id }
-        val forward = remote?.let { r -> host.forwards(r).firstOrNull { it.block == block } }
+        val forwards = remote?.let(host::forwards).orEmpty()
+        val forward = forwards.firstOrNull { it.block == block }
         // A forward that ended meanwhile, or a remote that was removed, has nothing to stop: no question is asked for it.
-        if (remote != null && forward != null) VeloDialog(stopForwardTitle(forward.label), onDismissRequest = { stopping = null }, text = STOP_FORWARD_NOTE, confirmText = "Stop forwarding",
+        if (remote != null && forward != null) VeloDialog(stopForwardTitle(forwardLabel(forward, forwards)), onDismissRequest = { stopping = null }, text = STOP_FORWARD_NOTE, confirmText = "Stop forwarding",
             destructive = true, tagPrefix = "stop-forward", onConfirm = {
                 stopping = null
                 host.stopForward(remote, block)

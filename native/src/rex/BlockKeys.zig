@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const protocol = @import("protocol.zig");
+const Keys = @import("pane").Keys;
 
 // android.view.KeyEvent meta state bits.
 const meta_shift: i32 = 0x1;
@@ -193,24 +194,35 @@ pub fn action(android: u8) ?[]const u8 {
 }
 
 /// The `client.key` fields of an Android key event: `code` and `meta` as the key event has them,
-/// `unicode` what it types (`KeyEvent.getUnicodeChar`), `act` from `action`. A release types no
-/// text. A dead key types none either: it starts a composition, with the letter it makes to come.
-/// Shift is what the layout used for the text, as the terminal's own key encoding counts it.
+/// `unicode` what it types (`KeyEvent.getUnicodeChar`), `act` from `action`. A character typed
+/// without a key (`code` 0) and with a modifier names the key that types it, as a terminal's does
+/// (#1326). A release types no text. A dead key types none either: it starts a composition, with
+/// the letter it makes to come.
 pub fn key(scratch: *Scratch, code: i32, meta: i32, unicode: u32, act: []const u8) protocol.BlockKey {
-    const at = physical(code);
-    const held = mods(&scratch.mods, meta);
+    const char = Keys.typedChar(code, meta, unicode);
+    const chord: Keys.Chord = (if (code == 0) Keys.chordOf(char, meta) else null) orelse
+        .{ .code = code, .unshifted = physical(code).unshifted, .meta = meta };
+    const held = mods(&scratch.mods, chord.meta);
     const dead = unicode & combining_accent != 0;
     const types = !dead and !std.mem.eql(u8, act, "release");
-    const text: []const u8 = if (types) typed(&scratch.text, unicode) else "";
+    const text: []const u8 = if (types) typed(&scratch.text, char) else "";
     return .{
-        .key = at.name,
+        .key = physical(chord.code).name,
         .mods = held,
-        .consumed_mods = if (text.len > 0 and meta & meta_shift != 0) "shift" else "",
+        .consumed_mods = if (text.len > 0) consumed(chord.meta, unicode) else "",
         .text = text,
-        .unshifted_codepoint = at.unshifted,
+        .unshifted_codepoint = @intCast(chord.unshifted),
         .composing = dead,
         .action = act,
     };
+}
+
+/// The modifiers of `meta` the layout used for the character `unicode`, as the terminal's own key
+/// encoding counts them: Shift, and right Alt that typed it (#1327).
+fn consumed(meta: i32, unicode: u32) []const u8 {
+    const shift = meta & meta_shift != 0;
+    if (Keys.altGrTyped(meta, unicode)) return if (shift) "shift+alt" else "alt";
+    return if (shift) "shift" else "";
 }
 
 /// `unicode` as UTF-8 in `buf`, when it is a character a key types; "" for a control character,

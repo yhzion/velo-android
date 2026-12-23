@@ -6,19 +6,36 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Added
 
+- Rex Blocks has Open File on servers with Rex's file viewer. It shows a remote file or folder in a split beside the focused pane.
+- Web links in the message a host sends while its SSH login waits can be tapped, and Open opens the message's only https address in the browser.
 - Settings › Interface › Confirm before closing picks when Velo asks before it closes a pane, tab or session: Never, Automatic or Always.
 - Settings › Terminal › Default folder picks the folder where sessions made on this phone start, on every remote. Left empty, they start as before.
 
 ### Changed
 
-- Panes that print colored text or run a full-screen program use less processor time.
-- Tabs that show a program working, waiting, failed or done use less processor time.
 - Closing one pane, tab or session where only idle shells run no longer asks first. To be asked every time, set Confirm before closing to Always.
 
 ### Fixed
 
+- Port forwards and Upload to Shell Folder use the machine the pane runs on, also when that is another host of the Rex server. This needs Rex API revision 48.
+- Ctrl or Alt on the key bar now works with Space, [, é and other characters typed on the on-screen keyboard in programs that use the Kitty keyboard protocol.
+- With Ctrl, Alt or Shift on the key bar, Enter or Tab from a keyboard that types it as text now arrives as that key. Before, nothing was sent.
+- Hardware keyboard: a character typed with AltGr, such as @ on a French layout, no longer arrives with Escape in front of it.
+- A Rex pairing link opened from another app no longer does nothing: Velo says that it cannot pair with it yet, and what to do instead. A tap on one in the terminal says the same.
+- A tap on a path such as /home/My Docs/a.txt finds all of it, not one side of the space. A name in small letters, such as my docs/a.txt, is still cut there, in quotes too.
 - The sidebar scrolls to a session you just made on this phone, also when you open the sidebar right after.
 - Closing a tab asks first when a script runs in its shell, and while Velo shows that its program works, failed or is done.
+
+## 2.57.1 - 2026-12-23
+
+### Changed
+
+- Panes that print colored text or run a full-screen program use less processor time.
+- Tabs that show a program working, waiting, failed or done use less processor time.
+
+### Fixed
+
+- Tab icons in the sidebar and in Activity no longer sit too low in their row. In the sidebar, the icon of a tab with four or more panes stays a little below the middle.
 
 ## 2.57.0 - 2026-12-23
 

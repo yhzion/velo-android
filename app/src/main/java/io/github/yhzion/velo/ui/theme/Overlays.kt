@@ -469,7 +469,10 @@ fun PopoverSurface(modifier: Modifier = Modifier, content: @Composable ColumnSco
 @Composable
 fun VeloDialog(
     title: String, onDismissRequest: () -> Unit, confirmText: String, onConfirm: () -> Unit, modifier: Modifier = Modifier,
-    text: String? = null, cancelText: String = "Cancel", destructive: Boolean = false, confirmEnabled: Boolean = true,
+    text: String? = null,
+    /** Null: no Cancel, for a dialog that only says something, whose one button closes it. */
+    cancelText: String? = "Cancel",
+    destructive: Boolean = false, confirmEnabled: Boolean = true,
     cancelEnabled: Boolean = true,
     /** The caller's field focus, requested on open; absent means a button takes it. */
     fieldFocus: FocusRequester? = null,
@@ -487,15 +490,23 @@ fun VeloDialog(
     tagPrefix: String? = null,
     /** The test tag of the scrim under it, such as `dialog-scrim`. */
     scrimTag: String? = null,
+    extra: DialogExtra? = null,
     content: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     OverlayHost(onDismissRequest, closesOnBack = closesOnBack, closesOnTapOutside = closesOnTapOutside, scrimTag = scrimTag) {
         // The margin is outside the caller's modifier, so that a tag on it names the surface alone;
         // 8 at Medium, as the boards draw a dialog on the phone (DlgAddRemote).
         DialogSurface(title, confirmText, onConfirm, onCancel = onDismissRequest, Modifier.align(Alignment.Center).padding(VeloTheme.space.s8).then(modifier),
-            text, cancelText, destructive, confirmEnabled, cancelEnabled, fieldFocus, focusCancel, keyFocus, tagPrefix, content)
+            text, cancelText, destructive, confirmEnabled, cancelEnabled, fieldFocus, focusCancel, keyFocus, tagPrefix, extra, content)
     }
 }
+
+/**
+ * A third button for a dialog that needs one, between Cancel and the confirming button: [text] as words in the surface's
+ * action colour, and what a screen reader says in their place ([contentDescription]). [modifier] is its own: the
+ * dialog's rule for key focus is for the other two.
+ */
+class DialogExtra(val text: String, val modifier: Modifier = Modifier, val contentDescription: String? = null, val onClick: () -> Unit)
 
 /**
  * The surface of a dialog, without its window (Overlays board): the title, the [text] in the
@@ -508,7 +519,7 @@ fun VeloDialog(
 @Composable
 fun DialogSurface(
     title: String, confirmText: String, onConfirm: () -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier,
-    text: String? = null, cancelText: String = "Cancel", destructive: Boolean = false, confirmEnabled: Boolean = true,
+    text: String? = null, cancelText: String? = "Cancel", destructive: Boolean = false, confirmEnabled: Boolean = true,
     cancelEnabled: Boolean = true,
     /** The caller's field focus, requested on open; absent means a button takes it. */
     fieldFocus: FocusRequester? = null,
@@ -517,6 +528,7 @@ fun DialogSurface(
     /** Null: focus on open as above. Otherwise no focus on open, and the buttons take key focus only while it returns true. */
     keyFocus: (() -> Boolean)? = null,
     tagPrefix: String? = null,
+    extra: DialogExtra? = null,
     content: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val s = VeloTheme.sizes
@@ -550,7 +562,9 @@ fun DialogSurface(
                 // A destructive confirm opens on Cancel, the safer default; other dialogs open on the confirming button.
                 val cancelFocus = if ((focusCancel || destructive) && fieldFocus == null) Modifier.focusRequester(fallback) else Modifier
                 val confirmFocus = if (!focusCancel && !destructive && fieldFocus == null) Modifier.focusRequester(fallback) else Modifier
-                DialogButton(cancelText, onCancel, gate.then(cancelFocus).part("cancel"), fill = null, label = c.text, enabled = cancelEnabled)
+                if (cancelText != null) DialogButton(cancelText, onCancel, gate.then(cancelFocus).part("cancel"), fill = null, label = c.text, enabled = cancelEnabled)
+                if (extra != null) DialogButton(extra.text, extra.onClick, extra.modifier, fill = null, label = c.actionText, enabled = true,
+                    contentDescription = extra.contentDescription)
                 // The red of a destructive confirm is the sheet's, as the board fills it; the overlay's own red is lighter, for words.
                 // A dialog with fields gives its confirming button 28 at each side, a question 24 (DlgAddRemote and Overlays boards).
                 DialogButton(
@@ -564,20 +578,24 @@ fun DialogSurface(
     }
 }
 
-/** A dialog's button: words alone ([fill] null, Cancel) or a filled pill (the confirming button). */
+/** A dialog's button: words alone ([fill] null, Cancel and a [DialogExtra]) or a filled pill (the confirming button). */
 @Composable
-private fun DialogButton(text: String, onClick: () -> Unit, modifier: Modifier, fill: Color?, label: Color, enabled: Boolean, padding: Dp = VeloTheme.space.s24) {
+private fun DialogButton(
+    text: String, onClick: () -> Unit, modifier: Modifier, fill: Color?, label: Color, enabled: Boolean, padding: Dp = VeloTheme.space.s24,
+    contentDescription: String? = null,
+) {
     val c = VeloTheme.surface
     val frame = if (fill == null) Modifier.clip(Capsule) else Modifier.clip(Capsule).background(if (enabled) fill else c.glass)
     Box(
         modifier.minimumInteractiveComponentSize().heightIn(min = VeloTheme.sizes.control).then(frame)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .then(if (contentDescription != null) Modifier.semantics { this.contentDescription = contentDescription } else Modifier)
             .padding(horizontal = if (fill == null) VeloTheme.space.s20 else padding, vertical = VeloTheme.space.s4),
         contentAlignment = Alignment.Center,
     ) {
         // Large text wraps to a second line instead of losing its end; the button grows to hold it.
         Text(
-            text, style = VeloTheme.type.body.copy(fontWeight = if (fill == null) FontWeight.Medium else FontWeight.SemiBold),
+            text, Modifier.saidBy(contentDescription), style = VeloTheme.type.body.copy(fontWeight = if (fill == null) FontWeight.Medium else FontWeight.SemiBold),
             color = if (enabled) label else c.disabled, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis,
         )
     }

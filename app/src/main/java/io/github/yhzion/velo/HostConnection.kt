@@ -1093,9 +1093,16 @@ open class HostConnection(
      * Forwards the port of [link] to the phone for a tap on it in the terminal [block], and calls
      * [done] on main with where the phone reaches it. A forward of the same address is used again.
      */
-    internal fun openForward(block: String, link: LoopbackLink, done: (ForwardAnswer) -> Unit) {
+    internal fun openForward(block: String, link: LoopbackLink, done: (ForwardAnswer) -> Unit) =
+        openForward(link, done) { VeloCore.forwardOpen(core, block, link.remoteHost, link.port) }
+
+    /** [openForward] for a link Rex asked this phone to open: its port is one of the machine [rexHost], null for the server's own (#1330). */
+    private fun openRequested(block: String, rexHost: String?, link: LoopbackLink, done: (ForwardAnswer) -> Unit) =
+        openForward(link, done) { VeloCore.forwardRequested(core, block, rexHost.orEmpty(), link.remoteHost, link.port) }
+
+    private fun openForward(link: LoopbackLink, done: (ForwardAnswer) -> Unit, ask: () -> String?) {
         if (destroyed) return done(ForwardAnswer(code = "NotConnected"))
-        forwardWork("forward-open", ForwardAnswer(code = "internal"), { ForwardAnswer.parse(VeloCore.forwardOpen(core, block, link.remoteHost, link.port)) }) { answer ->
+        forwardWork("forward-open", ForwardAnswer(code = "internal"), { ForwardAnswer.parse(ask()) }) { answer ->
             Log.i(FORWARD_LOG, "forward of ${link.label}: ${answer.status} ${answer.port} ${answer.code}")
             done(if (destroyed) ForwardAnswer(code = "NotConnected") else answer)
         }
@@ -1139,7 +1146,10 @@ open class HostConnection(
     /** This remote as the workspace's [io.github.yhzion.velo.ui.UrlOpens] uses it. */
     internal val urlOpenLink: UrlOpenLink = object : UrlOpenLink {
         override val forwards get() = state.forwards
+        override fun rexHost(block: String) = state.blocks[block]?.rexHost
         override fun openForward(block: String, link: LoopbackLink, done: (ForwardAnswer) -> Unit) = this@HostConnection.openForward(block, link, done)
+        override fun openRequested(block: String, rexHost: String?, link: LoopbackLink, done: (ForwardAnswer) -> Unit) =
+            this@HostConnection.openRequested(block, rexHost, link, done)
         override fun callbackReady(call: String): Boolean = !destroyed && connected && openLinks && env.onScreen && VeloCore.callbackReady(core, call)
         override fun openCallback(call: String, block: String, callback: UrlOpenRequest.Callback, done: (ForwardAnswer) -> Unit) {
             if (!callbackReady(call)) return done(ForwardAnswer(code = "Canceled"))

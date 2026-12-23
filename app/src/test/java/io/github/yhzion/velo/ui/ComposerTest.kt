@@ -2,6 +2,7 @@ package io.github.yhzion.velo.ui
 
 import io.github.yhzion.velo.ComposerFailure
 import io.github.yhzion.velo.HostConnection
+import io.github.yhzion.velo.core.BlockInfo
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
@@ -312,5 +313,10 @@ class ComposerTest {
         // A remote saved without a label is named as the server names itself.
         assertEquals("me@studio · build", composerTargetLabel("", state))
         assertEquals("me@studio · build", composerTargetLabel(null, state))
+        // A pane of another machine (#1330): its files go there, and the server's record of it is no name.
+        val there = state.copy(blocks = mapOf("b" to BlockInfo(rexHost = "host:1"), "c" to BlockInfo()))
+        assertEquals("Another machine of Studio · build", composerTargetLabel("Studio", there, "b"))
+        assertEquals("Another machine of me@studio · build", composerTargetLabel(null, there, "b"))
+        assertEquals("Studio · build", composerTargetLabel("Studio", there, "c"))
     }
 }

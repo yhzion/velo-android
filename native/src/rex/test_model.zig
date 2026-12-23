@@ -1100,6 +1100,12 @@ test "terminalFormat: area only for the live screen (#624)" {
     , try protocol.terminalFormat(a, "session:a", "block:a", 100, .live_screen));
 }
 
+test "the announced revision is the one a block's host is told from, and what a block presents stays at its own (#1330)" {
+    try testing.expectEqual(48, protocol.block_host_revision);
+    try testing.expectEqual(47, protocol.block_ui_revision);
+    try testing.expectEqual(protocol.block_host_revision, protocol.api_revision);
+}
+
 test "hello: under 512 bytes, announces the shipped api_revision (#624, #1220)" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -1532,6 +1538,8 @@ fn buildAll(gpa: std.mem.Allocator) !void {
     defer gpa.free(own);
     const resize = try protocol.terminalResize(gpa, session_id, block_a, 100, 30, 17, 34);
     defer gpa.free(resize);
+    const tunnel = try protocol.newTunnel(gpa, session_id, "host:b", "localhost", 8080, 47111, create_key);
+    defer gpa.free(tunnel);
 }
 
 // --- data handshake -------------------------------------------------------------------
@@ -2022,6 +2030,21 @@ test "stateJson: a forward is listed with the phone's port among the scalars" {
     try testing.expect(!change.object.contains("sessions") and !change.object.contains("blocks"));
 }
 
+test "stateJson: a forward made on another host names it (#1330)" {
+    const forwards = [_]model.ForwardInfo{.{ .block = "block:fwd", .host = "localhost", .port = 5173, .local_port = 41000, .connections = 0, .rex_host = "host:b" }};
+    const text = try model.stateJson(testing.allocator, .{
+        .status = .connected,
+        .server = "rex",
+        .session = null,
+        .sessions = &.{},
+        .view = null,
+        .blocks = &.empty,
+        .forwards = &forwards,
+    });
+    defer testing.allocator.free(text);
+    try testing.expect(std.mem.find(u8, text, "\"forwards\":[{\"block\":\"block:fwd\",\"host\":\"localhost\",\"port\":5173,\"localPort\":41000,\"connections\":0,\"rexHost\":\"host:b\"}]") != null);
+}
+
 test "stateJson: a tab of another session names its other panes' programs in layout order (#226)" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -2484,7 +2507,7 @@ test "every create builder writes the idempotency_key it is given, and only that
         .{ .name = "session.new_layer", .payload = try protocol.newLayer(a, session_id, window_id, bounds, null, create_key), .fields = &.{ "session_id", "window_id", "bounds", "idempotency_key", "layout", "focus" } },
         .{ .name = "session.new_layer of the method check", .payload = try protocol.newLayerCheck(a, bounds, create_key), .fields = &.{ "session_id", "bounds", "idempotency_key", "layout", "focus" } },
         .{ .name = "session.new_window of a dock tab", .payload = try protocol.newDockTab(a, session_id, create_key), .fields = &.{ "session_id", "idempotency_key", "focus", "layout" } },
-        .{ .name = "session.new_block of a tunnel", .payload = try protocol.newTunnel(a, session_id, "localhost", 8080, 47111, create_key), .fields = &.{ "session_id", "flavor", "idempotency_key", "options" } },
+        .{ .name = "session.new_block of a tunnel", .payload = try protocol.newTunnel(a, session_id, null, "localhost", 8080, 47111, create_key), .fields = &.{ "session_id", "flavor", "idempotency_key", "options" } },
     };
     for (cases) |case| {
         errdefer std.debug.print("{s}: {s}\n", .{ case.name, case.payload });
@@ -2640,6 +2663,92 @@ test "stateJson: a pane says terminalUi, terminalApi and unavailableReason only 
     for (want, listed.items) |w, got| try testing.expectEqualStrings(w, got);
 }
 
+// ------------------------------------------- panes of another host (#1330)
+
+/// A view at revision 48: `block:a` on the server's own machine; `block:b` on another host, and
+/// beside it a floating `block:f`, a minimized `block:m`; `block:i`, which only says which machine
+/// it runs as; `block:n` and `block:e`, whose `host` says nothing.
+const view_with_hosts =
+    \\{"session_id":"session:a","label":"a","revision":3,"active_window_id":"window:w","windows":[
+    \\{"window_id":"window:w","label":"w","focused_block_id":"block:a","layers":[
+    \\{"layer_id":"layer:l","kind":"tiled","bounds":[0,0,1,1],"layout":{"rect":[0,0,1,1],"block_id":"block:a"},"blocks":[
+    \\{"block_id":"block:a","creator_name":"com.superlogical.terminal"},
+    \\{"block_id":"block:b","creator_name":"com.superlogical.terminal","host_id":"0e9d6c1f-4a3b-4a52-9c85-2f6d3f6f2f10","host":"host:b"},
+    \\{"block_id":"block:i","creator_name":"com.superlogical.terminal","host_id":"0e9d6c1f-4a3b-4a52-9c85-2f6d3f6f2f10"},
+    \\{"block_id":"block:n","creator_name":"com.superlogical.terminal","host":null},
+    \\{"block_id":"block:e","creator_name":"com.superlogical.terminal","host":""}]},
+    \\{"layer_id":"layer:f","kind":"floating","bounds":[0.1,0.1,0.5,0.5],"layout":{"rect":[0,0,1,1],"block_id":"block:f"},"blocks":[
+    \\{"block_id":"block:f","creator_name":"com.superlogical.terminal","host":"host:f"}]},
+    \\{"layer_id":"layer:min","state":"minimized","kind":"floating","bounds":[0.1,0.1,0.5,0.5],"blocks":[
+    \\{"block_id":"block:m","creator_name":"com.superlogical.terminal","host":"host:m"}]}]}]}
+;
+
+/// Which pane of `view_with_hosts` runs where; null for the server's own machine.
+const panes_with_hosts = [_]struct { block: []const u8, host: ?[]const u8 }{
+    .{ .block = "block:a", .host = null },
+    .{ .block = "block:b", .host = "host:b" },
+    .{ .block = "block:i", .host = null },
+    .{ .block = "block:n", .host = null },
+    .{ .block = "block:e", .host = null },
+    .{ .block = "block:f", .host = "host:f" },
+    .{ .block = "block:m", .host = "host:m" },
+};
+
+test "parseView: a pane's host is its server's record of it, drawn, floating or minimized, and nothing else says one (#1330)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const view = try model.parseView(a, try parseValue(a, view_with_hosts));
+    for (panes_with_hosts) |pane| {
+        errdefer std.debug.print("{s}\n", .{pane.block});
+        const block = model.findBlock(&view, pane.block).?;
+        if (pane.host) |record| try testing.expectEqualStrings(record, block.host.?) else try testing.expect(block.host == null);
+    }
+    // A minimized pane is found through its drawn form, which keeps the host.
+    try testing.expectEqualStrings("host:m", (try hiddenBlock(view, "block:m")).host.?);
+}
+
+test "stateJson: a pane of another host names it, and one of the server's own machine says nothing (#1330)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const view = try model.parseView(a, try parseValue(a, view_with_hosts));
+    const infos: std.StringHashMapUnmanaged(model.BlockInfo) = .empty;
+    const sessions = [_]model.Session{.{ .id = "session:a", .label = "a", .view = &view }};
+    const text = try model.stateJson(a, .{
+        .status = .connected,
+        .server = "rex.test.example",
+        .sessions = &sessions,
+        .session = "session:a",
+        .view = &view,
+        .blocks = &infos,
+    });
+    const blocks = model.get(try parseValue(a, text), "blocks").?;
+    for (panes_with_hosts) |pane| {
+        errdefer std.debug.print("{s}\n", .{pane.block});
+        const listed = blocks.object.get(pane.block).?;
+        if (pane.host) |record| try expectStr(listed, "rexHost", record) else try testing.expect(model.get(listed, "rexHost") == null);
+    }
+}
+
+test "a create for a pane of another host names it at the top, and one for the server's own machine is as it always was (#1330)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const start = "{\"session_id\":\"" ++ session_id ++ "\"";
+    const tunnel = ",\"flavor\":\"com.superlogical.tunnel.dial\",\"idempotency_key\":\"" ++ create_key ++
+        "\",\"options\":{\"host\":\"localhost\",\"port\":8080,\"client_address\":\"127.0.0.1:47111\"}}";
+    const files = ",\"flavor\":\"com.superlogical.fs.fs\",\"label\":\"Velo upload\",\"options\":{\"working_dir\":\"/srv\"}}";
+    const helper = ",\"flavor\":\"com.superlogical.terminal.shell\",\"label\":\"Velo upload\",\"options\":{\"shell\":\"none\",\"command\":[\"true\"]," ++
+        "\"cwd\":\"/srv\",\"login\":false,\"exit\":{\"on_completion\":false,\"quick_exit_threshold_ms\":0}}}";
+    inline for (.{ .{ null, "" }, .{ "host:b", ",\"host\":\"host:b\"" } }) |case| {
+        const rex_host: ?[]const u8, const named = case;
+        try testing.expectEqualStrings(start ++ named ++ tunnel, try protocol.newTunnel(a, session_id, rex_host, "localhost", 8080, 47111, create_key));
+        try testing.expectEqualStrings(start ++ named ++ files, try protocol.newFsBlock(a, session_id, rex_host, "/srv"));
+        try testing.expectEqualStrings(start ++ named ++ helper, try protocol.newHelper(a, session_id, rex_host, "/srv", &.{"true"}));
+    }
+}
+
 test "block.event: a key carries every field client.key names, in its order, and a paste carries its text as it is (#1220)" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -2692,6 +2801,76 @@ test "BlockKeys: Android key events are named as client.key names them (#1220)" 
     try testing.expectEqualStrings("\u{AC00}", k.text);
     try testing.expectEqualStrings("repeat", block_keys.action(2).?);
     try testing.expect(block_keys.action(3) == null);
+}
+
+test "BlockKeys: a character typed without a key and with a modifier names the key that types it (#1326)" {
+    var scratch: block_keys.Scratch = .{};
+    const ctrl: i32 = 0x1000 | 0x2000;
+    // Ctrl armed on the key bar, Space on the soft keyboard.
+    var k = block_keys.key(&scratch, 0, ctrl, ' ', "press");
+    try testing.expectEqualStrings("space", k.key);
+    try testing.expectEqualStrings("ctrl", k.mods);
+    try testing.expectEqualStrings("", k.consumed_mods);
+    try testing.expectEqualStrings(" ", k.text);
+    try testing.expectEqual(@as(u21, ' '), k.unshifted_codepoint);
+    // `?` is Shift with the slash key, which used that Shift for it.
+    k = block_keys.key(&scratch, 0, ctrl, '?', "press");
+    try testing.expectEqualStrings("slash", k.key);
+    try testing.expectEqualStrings("shift+ctrl", k.mods);
+    try testing.expectEqualStrings("shift", k.consumed_mods);
+    try testing.expectEqualStrings("?", k.text);
+    try testing.expectEqual(@as(u21, '/'), k.unshifted_codepoint);
+    // Letting it go names the same key.
+    k = block_keys.key(&scratch, 0, ctrl, '?', "release");
+    try testing.expectEqualStrings("slash", k.key);
+    try testing.expectEqualStrings("shift+ctrl", k.mods);
+    try testing.expectEqualStrings("", k.consumed_mods);
+    // Enter typed as a character is the Enter key.
+    k = block_keys.key(&scratch, 0, ctrl, '\n', "press");
+    try testing.expectEqualStrings("enter", k.key);
+    try testing.expectEqualStrings("", k.text);
+    try testing.expectEqual(@as(u21, 0), k.unshifted_codepoint);
+    // A character with no key of its own says which it is, for the modifier to go with it.
+    k = block_keys.key(&scratch, 0, ctrl, 'é', "press");
+    try testing.expectEqualStrings("unidentified", k.key);
+    try testing.expectEqualStrings("ctrl", k.mods);
+    try testing.expectEqualStrings("é", k.text);
+    try testing.expectEqual(@as(u21, 'é'), k.unshifted_codepoint);
+    // A full-width character is its ASCII one.
+    k = block_keys.key(&scratch, 0, ctrl, '？', "press");
+    try testing.expectEqualStrings("slash", k.key);
+    try testing.expectEqualStrings("shift+ctrl", k.mods);
+    try testing.expectEqualStrings("shift", k.consumed_mods);
+    try testing.expectEqualStrings("?", k.text);
+    k = block_keys.key(&scratch, 0, ctrl, 'ｃ', "press");
+    try testing.expectEqualStrings("key_c", k.key);
+    // Hangul stays text.
+    k = block_keys.key(&scratch, 0, ctrl, 0xD55C, "press");
+    try testing.expectEqualStrings("unidentified", k.key);
+    try testing.expectEqualStrings("한", k.text);
+    try testing.expectEqual(@as(u21, 0), k.unshifted_codepoint);
+}
+
+test "BlockKeys: right Alt that typed the character is used up by it, and any other Alt is not (#1327)" {
+    var scratch: block_keys.Scratch = .{};
+    const alt_gr: i32 = 0x2 | 0x20;
+    // AZERTY: AltGr+0 is @. Alt is held, and is what the layout used for it.
+    for ([_][]const u8{ "press", "repeat" }) |act| {
+        const k = block_keys.key(&scratch, 7, alt_gr, '@', act);
+        try testing.expectEqualStrings("digit_0", k.key);
+        try testing.expectEqualStrings("alt+alt_side", k.mods);
+        try testing.expectEqualStrings("alt", k.consumed_mods);
+        try testing.expectEqualStrings("@", k.text);
+    }
+    // With Shift both are used; Ctrl never is.
+    try testing.expectEqualStrings("shift+alt", block_keys.key(&scratch, 33, alt_gr | 0x1, 'É', "press").consumed_mods);
+    try testing.expectEqualStrings("alt", block_keys.key(&scratch, 7, alt_gr | 0x1000, '@', "press").consumed_mods);
+    // Nothing is used up where nothing is typed: a release, a dead key, and right Alt on a US layout, which types none.
+    try testing.expectEqualStrings("", block_keys.key(&scratch, 7, alt_gr, '@', "release").consumed_mods);
+    try testing.expectEqualStrings("", block_keys.key(&scratch, 9, alt_gr, 0x8000_0000 | 0x02DC, "press").consumed_mods);
+    try testing.expectEqualStrings("", block_keys.key(&scratch, 7, alt_gr, 0, "press").consumed_mods);
+    // Left Alt stays Alt, also with a character of its own.
+    try testing.expectEqualStrings("", block_keys.key(&scratch, 31, 0x2 | 0x10, 'ç', "press").consumed_mods);
 }
 
 test "BlockKeys: typed text pastes its runs and presses the keys of its control characters, and a terminal sequence is not typable (#1220)" {

@@ -361,7 +361,7 @@ pub const Floating = struct { block: Id, layer: Id, x: f32, y: f32, w: f32, h: f
 /// A floating layer with a split (#572): its id and its layout, as the tiled layout is.
 /// A layer the server gave no box (`Floating.bounds`) has none: the layout is drawn in that box.
 pub const FloatingLayout = struct { layer: Id, layout: *Layout };
-pub const Block = struct { id: Id, label: []const u8, terminal: bool, title: []const u8 = "", owner: ?Id = null };
+pub const Block = struct { id: Id, label: []const u8, terminal: bool, title: []const u8 = "", owner: ?Id = null, host: ?Id = null }; // host: the other host it runs on (#1330)
 /// `blocks`: those of the layers that are drawn. `minimized`: at least one block sits in a
 /// minimized layer, which is not drawn and not in `blocks`. `floating_layouts`: the floating
 /// layers with an id, a box and a split, in layer order; a layer of one pane has none.
@@ -460,7 +460,8 @@ pub fn stateJson(gpa: std.mem.Allocator, state: UiState) ![]u8;
 pub const transfer_revision = 22; // session.transfer_window
 pub const format_area_revision = 37; // terminal.format honours area (#624)
 pub const block_ui_revision = 47; // block and flavor terminal UI declarations (#1220)
-pub const api_revision = block_ui_revision; // what the hello announces
+pub const block_host_revision = 48; // a block on another host of the server names it (#1330)
+pub const api_revision = block_host_revision; // what the hello announces
 pub fn hello(gpa, version: []const u8, reconnect_token: ?[]const u8, label: ?[]const u8) ![]u8; // < 512 bytes
 pub fn clientLabel(node_name: ?[]const u8, device_name: ?[]const u8, device_model: ?[]const u8) ?[]const u8; // the label the hello names the client by (#640)
 pub fn request(gpa, id: u64, method: []const u8, payload_json: []const u8) ![]u8; // payload_json is a JSON object text
@@ -575,8 +576,8 @@ throwaway client that sent each revision in its hello (evidence in #626).
 
 - The welcome carries two numbers. `api_revision` is the revision this connection runs at: the lower of the revision
   the hello announced and the newest the server supports. `api_server_revision` is the newest the server supports.
-  Velo announces 47 (`protocol.api_revision`, #1220; 37 since #624, 22 before). The welcome's `api_revision`
-  is 47 on newer servers and the server's own revision on an older one.
+  Velo announces 48 (`protocol.api_revision`, #1330; 47 since #1220, 37 since #624, 22 before). The welcome's `api_revision`
+  is 48 on newer servers and the server's own revision on an older one.
   A hello above the server's revision is lowered to the server's (37 and 99 on the API 31 server both gave 31).
 - `server.version` and `server.status` report the server's own `api_revision` (and `api_min_revision`). They do not
   depend on what the hello announced.
@@ -599,6 +600,41 @@ file browser block and terminal-capable flavors at 47. In that fixture the welco
 revision, and the observed `server.status`, data-ticket and audio block event shapes did not change after
 normalizing instance IDs and other volatile values. This did not exercise a remote host or a third-party plugin
 crash. `drag` and `drop` first appeared at 49 and are not used by Velo.
+
+**The host of a block (#1330).** Velo announces 48 because the server names the other host a block runs on only from
+there. Measured on 2026-12-23 with two isolated servers of 1.1.0-preview.3 (server API 65), the second registered on
+the first with `hosts.put`:
+
+- `host`, the record `host:<uuid>` of `hosts.list`, is told of a block at 48 and above, and at 47 and below it is not.
+  `session.new_block` takes `host` from 45. Below that it ignores the member without a word and makes the block on the
+  server itself, so a create that names a host is no proof that the block is there.
+- Announcing 48 in place of 47 changed three things in the 131 requests compared, which cover every method Velo calls:
+  the welcome's own `api_revision`, `host` on such a block in `session.view`, `session.attach` and
+  `session.list_blocks`, and `host` in the `block_created` and `block_closed` events of such a block. Stable 1.0.1
+  (API 31) answers both hellos alike.
+- A tunnel or an upload made without `host` for a pane of the other host worked on the first server's ports and files.
+  Made with it, both worked on the second one's, and the bytes go through the first server.
+- **A server that speaks 45 to 47 does not name the host.** Velo cannot tell such a pane from one of the server's own
+  machine, and its uploads and forwards still go to the server's own machine there.
+- While the other host is silent the server leaves `tunnel.info`, `terminal.process` and creates on it without an answer
+  for up to about a minute. Then they fail (`block_unavailable`; `conflict` for a create, with the host's address in the
+  message, so Velo shows words of its own).
+
+`Block.host` keeps the record, and it alone says where a block runs; a `host_id` decides nothing. `Core.paneHost` reads
+it for every block Velo makes for a pane: the dial tunnel of a forward, and the first helper, the stage helper, the
+`com.superlogical.fs.fs` block, the publish helper and the cleanup helper of Upload to Shell Folder. Where the other
+host cannot do it, the answer is `OtherHost`, and nothing is tried on the server's own machine. Forwards are kept per
+machine (`findForward`). A `localhost` link Rex was asked to open is one of the machine of the pane that asked, also
+when another pane carries it (`Core.forwardRequested`); with 48 or later, a request from a pane no view tells of yet is
+refused with "Try again". Velo waits 10 s (`Core.host_wait_ms`) for a host that is silent, and then answers `OtherHost`
+too. `forwardSweep` goes on after a tunnel whose host does not answer, and ends with an error, so that the app sweeps again.
+
+**Open File (#1331).** `Blocks.Catalog.viewer` is true where `com.superlogical.viewer` lists the flavor
+`com.superlogical.viewer.file` with `ui: ["terminal"]`, which needs 47. The action `viewer` sends one
+`session.new_split` beside the pane it is given, on the side it is given, with the options `{path}` and the file's name
+as the label (at most 128 characters). The app gives the pane the tab draws in focus and the side Split Auto takes for
+it. A file that cannot be read is no refusal: the viewer says so in its own pane. The split is refused with
+`PaneGone` (`not_found`) or `NoRoom` (`conflict`). The viewer runs on the server's own machine.
 
 `ui` describes rendering, not support for the shell creator's methods. A file browser advertises `ui: ["terminal"]`
 but rejects shell `format`, `resize`, `title`, `write` and `input` calls. Velo uses its terminal stream and generic
@@ -1040,6 +1076,28 @@ Behaviour:
   `pane.encodeKey` and sends `com.superlogical.terminal.write`. Touch actions from
   Android `MotionEvent`: 0 down, 1 up, 2 move, 3 cancel → Pane expects 0 down, 1 move,
   2 up: map 0→0, 2→1, 1/3→2.
+- A character without a key code (the soft keyboard sends a code only with letters and digits)
+  that comes with a modifier goes as the key that types it on a US keyboard (`Keys.chordOf`,
+  #1326) to a program that asked for Kitty's protocol or for win32 records (mode 9001): both
+  tell a modifier only with a key, so Ctrl+`?` is Ctrl+Shift+`/` there. Kitty's protocol tells a
+  character no US key types by its own code point, a capital by its small letter's; a win32 record
+  has no key for it, and it goes as text. What an input method composes (Hangul, kana, bopomofo, Han) is text in both.
+  Everywhere else the bytes go by the character, composed text included: Ctrl+`?` is DEL, and
+  Alt+한 is ESC and 한. Enter and Tab type no text and go as their keys, and so does an ASCII
+  letter with Ctrl or Alt. With Ctrl or Alt a full-width character without a key code is its ASCII
+  one to every program (`Keys.typedChar`): Ctrl+`ｃ` interrupts.
+- With Ctrl or Alt of the key bar armed, one character the keyboard starts to compose goes with
+  the modifier at once when no input method converts it (`armedKeyText`): ASCII, and a Latin,
+  Greek or Cyrillic letter. Any other is composed, and goes with the modifier when the keyboard
+  commits it alone. The Backspace with which the editor makes room for what replaces a character
+  the terminal has carries no armed modifier.
+- Right Alt that typed a character is AltGr: the program gets the character and no Alt
+  (`Keys.altGrTyped`, #1327). Android gives a character with right Alt held only when the layout
+  names one for it. The English (US) layout names none, so right Alt stays Alt there. Android's
+  default map, used while no layout is picked, names ç, ß and dead accents for either Alt: right
+  Alt+C is ç on it. Left Alt always stays Alt, and a dead key keeps its Alt, as it types no
+  character. In a block of another creator both rules hold too (`BlockKeys.key`): its
+  `client.key` tells the Alt as held and as used for the character (`consumed_mods`).
 - Intents: split → `com.superlogical.terminal.pwd` of the anchor pane (when known as a
   terminal), then `session.new_split` with the directory it names, else the absolute
   directory Velo keeps for that pane (#646); float → `session.float_block` with bounds: the
@@ -3629,6 +3687,7 @@ Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
 `Java_io_github_yhzion_velo_core_VeloCore_{questionPollMs,firstDialWaits,dialsWhenSshReady,reconnectingSince}`
 (`rex/SshQuestionPoll.zig`; on Kotlin `object VeloCore`, and they need no core),
 `Java_io_github_yhzion_velo_core_VeloCore_qrCodes` (`net/QrCode.zig`; on Kotlin `object VeloCore`, no core),
+`Java_io_github_yhzion_velo_core_VeloCore_hostLinks` (`rex/HostLinks.zig`; on Kotlin `object VeloCore`, no core),
 `Java_io_github_yhzion_velo_core_VeloCore_keptFolds` (`sidebar/Folds.zig`; on Kotlin `object VeloCore`, and it needs no core),
 `Java_io_github_yhzion_velo_core_VeloCore_fullPath` (`rex/model.zig`, #1335; on Kotlin `object VeloCore`, and it needs no core),
 `Java_io_github_yhzion_velo_core_VeloCore_tabSwipe` (`sidebar/TabSwipe.zig`; on Kotlin `object VeloCore`, and it needs no core),
@@ -3839,9 +3898,26 @@ the root's trailing dot (Rex's App Store code); otherwise other. Spaces around a
 letter case of its scheme and host, do not count. `pick(codes)` takes one camera frame: the first
 address, else a pairing link's refusal, else an install link's, else the plain one. `qrCodes`
 returns the address's index, or -1 (no address), -2 (App Store code), -3 (pairing link); Kotlin's
-`QrRefusal` has the sentences. Tests in the file (`zig build test -Dtest-filter=QrCode`); the JVM
+`QrRefusal` has the sentences. A `rex://` link from another app or a tap in a terminal is asked
+about here too (`isPairingLink`, #1329), so that both know the same pairing links. Tests in the file (`zig build test -Dtest-filter=QrCode`); the JVM
 tests' `ShadowVeloCore` answers only the frames of its `stand_in` rows, which those tests check
 against the rule.
+
+## `rex/HostLinks.zig` (the links in a host's login message)
+
+A host may write a message while its SSH login waits, such as the page where the person approves
+it. The dialog that shows it asks `hostLinks(message)` which parts of it may be tapped (#1328).
+`find` lists the URLs that `term/Links.zig` finds in the text (`nextUrl`) and keeps the ones
+`UrlOpen.read` calls a web link: `http` and `https`, no user name before the host, no loopback, no
+host beyond ASCII. An address that goes on after its last link character is no link, as a tap would
+open only a part of it (`isCut`): one before "…" (`hostNoticeText` ends a long message with it), before
+a letter with a mark, a Greek or a Cyrillic one (`/café`), before other text beyond ASCII whose word
+holds a mark of an address or an ASCII letter or digit, and before an ASCII mark that a letter, a digit
+or `/` follows (`/a|b`). Korean written right after an address (`https://example.org에서`) leaves it a
+link. The result is a list of Ints: the place of the link that the Open button opens, or -1, then each link's
+start and end in UTF-16 units. Open is for a message whose only `https` address is a link. Tests in
+the file (`zig build test -Dtest-filter=HostLinks`); the JVM tests' `ShadowVeloCore` answers only
+the messages of its `stand_in` rows, which those tests check against the rule.
 
 ## `net/LocalNet.zig` (a remote on the phone's local network)
 

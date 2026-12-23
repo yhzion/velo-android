@@ -471,6 +471,7 @@ class RuleWrapperOrderTest {
             "VeloCore.paneResume:widthPx" to listOf("w"),
             "VeloCore.paneResume:heightPx" to listOf("h"),
             "VeloCore.forwardOpen:host" to listOf("link.remoteHost"),
+            "VeloCore.forwardRequested:host" to listOf("link.remoteHost"),
         )
 
         /** Functions with two parameters of one type that no wrapper calls. */

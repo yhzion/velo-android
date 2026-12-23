@@ -93,6 +93,9 @@ class ShadowVeloCore {
         /** The core's QR rule (`net/QrCode.zig`, #659), for the frames its stand-in rows hold ([QrCodesTable]). */
         @JvmStatic @Implementation fun qrCodes(codes: Array<String>): Int = QrCodesTable.answer(codes)
 
+        /** The core's rule for the links in a host's message (`rex/HostLinks.zig`, #1328), for the messages its stand-in rows hold ([HostLinksTable]). */
+        @JvmStatic @Implementation fun hostLinks(message: String): IntArray? = HostLinksTable.answer(message)
+
         /** The core's rule for a remote on the phone's local network (`net/LocalNet.zig`, #716): the private addresses the tests dial. */
         var localNetworkAnswer: (String) -> Boolean = { it.contains("192.168.") || it.contains("10.0.2.2") }
         @JvmStatic @Implementation fun localNetworkLookup(url: String): String? = null
@@ -126,6 +129,30 @@ class ShadowVeloCore {
 
         @JvmStatic @Implementation fun panePorts(core: Long, block: String): String? =
             ports.takeIf { block == "block:one" && android.os.Looper.myLooper() != android.os.Looper.getMainLooper() }
+
+        /**
+         * Each forward asked of a core since a test last cleared it (#1330): the pane it goes through, the machine the
+         * request names (null for `forwardOpen`, which takes the pane's own; "" for the server's) and the port. No
+         * answer is a forward that failed.
+         */
+        val forwards = CopyOnWriteArrayList<Triple<String, String?, String>>()
+
+        /** Each forward a core was asked to close, by its tunnel's block, since a test last cleared it. */
+        val forwardsClosed = CopyOnWriteArrayList<String>()
+
+        @JvmStatic @Implementation fun forwardOpen(core: Long, block: String, host: String, port: Int): String? {
+            forwards += Triple(block, null, "$host:$port")
+            return null
+        }
+
+        @JvmStatic @Implementation fun forwardRequested(core: Long, block: String, rexHost: String, host: String, port: Int): String? {
+            forwards += Triple(block, rexHost, "$host:$port")
+            return null
+        }
+
+        @JvmStatic @Implementation fun forwardClose(core: Long, block: String) {
+            forwardsClosed += block
+        }
 
         @Volatile
         var rexReply: ((String, String) -> String?)? = null

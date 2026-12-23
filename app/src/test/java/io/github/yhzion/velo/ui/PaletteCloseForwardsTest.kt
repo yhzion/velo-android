@@ -157,6 +157,26 @@ class PaletteCloseForwardsTest {
     }
 
     @Test
+    fun onePortOfThreeMachinesIsThreeRowsWithNamesOfTheirOwnAndEachClosesItsForward() {
+        val here = forward("tunnel:a", port = 3000, localPort = 3000)
+        val there = forward("tunnel:b", port = 3000, localPort = 41000).copy(rexHost = "host:0199abcd")
+        val further = forward("tunnel:c", port = 3000, localPort = 41001).copy(rexHost = "host:6f1c1d4e")
+        val rows = closeForwardCommands(listOf(PaletteRemote(workstation, connectedState(here, there, further), active = true)))
+        assertEquals(
+            listOf(
+                "Close Port Forward: localhost:3000 · workstation",
+                "Close Port Forward: localhost:3000 on another machine (phone port 41000) · workstation",
+                "Close Port Forward: localhost:3000 on another machine (phone port 41001) · workstation",
+                "Close All Port Forwards",
+            ),
+            rows.map { it.label },
+        )
+        val closed = mutableListOf<String>()
+        rows.take(3).forEach { row -> runCloseForwardAction(row.action) { _, block -> closed += block } }
+        assertEquals(listOf("tunnel:a", "tunnel:b", "tunnel:c"), closed)
+    }
+
+    @Test
     fun closeAllClosesEveryForwardItListedAcrossRemotesInOrder() {
         val w1 = forward("tunnel:w1", port = 5173, localPort = 41000)
         val m1 = forward("tunnel:m1", host = "127.0.0.1", port = 8000, localPort = 41001)

@@ -144,12 +144,28 @@ test "an address in the frame wins, then a pairing link, then an install link" {
 /// The frames the JVM tests' stand-in answers for `qrCodes` (`QrCodesTable` in app/src/test,
 /// fidelity/), read from this file, one row to a line in this shape, and nothing else; the test
 /// below checks each against [pick]. So a stand-in cannot answer what the rule does not. The codes
-/// hold no `"` or `\`.
+/// hold no `"`, and no `\` but in `\r` and `\n`.
 const stand_in = struct {
     const frames = [_]struct { codes: []const []const u8, pick: i32 }{
         .{ .codes = &.{"https://apps.apple.com/kr/app/rex-by-superlogical/id6813649254"}, .pick = -2 },
         .{ .codes = &.{"https://itunes.apple.com/app/id6813649254"}, .pick = -2 },
         .{ .codes = &.{"rex://pair?a=rxAQEgNyZXgtcmVsYXktYS5leGFtcGxlLmNvbTo0NDM&n=studio&t=Xq3vR8pL2mN0aB7cD4eF"}, .pick = -3 },
+        .{ .codes = &.{"rex://pair"}, .pick = -3 },
+        .{ .codes = &.{"rex://pair?a=x&n=studio&t=y"}, .pick = -3 },
+        .{ .codes = &.{"REX://PAIR?a=x&n=studio&t=y"}, .pick = -3 },
+        .{ .codes = &.{"rex://Pair/?t=y"}, .pick = -3 },
+        .{ .codes = &.{"rex://pair/x?t=y"}, .pick = -3 },
+        .{ .codes = &.{"rex://pair#t=y"}, .pick = -3 },
+        .{ .codes = &.{"rex://user@pair?t=y"}, .pick = -3 },
+        .{ .codes = &.{"rex://pair:443/?t=y"}, .pick = -3 },
+        .{ .codes = &.{"  REX://PAIR?a=x&n=studio&t=y\r\n"}, .pick = -3 },
+        .{ .codes = &.{"rex://pairing?t=y"}, .pick = -1 },
+        .{ .codes = &.{"rex://x/pair?t=y"}, .pick = -1 },
+        .{ .codes = &.{"rex:pair?t=y"}, .pick = -1 },
+        .{ .codes = &.{"rex://unknown/path"}, .pick = -1 },
+        .{ .codes = &.{" rex://unknown/path"}, .pick = -1 },
+        .{ .codes = &.{"rex://tab"}, .pick = -1 },
+        .{ .codes = &.{"rex://session/bad"}, .pick = -1 },
         .{ .codes = &.{ "https://apps.apple.com/kr/app/rex-by-superlogical/id6813649254", "rex://pair?a=x&n=studio&t=y" }, .pick = -3 },
         .{ .codes = &.{ "Just some text", "https://apps.apple.com/kr/app/rex-by-superlogical/id6813649254" }, .pick = -2 },
         .{ .codes = &.{ "rex://pair?a=x&n=studio&t=y", "https://apps.apple.com/app/id6813649254", "https://studio.tailnet-1234.ts.net" }, .pick = 2 },

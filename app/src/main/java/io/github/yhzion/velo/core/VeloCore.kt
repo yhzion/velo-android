@@ -39,6 +39,12 @@ object VeloCore {
      * show. Use it through io.github.yhzion.velo.ui's RemoteAddressInput.scan.
      */
     @JvmStatic external fun qrCodes(codes: Array<String>): Int
+    /**
+     * The web links in a [message] a host wrote while its login waits (`native/src/rex/HostLinks.zig`, #1328): the place
+     * in the list of the one the Open button opens, below 0 for none, then the start and the end of each link in
+     * [message]. A pure rule that needs no core: use it through io.github.yhzion.velo.ui's hostLinks.
+     */
+    @JvmStatic external fun hostLinks(message: String): IntArray?
     // When the SSH pool's questions are read, and when a first dial waits (`native/src/rex/SshQuestionPoll.zig`,
     // #580): pure rules that need no core. Use them through io.github.yhzion.velo's questionPollMs, firstDialWaits,
     // dialsWhenSshReady and reconnectingSince, which write the values as they cross (`SshQuestionPoll.wire`).
@@ -167,6 +173,11 @@ object VeloCore {
     @JvmStatic external fun downloadCancel(core: Long)
     /** Blocking: forwards [host]:[port] of the remote to the phone (`Core.forwardOpen`); answers JSON. */
     @JvmStatic external fun forwardOpen(core: Long, block: String, host: String, port: Int): String?
+    /**
+     * [forwardOpen] for a link Rex was asked to open: its port is one of the machine [rexHost], the server's record of
+     * another host, or "" for the server's own (`Core.forwardRequested`). [block] is the shown pane it goes through.
+     */
+    @JvmStatic external fun forwardRequested(core: Long, block: String, rexHost: String, host: String, port: Int): String?
     @JvmStatic external fun callbackForward(core: Long, call: String, block: String, host: String, port: Int, address: String, pid: Long): String?
     @JvmStatic external fun callbackForwardLive(core: Long, block: String): Boolean
     @JvmStatic external fun callbackReady(core: Long, call: String): Boolean

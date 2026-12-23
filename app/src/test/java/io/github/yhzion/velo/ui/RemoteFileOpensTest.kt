@@ -97,6 +97,16 @@ class RemoteFileOpensTest {
         fail("$what did not come")
     }
 
+    /** The path of a tap can hold spaces (#1334): the remote is asked for it once, as the terminal shows it. */
+    @Test
+    fun aPathWithSpacesIsAskedForAsItIs() {
+        val conn = connection()
+        var ended = false
+        opener.open(conn, "block:one", "/home/me/My Docs/a b.txt", done = { ended = true })
+        idleUntil("the answer") { ended }
+        assertEquals(listOf("begin block:one /home/me/My Docs/a b.txt - 1"), ShadowVeloCore.downloads)
+    }
+
     @Test
     fun aDownloadThePersonStoppedIsAnsweredDeclined() {
         val conn = connection()

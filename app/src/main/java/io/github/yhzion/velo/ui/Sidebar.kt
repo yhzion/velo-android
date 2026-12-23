@@ -1264,7 +1264,8 @@ private fun TabRowView(
                 { TitleTicker(row.title, ticker, type.body.naturalLines(), VeloTheme.surface.text, motion) }
             } else null,
             tile = {
-                TabTile(tile.icon, tileConfiguration(TabTilePlace.Sidebar), panes = tile.panes, behind = tile.behind,
+                TabTile(tile.icon, tileConfiguration(TabTilePlace.Sidebar), Modifier.offset(y = tileRowDrop(tile.panes).bd).tileRowRoom(),
+                    byFace = true, panes = tile.panes, behind = tile.behind,
                     dot = tile.dot, ring = tabRowFill(row.shown), tag = "tab-tile-$id", contentDescription = null,
                     progress = tile.progress, attentionScale = if (connected && bouncesIcon(activity.badge)) motion else 0f)
             }, trailing = {

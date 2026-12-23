@@ -16232,11 +16232,18 @@ fn expectQueued(core: *Core, method: []const u8, part: []const u8) !void {
 
 const ForwardWorker = struct {
     port: u16,
+    block: []const u8 = term_block,
+    /// The machine a request of Rex names (`forwardRequested`); null for a tap in the pane.
+    asked_on: ?[]const u8 = null,
     answer: ?[]u8 = null,
     err: ?anyerror = null,
 
     fn open(w: *ForwardWorker, core: *Core) void {
-        w.answer = core.forwardOpen(testing.allocator, term_block, "localhost", w.port) catch |err| blk: {
+        const answered = if (w.asked_on) |machine|
+            core.forwardRequested(testing.allocator, w.block, machine, "localhost", w.port)
+        else
+            core.forwardOpen(testing.allocator, w.block, "localhost", w.port);
+        w.answer = answered catch |err| blk: {
             w.err = err;
             break :blk null;
         };
@@ -16767,8 +16774,12 @@ test "Core: a core that goes closes the blocks of its forwards first" {
     const t = try std.Thread.spawn(.{}, Destroyer.run, .{core});
     defer t.join();
     // Closing its link ends this client on the server: nothing would know the blocks as its own.
-    // The core is freed once the answer arrives: nothing reads it after.
-    try answerAsk(core, protocol.methods.closeBlock, "\"block_id\":\"block:fwd\"", "{\"block_id\":\"block:fwd\",\"revision\":2}");
+    // The core is freed once the answer arrives: nothing reads it after, so not `answer`, which checks it then.
+    const id = try waitAsk(core, protocol.methods.closeBlock);
+    try expectQueued(core, protocol.methods.closeBlock, "\"block_id\":\"block:fwd\"");
+    const closed = try std.fmt.allocPrint(testing.allocator, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{{\"block_id\":\"block:fwd\",\"revision\":2}}}}", .{id});
+    defer testing.allocator.free(closed);
+    core.receive(closed);
 }
 
 /// The id of the request `method` that another thread waits for, among several such.
@@ -27332,6 +27343,13 @@ const ShellFake = struct {
 /// state says so.
 fn shellCore(recorder: *Recorder, fake: *ShellFake) !*Core {
     const core = try withTerminalAtRevision(recorder, me, 18);
+    errdefer core.destroy();
+    try takesShellUploads(core, fake);
+    return core;
+}
+
+/// `core` as `shellCore` leaves its own.
+fn takesShellUploads(core: *Core, fake: *ShellFake) !void {
     core.lock.lock();
     defer core.lock.unlock();
     core.gpa.free(core.server);
@@ -27342,7 +27360,6 @@ fn shellCore(recorder: *Recorder, fake: *ShellFake) !*Core {
     core.server_platform = try core.gpa.dupe(u8, "linux_amd64");
     core.fs_upload_offered = true;
     core.can_upload_to_shell_folder = true;
-    return core;
 }
 
 const shell_cwd = "/home/me/proj";
@@ -29049,6 +29066,29 @@ test "Core: keys and text for a block of another creator go as block.event key a
     try testing.expectEqual(@as(usize, 0), queuedFor(core, protocol.methods.terminalWrite, plugin_block));
 }
 
+test "Core: a block of another creator gets the press and the release of a character without a key, by the letter it is (#1326)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withPlugin(&recorder, "");
+    defer core.destroy();
+    const ctrl: i32 = 0x1000 | 0x2000;
+
+    core.key(plugin_block, 0, ctrl | 0x1, 'É', 0);
+    core.key(plugin_block, 0, ctrl | 0x1, 'É', 1);
+    // A key Velo cannot name that types nothing still tells nothing.
+    core.key(plugin_block, 0, ctrl, 0, 0);
+    core.key(plugin_block, 0, ctrl, 0, 1);
+
+    const key = "{\"session_id\":\"session:a\",\"block_id\":\"block:p\",\"event\":{\"type\":\"key\",\"payload\":{\"key\":\"unidentified\",\"mods\":\"shift+ctrl\",";
+    const events = try blockEventsFor(core, a, plugin_block);
+    try testing.expectEqual(@as(usize, 2), events.len);
+    try testing.expectEqualStrings(key ++ "\"consumed_mods\":\"shift\",\"text\":\"É\",\"unshifted_codepoint\":233,\"composing\":false,\"action\":\"press\"}}}", events[0]);
+    try testing.expectEqualStrings(key ++ "\"consumed_mods\":\"\",\"text\":\"\",\"unshifted_codepoint\":233,\"composing\":false,\"action\":\"release\"}}}", events[1]);
+}
+
 test "Core: a block of another creator is told when the focus comes to it and leaves it, and Rex's own terminal is told nothing (#1220)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
@@ -30003,8 +30043,9 @@ test "Rex Blocks: isolated server opens a browser, transfers an archive, shares 
     const c = catalog.value;
     try testing.expect(c.shell and c.dial);
     if (std.c.getenv("VELO_BLOCKS_NO_FS") != null) {
-        try testing.expect(!c.browser and !c.send and !c.receive);
+        try testing.expect(!c.browser and !c.viewer and !c.send and !c.receive);
         try testing.expectError(error.Unsupported, live.once("{\"action\":\"browser\"}", "", -1));
+        try testing.expectError(error.Unsupported, live.once("{\"action\":\"viewer\",\"path\":\"/etc/hosts\",\"block\":\"block:any\"}", "", -1));
         return;
     }
     try testing.expect(c.browser and c.send and c.receive and c.guide and c.listen and c.microphone and c.speaker);
@@ -30040,6 +30081,27 @@ test "Rex Blocks: isolated server opens a browser, transfers an archive, shares 
     gpa.free(try live.once(send, tar, -1));
     // The run owns the fs block of that send, and closes it when the send ends.
     try testing.expect(try live.find(&desk, protocol.fs_flavor) == null);
+    // A server before 1.1.0-preview.2 lists no viewer. Its pane stays when the run has ended, and says itself what it
+    // cannot show; a name longer than a label may be is cut for the label alone.
+    if (c.viewer) {
+        const long: [130][3]u8 = @splat("\u{ac00}".*);
+        for ([_]struct { name: []const u8, shows: []const u8 }{
+            .{ .name = "report.txt", .shows = "service bytes" },
+            .{ .name = "missing.txt", .shows = "There is no file at this path." },
+            .{ .name = std.mem.sliceAsBytes(&long), .shows = "" },
+        }) |file_case| {
+            const path = try std.fmt.allocPrint(gpa, "{s}/{s}", .{ folder, file_case.name });
+            defer gpa.free(path);
+            const open = try std.json.Stringify.valueAlloc(gpa, .{ .action = "viewer", .path = path, .block = made.block, .side = "below" }, .{});
+            defer gpa.free(open);
+            gpa.free(try live.once(open, "", -1));
+            const viewer = (try live.find(&desk, "com.superlogical.viewer.file")) orelse return error.NoViewer;
+            const view = try desk.callOn(made.session, "session.view", protocol.sessionView(gpa, made.session));
+            try testing.expectEqualStrings(viewer, focusedBlock(view));
+            try live.screen(viewer, file_case.shows);
+            _ = try desk.callOn(made.session, protocol.methods.closeBlock, protocol.closeBlock(gpa, made.session, viewer));
+        }
+    }
     try testing.expectError(error.FileExists, live.once(send, tar, -1));
 
     const replacement = "updated bytes";
@@ -30340,4 +30402,1008 @@ test "Rex Blocks: isolated audio starts again and closes the microphone block a 
     try testing.expectEqual(@as(usize, 1), listed[0]);
     mic.stop();
     try testing.expectEqual(@as(?anyerror, error.Canceled), mic.failure);
+}
+
+// ------------------------------------------- panes of another host (#1330)
+
+/// A pane as `hostsView` shows it: what the server says of the machine it runs on, and the other
+/// host that a block made for it has to name; null for the server's own machine.
+const HostPane = struct {
+    block: []const u8,
+    says: []const u8 = "",
+    host: ?[]const u8 = null,
+    layer: enum { tiled, floating, minimized } = .tiled,
+};
+
+/// A null is as no host, and what a machine calls itself says nothing.
+const says_own = ",\"host\":null,\"host_id\":\"0e9d6c1f-4a3b-4a52-9c85-2f6d3f6f2f10\"";
+const own_pane: HostPane = .{ .block = "block:own", .says = says_own };
+const pane_on_b: HostPane = .{ .block = term_block, .says = ",\"host_id\":\"7c1d2e3f-4a3b-4a52-9c85-2f6d3f6f2f10\",\"host\":\"host:b\"", .host = "host:b" };
+const pane_on_c: HostPane = .{ .block = "block:c", .says = ",\"host\":\"host:c\"", .host = "host:c" };
+
+/// `session` at `revision`: one tab that shows `panes`, the first one in focus.
+fn hostsView(a: std.mem.Allocator, session: []const u8, revision: i64, panes: []const HostPane) ![]const u8 {
+    var layout: []const u8 = "";
+    var tiled: []const u8 = "";
+    var over: []const u8 = "";
+    var i = panes.len;
+    while (i > 0) {
+        i -= 1;
+        const pane_leaf = try std.fmt.allocPrint(a, "{{\"block_id\":\"{s}\"}}", .{panes[i].block});
+        const block = try std.fmt.allocPrint(a, "{{\"block_id\":\"{s}\",\"creator_name\":\"com.superlogical.terminal\",\"owner\":\"client:me\"{s}}}", .{ panes[i].block, panes[i].says });
+        if (panes[i].layer == .tiled) {
+            layout = if (layout.len == 0) pane_leaf else try std.fmt.allocPrint(a, "{{\"split\":{{\"direction\":\"horizontal\",\"ratio\":0.5,\"before\":{s},\"after\":{s}}}}}", .{ pane_leaf, layout });
+            tiled = if (tiled.len == 0) block else try std.fmt.allocPrint(a, "{s},{s}", .{ block, tiled });
+        } else over = try std.fmt.allocPrint(a, ",{{\"layer_id\":\"layer:{d}\",\"kind\":\"floating\",{s}\"bounds\":[0.1,0.1,0.5,0.5],\"layout\":{s},\"blocks\":[{s}]}}{s}", .{
+            i, if (panes[i].layer == .minimized) "\"state\":\"minimized\"," else "", pane_leaf, block, over,
+        });
+    }
+    return std.fmt.allocPrint(a,
+        \\{{"session_id":"{s}","label":"{s}","revision":{d},"active_window_id":"window:{s}","windows":[{{"window_id":"window:{s}","label":"w",
+        \\"focused_block_id":"{s}","layers":[{{"layer_id":"layer:l","kind":"tiled","bounds":[0,0,1,1],"layout":{s},"blocks":[{s}]}}{s}]}}]}}
+    , .{ session, session["session:".len..], revision, session, session, panes[0].block, layout, tiled, over });
+}
+
+/// A bootstrapped core of a server at `revision` that shows `panes` in `session:a`, and did not
+/// answer yet for `session:b`.
+fn withHosts(recorder: *Recorder, revision: i64, panes: []const HostPane) !*Core {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const core = try Core.create(testing.allocator, recorder.host(), .{}, 1);
+    errdefer core.destroy();
+    try receiveFmt(core, "{{\"type\":\"welcome\",\"protocol\":\"rex.control.v1\",\"client\":{{\"id\":\"" ++ me ++ "\",\"reconnect_token\":\"\"}},\"api_revision\":{d}}}", .{revision});
+    try answer(core, registerBootstrap(core), "{\"attach_all\":{\"sessions\":[{\"session_id\":\"session:a\",\"label\":\"a\"},{\"session_id\":\"session:b\",\"label\":\"b\"}]},\"selected_session\":null,\"data_tickets\":[]}");
+    try answerAttach(core, try hostsView(arena.allocator(), "session:a", 1, panes));
+    return core;
+}
+
+/// The server says `session:a` changed, and answers the view request that follows with `panes`.
+fn answerHosts(core: *Core, revision: i64, panes: []const HostPane) !void {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try sessionEvent(core, "session:a", "session_view_changed", try std.fmt.allocPrint(a, "{{\"revision\":{d}}}", .{revision}));
+    try answer(core, (try pendingId(core, .view)) orelse return error.NoViewRequest, try hostsView(a, "session:a", revision, panes));
+}
+
+/// The whole payload of a tunnel for `localhost:port` of the machine `host`, but for its key.
+fn tunnelPayload(a: std.mem.Allocator, host: ?[]const u8, port: u16, local_port: i64) ![]const u8 {
+    const named = if (host) |record| try std.fmt.allocPrint(a, "\"host\":\"{s}\",", .{record}) else "";
+    return std.fmt.allocPrint(a,
+        \\"payload":{{"session_id":"session:a",{s}"flavor":"com.superlogical.tunnel.dial","options":{{"host":"localhost","port":{d},"client_address":"127.0.0.1:{d}"}}}}
+    , .{ named, port, local_port });
+}
+
+/// Opens a forward of `localhost:port` from the pane `block`: for its own machine, or for the one
+/// a request of Rex names (`asked_on`, "" for the server's own). The tunnel is asked of the
+/// machine `host`, and the server calls it `made`.
+fn openForwardOn(core: *Core, block: []const u8, asked_on: ?[]const u8, port: u16, host: ?[]const u8, made: []const u8) !void {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var worker: ForwardWorker = .{ .port = port, .block = block, .asked_on = asked_on };
+    defer worker.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, ForwardWorker.open, .{ &worker, core });
+        defer t.join();
+        try answer(core, try waitAsk(core, protocol.methods.newBlock), try std.fmt.allocPrint(a, "{{\"block_id\":\"{s}\",\"revision\":1}}", .{made}));
+    }
+    if (worker.err) |err| return err;
+    const answered = try std.json.parseFromSliceLeaky(std.json.Value, a, worker.answer.?, .{});
+    try testing.expectEqualStrings("ok", model.str(model.get(answered, "status")).?);
+    const create = try lastQueued(core, protocol.methods.newBlock);
+    defer testing.allocator.free(create);
+    const cut = try withoutKey(a, create, true);
+    const want = try tunnelPayload(a, host, port, model.int(model.get(answered, "port")).?);
+    if (std.mem.find(u8, cut, want) == null) {
+        std.debug.print("{s} lacks {s}\n", .{ cut, want });
+        return error.TestUnexpectedResult;
+    }
+}
+
+test "Core: one port of three machines is three forwards, each made on the machine of its pane and found again from it (#1330)" {
+    for ([_][3]HostPane{ .{ own_pane, pane_on_b, pane_on_c }, .{ pane_on_b, pane_on_c, own_pane } }) |panes| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const core = try withHosts(&recorder, protocol.block_host_revision, &panes);
+        defer core.destroy();
+        const port = try freePort();
+        for (panes) |p| try openForwardOn(core, p.block, null, port, p.host, try std.fmt.allocPrint(a, "{s}.fwd", .{p.block}));
+
+        const forwards = try lastForwards(&recorder, a);
+        try testing.expectEqual(panes.len, forwards.len);
+        for (panes, forwards, 0..) |p, forward, i| {
+            errdefer std.debug.print("the forward of {s}\n", .{p.block});
+            if (p.host) |record| try testing.expectEqualStrings(record, model.str(model.get(forward, "rexHost")).?) else try testing.expect(model.get(forward, "rexHost") == null);
+            try testing.expectEqualStrings("localhost", model.str(model.get(forward, "host")).?);
+            try testing.expectEqual(@as(?i64, port), model.int(model.get(forward, "port")));
+            // The first one has the port itself on the phone, and the others one of their own.
+            try testing.expectEqual(i == 0, model.int(model.get(forward, "localPort")).? == port);
+        }
+        // Another tap in each pane answers with that pane's own, and makes none.
+        for (panes, forwards) |p, forward| {
+            const again = try core.forwardOpen(testing.allocator, p.block, "localhost", port);
+            defer testing.allocator.free(again);
+            try testing.expectEqualStrings(try std.fmt.allocPrint(a, "{{\"status\":\"ok\",\"port\":{d}}}", .{model.int(model.get(forward, "localPort")).?}), again);
+        }
+        try testing.expectEqual(panes.len, queued(core, protocol.methods.newBlock));
+        // Each is ended by its own block, and the others stay.
+        for (panes, 1..) |p, ended| {
+            try core.forwardClose(try std.fmt.allocPrint(a, "{s}.fwd", .{p.block}));
+            try testing.expectEqual(panes.len - ended, (try lastForwards(&recorder, a)).len);
+        }
+    }
+}
+
+test "Core: the same port of two machines asked for at once is two forwards (#1330)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const core = try withHosts(&recorder, protocol.block_host_revision, &.{ own_pane, pane_on_b });
+    defer core.destroy();
+    const port = try freePort();
+    var here: ForwardWorker = .{ .port = port, .block = own_pane.block };
+    defer here.deinit();
+    var there: ForwardWorker = .{ .port = port, .block = pane_on_b.block };
+    defer there.deinit();
+    {
+        const first = try std.Thread.spawn(.{}, ForwardWorker.open, .{ &here, core });
+        defer first.join();
+        const second = try std.Thread.spawn(.{}, ForwardWorker.open, .{ &there, core });
+        defer second.join();
+        // Neither is answered before both are asked for.
+        const without = try waitAskFor(core, protocol.methods.newBlock, "\"session_id\":\"session:a\",\"flavor\":");
+        const with = try waitAskFor(core, protocol.methods.newBlock, "\"session_id\":\"session:a\",\"host\":\"host:b\",\"flavor\":");
+        try answer(core, with, "{\"block_id\":\"block:there\",\"revision\":1}");
+        try answer(core, without, "{\"block_id\":\"block:here\",\"revision\":1}");
+    }
+    try testing.expectEqual(@as(?anyerror, null), here.err);
+    try testing.expectEqual(@as(?anyerror, null), there.err);
+    try testing.expect(!std.mem.eql(u8, here.answer.?, there.answer.?));
+    const forwards = try lastForwards(&recorder, arena.allocator());
+    try testing.expectEqual(@as(usize, 2), forwards.len);
+    for (forwards) |forward| {
+        const on_b = std.mem.eql(u8, "block:there", model.str(model.get(forward, "block")).?);
+        try testing.expectEqual(on_b, model.get(forward, "rexHost") != null);
+        try core.forwardClose(model.str(model.get(forward, "block")).?);
+    }
+}
+
+test "Core: a floating pane, and one that was minimized, forward from the hosts they run on (#1330)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withHosts(&recorder, protocol.block_host_revision, &.{
+        own_pane,
+        .{ .block = "block:f", .says = pane_on_b.says, .layer = .floating },
+        .{ .block = "block:m", .says = pane_on_c.says, .layer = .minimized },
+    });
+    defer core.destroy();
+    const port = try freePort();
+    try openForwardOn(core, "block:f", null, port, "host:b", "block:f.fwd");
+    try core.forwardClose("block:f.fwd");
+    // Minimized it is not shown. Restored, it is drawn again on the host it was on.
+    try testing.expectError(error.UnknownBlock, core.forwardOpen(testing.allocator, "block:m", "localhost", port));
+    try answerHosts(core, 2, &.{ own_pane, .{ .block = "block:m", .says = pane_on_c.says, .layer = .floating } });
+    try openForwardOn(core, "block:m", null, port, "host:c", "block:m.fwd");
+    try core.forwardClose("block:m.fwd");
+}
+
+test "Core: a port another host cannot forward is refused in Velo's own words, and none of the server's own is forwarded for it (#1330)" {
+    const other_host = "{\"status\":\"error\",\"code\":\"OtherHost\",\"message\":\"The pane runs on another machine, and Rex could not forward a port from it.\"}";
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const core = try withHosts(&recorder, protocol.block_host_revision, &.{ own_pane, pane_on_b });
+    defer core.destroy();
+    const port = try freePort();
+    for ([_]struct { pane: HostPane, code: []const u8, want: []const u8 = other_host }{
+        .{ .pane = pane_on_b, .code = "not_found" },
+        .{ .pane = pane_on_b, .code = "conflict" },
+        .{ .pane = pane_on_b, .code = "internal" },
+        .{ .pane = pane_on_b, .code = "block_unavailable" },
+        // On the server's own machine the codes mean what they did.
+        .{ .pane = own_pane, .code = "not_found", .want = "{\"status\":\"error\",\"code\":\"too_old\",\"message\":\"This remote's Rex server is too old to forward ports.\"}" },
+        .{ .pane = own_pane, .code = "conflict", .want = "{\"status\":\"error\",\"code\":\"conflict\",\"message\":\"no\"}" },
+    }, 1..) |case, asked| {
+        errdefer std.debug.print("{s} for {s}\n", .{ case.code, case.pane.block });
+        var worker: ForwardWorker = .{ .port = port, .block = case.pane.block };
+        defer worker.deinit();
+        {
+            const t = try std.Thread.spawn(.{}, ForwardWorker.open, .{ &worker, core });
+            defer t.join();
+            try answerError(core, try waitAsk(core, protocol.methods.newBlock), case.code);
+        }
+        try testing.expectEqualStrings(case.want, worker.answer.?);
+        try testing.expectEqual(asked, queued(core, protocol.methods.newBlock));
+        try testing.expectError(error.ConnectionRefused, connectLoopback(port));
+    }
+    // A host that is off or away: the server says nothing for about a minute, Velo does before that.
+    core.host_wait_ms = 50;
+    const silent = try core.forwardOpen(testing.allocator, pane_on_b.block, "localhost", port);
+    defer testing.allocator.free(silent);
+    try testing.expectEqualStrings(other_host, silent);
+    // The server's own machine is no other one.
+    try testing.expectError(error.Timeout, core.forwardOpen(testing.allocator, own_pane.block, "localhost", port));
+    try testing.expectEqual(@as(usize, 0), (try lastForwards(&recorder, arena.allocator())).len);
+}
+
+test "Core: the sweep closes a tunnel left on another host, and goes on past one whose host does not answer (#1330)" {
+    const Sweeper = struct {
+        err: ?anyerror = null,
+        fn run(w: *@This(), core: *Core) void {
+            core.forwardSweep() catch |err| {
+                w.err = err;
+            };
+        }
+    };
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withHosts(&recorder, protocol.block_host_revision, &.{own_pane});
+    defer core.destroy();
+    core.host_wait_ms = 1000; // long enough to answer the next one in
+    var sweeper: Sweeper = .{};
+    {
+        const t = try std.Thread.spawn(.{}, Sweeper.run, .{ &sweeper, core });
+        defer t.join();
+        try answerAsk(core, protocol.methods.listBlocks, "\"payload\":{\"session_id\":\"session:a\"}",
+            \\{"blocks":[{"block_id":"block:silent","creator_name":"com.superlogical.tunnel","flavor":"com.superlogical.tunnel.dial","host":"host:b"},
+            \\{"block_id":"block:left","creator_name":"com.superlogical.tunnel","flavor":"com.superlogical.tunnel.dial","host":"host:c"}]}
+        );
+        _ = try waitAskFor(core, protocol.methods.tunnelInfo, "\"block_id\":\"block:silent\"");
+        // Not answered: the next one is asked for all the same, and is named by its session and block alone.
+        const left = try waitAskFor(core, protocol.methods.tunnelInfo, "\"payload\":{\"session_id\":\"session:a\",\"block_id\":\"block:left\"}");
+        try answer(core, left, "{\"flavor\":\"dial\",\"target\":\"localhost:3000\",\"last_owner\":\"client:me\",\"connections\":0}");
+        try answerAsk(core, protocol.methods.listBlocks, "\"payload\":{\"session_id\":\"session:b\"}", "{\"blocks\":[]}");
+    }
+    // The silent one may be this phone's too: the app is told to sweep again.
+    try testing.expectEqual(@as(?anyerror, error.Timeout), sweeper.err);
+    try testing.expectEqual(@as(usize, 1), queued(core, protocol.methods.closeBlock));
+    try expectRequest(core, protocol.methods.closeBlock, "{\"session_id\":\"session:a\",\"block_id\":\"block:left\",\"keep_last\":true}");
+}
+
+/// Fails unless each of the `count` blocks asked for names `host` beside its session, or no host
+/// when it is null, and unless no other request names one.
+fn expectCreatesOn(core: *Core, host: ?[]const u8, count: usize) !void {
+    core.lock.lock();
+    defer core.lock.unlock();
+    var buf: [96]u8 = undefined;
+    const start = if (host) |record|
+        try std.fmt.bufPrint(&buf, "\"payload\":{{\"session_id\":\"session:a\",\"host\":\"{s}\",\"flavor\":", .{record})
+    else
+        "\"payload\":{\"session_id\":\"session:a\",\"flavor\":";
+    var made: usize = 0;
+    for (core.outbox.items) |text| {
+        const create = std.mem.find(u8, text, "\"method\":\"" ++ protocol.methods.newBlock ++ "\"") != null;
+        if (create) made += 1;
+        if (if (create) std.mem.find(u8, text, start) != null else std.mem.find(u8, text, "\"host\":") == null) continue;
+        std.debug.print("{s}\n", .{text});
+        return error.TestUnexpectedResult;
+    }
+    try testing.expectEqual(count, made);
+}
+
+test "shell upload: every block it makes runs on the machine of its pane, to the last one, and no other request names it (#1330)" {
+    const gpa = testing.allocator;
+    const archive = try shellTar(gpa, shell_name, shell_bytes);
+    defer gpa.free(archive);
+    for ([_]HostPane{
+        pane_on_b,
+        .{ .block = term_block, .says = pane_on_c.says, .host = "host:c", .layer = .floating },
+        .{ .block = term_block, .says = says_own },
+    }) |target| for ([_]bool{ false, true }) |closed| {
+        errdefer std.debug.print("{s}, closed meanwhile: {}\n", .{ target.says, closed });
+        var fake: ShellFake = .{};
+        defer fake.deinit();
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try withHosts(&recorder, protocol.block_host_revision, &.{ target, own_pane });
+        defer core.destroy();
+        defer fake.release();
+        try takesShellUploads(core, &fake);
+        var worker: ShellWorker = undefined;
+        const started = try shellStart(&worker, core, archive);
+        {
+            defer started.thread.join();
+            const line = try shellLine(gpa, "{\"status\": \"ok\"}");
+            defer gpa.free(line);
+            try shellAnswerTarget(core, shell_process);
+            try shellAnswerHelper(core, "block:h1", "\"mkdir\"", line);
+            try shellAnswerBegin(core, null);
+            const measuring = try waitAsk(core, protocol.methods.terminalProcess);
+            if (closed) {
+                // Another client closed the pane: no view says any more where it ran, and its folder still holds the stage.
+                try answerHosts(core, 2, &.{own_pane});
+                try answer(core, measuring, shell_process);
+                try shellAnswerTidy(core, true);
+            } else {
+                // The strings of the view the upload began with go with the next view.
+                try answerHosts(core, 2, &.{ target, own_pane });
+                try answer(core, measuring, shell_process);
+                const published = try shellPublished();
+                defer gpa.free(published);
+                try shellAnswerHelper(core, "block:h2", "\"publish\"", published);
+                try shellAnswerTarget(core, shell_process);
+                try shellStep(core, protocol.methods.terminalWrite, "\"block_id\":\"" ++ term_block ++ "\"", "{\"bytes_written\":26}");
+                try shellStep(core, protocol.methods.closeBlock, "\"block_id\":\"block:f1\"", "{}");
+            }
+        }
+        const text = worker.answer orelse return error.NoAnswer;
+        defer gpa.free(text);
+        try testing.expectEqualStrings(if (closed) "{\"status\":\"error\",\"code\":\"TargetChanged\"}" else "{\"status\":\"ok\",\"path\":\"" ++ shell_path ++ "\"}", text);
+        // The stage's helper and the file block, then the one that publishes or the one that cleans up.
+        try testing.expectEqual(@as(usize, @intFromBool(closed)), shellQueued(core, protocol.methods.newBlock, "\"clean\""));
+        try expectCreatesOn(core, target.host, 3);
+    };
+}
+
+test "shell upload: what another host cannot do is refused as that host's, and nothing is tried on the server's own (#1330)" {
+    const gpa = testing.allocator;
+    const archive = try shellTar(gpa, shell_name, shell_bytes);
+    defer gpa.free(archive);
+    const line = try shellLine(gpa, "{\"status\": \"ok\"}");
+    defer gpa.free(line);
+    const unsupported = try shellLine(gpa, "{\"status\": \"error\", \"code\": \"Unsupported\"}");
+    defer gpa.free(unsupported);
+    // `own` is what the same answer says of the server's own machine, as before.
+    for ([_]struct { at: enum { target, silent, helper, stage, files }, code: []const u8 = "", own: []const u8 }{
+        .{ .at = .target, .code = "block_unavailable", .own = "ServerRefused" },
+        .{ .at = .silent, .own = "Timeout" },
+        .{ .at = .helper, .code = "not_found", .own = "Unsupported" },
+        .{ .at = .helper, .code = "internal", .own = "Unsupported" },
+        .{ .at = .helper, .code = "conflict", .own = "ServerRefused" },
+        .{ .at = .helper, .code = "block_unavailable", .own = "ServerRefused" },
+        // The helper ran and found no way to move an item into place there, as on a machine that is no Linux.
+        .{ .at = .stage, .own = "Unsupported" },
+        .{ .at = .files, .code = "not_found", .own = "Unsupported" },
+        .{ .at = .files, .code = "internal", .own = "ServerRefused" },
+        .{ .at = .files, .code = "conflict", .own = "ServerRefused" },
+        .{ .at = .files, .code = "block_unavailable", .own = "ServerRefused" },
+    }) |case| for ([_]HostPane{ pane_on_b, .{ .block = term_block, .says = says_own } }) |target| {
+        errdefer std.debug.print("{s} answered {s}, {s}\n", .{ @tagName(case.at), case.code, target.says });
+        var fake: ShellFake = .{};
+        defer fake.deinit();
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try withHosts(&recorder, protocol.block_host_revision, &.{target});
+        defer core.destroy();
+        defer fake.release();
+        try takesShellUploads(core, &fake);
+        if (case.at == .silent) core.host_wait_ms = 50;
+        var worker: ShellWorker = undefined;
+        const started = try shellStart(&worker, core, archive);
+        {
+            defer started.thread.join();
+            if (case.at == .silent) {
+                // Nothing answers.
+            } else if (case.at == .target) {
+                try answerError(core, try waitAsk(core, protocol.methods.terminalProcess), case.code);
+            } else {
+                try shellAnswerTarget(core, shell_process);
+                switch (case.at) {
+                    .target, .silent => unreachable,
+                    .helper => try answerError(core, try waitAskFor(core, protocol.methods.newBlock, "\"mkdir\""), case.code),
+                    .stage => try shellAnswerHelper(core, "block:h1", "\"mkdir\"", unsupported),
+                    .files => {
+                        try shellAnswerHelper(core, "block:h1", "\"mkdir\"", line);
+                        try answerError(core, try waitAskFor(core, protocol.methods.newBlock, "\"com.superlogical.fs.fs\""), case.code);
+                        // The stage was made there, and is taken away there.
+                        try shellAnswerHelper(core, "block:h3", "\"clean\"", line);
+                    },
+                }
+            }
+        }
+        const text = worker.answer orelse return error.NoAnswer;
+        defer gpa.free(text);
+        var buf: [64]u8 = undefined;
+        try testing.expectEqualStrings(try std.fmt.bufPrint(&buf, "{{\"status\":\"error\",\"code\":\"{s}\"}}", .{if (target.host == null) case.own else "OtherHost"}), text);
+        try expectCreatesOn(core, target.host, switch (case.at) {
+            .target, .silent => 0,
+            .helper, .stage => 1,
+            .files => 3,
+        });
+        try testing.expectEqual(@as(usize, 0), fake.uploadCount());
+        try testing.expectEqual(@as(usize, 0), shellQueued(core, protocol.methods.terminalWrite, ""));
+    };
+}
+
+test "send to folder: a send from Rex Blocks is for the server's own machine, whichever pane is in focus (#1330)" {
+    const gpa = testing.allocator;
+    const archive = try shellTar(gpa, shell_name, shell_bytes);
+    defer gpa.free(archive);
+    const unsupported = try shellLine(gpa, "{\"status\": \"error\", \"code\": \"Unsupported\"}");
+    defer gpa.free(unsupported);
+    for ([_]bool{ true, false }) |can| {
+        var fake: ShellFake = .{};
+        defer fake.deinit();
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try withHosts(&recorder, protocol.block_host_revision, &.{pane_on_b});
+        defer core.destroy();
+        defer fake.release();
+        try takesShellUploads(core, &fake);
+        var worker: FolderWorker = .{ .archive = archive, .folder = shell_cwd };
+        const thread = try std.Thread.spawn(.{}, FolderWorker.run, .{ &worker, core });
+        {
+            defer thread.join();
+            if (can) {
+                try folderThroughTar(core, &fake, shell_cwd, shell_cwd);
+                const published = try shellPublished();
+                defer gpa.free(published);
+                try shellAnswerHelper(core, "block:h2", "\"publish\"", published);
+                try shellAnswerTidy(core, false);
+            } else try shellAnswerHelper(core, "block:h1", "\"mkdir\"", unsupported);
+        }
+        if (worker.answer) |text| gpa.free(text);
+        // What it cannot do is the server's own to say, and not the pane's machine's.
+        try testing.expectEqual(@as(?anyerror, if (can) null else error.Unsupported), worker.failure);
+        try expectCreatesOn(core, null, if (can) 3 else 1);
+    }
+}
+
+test "Core: a port list, a file and a Compose upload of a pane on another host are asked of that pane as ever (#1330)" {
+    const Downloader = struct {
+        answer: ?[]u8 = null,
+        fn begin(w: *@This(), core: *Core) void {
+            w.answer = core.downloadBegin(testing.allocator, term_block, "notes.txt", null, core.downloadGeneration()) catch null;
+        }
+    };
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withHosts(&recorder, protocol.block_host_revision, &.{ pane_on_b, own_pane });
+    defer core.destroy();
+    var ports: PortsWorker = .{};
+    defer ports.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, PortsWorker.ask, .{ &ports, core });
+        defer t.join();
+        const id = try waitAsk(core, ports_method);
+        try expectRequest(core, ports_method, "{\"session_id\":\"session:a\",\"block_id\":\"block:t\"}");
+        try answer(core, id, "{\"status\":\"ok\",\"ports\":[],\"processes\":[]}");
+    }
+    try testing.expect(std.mem.find(u8, ports.answer.?, "\"status\":\"ok\"") != null);
+    var download: Downloader = .{};
+    defer if (download.answer) |text| testing.allocator.free(text);
+    {
+        const t = try std.Thread.spawn(.{}, Downloader.begin, .{ &download, core });
+        defer t.join();
+        const id = for (0..200) |_| {
+            if (try pendingId(core, .download)) |id| break id;
+            try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
+        } else return error.NoDownloadRequest;
+        try expectQueued(core, protocol.methods.downloadBegin, "\"payload\":{\"session_id\":\"session:a\",\"block_id\":\"block:t\",\"args\":{\"ref\":\"download:");
+        try answerError(core, id, "not_found");
+    }
+    try testing.expectEqualStrings("{\"status\":\"error\",\"code\":\"not_found\",\"message\":\"no\"}", download.answer.?);
+    var composer: ComposerWorker = .{ .text = "look", .files = &.{.{ .name = "one.png", .data = "first image" }} };
+    const epoch = core.composerTarget("session:a", term_block, false);
+    try testing.expect(epoch != 0);
+    {
+        const t = try std.Thread.spawn(.{}, ComposerWorker.send, .{ &composer, core, epoch });
+        defer t.join();
+        try answerError(core, try composerAsks(core, 0, protocol.methods.uploadBegin, "\"payload\":{\"session_id\":\"session:a\",\"block_id\":\"block:t\",\"args\":{"), "not_found");
+    }
+    try expectCreatesOn(core, null, 0);
+}
+
+/// `withHosts` whose app takes links, as `withUrlTaker` sets up its own.
+fn withHostLinks(recorder: *Recorder, revision: i64, panes: []const HostPane) !*Core {
+    UrlTaker.reset();
+    const core = try withHosts(recorder, revision, panes);
+    errdefer core.destroy();
+    core.host.onUrlOpen = UrlTaker.take;
+    core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":true}");
+    try onScreen(core, true);
+    return core;
+}
+
+/// The last link the app was handed goes through the shown pane `through`, and names a port of
+/// `host`, or of the server's own machine when it is null.
+fn expectHanded(through: []const u8, host: ?[]const u8) !void {
+    const text = UrlTaker.last() orelse return error.NothingHanded;
+    var buf: [96]u8 = undefined;
+    const want = if (host) |record|
+        try std.fmt.bufPrint(&buf, ",\"block\":\"{s}\",\"rexHost\":\"{s}\"}}", .{ through, record })
+    else
+        try std.fmt.bufPrint(&buf, ",\"block\":\"{s}\"}}", .{through});
+    if (std.mem.endsWith(u8, text, want)) return;
+    std.debug.print("{s} does not end with {s}\n", .{ text, want });
+    return error.TestExpectedEqual;
+}
+
+test "Core: a localhost link is of the machine its own pane runs on, whichever shown pane it is forwarded through (#1330)" {
+    const localhost = "http://localhost:5173/";
+    const elsewhere = "\"session_id\":\"session:b\",\"block_id\":\"block:c\",";
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const session_b = try hostsView(arena.allocator(), "session:b", 1, &.{ pane_on_c, .{ .block = "block:far", .says = says_own } });
+    const minimized: HostPane = .{ .block = "block:m", .says = pane_on_c.says, .layer = .minimized };
+    for ([_][2]HostPane{ .{ own_pane, pane_on_b }, .{ pane_on_b, own_pane } }) |shown| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try withHostLinks(&recorder, protocol.block_host_revision, &.{ shown[0], shown[1], minimized });
+        defer core.destroy();
+        defer UrlTaker.reset();
+
+        // No view tells yet where a pane of the other session runs: nothing is forwarded on a guess.
+        try openRequested(core, "0", localhost, elsewhere);
+        try expectReply(core, "0", "refused");
+        try expectQueued(core, reply_method, "Velo does not know yet which machine the requesting pane runs on. Try again.");
+        try testing.expect(UrlTaker.last() == null);
+        // The view that tells comes while the server checks that the caller still waits.
+        quietPassed(core);
+        try openRead(core, "1", localhost, elsewhere);
+        try answerAttach(core, session_b);
+        try answerMark(core);
+        try expectHanded(shown[0].block, "host:c");
+
+        inline for (.{
+            // No pane is named, as from a shell outside Rex: the server's own, whatever is in focus.
+            .{ "", null, null },
+            .{ "\"session_id\":\"session:a\",\"block_id\":\"block:own\",", own_pane.block, null },
+            .{ from_pane, term_block, "host:b" },
+            .{ "\"session_id\":\"session:a\",\"block_id\":\"block:m\",", null, "host:c" },
+            .{ "\"session_id\":\"session:b\",\"block_id\":\"block:far\",", null, null },
+        }) |case| {
+            const context, const through: ?[]const u8, const host: ?[]const u8 = case;
+            errdefer std.debug.print("asked with {s}\n", .{context});
+            quietPassed(core);
+            try openRequested(core, "2", localhost, context);
+            try expectHanded(through orelse shown[0].block, host);
+        }
+        // A pane that closes while the server checks the caller is not taken for one of the server's own machine.
+        quietPassed(core);
+        try openRead(core, "4", localhost, "\"session_id\":\"session:a\",\"block_id\":\"block:m\",");
+        try answerHosts(core, 2, shown[0..]);
+        try answerMark(core);
+        try expectReply(core, "4", "refused");
+        const unknown = try lastQueued(core, reply_method);
+        defer testing.allocator.free(unknown);
+        try testing.expect(std.mem.find(u8, unknown, "Velo does not know yet") != null);
+        // A file goes through the same panes, and says no machine: the pane itself gives it.
+        quietPassed(core);
+        try openRequested(core, "3", "file:///home/me/notes.txt", elsewhere);
+        try expectHanded(shown[0].block, null);
+    }
+}
+
+test "Core: a server that does not name hosts is taken at its word for a pane no view tells of (#1330)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withHostLinks(&recorder, protocol.block_host_revision - 1, &.{own_pane});
+    defer core.destroy();
+    defer UrlTaker.reset();
+    try openRequested(core, "1", "http://localhost:5173/", "\"session_id\":\"session:b\",\"block_id\":\"block:c\",");
+    try expectHanded(own_pane.block, null);
+}
+
+test "Core: the forward of a requested link is of the machine the request names, and a pane of that machine finds it (#1330)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withHosts(&recorder, protocol.block_host_revision, &.{ own_pane, pane_on_b });
+    defer core.destroy();
+    const port = try freePort();
+    // Through the pane beside it, each time.
+    try openForwardOn(core, own_pane.block, "host:b", port, "host:b", "block:there");
+    try openForwardOn(core, pane_on_b.block, "", port, null, "block:here");
+    for ([_]HostPane{ own_pane, pane_on_b }) |p| {
+        const again = try core.forwardOpen(testing.allocator, p.block, "localhost", port);
+        testing.allocator.free(again);
+    }
+    try testing.expectEqual(@as(usize, 2), queued(core, protocol.methods.newBlock));
+    try core.forwardClose("block:there");
+    try core.forwardClose("block:here");
+}
+
+test "OAuth callback of a pane on another host is tunneled from that host, or refused (#1330)" {
+    for ([_]bool{ true, false }) |can| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try withHostLinks(&recorder, protocol.block_host_revision, &.{ pane_on_b, own_pane });
+        defer core.destroy();
+        defer UrlTaker.reset();
+        var fixture: CallbackFixture = .{ .port = try freePort() };
+        defer if (fixture.result) |s| testing.allocator.free(s);
+        try fixture.prepare(core);
+        {
+            const worker = try std.Thread.spawn(.{}, CallbackFixture.open, .{ &fixture, core });
+            defer worker.join();
+            const scan = try waitAskFor(core, protocol.methods.terminalPorts, term_block);
+            try expectRequest(core, protocol.methods.terminalPorts, "{\"session_id\":\"session:a\",\"block_id\":\"block:t\"}");
+            // The strings of the view that named the host go with the next view, while the ports are read.
+            try answerHosts(core, 2, &.{ pane_on_b, own_pane });
+            try fixture.reportAt(core, scan, 77);
+            const create = try waitAskFor(core, protocol.methods.newBlock, "\"payload\":{\"session_id\":\"session:a\",\"host\":\"host:b\",\"flavor\":\"com.superlogical.tunnel.dial\"");
+            var buf: [128]u8 = undefined;
+            try expectQueued(core, protocol.methods.newBlock, try std.fmt.bufPrint(&buf, "\"options\":{{\"host\":\"127.0.0.1\",\"port\":{d},\"client_address\":\"127.0.0.1:{d}\"}}}}", .{ fixture.port, fixture.port }));
+            if (can) {
+                try answer(core, create, "{\"block_id\":\"block:callback\"}");
+                try fixture.report(core, 77);
+            } else try answerError(core, create, "conflict");
+        }
+        try testing.expectEqual(@as(?anyerror, null), fixture.err);
+        try testing.expect(std.mem.find(u8, fixture.result.?, if (can) "\"status\":\"ok\"" else "\"code\":\"OtherHost\"") != null);
+        try testing.expectEqual(@as(usize, 1), queued(core, protocol.methods.newBlock));
+        if (can) try core.forwardClose("block:callback");
+    }
+}
+
+/// An action of the Rex Blocks dialog of `session:a`, on a thread of its own, as the app runs it.
+const BlockWorker = struct {
+    request: []const u8,
+    answer: ?[]u8 = null,
+    err: ?anyerror = null,
+
+    fn run(w: *BlockWorker, core: *Core) void {
+        const token = core.blockScope("session:a", core.blockScope("session:a", 0));
+        w.answer = core.runBlock(token, "session:a", w.request, "", -1) catch |err| blk: {
+            w.err = err;
+            break :blk null;
+        };
+    }
+
+    fn deinit(w: *BlockWorker) void {
+        if (w.answer) |a| testing.allocator.free(a);
+    }
+};
+
+/// The request another thread waits for, if one comes within a quarter of a second.
+fn waitAskShort(core: *Core) ?u64 {
+    for (0..50) |_| {
+        if (pendingId(core, .ask) catch null) |id| return id;
+        std.Io.sleep(testing.io, .fromMilliseconds(5), .awake) catch {};
+    }
+    return null;
+}
+
+test "Rex Blocks: the Setup Guide takes the listed one of the server's own machine, whose host may be null (#1330)" {
+    const listed = "{\"creators\":[{\"name\":\"com.superlogical.onboarding\",\"flavors\":[{\"flavor\":\"com.superlogical.onboarding.onboarding\"}],\"api\":{\"methods\":{\"state\":{},\"set_step\":{}},\"events\":{\"step_changed\":{}}}}]}";
+    for ([_]struct { host: []const u8, taken: bool }{
+        .{ .host = "null", .taken = true },
+        .{ .host = "\"host:b\"", .taken = false },
+    }) |case| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try withHosts(&recorder, protocol.block_host_revision, &.{pane_on_b});
+        defer core.destroy();
+        try onScreen(core, true);
+        var worker: BlockWorker = .{ .request = "{\"action\":\"guide\"}" };
+        defer worker.deinit();
+        {
+            const t = try std.Thread.spawn(.{}, BlockWorker.run, .{ &worker, core });
+            defer t.join();
+            errdefer core.stopBlock(0);
+            try answerAsk(core, protocol.methods.listCreators, "", listed);
+            var buf: [256]u8 = undefined;
+            try answerAsk(core, protocol.methods.listBlocks, "", try std.fmt.bufPrint(&buf, "{{\"blocks\":[{{\"block_id\":\"block:guide\",\"flavor\":\"com.superlogical.onboarding.onboarding\",\"host\":{s}}}]}}", .{case.host}));
+            // The end of the run: its next request is refused.
+            const next = waitAskShort(core) orelse return error.NoRequest;
+            if (case.taken) {
+                try expectQueued(core, "com.superlogical.onboarding.state", "\"block_id\":\"block:guide\"");
+            } else try expectQueued(core, protocol.methods.newBlock, "\"payload\":{\"session_id\":\"session:a\",\"flavor\":\"com.superlogical.onboarding.onboarding\"");
+            try answerError(core, next, "bad_request");
+        }
+        try testing.expectEqual(@as(?anyerror, error.ServerRefused), worker.err);
+        try testing.expectEqual(@as(usize, @intFromBool(!case.taken)), queued(core, protocol.methods.newBlock));
+    }
+}
+
+// ------------------------------------------- a file opened from Rex Blocks (#1331)
+
+/// What a server that has the file viewer lists of it (1.1.0-preview.3).
+const viewer_listed = "{\"creators\":[{\"name\":\"com.superlogical.viewer\",\"flavors\":[{\"flavor\":\"com.superlogical.viewer.file\",\"ui\":[\"terminal\"]}]}]}";
+
+/// The request of Open File for `path`, beside `block:t`, as the app writes it.
+fn viewerRequest(a: std.mem.Allocator, path: []const u8, side: []const u8) ![]const u8 {
+    return std.json.Stringify.valueAlloc(a, .{ .action = "viewer", .path = path, .block = term_block, .side = side }, .{});
+}
+
+/// How a run of the Rex Blocks dialog ended whose server lists `listed`, and answered `reply` to
+/// the request after that: a payload, or a code as `!code`. Null: it made no further request.
+fn runBlockOnce(core: *Core, request: []const u8, listed: []const u8, reply: ?[]const u8) !?anyerror {
+    var worker: BlockWorker = .{ .request = request };
+    defer worker.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, BlockWorker.run, .{ &worker, core });
+        defer t.join();
+        errdefer core.stopBlock(0);
+        try answerAsk(core, protocol.methods.listCreators, "", listed);
+        const next = waitAskShort(core);
+        try testing.expectEqual(reply != null, next != null);
+        if (reply) |text| if (text[0] == '!') try answerError(core, next.?, text[1..]) else try answer(core, next.?, text);
+    }
+    if (worker.err == null) try testing.expectEqualStrings("{\"status\":\"ok\"}", worker.answer.?);
+    return worker.err;
+}
+
+const viewer_made = "{\"anchor_id\":\"block:t\",\"block_ids\":[\"block:n\"],\"split_ids\":[\"split:n\"],\"revision\":2}";
+
+/// `/` and `count` characters of three bytes each: 1365 make a path of 4096 bytes, the most one may have.
+fn longPath(a: std.mem.Allocator, count: usize) ![]const u8 {
+    const all: [1366][3]u8 = @splat("가".*);
+    return std.mem.concat(a, u8, &.{ "/", std.mem.sliceAsBytes(all[0..count]) });
+}
+
+test "Rex Blocks: Open File makes one split beside the pane it is given, with the file's path as typed and its name (#1331)" {
+    var paths: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer paths.deinit();
+    const longest = try longPath(paths.allocator(), 1365);
+    const many: [200]u8 = @splat('a');
+    for ([_]struct { path: []const u8, name: []const u8, side: []const u8 = "right", place: []const u8 = "\"direction\":\"horizontal\",\"side\":\"after\"" }{
+        .{ .path = "/etc/hosts", .name = "hosts" },
+        .{ .path = "/etc/hosts", .name = "hosts", .side = "below", .place = "\"direction\":\"vertical\",\"side\":\"after\"" },
+        .{ .path = "/etc/hosts", .name = "hosts", .side = "left", .place = "\"direction\":\"horizontal\",\"side\":\"before\"" },
+        .{ .path = "~/notes.md", .name = "notes.md" },
+        // Folders with no name of their own go by their path.
+        .{ .path = "/", .name = "/" },
+        .{ .path = "~", .name = "~" },
+        .{ .path = "~/", .name = "~/" },
+        .{ .path = "/C:/Users/me/a b.txt", .name = "a b.txt" },
+        .{ .path = "/srv/app/[slug]/what?*.log", .name = "what?*.log" },
+        .{ .path = "/home/me/../me/a\\b.txt", .name = "a\\b.txt" },
+        .{ .path = "/home/me/한글 \"q\".md", .name = "한글 \"q\".md" },
+        // A label holds 128 characters, however many bytes they are.
+        .{ .path = "/var/log/" ++ many ++ ".log", .name = many[0..128] },
+        .{ .path = longest, .name = longest[1..][0 .. 128 * 3] },
+    }) |case| {
+        errdefer std.debug.print("{s}\n", .{case.path});
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try withHosts(&recorder, protocol.block_ui_revision, &.{ own_pane, .{ .block = term_block } });
+        defer core.destroy();
+        try onScreen(core, true);
+        try testing.expectEqual(@as(?anyerror, null), try runBlockOnce(core, try viewerRequest(a, case.path, case.side), viewer_listed, viewer_made));
+        const create = try lastQueued(core, protocol.methods.newSplit);
+        defer testing.allocator.free(create);
+        const layout = try std.json.Stringify.valueAlloc(a, .{ .block = .{ .flavor = "com.superlogical.viewer.file", .label = case.name, .options = .{ .path = case.path } } }, .{});
+        const want = try std.fmt.allocPrint(a, "\"payload\":{{\"session_id\":\"session:a\",\"anchor_id\":\"block:t\",{s},\"focus\":true,\"layout\":{s}}}}}", .{ case.place, layout });
+        const cut = try withoutKey(a, create, true);
+        if (!std.mem.endsWith(u8, cut, want)) {
+            std.debug.print("{s}\ndoes not end with\n{s}\n", .{ cut, want });
+            return error.TestUnexpectedResult;
+        }
+        const key = try queuedKey(core, protocol.methods.newSplit);
+        defer testing.allocator.free(key);
+        try testing.expectEqual(@as(usize, protocol.create_key_len), key.len);
+        // One split, and nothing at the end of the run: the pane is the session's. Not every message
+        // counts: the shown panes ask for their streams in their own time.
+        try testing.expectEqual(@as(usize, 1), queued(core, protocol.methods.newSplit));
+        for ([_][]const u8{ protocol.methods.newBlock, protocol.methods.newWindow, protocol.methods.closeBlock }) |method|
+            try testing.expectEqual(@as(usize, 0), queued(core, method));
+    }
+}
+
+test "Rex Blocks: Open File sends nothing for a path the viewer does not take, for no pane, and to a server without the viewer (#1331)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withHosts(&recorder, protocol.block_ui_revision, &.{.{ .block = term_block }});
+    defer core.destroy();
+    try onScreen(core, true);
+    for ([_][]const u8{
+        "",            "notes.txt",    "./a",           "~user/a",   "C:\\Users\\me\\a.txt",
+        " /etc/hosts", "/tmp/a\u{7}", "/tmp/a\u{85}", "/var/log/", try longPath(a, 1366),
+    }) |path| {
+        errdefer std.debug.print("{s}\n", .{path});
+        try testing.expectEqual(@as(?anyerror, error.BadPath), try runBlockOnce(core, try viewerRequest(a, path, "right"), viewer_listed, null));
+    }
+    try testing.expectEqual(@as(?anyerror, error.BadPath), try runBlockOnce(core, "{\"action\":\"viewer\",\"block\":\"block:t\"}", viewer_listed, null));
+    try testing.expectEqual(@as(?anyerror, error.PaneGone), try runBlockOnce(core, "{\"action\":\"viewer\",\"path\":\"/etc/hosts\"}", viewer_listed, null));
+    // The viewer went between the dialog's list and the tap.
+    for ([_][]const u8{
+        "{\"creators\":[]}",
+        "{\"creators\":[{\"name\":\"com.superlogical.viewer\",\"availability\":{\"state\":\"unavailable\",\"reason\":\"plugin_crashed\"},\"flavors\":[{\"flavor\":\"com.superlogical.viewer.file\",\"ui\":[\"terminal\"]}]}]}",
+    }) |listed| try testing.expectEqual(@as(?anyerror, error.Unsupported), try runBlockOnce(core, try viewerRequest(a, "/etc/hosts", "right"), listed, null));
+    for ([_][]const u8{ protocol.methods.newSplit, protocol.methods.newWindow, protocol.methods.newBlock }) |method|
+        try testing.expectEqual(@as(usize, 0), queued(core, method));
+}
+
+test "Rex Blocks: a refused split says whether the pane is gone or the session is full, and only an answer that names the pane is one (#1331)" {
+    const file = "{\"action\":\"viewer\",\"path\":\"/etc/hosts\",\"block\":\"block:t\",\"side\":\"below\"}";
+    const folder = "{\"action\":\"browser\",\"path\":\"/srv\"}";
+    const browser_listed = "{\"creators\":[{\"name\":\"com.superlogical.fs\",\"flavors\":[{\"flavor\":\"com.superlogical.fs.browser\",\"ui\":[\"terminal\"]}]}]}";
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withHosts(&recorder, protocol.block_ui_revision, &.{.{ .block = term_block }});
+    defer core.destroy();
+    try onScreen(core, true);
+    for ([_]struct { request: []const u8 = file, listed: []const u8 = viewer_listed, reply: []const u8, err: ?anyerror }{
+        .{ .reply = "!not_found", .err = error.PaneGone },
+        .{ .reply = "!conflict", .err = error.NoRoom },
+        .{ .reply = "!bad_request", .err = error.ServerRefused },
+        .{ .reply = "{\"anchor_id\":\"block:t\",\"block_ids\":[],\"split_ids\":[],\"revision\":2}", .err = error.BadAnswer },
+        .{ .reply = "{\"anchor_id\":\"block:t\",\"block_ids\":null,\"split_ids\":null,\"revision\":2}", .err = error.BadAnswer },
+        // The File Browser stays in a tab of its own, and its refusals are read as before.
+        .{ .request = folder, .listed = browser_listed, .reply = "!conflict", .err = error.Busy },
+        .{ .request = folder, .listed = browser_listed, .reply = "!not_found", .err = error.ServerRefused },
+        .{ .request = folder, .listed = browser_listed, .reply = "{\"window_id\":\"window:n\",\"block_ids\":[\"block:n\"],\"revision\":2}", .err = null },
+    }) |case| {
+        errdefer std.debug.print("{s} answered {s}\n", .{ case.request, case.reply });
+        try testing.expectEqual(case.err, try runBlockOnce(core, case.request, case.listed, case.reply));
+    }
+    try testing.expectEqual(@as(usize, 5), queued(core, protocol.methods.newSplit));
+    try testing.expectEqual(@as(usize, 3), queued(core, protocol.methods.newWindow));
+    try expectRequest(core, protocol.methods.newWindow, "{\"session_id\":\"session:a\",\"focus\":true,\"layout\":{\"block\":{\"flavor\":\"com.superlogical.fs.browser\",\"label\":\"File Browser\",\"options\":{\"working_dir\":\"/srv\"}}}}");
+    try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.closeBlock));
+}
+
+test "Rex Blocks: the split Open File makes is balanced with its tab as a shell's is, whether its answer or its view comes first (#1331)" {
+    // `A | C | N` as the server leaves it: N took half of C.
+    const with_new =
+        \\{"split":{"direction":"horizontal","ratio":0.5,"before":{"block_id":"block:a"},"after":
+        \\{"split":{"split_id":"split:n","direction":"horizontal","ratio":0.5,"before":{"block_id":"block:t"},"after":{"block_id":"block:n"}}}}}
+    ;
+    const beside_floating =
+        \\{"split":{"direction":"horizontal","ratio":0.3,"before":{"block_id":"block:a"},"after":{"block_id":"block:c"}}}
+    ;
+    for ([_]struct { on: bool = true, floating: bool = false, view_first: bool = false, sent: usize }{
+        .{ .sent = 1 },
+        .{ .view_first = true, .sent = 1 },
+        .{ .on = false, .sent = 0 },
+        .{ .floating = true, .sent = 0 },
+    }) |case| {
+        errdefer std.debug.print("{any}\n", .{case});
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const core = try withHosts(&recorder, protocol.block_ui_revision, if (case.floating)
+            &.{ .{ .block = "block:a" }, .{ .block = "block:c" }, .{ .block = term_block, .layer = .floating } }
+        else
+            &.{ .{ .block = "block:a" }, .{ .block = term_block } });
+        defer core.destroy();
+        try onScreen(core, true);
+        core.command(if (case.on) auto_balance_on else auto_balance_off);
+        var worker: BlockWorker = .{ .request = try viewerRequest(a, "/etc/hosts", "right") };
+        defer worker.deinit();
+        const layout = if (case.floating) beside_floating else with_new;
+        {
+            const t = try std.Thread.spawn(.{}, BlockWorker.run, .{ &worker, core });
+            defer t.join();
+            errdefer core.stopBlock(0);
+            try answerAsk(core, protocol.methods.listCreators, "", viewer_listed);
+            const split = try waitAsk(core, protocol.methods.newSplit);
+            if (case.view_first) try answerChangedView(core, 2, "window:session:a", layout);
+            try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+            try answer(core, split, viewer_made);
+        }
+        try testing.expectEqual(@as(?anyerror, null), worker.err);
+        if (!case.view_first) {
+            try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+            try answerChangedView(core, 2, "window:session:a", layout);
+        }
+        const sent_now = try sentResizes(core, a);
+        try testing.expectEqual(case.sent, sent_now.len);
+        if (case.sent == 0) continue;
+        try testing.expectEqualStrings("block:a", sent_now[0].before);
+        try testing.expectEqualStrings("block:t", sent_now[0].after);
+        try testing.expectEqualStrings("horizontal", sent_now[0].direction);
+        try testing.expectApproxEqAbs(@as(f64, 1.0 / 3.0), sent_now[0].ratio, 1e-9);
+    }
+}
+
+test "Rex Blocks: the split Open File makes is this phone's own, and is not told of when a balance moves it (#1331)" {
+    // Another device moved its divider before this phone's first view of it.
+    const moved =
+        \\{"split":{"split_id":"split:n","direction":"horizontal","ratio":0.3,"before":{"block_id":"block:t"},"after":{"block_id":"block:n"}}}
+    ;
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withHosts(&recorder, protocol.block_ui_revision, &.{.{ .block = term_block }});
+    defer core.destroy();
+    try onScreen(core, true);
+    core.command(auto_balance_on);
+    try testing.expectEqual(@as(?anyerror, null), try runBlockOnce(core, try viewerRequest(a, "/etc/hosts", "right"), viewer_listed, viewer_made));
+    try answerChangedView(core, 2, "window:session:a", moved);
+    const sent_now = try sentResizes(core, a);
+    try testing.expectEqual(@as(usize, 1), sent_now.len);
+    try testing.expectApproxEqAbs(@as(f64, 0.5), sent_now[0].ratio, 1e-9);
+    try testing.expectEqual(@as(i64, 0), try balanceNotices(&recorder, a));
+}
+
+test "Rex Blocks: a split of Open File whose answer the link took is not asked for again (#1331)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withHosts(&recorder, protocol.block_ui_revision, &.{.{ .block = term_block }});
+    defer core.destroy();
+    try onScreen(core, true);
+    var worker: BlockWorker = .{ .request = "{\"action\":\"viewer\",\"path\":\"/etc/hosts\",\"block\":\"block:t\"}" };
+    defer worker.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, BlockWorker.run, .{ &worker, core });
+        defer t.join();
+        errdefer core.stopBlock(0);
+        try answerAsk(core, protocol.methods.listCreators, "", viewer_listed);
+        _ = try waitAsk(core, protocol.methods.newSplit);
+        core.lock.lock();
+        core.linkEnded();
+        core.lock.unlock();
+    }
+    try testing.expect(worker.err != null);
+    const asked = queued(core, protocol.methods.newSplit);
+    core.receive("{\"type\":\"welcome\",\"protocol\":\"rex.control.v1\",\"client\":{\"id\":\"" ++ me ++ "\",\"reconnect_token\":\"\"},\"api_revision\":47}");
+    try answer(core, registerBootstrap(core), "{\"attach_all\":{\"sessions\":[{\"session_id\":\"session:a\",\"label\":\"a\"}]},\"selected_session\":null,\"data_tickets\":[]}");
+    try testing.expectEqual(asked, queued(core, protocol.methods.newSplit));
+}
+
+/// The pane `view`, a `session.view`, has in focus.
+fn focusedBlock(view: std.json.Value) []const u8 {
+    const window = model.str(model.get(view, "active_window_id")) orelse "";
+    for (model.items(model.get(view, "windows"))) |w| {
+        if (std.mem.eql(u8, field(w, "window_id"), window)) return field(w, "focused_block_id");
+    }
+    return "<none>";
+}
+
+// Needs an isolated server that knows a second one: `VELO_HOST_FIXTURE` is its address, `VELO_HOST_RECORD` its record of
+// the second. The uploaded file must be in the second server's home folder, which who runs this looks at.
+test "live: a pane of another host has its port forwarded and its upload made there (#1330)" {
+    const url = std.mem.span(std.c.getenv("VELO_HOST_FIXTURE") orelse return error.SkipZigTest);
+    if (!std.mem.startsWith(u8, url, "http://127.0.0.1:")) return error.ExpectedIsolatedServer;
+    const record = std.mem.span(std.c.getenv("VELO_HOST_RECORD") orelse return error.NoHostRecord);
+    const gpa = testing.allocator;
+    var desk: Live = undefined;
+    try desk.open(url);
+    defer desk.close();
+    const made = try desk.create();
+    defer desk.destroy(made.session);
+    const there = try desk.callOn(made.session, protocol.methods.newBlock, std.json.Stringify.valueAlloc(gpa, .{ .session_id = made.session, .host = record, .flavor = protocol.shell_flavor }, .{}));
+    const far = field(there, "block_id");
+    _ = try desk.callOn(made.session, "session.move_block", std.json.Stringify.valueAlloc(gpa, .{ .session_id = made.session, .block_id = far, .anchor_block_id = made.block, .direction = "horizontal", .side = "after" }, .{}));
+    var web: LiveWeb = undefined;
+    try web.start();
+    defer web.stop();
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try liveForwardCore(&recorder, url, made.session, far, null);
+    defer core.destroy();
+    pin(core);
+    try expectCoreOn(core, &desk, made.session);
+    try onScreen(core, true);
+
+    // One port, asked for in both panes: two forwards, each made on the machine of its pane, and both carry the page.
+    for ([_][]const u8{ far, made.block }, [_][]const u8{ record, "<none>" }, 1..) |block, host, n| {
+        const opened = try core.forwardOpen(gpa, block, "127.0.0.1", web.port());
+        defer gpa.free(opened);
+        const parsed = try std.json.parseFromSlice(struct { status: []const u8, port: u16 }, gpa, opened, .{});
+        defer parsed.deinit();
+        const page = try browse(parsed.value.port, "GET /far");
+        defer gpa.free(page);
+        try expectPage(page, "GET /far");
+        try testing.expectEqual(n, try liveTunnels(&desk, made.session));
+        const listed = try desk.callOn(made.session, protocol.methods.listBlocks, protocol.sessionView(gpa, made.session));
+        var on: usize = 0;
+        for (model.items(model.get(listed, "blocks"))) |b| {
+            if (std.mem.eql(u8, field(b, "flavor"), protocol.tunnel_dial) and std.mem.eql(u8, field(b, "host"), host)) on += 1;
+        }
+        try testing.expectEqual(@as(usize, 1), on);
+    }
+
+    const focus = try std.json.Stringify.valueAlloc(gpa, .{ .op = "focus", .block = far }, .{});
+    defer gpa.free(focus);
+    core.command(focus);
+    gpa.free(try waitQuiet(core, far));
+    const target = for (0..200) |_| {
+        const generation = core.composerTarget(made.session, far, true);
+        if (generation != 0) break generation;
+        try std.Io.sleep(testing.io, .fromMilliseconds(25), .awake);
+    } else return error.NoTarget;
+    const tar = try shellTar(gpa, "from-velo.txt", "for the other host");
+    defer gpa.free(tar);
+    const uploaded = (try core.shellUpload(target, made.session, far, core.shellUploadStart(), "from-velo.txt", tar, 1, 18)).?;
+    defer gpa.free(uploaded);
+    try testing.expect(std.mem.startsWith(u8, uploaded, "{\"status\":\"ok\",\"path\":"));
 }

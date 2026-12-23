@@ -173,6 +173,9 @@ internal fun automaticSplit(width: Float, height: Float, gap: Float): PaneSplit?
     }
 }
 
+/** What Split Auto finds beside a pane: the [side] with room for another one, or the sentence that says why there is none ([refusal]). */
+internal class SplitRoom(val side: PaneSplit?, val refusal: String?)
+
 sealed interface PaneAction {
     data object Float : PaneAction
     data object Dock : PaneAction

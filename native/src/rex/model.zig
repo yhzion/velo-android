@@ -33,9 +33,10 @@ pub const HiddenBlock = struct {
     owner: ?Id = null,
     shell: bool = true,
     unavailable: ?[]const u8 = null,
+    host: ?Id = null,
 
     pub fn asBlock(self: HiddenBlock) Block {
-        return .{ .id = self.id, .label = self.label, .terminal = self.terminal, .title = self.title, .owner = self.owner, .shell = self.shell, .unavailable = self.unavailable };
+        return .{ .id = self.id, .label = self.label, .terminal = self.terminal, .title = self.title, .owner = self.owner, .shell = self.shell, .unavailable = self.unavailable, .host = self.host };
     }
 
     pub fn shellApi(self: HiddenBlock) bool {
@@ -48,7 +49,9 @@ pub const HiddenBlock = struct {
 /// whose creator an older server left out keeps what it had: it is no terminal to draw, and
 /// the server judges what is asked of it. `unavailable`: what the server says keeps the block
 /// from taking calls or input now, in words for people; null while it is available
-/// (`availabilityText`).
+/// (`availabilityText`). `host`: the other host of the server the block runs on, by the server's
+/// record of it (`hosts.list`); null on the server's own machine. It alone says where a block runs
+/// (#1330): a `host_id` names a machine too, but no create takes one.
 pub const Block = struct {
     id: Id,
     label: []const u8,
@@ -57,6 +60,7 @@ pub const Block = struct {
     owner: ?Id = null,
     shell: bool = true,
     unavailable: ?[]const u8 = null,
+    host: ?Id = null,
 
     /// A terminal Velo draws whose creator is Rex's own terminal creator: what the
     /// `com.superlogical.terminal` methods, and everything the core asks them for, are for.
@@ -213,6 +217,7 @@ fn parseWindow(arena: Allocator, id: []const u8, w: json.Value) ParseError!Windo
                     .label = try arena.dupe(u8, str(get(b, "label")) orelse ""),
                     .title = try arena.dupe(u8, str(get(b, "title")) orelse ""),
                     .owner = try dupeOpt(arena, str(get(b, "owner"))),
+                    .host = try hostRecord(arena, b),
                 });
             }
             continue;
@@ -249,6 +254,7 @@ fn parseWindow(arena: Allocator, id: []const u8, w: json.Value) ParseError!Windo
                 .shell = !foreignCreator(b),
                 .unavailable = try availabilityText(arena, b),
                 .owner = try dupeOpt(arena, str(get(b, "owner"))),
+                .host = try hostRecord(arena, b),
             });
         }
     }
@@ -296,6 +302,13 @@ pub fn presentsTerminal(b: json.Value) bool {
         } else false,
         else => false,
     };
+}
+
+/// The server's record of the other host block `b` runs on (`Block.host`), which the server names
+/// from revision 48 on (`protocol.block_host_revision`). A JSON null is as no member.
+fn hostRecord(arena: Allocator, b: json.Value) Allocator.Error!?Id {
+    const record = str(get(b, "host")) orelse return null;
+    return if (record.len == 0) null else try arena.dupe(u8, record);
 }
 
 /// What keeps block `b` from taking calls or input now, in words for people (#1220): its
@@ -525,6 +538,9 @@ pub const ForwardInfo = struct {
     connections: u32,
     /// The phone-side host of a temporary sign-in forward, if this is one.
     callback_host: ?[]const u8 = null,
+    /// The other host of the server whose port it is, by the server's record of it; null for the
+    /// server's own machine (#1330).
+    rex_host: ?[]const u8 = null,
 };
 
 pub const UiState = struct {
@@ -588,10 +604,10 @@ pub fn leadBlock(w: *const Window) ?*const Block {
 
 /// The JSON Kotlin consumes (app/src/main/java/io/github/yhzion/velo/core/UiState.kt):
 /// {status, server, account, canTransferWindow, canNewFloating, canClearTerminal, canResetTerminal, canUploadToShellFolder, undoCloseAvailable, undoCloseId, settledCloseId, confirmedCloseId, balanceNoticeId, serverVersion, controlApiRevision,
-///  forwards:[{block,host,port,localPort,connections}], sessions:[{id,label,tabs:[{id,label,icon?,glyph,panes,active,minimized,block,title,program,cwd,
+///  forwards:[{block,host,port,localPort,connections,callbackHost?,rexHost?}], sessions:[{id,label,tabs:[{id,label,icon?,glyph,panes,active,minimized,block,title,program,cwd,
 ///  activity,since?,progress?,atPrompt?,others?,otherGlyphs?,layout?,zoomed?,floating?,floatingLayouts?}]}], session, windows:[{id,label,icon?,glyph,
 ///  layout,zoomed,minimized, floating:[{block,x,y,w,h,layer?,box?}], floatingLayouts?:[{layer,layout}]}], window, focused,
-///  blocks:{id:{icon?,glyph,title,program,cwd,resume?,resumeEligible?,activity,since?,progress?,atPrompt?,terminalUi?,terminalApi?,unavailableReason?}}}
+///  blocks:{id:{icon?,glyph,title,program,cwd,resume?,resumeEligible?,activity,since?,progress?,atPrompt?,terminalUi?,terminalApi?,unavailableReason?,rexHost?}}}
 /// A floating pane's `layer` is the id of its layer (left out when the server gave none): the
 /// panes of one layer move together (#567). `box` is that layer's own `[x,y,w,h]`, left out
 /// when it is the pane's (a layer of one pane). `floatingLayouts` has the layout of each
@@ -742,6 +758,10 @@ fn writeState(gpa: Allocator, jw: *json.Stringify, state: UiState) StateError![4
         if (f.callback_host) |host| {
             try jw.objectField("callbackHost");
             try writeString(jw, host);
+        }
+        if (f.rex_host) |record| {
+            try jw.objectField("rexHost");
+            try writeString(jw, record);
         }
         try jw.endObject();
     }
@@ -907,6 +927,7 @@ fn tabAtPrompt(state: UiState, w: *const Window) bool {
 /// wrote (#1220): `terminalUi` false for a block not drawn as a terminal, `terminalApi` false for
 /// one that takes no `com.superlogical.terminal` methods (another creator's, or one not drawn as a
 /// terminal), and `unavailableReason`, what keeps it from taking input now, in words for people.
+/// `rexHost` is the other host it runs on, by the server's record of it (`Block.host`, #1330).
 /// Each is left out at its default, so Rex's own terminals read as they always did.
 fn writeCapability(jw: *json.Stringify, b: *const Block) std.Io.Writer.Error!void {
     if (!b.terminal) {
@@ -920,6 +941,10 @@ fn writeCapability(jw: *json.Stringify, b: *const Block) std.Io.Writer.Error!voi
     if (b.unavailable) |reason| {
         try jw.objectField("unavailableReason");
         try writeString(jw, reason);
+    }
+    if (b.host) |record| {
+        try jw.objectField("rexHost");
+        try writeString(jw, record);
     }
 }
 
