@@ -65,8 +65,8 @@ class ImportedFontsTest {
 
     private var open by mutableStateOf(true)
 
-    private fun show(size: UiSize = UiSize.Small, scale: Float = 1f, picker: SettingsHost = host) {
-        fake.fonts = listOf(imported, other, TerminalFont.JETBRAINS)
+    private fun show(size: UiSize = UiSize.Small, scale: Float = 1f, picker: SettingsHost = host, more: List<TerminalFont> = emptyList()) {
+        fake.fonts = listOf(imported, other, TerminalFont.JETBRAINS) + more
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
                 VeloTheme(size) {
@@ -148,6 +148,18 @@ class ImportedFontsTest {
         assertEquals(LiveRegionMode.Polite, error.fetchSemanticsNode().config[SemanticsProperties.LiveRegion])
         assertEquals(imported, fake.settings.font)
         assertEquals(0, pushes)
+    }
+
+    @Test fun aDeletionThatFailsAgainIsSaidAgainWhereItIsSeen() {
+        show(more = List(20) { TerminalFont.JETBRAINS.copy(id = "device:$it", label = "Device $it") })
+        repeat(2) { time ->
+            compose.onNodeWithTag("font-picker-content").performScrollToNode(hasTestTag("font-row-other"))
+            compose.onNodeWithTag("font-import-button").assertIsNotDisplayed()
+            compose.onNodeWithContentDescription("Delete Other").performClick()
+            compose.onNodeWithText("Delete").performClick()
+            compose.waitForIdle()
+            compose.onNodeWithText("Velo couldn't delete Other.").assertExists("time ${time + 1}").assertIsDisplayed()
+        }
     }
 
     @Test fun smallRowsAndClearSearchAreFullTouchTargets() {

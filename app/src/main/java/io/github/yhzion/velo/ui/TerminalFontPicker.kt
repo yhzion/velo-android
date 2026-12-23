@@ -45,10 +45,12 @@ import io.github.yhzion.velo.ui.theme.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Where a terminal font comes from, as the font list groups them. */
 enum class FontGroup(val title: String, val id: String) {
@@ -109,13 +111,17 @@ internal val FontWorkSlot = SettingsSlot<FontWork>("terminal-font")
  * The Font page's list and the work on it: a font's import and its deletion. It belongs to the open settings, so an import
  * that takes seconds ends as it would have when the page is left or the activity is made again meanwhile (#1377): the font
  * is used, and the page says so, or why not, when it is open again. One at a time: a list read before an import ended
- * never replaces the one that has its fonts. It holds nothing of an activity. Written on the main thread.
+ * never replaces the one that has its fonts. A file whose provider does not give it within [READ_LIMIT_MS] is given up, so
+ * the list is not kept waiting for it. It holds nothing of an activity. Written on the main thread.
  */
 @Stable
 internal class FontWork(private val host: SettingsHost, private val scope: CoroutineScope) {
     var choices by mutableStateOf(TerminalFont.bundled)
         private set
     var error by mutableStateOf<String?>(null)
+        private set
+    /** The [error] is new: the page has not turned to where it says it yet ([told]). */
+    var untold by mutableStateOf(false)
         private set
     /** The fonts an import brought, until the page has turned its list to them ([shown]). */
     var brought by mutableStateOf<List<TerminalFont>?>(null)
@@ -143,14 +149,18 @@ internal class FontWork(private val host: SettingsHost, private val scope: Corou
             work {
                 error = null
                 try {
-                    val (imported, catalog) = offMain(host.io) { host.importFont(uri) to host.fontChoices() }
+                    // On its own: a provider that stalls holds its thread, whatever is canceled.
+                    val reading = scope.async { runCatching { offMain(host.io) { host.importFont(uri) to host.fontChoices() } } }
+                    val read = withTimeoutOrNull(READ_LIMIT_MS) { reading.await() }
+                        ?: return@work failed("This font took too long to read. Check your connection and try again.")
+                    val (imported, catalog) = read.getOrThrow()
                     choices = catalog
                     val face = target?.let { importedFace(imported, it) }
                     brought = imported
                     if (target == null) use(imported.first()) else useFace(target, face)
                 } catch (e: CancellationException) { throw e }
-                catch (_: FontTooLarge) { error = "Choose a font no larger than 32 MiB." }
-                catch (_: Exception) { error = "Velo couldn't read this font. Choose a TTF, OTF, or TTC file." }
+                catch (_: FontTooLarge) { failed("Choose a font no larger than 32 MiB.") }
+                catch (_: Exception) { failed("Velo couldn't read this font. Choose a TTF, OTF, or TTC file.") }
             }
         }
     }
@@ -158,11 +168,10 @@ internal class FontWork(private val host: SettingsHost, private val scope: Corou
     fun delete(font: TerminalFont) {
         scope.launch {
             work {
+                error = null
                 val digest = importDigest(font.id)
-                if (host.deleteImportedFont(font)) {
-                    choices = choices.filterNot { importDigest(it.id) == digest }
-                    error = null
-                } else error = "Velo couldn't delete ${font.label}."
+                if (host.deleteImportedFont(font)) choices = choices.filterNot { importDigest(it.id) == digest }
+                else failed("Velo couldn't delete ${font.label}.")
             }
         }
     }
@@ -178,6 +187,11 @@ internal class FontWork(private val host: SettingsHost, private val scope: Corou
         host.settings.saveFace(target, face)
         host.pushFont()
     }
+
+    private fun failed(why: String) { error = why; untold = true }
+
+    /** The page says the [error] where it is seen. */
+    fun told() { untold = false }
 
     /** The page shows what an import [brought]. */
     fun shown() { brought = null }
@@ -231,7 +245,7 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
     }
     LaunchedEffect(work) { work.load() }
     // Why a font was not brought or deleted is said at the list's top, until the page is left.
-    LaunchedEffect(work.error) { if (work.error != null) list.scrollToItem(0) }
+    LaunchedEffect(work.untold) { if (work.untold) { list.scrollToItem(0); work.told() } }
     RetainedEffect(work) { onRetire { work.left() } }
     LaunchedEffect(work.brought) {
         val brought = work.brought ?: return@LaunchedEffect

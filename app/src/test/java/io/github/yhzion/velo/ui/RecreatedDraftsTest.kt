@@ -24,11 +24,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
@@ -362,8 +364,12 @@ class RecreatedDraftsTest {
         show {
             val session = rememberSettingsSession()
             fonts = session.slot(FontWorkSlot) { FontWork(host, session.scope) }
+            // A page that is left keeps what it saved, as in the settings.
+            val pages = rememberSaveableStateHolder()
             CompositionLocalProvider(LocalSettingsSession provides session) {
-                OverlayLayerBox(remember { OverlayLayer() }, Modifier.fillMaxSize()) { if (fontPage) TerminalFontSettings(host) }
+                OverlayLayerBox(remember { OverlayLayer() }, Modifier.fillMaxSize()) {
+                    if (fontPage) pages.SaveableStateProvider("font") { TerminalFontSettings(host) }
+                }
             }
         }
         fontsRead()
@@ -415,6 +421,21 @@ class RecreatedDraftsTest {
         fontsRead()
         assertEquals("the font is used", brought.id, fake.settings.font.id)
         rowIsChecked(brought)
+    }
+
+    @Test fun aFileThatIsNeverGivenDoesNotKeepTheListWaiting() {
+        val host = SlowFonts(FakeSettingsHost(ApplicationProvider.getApplicationContext<Context>()))
+        bringAFont(host)
+        fontPage = false
+        settle()
+        fontPage = true
+        settle()
+        assertTrue("the page waits for the file", fonts.loading)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(READ_LIMIT_MS))
+        fontsRead()
+        compose.onNodeWithText("took too long to read", substring = true).assertExists()
+        compose.onNodeWithTag("font-import-button").assertIsEnabled()
+        host.gate.complete(emptyList())
     }
 
     @Test fun aFontBeingImportedIsStillImportedAndItsFailureIsSaidOnce() {
