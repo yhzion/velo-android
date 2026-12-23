@@ -1479,7 +1479,9 @@ const ShellUploadOp = struct {
     fn blamed(op: *const ShellUploadOp, err: anyerror) anyerror {
         if (op.rex_host == null) return err;
         return switch (err) {
-            error.Unsupported, error.NoHelper, error.ServerRefused => error.OtherHost,
+            // No answer is one too: a host that is off or away. Once the item may be in place the
+            // upload ends without an error, so nothing was published.
+            error.Unsupported, error.NoHelper, error.ServerRefused, error.Timeout => error.OtherHost,
             else => err,
         };
     }
@@ -2142,8 +2144,9 @@ pub const Core = struct {
     /// Ordinary tunnel creates whose returned block is not yet registered.
     ordinary_forward_creates: usize = 0,
     sweep_waiters: if (builtin.is_test) usize else void = if (builtin.is_test) 0 else {},
-    /// How long `forwardSweep` waits for what one tunnel says of itself. A test shortens it.
-    sweep_wait_ms: i64 = ticket_wait_ms,
+    /// How long an answer that can be another host's is waited for: what a tunnel says of itself, a
+    /// new tunnel, and the process of a terminal to upload to. A test shortens it.
+    host_wait_ms: i64 = ticket_wait_ms,
     /// While a sign-in tunnel is made, the sweep must not close its block as an orphan.
     callback_setup: union(enum) { idle, creating, checking: []const u8 } = .idle,
     /// After the path frame leaves, input waits for its answer or the link's end, even if
@@ -5464,7 +5467,12 @@ pub const Core = struct {
         defer made.deinit(self.gpa);
         const tunnel_request = try protocol.newTunnel(self.gpa, session, rex_host, remote_host, port, local_port, &self.createKey());
         const notices = self.forward_notices;
-        try self.askBlock(&made, session, tunnel_request, null, if (callback != null) 3000 else ticket_wait_ms);
+        self.askBlock(&made, session, tunnel_request, null, if (callback != null) 3000 else self.host_wait_ms) catch |err| {
+            // The server answers for a host that went silent only after about a minute: Velo says before that
+            // which machine it was. A tunnel made late is closed when its answer comes.
+            if (err == error.Timeout and rex_host != null) return forwardRefusal(gpa, "OtherHost", other_host_message);
+            return err;
+        };
         var arena: std.heap.ArenaAllocator = .init(self.gpa);
         defer arena.deinit();
         const tunnel_block = made.string(arena.allocator(), "block_id") orelse {
@@ -5829,6 +5837,7 @@ pub const Core = struct {
         defer blocks_answer.deinit(gpa);
         var info: Ask = .{};
         defer info.deinit(gpa);
+        var silent = false;
         for (sessions.items) |session| {
             try self.ask(&blocks_answer, protocol.methods.listBlocks, try protocol.sessionView(gpa, session), null, ticket_wait_ms);
             var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -5844,10 +5853,13 @@ pub const Core = struct {
                 // A listen block that a Rex Blocks run holds, or may be making now, is that run's to end.
                 if (listen and self.services.holds(id)) continue;
                 if (self.heldForwardBlock(id)) continue;
-                self.ask(&info, protocol.methods.tunnelInfo, try protocol.blockCall(gpa, session, id), null, self.sweep_wait_ms) catch |err| switch (err) {
+                self.ask(&info, protocol.methods.tunnelInfo, try protocol.blockCall(gpa, session, id), null, self.host_wait_ms) catch |err| switch (err) {
                     // The server does not answer for a host that went silent (measured on 1.1.0-preview.3,
                     // for about a minute): the tunnels after that one are looked at all the same (#1330).
-                    error.Timeout => continue,
+                    error.Timeout => {
+                        silent = true;
+                        continue;
+                    },
                     else => return err,
                 };
                 if (!self.isMe(info.string(arena.allocator(), "last_owner"))) continue;
@@ -5868,6 +5880,8 @@ pub const Core = struct {
                 _ = self.sendRequest(protocol.methods.closeBlock, try protocol.closeBlock(gpa, session, id), .close);
             }
         }
+        // A tunnel that did not answer may still be this phone's: the app sweeps again.
+        if (silent) return error.Timeout;
     }
 
     fn heldForwardBlock(self: *const Core, id: []const u8) bool {
@@ -6403,7 +6417,7 @@ pub const Core = struct {
     /// target. Asked of the server afresh each time.
     fn shellTarget(self: *Core, asked: *Ask, a: Allocator, op: *ShellUploadOp, session: []const u8, block: []const u8) ShellError!shell_upload.Target {
         try op.checkTarget();
-        try self.askUpload(asked, protocol.methods.terminalProcess, try protocol.blockCall(self.gpa, session, block), op, ticket_wait_ms);
+        try self.askUpload(asked, protocol.methods.terminalProcess, try protocol.blockCall(self.gpa, session, block), op, self.host_wait_ms);
         if (asked.code != null) return error.ServerRefused;
         return shell_upload.target(try shellPayload(a, asked.payload)) orelse error.TargetChanged;
     }

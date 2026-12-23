@@ -309,7 +309,7 @@ internal fun Workspace(
             conn.error = "The pane is no longer available."
             return
         }
-        inserting = ComposerTarget(conn, session, block, epoch, composerTargetLabel(app.activeRemote?.label, conn.state))
+        inserting = ComposerTarget(conn, session, block, epoch, composerTargetLabel(app.activeRemote?.label, conn.state, block))
         try { insertPicker.launch(arrayOf(mime)) } catch (_: ActivityNotFoundException) {
             inserting = null
             conn.error = "No document picker is available."

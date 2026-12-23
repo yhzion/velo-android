@@ -30196,6 +30196,13 @@ test "Core: a port another host cannot forward is refused in Velo's own words, a
         try testing.expectEqual(asked, queued(core, protocol.methods.newBlock));
         try testing.expectError(error.ConnectionRefused, connectLoopback(port));
     }
+    // A host that is off or away: the server says nothing for about a minute, Velo does before that.
+    core.host_wait_ms = 50;
+    const silent = try core.forwardOpen(testing.allocator, pane_on_b.block, "localhost", port);
+    defer testing.allocator.free(silent);
+    try testing.expectEqualStrings(other_host, silent);
+    // The server's own machine is no other one.
+    try testing.expectError(error.Timeout, core.forwardOpen(testing.allocator, own_pane.block, "localhost", port));
     try testing.expectEqual(@as(usize, 0), (try lastForwards(&recorder, arena.allocator())).len);
 }
 
@@ -30212,7 +30219,7 @@ test "Core: the sweep closes a tunnel left on another host, and goes on past one
     defer recorder.deinit();
     const core = try withHosts(&recorder, protocol.block_host_revision, &.{own_pane});
     defer core.destroy();
-    core.sweep_wait_ms = 50;
+    core.host_wait_ms = 1000; // long enough to answer the next one in
     var sweeper: Sweeper = .{};
     {
         const t = try std.Thread.spawn(.{}, Sweeper.run, .{ &sweeper, core });
@@ -30227,7 +30234,8 @@ test "Core: the sweep closes a tunnel left on another host, and goes on past one
         try answer(core, left, "{\"flavor\":\"dial\",\"target\":\"localhost:3000\",\"last_owner\":\"client:me\",\"connections\":0}");
         try answerAsk(core, protocol.methods.listBlocks, "\"payload\":{\"session_id\":\"session:b\"}", "{\"blocks\":[]}");
     }
-    try testing.expectEqual(@as(?anyerror, null), sweeper.err);
+    // The silent one may be this phone's too: the app is told to sweep again.
+    try testing.expectEqual(@as(?anyerror, error.Timeout), sweeper.err);
     try testing.expectEqual(@as(usize, 1), queued(core, protocol.methods.closeBlock));
     try expectRequest(core, protocol.methods.closeBlock, "{\"session_id\":\"session:a\",\"block_id\":\"block:left\",\"keep_last\":true}");
 }
@@ -30316,8 +30324,9 @@ test "shell upload: what another host cannot do is refused as that host's, and n
     const unsupported = try shellLine(gpa, "{\"status\": \"error\", \"code\": \"Unsupported\"}");
     defer gpa.free(unsupported);
     // `own` is what the same answer says of the server's own machine, as before.
-    for ([_]struct { at: enum { target, helper, stage, files }, code: []const u8 = "", own: []const u8 }{
+    for ([_]struct { at: enum { target, silent, helper, stage, files }, code: []const u8 = "", own: []const u8 }{
         .{ .at = .target, .code = "block_unavailable", .own = "ServerRefused" },
+        .{ .at = .silent, .own = "Timeout" },
         .{ .at = .helper, .code = "not_found", .own = "Unsupported" },
         .{ .at = .helper, .code = "internal", .own = "Unsupported" },
         .{ .at = .helper, .code = "conflict", .own = "ServerRefused" },
@@ -30338,16 +30347,19 @@ test "shell upload: what another host cannot do is refused as that host's, and n
         defer core.destroy();
         defer fake.release();
         try takesShellUploads(core, &fake);
+        if (case.at == .silent) core.host_wait_ms = 50;
         var worker: ShellWorker = undefined;
         const started = try shellStart(&worker, core, archive);
         {
             defer started.thread.join();
-            if (case.at == .target) {
+            if (case.at == .silent) {
+                // Nothing answers.
+            } else if (case.at == .target) {
                 try answerError(core, try waitAsk(core, protocol.methods.terminalProcess), case.code);
             } else {
                 try shellAnswerTarget(core, shell_process);
                 switch (case.at) {
-                    .target => unreachable,
+                    .target, .silent => unreachable,
                     .helper => try answerError(core, try waitAskFor(core, protocol.methods.newBlock, "\"mkdir\""), case.code),
                     .stage => try shellAnswerHelper(core, "block:h1", "\"mkdir\"", unsupported),
                     .files => {
@@ -30364,7 +30376,7 @@ test "shell upload: what another host cannot do is refused as that host's, and n
         var buf: [64]u8 = undefined;
         try testing.expectEqualStrings(try std.fmt.bufPrint(&buf, "{{\"status\":\"error\",\"code\":\"{s}\"}}", .{if (target.host == null) case.own else "OtherHost"}), text);
         try expectCreatesOn(core, target.host, switch (case.at) {
-            .target => 0,
+            .target, .silent => 0,
             .helper, .stage => 1,
             .files => 3,
         });

@@ -621,7 +621,8 @@ it for every block Velo makes for a pane: the dial tunnel of a forward, and the 
 host cannot do it, the answer is `OtherHost`, and nothing is tried on the server's own machine. Forwards are kept per
 machine (`findForward`). A `localhost` link Rex was asked to open is one of the machine of the pane that asked, also
 when another pane carries it (`Core.forwardRequested`); with 48 or later, a request from a pane no view tells of yet is
-refused with "Try again". `forwardSweep` goes on after a tunnel whose host does not answer.
+refused with "Try again". Velo waits 10 s (`Core.host_wait_ms`) for a host that is silent, and then answers `OtherHost`
+too. `forwardSweep` goes on after a tunnel whose host does not answer, and ends with an error, so that the app sweeps again.
 
 **Open File (#1331).** `Blocks.Catalog.viewer` is true where `com.superlogical.viewer` lists the flavor
 `com.superlogical.viewer.file` with `ui: ["terminal"]`, which needs 47. The action `viewer` sends one
