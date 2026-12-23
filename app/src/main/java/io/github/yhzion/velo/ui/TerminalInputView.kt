@@ -112,7 +112,8 @@ class TerminalInputView(context: Context) : View(context) {
     ) {
         fun send(event: KeyEvent) {
             val meta = event.metaState or stickyMeta
-            connection.key(block, event.keyCode, meta, unicode ?: event.getUnicodeChar(meta), event.terminalAction)
+            if (unicode != null) connection.key(block, event.keyCode, meta, unicode, event.terminalAction)
+            else connection.key(block, event.keyCode, meta, event.getUnicodeChar(meta), event.terminalAction, event.plainChar(meta))
         }
     }
     private val hardwarePresses = mutableMapOf<Pair<Int, Int>, HardwarePress>()
@@ -602,7 +603,7 @@ class TerminalInputView(context: Context) : View(context) {
                 val resolved = hardwareDeadKey.press(modifier, effectiveMeta, raw)
                 // Pin dead-key and composed code points across repeat and release so releasing Shift
                 // before the physical key still reports the dead accent on ACTION_UP (#910).
-                val pinned = resolved.takeIf { resolved != raw || isDeadKeyUnicode(resolved) }
+                val pinned = resolved.takeIf { resolved != raw || isDeadKeyUnicode(resolved) && !leftAltAlone(effectiveMeta) }
                 val press = HardwarePress(destination, block, meta, pinned)
                 hardwarePresses[key] = press
                 press.send(event)
@@ -630,7 +631,7 @@ class TerminalInputView(context: Context) : View(context) {
     private fun forward(event: KeyEvent, destination: HostConnection, block: String) {
         if (event.action == KeyEvent.ACTION_DOWN) hardwareDeadKey.clear()
         val meta = event.metaState or stickyMeta
-        destination.key(block, event.keyCode, meta, event.getUnicodeChar(meta), event.terminalAction)
+        destination.key(block, event.keyCode, meta, event.getUnicodeChar(meta), event.terminalAction, event.plainChar(meta))
         if (event.action == KeyEvent.ACTION_UP) consumeStickyMeta()
     }
 
@@ -642,6 +643,16 @@ class TerminalInputView(context: Context) : View(context) {
         stickyMeta = 0
         onStickyConsumed()
     }
+}
+
+/**
+ * What the key types with Ctrl, Alt and Meta taken out of [meta], 0 when none of them is held. Android gives no
+ * character with Ctrl, and the default key map gives one for left Alt; the core chooses between the two
+ * (`Keys.eventChar` and `Keys.ctrlChar`, #1339, #1344).
+ */
+private fun KeyEvent.plainChar(meta: Int): Int {
+    val chord = KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_MASK or KeyEvent.META_META_MASK
+    return if (meta and chord == 0) 0 else getUnicodeChar(meta and chord.inv())
 }
 
 /** Android gives the lengths on each side of the cursor separately. */

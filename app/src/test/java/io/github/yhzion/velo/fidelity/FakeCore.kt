@@ -409,7 +409,7 @@ class ShadowVeloCore {
         /** Each key a pane was sent, as (block, keyCode, action), since a test last cleared it. */
         val keys = mutableListOf<Triple<String, Int, Int>>()
 
-        @JvmStatic @Implementation fun key(core: Long, block: String, keyCode: Int, metaState: Int, unicode: Int, action: Int) {
+        @JvmStatic @Implementation fun key(core: Long, block: String, keyCode: Int, metaState: Int, unicode: Int, action: Int, plain: Int) {
             keys += Triple(block, keyCode, action)
         }
 

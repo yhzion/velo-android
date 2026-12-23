@@ -807,7 +807,7 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_panePorts(env: Env, _: c.jcla
     return jni.newString(gpa, env, answer);
 }
 
-/// key(core: Long, block: String, keyCode: Int, metaState: Int, unicode: Int, action: Int)
+/// key(core: Long, block: String, keyCode: Int, metaState: Int, unicode: Int, action: Int, plain: Int)
 export fn Java_io_github_yhzion_velo_core_VeloCore_key(
     env: Env,
     _: c.jclass,
@@ -817,6 +817,7 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_key(
     meta_state: c.jint,
     unicode: c.jint,
     action: c.jint,
+    plain: c.jint,
 ) callconv(.c) void {
     const self = handleFrom(core) orelse return;
     const block_text = Text.init(env, block) orelse return;
@@ -827,6 +828,7 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_key(
         meta_state,
         @bitCast(unicode),
         std.math.cast(u8, action) orelse return,
+        @bitCast(plain),
     );
 }
 

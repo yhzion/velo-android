@@ -1,4 +1,5 @@
 //! Android KeyEvent → libghostty-vt key event mapping.
+const std = @import("std");
 const c = @import("c");
 
 /// android.view.KeyEvent meta state bits.
@@ -125,6 +126,65 @@ pub fn mapMods(meta: i32) c.GhosttyMods {
 /// to tell it from a typed accent.
 pub fn altGrTyped(meta: i32, unicode: u32) bool {
     return unicode != 0 and unicode & COMBINING_ACCENT == 0 and meta & (META_ALT_LEFT_ON | META_ALT_RIGHT_ON) == META_ALT_RIGHT_ON;
+}
+
+/// The character of a key event that counts. `unicode` is what the key types with the modifiers held, `plain` what it
+/// types with Ctrl, Alt and Meta let go, 0 for a character that came without a key event. Left Alt alone chooses
+/// none (#1344): it is a modifier to the program, and Android's default map, used while no layout is picked, names ç,
+/// ß and dead accents for either Alt. The key then goes as on the English (US) layout, which names none for Alt.
+pub fn eventChar(meta: i32, unicode: u32, plain: u32) u32 {
+    const left_alt = meta & (META_ALT_ON | META_ALT_RIGHT_ON) == META_ALT_ON;
+    return if (left_alt and plain != 0) 0 else unicode;
+}
+
+/// The character of a Ctrl chord for which Ghostty's encoder has no byte that a program without Kitty's protocol
+/// reads: it writes nothing when Android gives no character because of Ctrl, and `CSI u` when the key bar gives one
+/// (#1339). Null for any other key, which goes as the encoder has it. `char` is `typedChar`'s, `plain` as in
+/// `eventChar`: the layout's own character counts before the one of a US keyboard, unless it is no ASCII one, as ü
+/// on the German [ key. With Alt the encoder writes ESC and the key, so only [, I and M need this there.
+pub fn ctrlChar(code: i32, meta: i32, char: u32, plain: u32) ?u8 {
+    if (meta & META_CTRL_ON == 0 or meta & META_META_ON != 0) return null;
+    const shift = meta & META_SHIFT_ON != 0;
+    const typed = if (char < 0x20) typed: {
+        if (shift and appChord(code)) return null;
+        const us = usChar(code, shift) orelse return null;
+        // The encoder has the byte of the other keys, by the US key, and only without Shift.
+        if (!shift and std.mem.indexOfScalar(u8, "`-=[;',.im", us) == null) return null;
+        break :typed ascii(plain) orelse us;
+    } else ascii(char) orelse return null;
+    if (meta & META_ALT_ON != 0 and (shift or std.mem.indexOfScalar(u8, "[iImM", typed) == null)) return null;
+    return typed;
+}
+
+/// The keys whose Ctrl+Shift chord the app takes itself (`dispatchKeyEvent` of MainActivity.kt): undo the last close,
+/// the palette, the previous and the next place. Such a chord comes here when the app has nothing to do for it, and
+/// must not suspend a program for a close that cannot be undone. It sends what it sent before #1339, nothing.
+fn appChord(code: i32) bool {
+    return code == KEYCODE_A + 'z' - 'a' or code == KEYCODE_A + 'p' - 'a' or code == KEYCODE_COMMA or code == KEYCODE_PERIOD;
+}
+
+/// What xterm sends for Ctrl with the ASCII character `char`: a control byte, or the character itself where there is
+/// none, as for Ctrl+-. Ctrl+? is DEL, as Ghostty has it.
+pub fn ctrlByte(char: u8) u8 {
+    return switch (char) {
+        ' ', '@'...'~' => char & 0x1F,
+        '2' => 0,
+        '3'...'7' => char - '3' + 0x1B,
+        '8', '?' => 0x7F,
+        '/' => 0x1F,
+        else => char,
+    };
+}
+
+fn ascii(char: u32) ?u8 {
+    return if (char >= 0x20 and char < 0x7F) @intCast(char) else null;
+}
+
+/// What the key `code` types on a US keyboard; null for a key that types no visible character or space.
+fn usChar(code: i32, shift: bool) ?u8 {
+    if (code >= KEYCODE_A and code <= KEYCODE_Z) return @as(u8, if (shift) 'A' else 'a') + @as(u8, @intCast(code - KEYCODE_A));
+    for (us_keys) |k| if (k[0] == code) return ascii(if (shift) k[2] else k[1]);
+    return null;
 }
 
 /// What the keys of a US keyboard type without Shift and with it, but for the letters.

@@ -1081,6 +1081,14 @@ Behaviour:
   Alt+한 is ESC and 한. Enter and Tab type no text and go as their keys, and so does an ASCII
   letter with Ctrl or Alt. With Ctrl or Alt a full-width character without a key code is its ASCII
   one to every program (`Keys.typedChar`): Ctrl+`ｃ` interrupts.
+- Android gives no character for a hardware key while Ctrl is held, so `key` also takes `plain`: what
+  the key types with Ctrl, Alt and Meta let go. To a program without Kitty's protocol, win32 records
+  and modifyOtherKeys 2, a Ctrl chord Ghostty's encoder has no byte for sends what xterm sends
+  (`Keys.ctrlChar`, #1339), from the key bar and a macro too: Ctrl+`[` is ESC, Ctrl+I is Tab, Ctrl+M
+  is CR, Ctrl+Shift+C is Ctrl+C, and Ctrl+`-`, which has no control byte, is `-`. The layout's own
+  character counts before the one of a US keyboard, unless it is no ASCII one. With Alt, Ctrl+`[`,
+  Ctrl+I and Ctrl+M send ESC before the byte. Ctrl+Shift with Z, P, comma or period from a hardware
+  keyboard is the app's own chord: when the app has no use for it, such a program gets nothing. modifyOtherKeys 2 gets `CSI 27` with the character.
 - With Ctrl or Alt of the key bar armed, one character the keyboard starts to compose goes with
   the modifier at once when no input method converts it (`armedKeyText`): ASCII, and a Latin,
   Greek or Cyrillic letter. Any other is composed, and goes with the modifier when the keyboard
@@ -1090,8 +1098,9 @@ Behaviour:
   (`Keys.altGrTyped`, #1327). Android gives a character with right Alt held only when the layout
   names one for it. The English (US) layout names none, so right Alt stays Alt there. Android's
   default map, used while no layout is picked, names ç, ß and dead accents for either Alt: right
-  Alt+C is ç on it. Left Alt always stays Alt, and a dead key keeps its Alt, as it types no
-  character. In a block of another creator both rules hold too (`BlockKeys.key`): its
+  Alt+C is ç on it. Left Alt always stays Alt and chooses no character (`Keys.eventChar`, #1344):
+  left Alt+U is ESC and u there, and starts no accent. A dead key typed with right Alt keeps its
+  Alt, as it types no character. In a block of another creator both rules hold too (`BlockKeys.key`): its
   `client.key` tells the Alt as held and as used for the character (`consumed_mods`).
 - Intents: split → `com.superlogical.terminal.pwd` of the anchor pane (when known as a
   terminal), then `session.new_split` with the directory it names, else the absolute

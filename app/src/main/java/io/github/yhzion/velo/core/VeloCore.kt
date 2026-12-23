@@ -137,7 +137,8 @@ object VeloCore {
     @JvmStatic external fun blockStatus(core: Long, token: Long): String?
     @JvmStatic external fun blockStep(core: Long, token: Long, generation: Long, step: String): Boolean
     @JvmStatic external fun blockPcm(core: Long, token: Long, data: ByteArray, capture: Boolean): Int
-    @JvmStatic external fun key(core: Long, block: String, keyCode: Int, metaState: Int, unicode: Int, action: Int)
+    /** [plain] is what the key types with Ctrl, Alt and Meta let go, 0 for a character that came without a key event. */
+    @JvmStatic external fun key(core: Long, block: String, keyCode: Int, metaState: Int, unicode: Int, action: Int, plain: Int)
     @JvmStatic external fun sendText(core: Long, block: String, text: String): Boolean
     @JvmStatic external fun paste(core: Long, block: String, text: String, confirmed: Boolean): Boolean
     @JvmStatic external fun paneSurface(core: Long, block: String, surface: Surface?, widthPx: Int, heightPx: Int)

@@ -50,7 +50,7 @@ private fun replayMatrix(activity: Activity) {
             writes.add(text)
             return true
         }
-        override fun key(block: String, keyCode: Int, meta: Int, unicode: Int, action: Int) {
+        override fun key(block: String, keyCode: Int, meta: Int, unicode: Int, action: Int, plain: Int) {
             error("Unexpected key $keyCode meta=$meta unicode=$unicode action=$action to $block instead of IME text")
         }
     }

@@ -3246,6 +3246,13 @@ pub const Pane = struct {
     /// terminal's current modes. `key_code` is 0 for a character typed without a key.
     /// action: 0 down, 1 up, 2 repeat.
     pub fn encodeKey(self: *Pane, out: []u8, key_code: i32, meta_state: i32, unicode: u32, action: u8) []const u8 {
+        return self.encodeEvent(out, key_code, meta_state, unicode, 0, action);
+    }
+
+    /// `encodeKey` for a key event, whose key types `plain` with Ctrl, Alt and Meta let go (`Keys.eventChar`). 0 for
+    /// a character that came without one.
+    pub fn encodeEvent(self: *Pane, out: []u8, key_code: i32, meta_state: i32, event_char: u32, plain: u32, action: u8) []const u8 {
+        const unicode = Keys.eventChar(meta_state, event_char, plain);
         self.lock.lock();
         defer self.lock.unlock();
         _ = c.ghostty_key_encoder_set_from_terminal(self.encoder, self.term);
@@ -3293,6 +3300,25 @@ pub const Pane = struct {
                     text = text_buf[0..len];
                 } else |_| {}
             }
+            // A Ctrl chord the encoder has no byte for: xterm's (#1339). modifyOtherKeys 2 tells a chord by its
+            // character, so there the encoder only needs one.
+            if (kitty_flags == 0 and !win32) if (Keys.ctrlChar(key_code, meta, char, plain)) |typed| {
+                var other_keys = false;
+                _ = c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_MODIFY_OTHER_KEYS_STATE_2, @ptrCast(&other_keys));
+                const alt = meta & Keys.META_ALT_ON != 0;
+                if (!other_keys) {
+                    if (action == 1) return out[0..0];
+                    const bytes = [_]u8{ 0x1B, Keys.ctrlByte(typed) };
+                    const sent: []const u8 = if (alt) &bytes else bytes[1..];
+                    @memcpy(out[0..sent.len], sent);
+                    return out[0..sent.len];
+                }
+                // With Alt it has written ESC and the key all along.
+                if (text.len == 0 and !alt) {
+                    text_buf[0] = typed;
+                    text = text_buf[0..1];
+                }
+            };
             // A character typed without a key goes with the one that types it (#1326): Kitty's protocol and win32
             // records name the key, and with none the encoder writes the character alone, its modifiers lost. Legacy
             // goes by the character, and asks for the key only when it types no text, as Enter does, and for a letter,

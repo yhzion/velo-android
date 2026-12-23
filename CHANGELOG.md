@@ -15,6 +15,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Ctrl or Alt on the key bar now works with Space, [, é and other characters typed on the on-screen keyboard in programs that use the Kitty keyboard protocol.
 - With Ctrl, Alt or Shift on the key bar, Enter or Tab from a keyboard that types it as text now arrives as that key. Before, nothing was sent.
 - Hardware keyboard: a character typed with AltGr, such as @ on a French layout, no longer arrives with Escape in front of it.
+- Hardware keyboard: Ctrl+[, Ctrl+I, Ctrl+M, Ctrl+- and most Ctrl+Shift chords now reach every program. The key bar sends the same: Ctrl+[ is Escape in a shell.
+- Hardware keyboard: with no layout picked, left Alt with E, I, N, U, C, S or ` is now an Alt shortcut, as in bash, and no accent or special letter.
 - A Rex pairing link opened from another app no longer does nothing: Velo says that it cannot pair with it yet, and what to do instead. A tap on one in the terminal says the same.
 - A tap on a path such as /home/My Docs/a.txt finds all of it, not one side of the space. A name in small letters, such as my docs/a.txt, is still cut there, in quotes too.
 

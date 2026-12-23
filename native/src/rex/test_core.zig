@@ -778,7 +778,7 @@ test "Core: create and destroy without a connection" {
     defer recorder.deinit();
     const core = try Core.create(testing.allocator, recorder.host(), .{}, 2.5);
     // Calls for blocks and sessions the core does not know are no-ops.
-    core.key("block:none", 66, 0, 0, 0);
+    core.key("block:none", 66, 0, 0, 0, 0);
     core.paneScale("block:none", 2, false);
     core.panePan("block:none", 4, -3, 8, 9);
     core.panePointerScroll("block:none", 4, -3, 8, 9);
@@ -5471,11 +5471,24 @@ test "Core: copy mode selects history locally; normal Page Up and Shift+Right st
     try testing.expect(core.paneCopyModeKey(term_block, 111, false)); // Escape
     try testing.expectEqual(0, queued(core, protocol.methods.terminalWrite));
     try testing.expectEqual(0, queued(core, protocol.methods.blockEvent));
-    core.key(term_block, 92, 0, 0, 0);
+    core.key(term_block, 92, 0, 0, 0, 0);
     try expectQueued(core, protocol.methods.terminalWrite, "[5~");
-    core.key(term_block, 22, 1, 0, 0);
+    core.key(term_block, 22, 1, 0, 0, 0);
     // The second write waits for the first one's ACK.
     try testing.expectEqualStrings("\x1b[1;2C", entry.input.items);
+}
+
+test "Core: a hardware key goes by the character it types without Ctrl or left Alt (#1339, #1344)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const entry = core.entries.get(term_block).?;
+    core.key(term_block, 66, 0, 0, 0, 0); // Enter: the writes after it wait for its ACK, in order
+    core.key(term_block, 71, 0x1000, 0, 0, '['); // Ctrl+[
+    core.key(term_block, 9, 0x1001, 0, 0, '2'); // Ctrl+Shift+2 on AZERTY
+    core.key(term_block, 49, 0x12, 0x8000_00A8, 0, 'u'); // left Alt+U on Android's default map
+    try testing.expectEqualStrings("\x1b\x00\x1bu", entry.input.items);
 }
 
 test "Core: a jump moves the local viewport and writes nothing; Home and Shift+End still write" {
@@ -5503,9 +5516,9 @@ test "Core: a jump moves the local viewport and writes nothing; Home and Shift+E
     try testing.expect(core.paneCopyModeKey(term_block, 123, true)); // Shift+End
     try testing.expect(core.paneCopyModeKey(term_block, 111, false)); // Escape
     try testing.expectEqual(0, queued(core, protocol.methods.terminalWrite));
-    core.key(term_block, 122, 0, 0, 0);
+    core.key(term_block, 122, 0, 0, 0, 0);
     try expectQueued(core, protocol.methods.terminalWrite, "[H");
-    core.key(term_block, 123, 1, 0, 0);
+    core.key(term_block, 123, 1, 0, 0, 0);
     // The second write waits for the first one's ACK.
     try testing.expectEqualStrings("\x1b[1;2F", entry.input.items);
 }
@@ -6003,7 +6016,7 @@ test "Core: no take for a block this client owns; a setting asks where the fit c
 
     core.paneSurface(term_block, &fake_window, 1000, 600);
     core.command("{\"op\":\"touch\",\"block\":\"" ++ term_block ++ "\"}");
-    core.key(term_block, 66, 0, 0, 0); // KEYCODE_ENTER
+    core.key(term_block, 66, 0, 0, 0, 0); // KEYCODE_ENTER
     core.command("{\"op\":\"sendText\",\"block\":\"" ++ term_block ++ "\",\"text\":\"ls\"}");
     try testing.expectEqual(@as(usize, 0), queued(core, own_block));
     try testing.expectEqual(@as(usize, 1), queued(core, resize));
@@ -6132,20 +6145,20 @@ test "Core: input takes a block another client owns, with one take in flight" {
     core.paneSurface(term_block, &fake_window, 1000, 600);
     try testing.expectEqual(@as(usize, 1), queued(core, own_block));
     // Typing before the answer sends no second take.
-    core.key(term_block, 66, 0, 0, 0);
+    core.key(term_block, 66, 0, 0, 0, 0);
     try testing.expect(core.sendText(term_block, "ls"));
     core.command("{\"op\":\"touch\",\"block\":\"" ++ term_block ++ "\"}");
     try testing.expectEqual(@as(usize, 1), queued(core, own_block));
     try answerTake(core, me);
-    core.key(term_block, 66, 0, 0, 0);
+    core.key(term_block, 66, 0, 0, 0, 0);
     try testing.expectEqual(@as(usize, 1), queued(core, own_block));
 
     // The desktop takes the block; each kind of use takes it back, and asks for no size.
     try ownerChanged(core, other);
     try testing.expectEqual(@as(usize, 1), queued(core, own_block));
-    core.key(term_block, 66, 0, 0, 0);
+    core.key(term_block, 66, 0, 0, 0, 0);
     try testing.expectEqual(@as(usize, 2), queued(core, own_block));
-    core.key(term_block, 66, 0, 0, 1); // key up: no bytes, no use
+    core.key(term_block, 66, 0, 0, 1, 0); // key up: no bytes, no use
     try answerTake(core, me);
 
     try ownerChanged(core, other);
@@ -6224,14 +6237,14 @@ test "Core: a take answer decides the owner: none listed is this client, another
     // The next touch sends one take, and the keys after it none.
     core.command("{\"op\":\"touch\",\"block\":\"" ++ term_block ++ "\"}");
     try testing.expectEqual(@as(usize, 2), queued(core, own_block));
-    for (0..10) |_| core.key(term_block, 66, 0, 0, 0);
+    for (0..10) |_| core.key(term_block, 66, 0, 0, 0, 0);
     core.command("{\"op\":\"touch\",\"block\":\"" ++ term_block ++ "\"}");
     try testing.expectEqual(@as(usize, 2), queued(core, own_block));
 
     // `blocks: null`: the take succeeded, so this client is the owner. No take per key.
     const null_id = (try pendingId(core, .take)) orelse return error.NoTakeRequest;
     try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{{\"blocks\":null}}}}", .{null_id});
-    for (0..10) |_| core.key(term_block, 66, 0, 0, 0);
+    for (0..10) |_| core.key(term_block, 66, 0, 0, 0, 0);
     core.command("{\"op\":\"touch\",\"block\":\"" ++ term_block ++ "\"}");
     try testing.expectEqual(@as(usize, 2), queued(core, own_block));
 
@@ -6241,7 +6254,7 @@ test "Core: a take answer decides the owner: none listed is this client, another
     try testing.expectEqual(@as(usize, 3), queued(core, own_block));
     const other_id = (try pendingId(core, .take)) orelse return error.NoTakeRequest;
     try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{{\"blocks\":[{{\"block_id\":\"block:else\",\"owner\":\"" ++ other ++ "\"}}]}}}}", .{other_id});
-    core.key(term_block, 66, 0, 0, 0);
+    core.key(term_block, 66, 0, 0, 0, 0);
     try testing.expectEqual(@as(usize, 3), queued(core, own_block));
 
     try ownerChanged(core, other);
@@ -6249,7 +6262,7 @@ test "Core: a take answer decides the owner: none listed is this client, another
     try testing.expectEqual(@as(usize, 4), queued(core, own_block));
     const bare_id = (try pendingId(core, .take)) orelse return error.NoTakeRequest;
     try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\"}}", .{bare_id});
-    core.key(term_block, 66, 0, 0, 0);
+    core.key(term_block, 66, 0, 0, 0, 0);
     try testing.expectEqual(@as(usize, 4), queued(core, own_block));
 
     // Through all of it the size was asked for once.
@@ -6385,7 +6398,7 @@ test "Core: a pane shown while the link is down is taken and sized when it is ba
     core.lock.unlock();
     // The app comes back to the front during the reconnect.
     core.paneSurface(term_block, &fake_window, 1000, 600);
-    core.key(term_block, 66, 0, 0, 0);
+    core.key(term_block, 66, 0, 0, 0, 0);
     try testing.expectEqual(@as(usize, 0), queued(core, own_block));
     try testing.expectEqual(@as(usize, 0), queued(core, resize));
 
@@ -6706,7 +6719,7 @@ test "Core: on a pane that is only a preview, touch and fit queue nothing and ty
     // Typed text reaches the terminal without claiming it: the write and nothing else.
     // (One write per block is in flight, so the key waits for the text's answer.)
     core.command("{\"op\":\"sendText\",\"block\":\"" ++ term_block ++ "\",\"text\":\"ls\"}");
-    core.key(term_block, 66, 0, 0, 0); // KEYCODE_ENTER
+    core.key(term_block, 66, 0, 0, 0, 0); // KEYCODE_ENTER
     try testing.expectEqual(@as(usize, 0), queued(core, own_block));
     try testing.expectEqual(@as(usize, 0), queued(core, resize));
     try testing.expectEqual(@as(usize, 1), queued(core, terminal_write));
@@ -9660,7 +9673,7 @@ test "Core: a fenced core whose resuming attach is lost keeps its panes and thei
     try testing.expectEqual(@as(usize, 1), counts(core).panes);
     // What is typed now waits too: nothing is written, nor a stream started, for a session
     // the core does not know to be attached.
-    core.key(term_block, 66, 0, 0, 0); // KEYCODE_ENTER
+    core.key(term_block, 66, 0, 0, 0, 0); // KEYCODE_ENTER
     try testing.expectEqual(@as(usize, 0), queued(core, terminal_write));
     try testing.expectEqual(@as(usize, 0), queued(core, own_block));
     try testing.expectEqual(@as(u32, 0), streamRestarts(core, term_block));
@@ -11731,7 +11744,7 @@ test "fence: reattach restarts the retained stream once and queues ownership bef
 
     // Keep the two inputs on this pane while the server's attach answer is held.
     core.command("{\"op\":\"sendText\",\"block\":\"" ++ term_block ++ "\",\"text\":\"first\"}");
-    core.key(term_block, 66, 0, 0, 0); // KEYCODE_ENTER
+    core.key(term_block, 66, 0, 0, 0, 0); // KEYCODE_ENTER
     try sessionEvent(core, "session:m1", "session_view_changed", "{\"revision\":3}");
     try blockEvent(core, "session:m1", term_block, "process_changed", "{\"generation\":2}");
     try testing.expectEqual(@as(usize, 0), queued(core, own_block));
@@ -17187,7 +17200,7 @@ test "Core: local viewing of a minimized terminal never takes, resizes, restores
     try stashedUpdate(core, 2, true);
     core.paneSurface(block, null, 0, 0);
     core.paneSuspend(block);
-    core.key(block, 66, 0, 0, 0);
+    core.key(block, 66, 0, 0, 0, 0);
     core.command("{\"op\":\"fit\",\"block\":\"block:m\"}");
     core.command("{\"op\":\"sendText\",\"block\":\"block:m\",\"text\":\"x\"}");
     for ([_][]const u8{ own_block, resize, terminal_write, "session.set_layer_state" }) |method| {
@@ -18365,7 +18378,7 @@ test "Core: a demanded block of another session streams" {
     core.panePreview("block:q1", &fake_window, 1000, 600);
     core.paneSurface("block:q1", &fake_window, 1000, 600);
     core.command("{\"op\":\"touch\",\"block\":\"block:q1\"}");
-    core.key("block:q1", 29, 0, 'a', 0);
+    core.key("block:q1", 29, 0, 'a', 0, 0);
     try testing.expect(!core.sendText("block:q1", "ls\n"));
     try testing.expectEqual(asked, queuedApart(core, "data.connect"));
 
@@ -28601,11 +28614,11 @@ test "Core: keys and text for a block of another creator go as block.event key a
     const core = try withPlugin(&recorder, "");
     defer core.destroy();
 
-    core.key(plugin_block, 20, 0, 0, 0); // KEYCODE_DPAD_DOWN, down
-    core.key(plugin_block, 20, 0, 0, 2); // held
-    core.key(plugin_block, 20, 0, 0, 1); // and up
-    core.key(plugin_block, 66, 0, 0, 0); // KEYCODE_ENTER
-    core.key(plugin_block, 66, 0, 0, 1);
+    core.key(plugin_block, 20, 0, 0, 0, 0); // KEYCODE_DPAD_DOWN, down
+    core.key(plugin_block, 20, 0, 0, 2, 0); // held
+    core.key(plugin_block, 20, 0, 0, 1, 0); // and up
+    core.key(plugin_block, 66, 0, 0, 0, 0); // KEYCODE_ENTER
+    core.key(plugin_block, 66, 0, 0, 1, 0);
     // Typed text goes as a paste; a key encoded for a terminal is not typed at all.
     try testing.expect(core.sendText(plugin_block, "dir a"));
     try testing.expect(!core.sendText(plugin_block, "\x1b[B"));
@@ -28647,8 +28660,8 @@ test "Core: keys and text for a block of another creator go as block.event key a
     core.linkEnded();
     core.lock.unlock();
     const down = queuedFor(core, protocol.methods.blockEvent, plugin_block);
-    core.key(plugin_block, 29, 0, 'a', 0);
-    core.key(plugin_block, 29, 0, 'a', 1);
+    core.key(plugin_block, 29, 0, 'a', 0, 0);
+    core.key(plugin_block, 29, 0, 'a', 1, 0);
     try testing.expectEqual(down, queuedFor(core, protocol.methods.blockEvent, plugin_block));
     var buf: [2048]u8 = undefined;
     try receiveFmt(core,
@@ -28658,7 +28671,7 @@ test "Core: keys and text for a block of another creator go as block.event key a
     , .{ registerBootstrap(core), try pluginView(&buf, 2, term_block, "") });
     try testing.expect(!core.entries.get(plugin_block).?.shell);
     try testing.expectEqual(down, queuedFor(core, protocol.methods.blockEvent, plugin_block));
-    core.key(plugin_block, 29, 0, 'a', 0);
+    core.key(plugin_block, 29, 0, 'a', 0, 0);
     try testing.expectEqual(down + 1, queuedFor(core, protocol.methods.blockEvent, plugin_block));
     try testing.expectEqual(@as(usize, 0), queuedFor(core, protocol.methods.terminalWrite, plugin_block));
 }
@@ -28673,17 +28686,31 @@ test "Core: a block of another creator gets the press and the release of a chara
     defer core.destroy();
     const ctrl: i32 = 0x1000 | 0x2000;
 
-    core.key(plugin_block, 0, ctrl | 0x1, 'É', 0);
-    core.key(plugin_block, 0, ctrl | 0x1, 'É', 1);
+    core.key(plugin_block, 0, ctrl | 0x1, 'É', 0, 0);
+    core.key(plugin_block, 0, ctrl | 0x1, 'É', 1, 0);
     // A key Velo cannot name that types nothing still tells nothing.
-    core.key(plugin_block, 0, ctrl, 0, 0);
-    core.key(plugin_block, 0, ctrl, 0, 1);
+    core.key(plugin_block, 0, ctrl, 0, 0, 0);
+    core.key(plugin_block, 0, ctrl, 0, 1, 0);
 
     const key = "{\"session_id\":\"session:a\",\"block_id\":\"block:p\",\"event\":{\"type\":\"key\",\"payload\":{\"key\":\"unidentified\",\"mods\":\"shift+ctrl\",";
     const events = try blockEventsFor(core, a, plugin_block);
     try testing.expectEqual(@as(usize, 2), events.len);
     try testing.expectEqualStrings(key ++ "\"consumed_mods\":\"shift\",\"text\":\"É\",\"unshifted_codepoint\":233,\"composing\":false,\"action\":\"press\"}}}", events[0]);
     try testing.expectEqualStrings(key ++ "\"consumed_mods\":\"\",\"text\":\"\",\"unshifted_codepoint\":233,\"composing\":false,\"action\":\"release\"}}}", events[1]);
+}
+
+test "Core: a block of another creator gets left Alt with the key, not the accent the key map names for it (#1344)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const core = try withPlugin(&recorder, "");
+    defer core.destroy();
+    core.key(plugin_block, 49, 0x12, 0x8000_00A8, 0, 'u');
+    const events = try blockEventsFor(core, arena.allocator(), plugin_block);
+    try testing.expectEqual(@as(usize, 1), events.len);
+    try testing.expectEqualStrings("{\"session_id\":\"session:a\",\"block_id\":\"block:p\",\"event\":{\"type\":\"key\",\"payload\":{\"key\":\"key_u\",\"mods\":\"alt\"," ++
+        "\"consumed_mods\":\"\",\"text\":\"\",\"unshifted_codepoint\":117,\"composing\":false,\"action\":\"press\"}}}", events[0]);
 }
 
 test "Core: a block of another creator is told when the focus comes to it and leaves it, and Rex's own terminal is told nothing (#1220)" {
@@ -28772,7 +28799,7 @@ test "Core: queued and direct input to an unavailable shell is dropped and no te
     try testing.expectEqual(@as(usize, 0), core.entries.get(term_block).?.input.items.len);
     try answer(core, first, "{\"bytes_written\":1}");
     try testing.expectEqual(writes, queuedFor(core, protocol.methods.terminalWrite, term_block));
-    core.key(term_block, 29, 0, 'c', 0);
+    core.key(term_block, 29, 0, 'c', 0, 0);
     try testing.expect(!core.sendText(term_block, "c"));
     try testing.expect(!core.paste(term_block, "c", true));
     try testing.expectEqual(writes, queuedFor(core, protocol.methods.terminalWrite, term_block));
@@ -28975,7 +29002,7 @@ test "Core: a block that goes unavailable loses its stream and its input, and on
     const tickets = queuedFor(core, protocol.methods.dataConnect, plugin_block);
     // Nothing goes to it.
     const events = queuedFor(core, protocol.methods.blockEvent, plugin_block);
-    core.key(plugin_block, 20, 0, 0, 0);
+    core.key(plugin_block, 20, 0, 0, 0, 0);
     try testing.expect(!core.sendText(plugin_block, "x"));
     try testing.expect(!core.paste(plugin_block, "x", true));
     try testing.expectEqual(events, queuedFor(core, protocol.methods.blockEvent, plugin_block));
@@ -28989,7 +29016,7 @@ test "Core: a block that goes unavailable loses its stream and its input, and on
     try waitQueuedFor(core, protocol.methods.dataConnect, plugin_block, tickets + 1);
     try testing.expect(model.get((try recorder.lastValue(a, "blocks")).object.get(plugin_block).?, "unavailableReason") == null);
     // Input goes to it again, and nothing was reported along the way.
-    core.key(plugin_block, 20, 0, 0, 0);
+    core.key(plugin_block, 20, 0, 0, 0, 0);
     try testing.expectEqual(events + 1, queuedFor(core, protocol.methods.blockEvent, plugin_block));
     for (terminal_methods) |method| try testing.expectEqual(@as(usize, 0), queuedFor(core, method, plugin_block));
     try testing.expectEqual(@as(usize, 0), recorder.errorCount());
@@ -29086,7 +29113,7 @@ test "Core: a minimized block of another creator is previewed on its own stream 
     const preview = core.entries.get(plugin_block) orelse return error.NoPreview;
     try testing.expect(preview.minimized_preview and !preview.shell);
     try waitQueuedFor(core, protocol.methods.dataConnect, plugin_block, 1);
-    core.key(plugin_block, 20, 0, 0, 0);
+    core.key(plugin_block, 20, 0, 0, 0, 0);
     try testing.expect(!core.sendText(plugin_block, "x"));
     try testing.expectEqual(@as(usize, 0), queuedFor(core, protocol.methods.blockEvent, plugin_block));
     for (terminal_methods) |method| try testing.expectEqual(@as(usize, 0), queuedFor(core, method, plugin_block));
@@ -29665,8 +29692,8 @@ test "Rex Blocks: isolated server opens a browser, transfers an archive, shares 
     try testing.expect(gridPane(core, browser));
     try testing.expect(pluginStreamOf(core, browser) != null);
     try testing.expect(core.paste(browser, "child", true));
-    core.key(browser, 66, 0, 0, 0);
-    core.key(browser, 66, 0, 0, 1);
+    core.key(browser, 66, 0, 0, 0, 0);
+    core.key(browser, 66, 0, 0, 1, 0);
     try live.screen(browser, "sample/child");
     try testing.expectEqual(0, core.composerTarget(made.session, browser, false));
 

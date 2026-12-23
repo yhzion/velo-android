@@ -4163,15 +4163,16 @@ pub const Core = struct {
     }
 
     /// An Android key event for a terminal block (action: 0 down, 1 up, 2 repeat).
-    pub fn key(self: *Core, block: []const u8, key_code: i32, meta: i32, unicode: u32, action: u8) void {
+    /// `plain` is what the key types with Ctrl, Alt and Meta let go, 0 for a character without a key event.
+    pub fn key(self: *Core, block: []const u8, key_code: i32, meta: i32, unicode: u32, action: u8, plain: u32) void {
         const pane_action = keyAction(action) orelse return;
         self.lock.lock();
         defer self.release();
         const entry = self.entries.get(block) orelse return;
         if (entry.unavailable) return;
-        if (!entry.shell) return self.keyIntoBlock(entry, key_code, meta, unicode, pane_action);
+        if (!entry.shell) return self.keyIntoBlock(entry, key_code, meta, pane.Keys.eventChar(meta, unicode, plain), pane_action);
         var buf: [128]u8 = undefined;
-        const bytes = entry.pane.encodeKey(&buf, key_code, meta, unicode, pane_action);
+        const bytes = entry.pane.encodeEvent(&buf, key_code, meta, unicode, plain, pane_action);
         if (bytes.len > 0) _ = self.queueInput(entry, bytes);
     }
 

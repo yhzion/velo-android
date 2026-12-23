@@ -756,8 +756,8 @@ open class HostConnection(
 
     // Pane views keep the connection they were made with, so their teardown may arrive after
     // the row went away: a destroyed core takes nothing.
-    open fun key(block: String, keyCode: Int, meta: Int, unicode: Int, action: Int) {
-        if (!destroyed) VeloCore.key(core, block, keyCode, meta, unicode, action)
+    open fun key(block: String, keyCode: Int, meta: Int, unicode: Int, action: Int, plain: Int = 0) {
+        if (!destroyed) VeloCore.key(core, block, keyCode, meta, unicode, action, plain)
     }
     private val shownPaneSizes = mutableStateMapOf<String, IntSize>()
     internal fun shownPaneSize(block: String) = shownPaneSizes[block]

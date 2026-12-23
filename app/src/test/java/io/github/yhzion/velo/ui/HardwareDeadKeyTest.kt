@@ -60,7 +60,11 @@ class HardwareDeadKeyTest {
         val sentKeys = mutableListOf<SentKey>()
         val sentTexts = mutableListOf<Pair<String, String>>()
 
-        override fun key(block: String, keyCode: Int, meta: Int, unicode: Int, action: Int) {
+        /** What each of [sentKeys] types with Ctrl, Alt and Meta let go, as the core is told it. */
+        val plainChars = mutableListOf<Int>()
+
+        override fun key(block: String, keyCode: Int, meta: Int, unicode: Int, action: Int, plain: Int) {
+            plainChars += plain
             sentKeys += SentKey(block, keyCode, meta, unicode, action)
         }
 
@@ -329,6 +333,87 @@ class HardwareDeadKeyTest {
         editor.commitText("ls", 1)
         assertEquals(listOf("pane-1" to "ls"), conn.sentTexts)
         assertTrue(conn.sentKeys.isEmpty())
+    }
+
+    /**
+     * A key as Android's own map lookup answers it (AOSP `KeyCharacterMap::matchesMetaState`): none with Ctrl or Meta,
+     * [alt] with either Alt, else [plain] or, with Shift, [shifted]. Robolectric has no key map file, so the test gives
+     * the lines of AOSP's Generic.kcm, the map of a keyboard with no layout picked.
+     */
+    private fun genericKey(action: Int, code: Int, meta: Int, plain: Char, shifted: Char, alt: Int = 0, repeat: Int = 0): KeyEvent =
+        MappedKeyEvent(action, code, meta, { m ->
+            when {
+                m and (KeyEvent.META_CTRL_MASK or KeyEvent.META_META_MASK) != 0 -> 0
+                m and KeyEvent.META_ALT_MASK != 0 -> alt
+                m and KeyEvent.META_SHIFT_ON != 0 -> shifted.code
+                else -> plain.code
+            }
+        }, repeat)
+
+    private val leftAlt = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON
+    private val rightAlt = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON
+
+    @Test fun aCtrlChordBringsTheCharacterItsKeyTypesWithoutCtrl() {
+        val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+        val shift = KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+        val steps = listOf(KeyEvent.ACTION_DOWN to 0, KeyEvent.ACTION_DOWN to 1, KeyEvent.ACTION_UP to 0)
+        val chords = listOf(
+            Triple(KeyEvent.KEYCODE_LEFT_BRACKET, ctrl, '[') to '{', Triple(KeyEvent.KEYCODE_I, ctrl, 'i') to 'I',
+            Triple(KeyEvent.KEYCODE_2, ctrl or shift, '2') to '@', Triple(KeyEvent.KEYCODE_C, ctrl or shift, 'c') to 'C',
+            Triple(KeyEvent.KEYCODE_M, ctrl or leftAlt, 'm') to 'M',
+        )
+        for ((key, shifted) in chords) {
+            val (code, meta, plain) = key
+            val expected = if (meta and KeyEvent.META_SHIFT_ON != 0) shifted.code else plain.code
+            val (view, conn) = setupFocusedView()
+            val editor = view.onCreateInputConnection(EditorInfo())
+            for ((action, repeat) in steps) assertTrue(view.dispatchHardwareKey(genericKey(action, code, meta, plain, shifted, repeat = repeat), true))
+            // An input method that hands the key back sends it through the editor.
+            for ((action, repeat) in steps) assertTrue(editor.sendKeyEvent(genericKey(action, code, meta, plain, shifted, repeat = repeat)))
+            assertEquals(List(2) { listOf(0, 2, 1) }.flatten().map { SentKey("pane-1", code, meta, 0, it) }, conn.sentKeys)
+            assertEquals("$shifted", List(6) { expected }, conn.plainChars)
+        }
+
+        // Ctrl of the key bar with a hardware key; and a key with no such modifier brings none.
+        val (view, conn) = setupView()
+        view.stickyMeta = stickyMeta(setOf("Ctrl"))
+        for (i in 0..1) view.dispatchHardwareKey(genericKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_LEFT_BRACKET, 0, '[', '{'), true)
+        assertEquals(listOf(0, '['.code), conn.sentKeys.map { it.unicode })
+        assertEquals(listOf('['.code, 0), conn.plainChars)
+    }
+
+    @Test fun leftAltStartsNoAccentAndItsReleaseIsTheKeys() {
+        val accents = listOf(
+            Triple(KeyEvent.KEYCODE_E, 'e', 0x00B4), Triple(KeyEvent.KEYCODE_I, 'i', 0x02C6), Triple(KeyEvent.KEYCODE_N, 'n', 0x02DC),
+            Triple(KeyEvent.KEYCODE_U, 'u', 0x00A8), Triple(KeyEvent.KEYCODE_GRAVE, '`', 0x02CB),
+        )
+        for ((code, char, accent) in accents) {
+            val dead = KeyCharacterMap.COMBINING_ACCENT or accent
+            val (view, conn) = setupView()
+            fun send(action: Int, meta: Int) =
+                assertTrue(view.dispatchHardwareKey(genericKey(action, code, meta, char, char.uppercaseChar(), dead), true))
+            fun typeA() = view.dispatchHardwareKey(keyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 0, 'a'.code), true)
+
+            send(KeyEvent.ACTION_DOWN, leftAlt)
+            // Alt let go before the key: the release is the letter's, as the press was, and not the accent's.
+            send(KeyEvent.ACTION_UP, 0)
+            typeA()
+            assertEquals(listOf(leftAlt, 0, 0), conn.sentKeys.map { it.meta })
+            assertEquals(listOf(char.code, 'a'.code), conn.sentKeys.drop(1).map { it.unicode })
+            assertEquals("the core knows the key's own character", char.code, conn.plainChars.first())
+
+            // Right Alt makes the accent, on the release too, and so do both.
+            for (meta in listOf(rightAlt, leftAlt or rightAlt)) {
+                conn.sentKeys.clear()
+                conn.plainChars.clear()
+                send(KeyEvent.ACTION_DOWN, meta)
+                send(KeyEvent.ACTION_UP, 0)
+                typeA()
+                assertEquals(listOf(dead, dead), conn.sentKeys.take(2).map { it.unicode })
+                assertEquals(KeyEvent.getDeadChar(accent, 'a'.code).takeIf { it != 0 } ?: 'a'.code, conn.sentKeys.last().unicode)
+                assertEquals("a pinned character is the one", listOf(0, 0, 0), conn.plainChars)
+            }
+        }
     }
 
     @Test fun shiftSixThenATypesACircumflexAndKeepsDeadKeyOnRelease() {

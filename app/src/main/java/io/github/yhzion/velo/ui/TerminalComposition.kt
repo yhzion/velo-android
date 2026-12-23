@@ -183,6 +183,13 @@ internal fun isDeadKeyUnicode(unicode: Int): Boolean =
     (unicode and KeyCharacterMap.COMBINING_ACCENT) != 0
 
 /**
+ * Whether Alt is held in [meta] and it is not the right one (AltGr). To the program it is a modifier, whatever character
+ * or dead accent the key map names for it (#1344).
+ */
+internal fun leftAltAlone(meta: Int): Boolean =
+    meta and (KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON) == KeyEvent.META_ALT_ON
+
+/**
  * Tracks a pending hardware dead accent between two presses of [TerminalInputView] (#910).
  *
  * Android declares no `KEYCODE_DEAD_*`: a dead accent key on a physical keyboard delivers its
@@ -222,7 +229,7 @@ internal class HardwareDeadKey(
         // Ctrl, Meta, or left Alt (never AltGr, which sets META_ALT_RIGHT_ON) is a terminal chord
         // rather than a letter to combine with the pending accent.
         val chord = (meta and (KeyEvent.META_CTRL_ON or KeyEvent.META_META_ON)) != 0 ||
-            ((meta and KeyEvent.META_ALT_ON) != 0 && (meta and KeyEvent.META_ALT_RIGHT_ON) == 0)
+            leftAltAlone(meta)
 
         if (accent != 0) {
             pending = 0
@@ -232,7 +239,7 @@ internal class HardwareDeadKey(
             }
         }
 
-        if (dead && value > 0) {
+        if (dead && value > 0 && !leftAltAlone(meta)) {
             pending = value
         }
         return unicode
