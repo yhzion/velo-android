@@ -35,6 +35,7 @@ import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.FakeKeySoundCore
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.PaneNotificationLaunches
+import io.github.yhzion.velo.awaitFirstDial
 import io.github.yhzion.velo.fakeEvenPaneRects
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.SessionInfo
@@ -964,6 +965,8 @@ class OverviewGlobalRowTest {
             one.publish(onEmptyA.copy(server = "one", status = "error"))
         }
         settle()
+        // The first dial goes out on another thread. A Reconnect before that joins it, and the count would not show the tap.
+        awaitFirstDial(one)
         val dialsBefore = one.dials
         compose.onNodeWithText("Reconnect").performTouchInput { click() }
         compose.waitForIdle()
