@@ -7,6 +7,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Fixed
 
 - Insert File, Rex Blocks and Upload to Shell Folder go on when Android restarts the screen, such as after you change the system font size. Before, the file you picked or the open list was gone.
+- With TalkBack, a pane's handle is read as the pane's menu, which is what a double tap opens. Before, it was read as Move Pane.
+- With TalkBack, the reason a path or port in Rex Blocks is refused is read once when it appears, not again after every letter.
+- Buttons keep all their words in a very narrow window with the largest text, such as Start microphone in Rex Audio.
 
 ## 2.58.3 - 2026-12-24
 

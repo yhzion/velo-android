@@ -159,9 +159,9 @@ internal fun BoxScope.PaneHandle(
             }
             .semantics(mergeDescendants = true) {
                 role = Role.Button
-                contentDescription = "Move $label"
-                // The name is the move handle's, but a double tap opens the pane's menu: the action says so.
-                onClick(label = "Pane menu") { tap(); true }
+                // Named for what a double tap does. A screen reader cannot drag the handle; the moves are actions below (#1299).
+                contentDescription = "$label menu"
+                onClick(label = "Open menu") { tap(); true }
                 val toTab = if (onMoveToTab != null) listOf(CustomAccessibilityAction("Move Pane to Tab…") { moveToTab?.let { it(); true } ?: false }) else emptyList()
                 // A screen reader cannot drag: it moves a floating pane a place at a time, and hears the place it is at.
                 val steps = if (move != null) PaneStep.entries.map { step -> CustomAccessibilityAction(step.label) { moving?.onStep?.invoke(step) ?: false } } else emptyList()

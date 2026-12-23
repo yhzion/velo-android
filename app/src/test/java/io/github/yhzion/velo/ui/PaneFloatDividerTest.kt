@@ -110,7 +110,7 @@ class PaneFloatDividerTest {
     private fun dividers() = compose.onAllNodesWithContentDescription(across).fetchSemanticsNodes().size +
         compose.onAllNodesWithContentDescription(down).fetchSemanticsNodes().size
     private fun paneAt(pane: Int): Pair<Dp, Dp> = compose.onNodeWithTag("pane-$pane").getUnclippedBoundsInRoot().let { it.left to it.top }
-    private fun handle(pane: Int) = compose.onNodeWithContentDescription("Move Pane $pane")
+    private fun handle(pane: Int) = compose.onNodeWithContentDescription("Pane $pane menu")
     private fun resizes() = ShadowVeloCore.commands.filter { "\"op\":\"resizePane\"" in it }
     private fun moves() = ShadowVeloCore.commands.filter { "\"op\":\"moveLayer\"" in it }
     /** The ratio a `resizePane` sent. */

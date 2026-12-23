@@ -575,7 +575,7 @@ private fun PageTitle(title: String, above: String?, back: (() -> Unit)?) {
         Row(
             Modifier.padding(top = VeloTheme.space.s8).offset(x = -VeloTheme.space.s10).testTag("settings-back")
                 .heightIn(min = VeloTheme.sizes.controlHeight.coerceAtLeast(MinTouch)).clip(Capsule).choiceFocus(Capsule)
-                .clickable(role = Role.Button, onClickLabel = "Back", onClick = back)
+                .clickable(role = Role.Button, onClickLabel = "Go back", onClick = back)
                 .padding(start = VeloTheme.space.s2, end = VeloTheme.space.s10),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(VeloTheme.space.s2),

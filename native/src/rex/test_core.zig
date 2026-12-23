@@ -27308,6 +27308,8 @@ const ShellFake = struct {
     lock: pane.Lock = .{},
     mode: ShellMode = .ok,
     released: bool = false,
+    /// What a data stream is sent, whole and ended normally, where it asks for a file and gives none.
+    sends: ?[]const u8 = null,
     uploads: usize = 0,
     received: std.ArrayList([]u8) = .empty,
     tickets: std.ArrayList([]u8) = .empty,
@@ -27368,6 +27370,14 @@ const ShellFake = struct {
         }
         const zero8 = "\x00\x00\x00\x00\x00\x00\x00\x00";
         try wire.writeAll("\x82\x20\x81" ++ zero8 ++ zero8 ++ "\x00\x00\x00" ++ "\x60\xea\x00\x00" ++ "\x01\x00\x00\x00\x00\x00\x00\x00");
+        if (self.sends) |file| {
+            var length: [2]u8 = undefined;
+            std.mem.writeInt(u16, &length, @intCast(file.len), .big);
+            try wire.writeAll("\x82\x7e");
+            try wire.writeAll(&length);
+            try wire.writeAll(file);
+            return wire.writeAll("\x82\x00" ++ "\x88\x02\x03\xe8");
+        }
         var bytes: std.ArrayList(u8) = .empty;
         defer bytes.deinit(testing.allocator);
         while (true) {
@@ -28597,6 +28607,106 @@ test "shell upload: an fs block made after a notice that named no block is left 
         try testing.expectEqual(case.closes, shellQueued(core, protocol.methods.closeBlock, "\"block_id\":\"block:f1\""));
         try testing.expectEqual(@as(usize, 0), recorder.errorCount());
         try testing.expectEqual(@as(?u64, null), try pendingId(core, .ask));
+    }
+}
+
+/// One run of a Rex service on a thread of its own (`Core.runBlock`), as the app starts one.
+const ServiceWorker = struct {
+    request: []const u8,
+    fd: c_int = -1,
+    err: ?anyerror = null,
+
+    fn run(w: *ServiceWorker, core: *Core) void {
+        const token = core.blockScope("session:a", core.blockScope("session:a", 0));
+        const answered = core.runBlock(token, "session:a", w.request, "", w.fd) catch |err| {
+            w.err = err;
+            return;
+        };
+        testing.allocator.free(answered);
+    }
+};
+
+fn speakerBlock(comptime id: []const u8, comptime owner: []const u8) []const u8 {
+    return "{\"block_id\":\"" ++ id ++ "\",\"flavor\":\"com.superlogical.audio.speaker\",\"owner\":\"" ++ owner ++ "\"}";
+}
+
+test "Rex Blocks: each audio block left behind is closed on a listing of its own, so one taken over meanwhile stays (#1261)" {
+    const old1 = comptime speakerBlock("block:old1", me);
+    const old2 = comptime speakerBlock("block:old2", me);
+    for ([_]struct { meanwhile: []const u8, after: ?[]const u8, err: anyerror }{
+        // Another client took the second block while the first was closed: the service is its now.
+        .{ .meanwhile = comptime speakerBlock("block:old2", "client:other"), .after = null, .err = error.Busy },
+        // Still this phone's: it is closed as well, and the stream goes on to a block of its own.
+        .{ .meanwhile = old2, .after = "", .err = error.ServerRefused },
+        // A block still listed after it was closed is not closed again, and holds nothing up.
+        .{ .meanwhile = old1 ++ "," ++ old2, .after = old1 ++ "," ++ old2, .err = error.ServerRefused },
+    }) |case| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try withTerminalAtRevision(&recorder, me, 47);
+        defer core.destroy();
+        try onScreen(core, true);
+        var worker: ServiceWorker = .{ .request = "{\"action\":\"speaker\"}" };
+        {
+            const t = try std.Thread.spawn(.{}, ServiceWorker.run, .{ &worker, core });
+            defer t.join();
+            var text: [1024]u8 = undefined;
+            try shellStep(core, protocol.methods.listCreators, "", "{\"creators\":[{\"name\":\"com.superlogical.audio\",\"flavors\":[{\"flavor\":\"com.superlogical.audio.speaker\"}]," ++
+                "\"api\":{\"methods\":{\"status\":{}},\"events\":{\"status_changed\":{}}}}]}");
+            try shellStep(core, protocol.methods.listBlocks, "", "{\"blocks\":[" ++ old1 ++ "," ++ old2 ++ "]}");
+            try shellStep(core, protocol.methods.closeBlock, "\"block:old1\"", "{}");
+            try shellStep(core, protocol.methods.listBlocks, "", try std.fmt.bufPrint(&text, "{{\"blocks\":[{s}]}}", .{case.meanwhile}));
+            if (case.after) |after| {
+                try shellStep(core, protocol.methods.closeBlock, "\"block:old2\"", "{}");
+                try shellStep(core, protocol.methods.listBlocks, "", try std.fmt.bufPrint(&text, "{{\"blocks\":[{s}]}}", .{after}));
+                try answerError(core, try waitAskFor(core, protocol.methods.newBlock, "audio.speaker"), "internal");
+            }
+        }
+        try testing.expectEqual(@as(?anyerror, case.err), worker.err);
+        try testing.expectEqual(@as(usize, 1), shellQueued(core, protocol.methods.closeBlock, "\"block:old1\""));
+        try testing.expectEqual(@as(usize, if (case.after == null) 0 else 1), shellQueued(core, protocol.methods.closeBlock, "\"block:old2\""));
+    }
+}
+
+test "Rex Blocks: a receive whose archive stops before its end is incomplete, and a whole one is written (#1261)" {
+    const gpa = testing.allocator;
+    const tar = try shellTar(gpa, shell_name, shell_bytes);
+    defer gpa.free(tar);
+    for ([_]struct { len: usize, err: ?anyerror }{
+        .{ .len = tar.len, .err = null },
+        // The stream itself ends normally: only the archive says that its last block is missing.
+        .{ .len = tar.len - 512, .err = error.Incomplete },
+    }) |case| {
+        var fake: ShellFake = .{ .sends = tar[0..case.len] };
+        defer fake.deinit();
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try withTerminalAtRevision(&recorder, me, 47);
+        defer core.destroy();
+        try takesShellUploads(core, &fake);
+        defer fake.release();
+        try onScreen(core, true);
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const file = try tmp.dir.createFile(testing.io, "a.tar", .{ .read = true });
+        defer file.close(testing.io);
+        var worker: ServiceWorker = .{ .request = "{\"action\":\"receive\",\"path\":\"" ++ shell_path ++ "\"}", .fd = file.handle };
+        {
+            const t = try std.Thread.spawn(.{}, ServiceWorker.run, .{ &worker, core });
+            defer t.join();
+            try shellStep(core, protocol.methods.listCreators, "", "{\"creators\":[{\"name\":\"com.superlogical.fs\",\"flavors\":[{\"flavor\":\"com.superlogical.fs.fs\"}]," ++
+                "\"api\":{\"methods\":{\"download_begin\":{}}}}]}");
+            const ours = "{\"blocks\":[{\"block_id\":\"block:f1\",\"flavor\":\"com.superlogical.fs.fs\",\"owner\":\"" ++ me ++ "\"}]}";
+            try shellStep(core, protocol.methods.newBlock, "fs.fs", "{\"block_id\":\"block:f1\",\"revision\":1}");
+            try shellStep(core, protocol.methods.listBlocks, "", ours);
+            try shellStep(core, "com.superlogical.fs.download_begin", shell_path, "{\"ticket\":\"" ++ shell_ticket ++ "\",\"expires_in_ms\":60000,\"entries\":1,\"size\":10,\"roots\":1}");
+            try shellStep(core, protocol.methods.listBlocks, "", ours);
+            try shellStep(core, protocol.methods.closeBlock, "\"block:f1\"", "{}");
+        }
+        try testing.expectEqual(case.err, worker.err);
+        const written = try tmp.dir.readFileAlloc(testing.io, "a.tar", gpa, .unlimited);
+        defer gpa.free(written);
+        try testing.expectEqualSlices(u8, tar[0..case.len], written);
     }
 }
 

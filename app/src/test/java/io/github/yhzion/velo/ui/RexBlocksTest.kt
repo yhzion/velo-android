@@ -574,7 +574,7 @@ class RexBlocksTest {
         val field = openFile()
         // Nothing to open yet: the page names what is missing, and the field finds no fault.
         compose.onNodeWithText("Enter the remote file or folder to open.").assertExists()
-        field.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+        field.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
         compose.onNodeWithText("Open").assertIsNotEnabled().performTouchInput { click() }
         compose.waitForIdle()
         assertEquals(1, asks.size)
@@ -602,16 +602,16 @@ class RexBlocksTest {
             "/tmp/a\\b.txt", "/home/me/../me/x", "/home/me/한글 \"q\".md", "/" + "가".repeat(1365)
         )) {
             field.performTextReplacement(path)
-            field.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+            field.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
             assertEquals(path, openedPath())
         }
         // A keyboard's space after the word, and one before it, are no part of the path. The field keeps what was typed.
         field.performTextReplacement("  /etc/a b  ")
-        field.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+        field.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
         assertEquals("/etc/a b", openedPath())
         field.assertTextEquals("  /etc/a b  ")
         field.performTextReplacement("   ")
-        field.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+        field.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
         compose.onNodeWithText("Open").assertIsNotEnabled()
     }
 
@@ -636,7 +636,7 @@ class RexBlocksTest {
             // The reason stands in place of the field's label, over it, and a screen reader hears it of the field.
             compose.onNodeWithTag("viewer-path-caption:${viewerProblem(path)}", useUnmergedTree = true).assertExists()
             compose.onNodeWithTag("viewer-path-caption:Remote file or folder", useUnmergedTree = true).assertDoesNotExist()
-            field.assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, viewerProblem(path)!!))
+            field.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, viewerProblem(path)!!))
             compose.onNodeWithText("Open").assertIsNotEnabled().performTouchInput { click() }
         }
         compose.waitForIdle()
@@ -1211,8 +1211,8 @@ class RexBlocksTest {
         // The reason stands where the label stood, in the field's own red, and nowhere else.
         compose.onNodeWithTag("browser-path-caption:Omit the trailing slash.", useUnmergedTree = true).assertExists()
         compose.onNodeWithTag("browser-path-caption:Starting folder", useUnmergedTree = true).assertDoesNotExist()
-        compose.onAllNodesWithText("Omit the trailing slash.").assertCountEquals(0)
-        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, "Omit the trailing slash."))
+        compose.onAllNodesWithText("Omit the trailing slash.").assertCountEquals(1)
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Omit the trailing slash."))
         compose.onNodeWithText("Open").assertIsNotEnabled()
         field.performTextReplacement("/tmp")
         compose.onNodeWithTag("browser-path-caption:Starting folder", useUnmergedTree = true).assertExists()
@@ -1235,13 +1235,13 @@ class RexBlocksTest {
         compose.onNodeWithTag("reverse-remote-caption:Enter a port from 1 to 65535.", useUnmergedTree = true)
             .assertExists()
         compose.onNodeWithTag("reverse-remote-caption:Remote port", useUnmergedTree = true).assertDoesNotExist()
-        compose.onAllNodesWithText(PortRangeText).assertCountEquals(0)
-        remote.assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, PortRangeText))
+        compose.onAllNodesWithText(PortRangeText).assertCountEquals(1)
+        remote.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, PortRangeText))
         compose.onNodeWithText("Start").assertIsNotEnabled()
         // Another port is another request: the field keeps its name again.
         remote.performTextReplacement("8080")
         compose.onNodeWithTag("reverse-remote-caption:Remote port", useUnmergedTree = true).assertExists()
-        remote.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+        remote.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
     }
 
     /**

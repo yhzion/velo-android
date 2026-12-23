@@ -315,11 +315,10 @@ pub const Book = struct {
             }
             if (event_session == null or run.block.len == 0 or !eq(str(get(value, "block_id")), run.block)) continue;
             if (eq(kind, "block_owner_changed")) {
-                const owner = str(get(value, "owner")) orelse "";
                 // An owner named by no one is still a change: from then on the block is not this run's to
                 // close. A guide, which anyone may hold, goes on, as it does when another client takes it.
                 // A stream or a listener that no longer knows whose block it uses ends.
-                if (owner.len == 0 or !eq(owner, core.client_id)) {
+                if (!eq(str(get(value, "owner")), core.client_id)) {
                     run.created = false;
                     if (run.sensitive()) run.fail(error.NotOwner);
                 }
@@ -1150,13 +1149,23 @@ pub const Run = struct {
         const core = self.core;
         const mic = self.action == .microphone;
         const flavor: []const u8 = if (mic) prefix ++ "audio.microphone" else prefix ++ "audio.speaker";
-        for (try self.blocks(a)) |b| {
-            if (!ofService(b, flavor)) continue;
-            // Another client holds the service, or may since its owner cannot be read: busy. A block
-            // that is still this client's and that no other run of this phone holds was left behind by
-            // an earlier stream, which ended without a word to close it on: the listing is that word.
-            const left = self.leftBehind(b) orelse return error.Busy;
-            core.endServiceBlock(self.session, left);
+        // Another client can take one of these blocks while the one before it is closed, and the server
+        // closes a block for a client that does not own it (#1261). So each is closed on a listing read
+        // after the last close, and asked for once: one listed still is not waited for.
+        var closed: std.ArrayList([]const u8) = .empty;
+        closing: while (true) {
+            next: for (try self.blocks(a)) |b| {
+                if (!ofService(b, flavor)) continue;
+                // Another client holds the service, or may since its owner cannot be read: busy. A block
+                // that is still this client's and that no other run of this phone holds was left behind by
+                // an earlier stream, which ended without a word to close it on: the listing is that word.
+                const left = self.leftBehind(b) orelse return error.Busy;
+                for (closed.items) |id| if (eq(id, left)) continue :next;
+                try closed.append(a, left);
+                core.endServiceBlock(self.session, left);
+                continue :closing;
+            }
+            break;
         }
         try self.create(a, flavor, struct {}{});
         try self.verifyOwner(a);

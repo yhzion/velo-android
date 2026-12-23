@@ -1398,7 +1398,7 @@ internal fun DeviceHeader(device: DeviceRow, onClick: () -> Unit) {
     // A compact two-line control above the scrolling remote list, not a full-height list row.
     Row(Modifier.padding(horizontal = 12.bd).testTag("this-device-row").fillMaxWidth()
         .drawBehind { drawRect(c.divider, Offset(0f, size.height - line.toPx()), Size(size.width, line.toPx())) }
-        .clickable(role = Role.Button, onClickLabel = "Tailscale settings", onClick = onClick)
+        .clickable(role = Role.Button, onClickLabel = "Open Tailscale settings", onClick = onClick)
         // The row says the name, the address and the dot's state; the texts and the dot are hidden from
         // accessibility, or a screen reader would say them as well (#134). Compose leaves out a node that a
         // later one covers whole: folded into the list (#209), the row half under the Filter field lost the dot (#287).

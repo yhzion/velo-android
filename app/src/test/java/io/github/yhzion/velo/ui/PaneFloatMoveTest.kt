@@ -122,7 +122,7 @@ class PaneFloatMoveTest {
         compose.waitForIdle()
     }
 
-    private fun handle(pane: Int) = compose.onNodeWithContentDescription("Move Pane $pane")
+    private fun handle(pane: Int) = compose.onNodeWithContentDescription("Pane $pane menu")
     private fun moves() = ShadowVeloCore.commands.filter { "\"op\":\"moveLayer\"" in it }
     /** Where a pane's card starts, in px of the pane area. */
     private fun paneAt(pane: Int): Pair<Dp, Dp> = compose.onNodeWithTag("pane-$pane").getUnclippedBoundsInRoot().let { it.left to it.top }

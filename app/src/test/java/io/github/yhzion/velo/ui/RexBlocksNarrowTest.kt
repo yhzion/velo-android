@@ -106,4 +106,6 @@ class RexBlocksNarrowTest {
     @Test @Config(qualifiers = "w220dp-h800dp-420dpi") fun inTheNarrowestTab() = assertWhole()
 
     @Test @Config(qualifiers = "w220dp-h800dp-420dpi", fontScale = 1.3f) fun inTheNarrowestTabWithLargeText() = assertWhole()
+
+    @Test @Config(qualifiers = "w220dp-h800dp-420dpi", fontScale = 2f) fun inTheNarrowestTabWithTheLargestText() = assertWhole()
 }
