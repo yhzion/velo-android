@@ -2,20 +2,27 @@ package io.github.yhzion.velo.ui
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.runBlocking
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
 import android.os.Parcel
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -31,6 +38,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
@@ -49,10 +57,13 @@ import io.github.yhzion.velo.SshPool
 import io.github.yhzion.velo.SshQuestion
 import io.github.yhzion.velo.SshQuestions
 import io.github.yhzion.velo.SshSecrets
+import io.github.yhzion.velo.TerminalFont
 import io.github.yhzion.velo.fidelity.CorePackage
 import io.github.yhzion.velo.fidelity.FakeSettingsHost
 import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
+import io.github.yhzion.velo.ui.theme.OverlayLayer
+import io.github.yhzion.velo.ui.theme.OverlayLayerBox
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.updates.AppRelease
@@ -71,9 +82,11 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
 
 /**
  * What is typed in a question or a page of the settings as Android makes the activity again (#1367): the new one has it,
@@ -333,5 +346,94 @@ class RecreatedDraftsTest {
         settle()
         compose.onNodeWithText("Install update").assertExists()
         assertEquals("it was asked for once", 1, fetches)
+    }
+
+    /** The Font page of open settings while [shown], with an import that ends as [gate] says. */
+    private class SlowFonts(fake: FakeSettingsHost, val gate: CompletableDeferred<List<TerminalFont>> = CompletableDeferred()) : SettingsHost by fake {
+        val began = CountDownLatch(1)
+        override val io: CoroutineContext = Dispatchers.IO
+        override fun importFont(uri: Uri): List<TerminalFont> { began.countDown(); return runBlocking { gate.await() } }
+    }
+
+    private lateinit var fonts: FontWork
+    private var fontPage by mutableStateOf(true)
+
+    private fun bringAFont(host: SlowFonts) {
+        show {
+            val session = rememberSettingsSession()
+            fonts = session.slot(FontWorkSlot) { FontWork(host, session.scope) }
+            CompositionLocalProvider(LocalSettingsSession provides session) {
+                OverlayLayerBox(remember { OverlayLayer() }, Modifier.fillMaxSize()) { if (fontPage) TerminalFontSettings(host) }
+            }
+        }
+        fontsRead()
+        compose.onNodeWithTag("font-import-button").performClick()
+        scenario.onActivity {
+            val shadow = shadowOf(it)
+            shadow.receiveResult(shadow.nextStartedActivityForResult.intent, Activity.RESULT_OK, Intent().setData(Uri.parse("content://test/font")))
+        }
+        settle()
+        assertTrue("the font is being read", host.began.await(10, TimeUnit.SECONDS))
+        assertTrue(fonts.loading)
+    }
+
+    private fun fontsRead() {
+        compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); !fonts.loading }
+        settle()
+    }
+
+    @Test fun aFontBeingImportedIsUsedThoughItsPageIsLeft() {
+        val fake = FakeSettingsHost(ApplicationProvider.getApplicationContext<Context>())
+        val host = SlowFonts(fake)
+        val brought = TerminalFont.CASCADIA_CODE.copy(fixedPitch = false)
+        bringAFont(host)
+        fontPage = false
+        settle()
+        fake.fonts = listOf(TerminalFont.JETBRAINS, brought)
+        host.gate.complete(listOf(brought))
+        fontsRead()
+        assertEquals("the font is used", brought.id, fake.settings.font.id)
+        fontPage = true
+        fontsRead()
+        rowIsChecked(brought)
+    }
+
+    /** The row of [font] is there and checked: the list shows fonts of its width. */
+    private fun rowIsChecked(font: TerminalFont) {
+        compose.onNodeWithTag("font-picker-content").performScrollToNode(hasTestTag("font-row-${fontTagId(font.label)}"))
+        compose.onNodeWithTag("font-check-${fontTagId(font.label)}", useUnmergedTree = true).assertExists()
+    }
+
+    @Test fun aFontBeingImportedShowsInTheListOfTheActivityMadeAgain() {
+        val fake = FakeSettingsHost(ApplicationProvider.getApplicationContext<Context>())
+        val host = SlowFonts(fake)
+        val brought = TerminalFont.CASCADIA_CODE.copy(fixedPitch = false)
+        bringAFont(host)
+        makeAgain()
+        fake.fonts = listOf(TerminalFont.JETBRAINS, brought)
+        host.gate.complete(listOf(brought))
+        fontsRead()
+        assertEquals("the font is used", brought.id, fake.settings.font.id)
+        rowIsChecked(brought)
+    }
+
+    @Test fun aFontBeingImportedIsStillImportedAndItsFailureIsSaidOnce() {
+        val fake = FakeSettingsHost(ApplicationProvider.getApplicationContext<Context>())
+        val host = SlowFonts(fake)
+        bringAFont(host)
+        makeAgain()
+        assertTrue("it still is being read", fonts.loading)
+        host.gate.completeExceptionally(IOException("no font"))
+        fontsRead()
+        val why = compose.onNodeWithText("couldn't read this font", substring = true)
+        why.assertExists()
+        makeAgain()
+        fontsRead()
+        why.assertExists()
+        fontPage = false
+        settle()
+        fontPage = true
+        fontsRead()
+        why.assertDoesNotExist()
     }
 }

@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -20,6 +21,8 @@ import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.retain.RetainedEffect
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,8 +43,11 @@ import io.github.yhzion.velo.TerminalFont
 import io.github.yhzion.velo.faceChoices
 import io.github.yhzion.velo.ui.theme.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Where a terminal font comes from, as the font list groups them. */
@@ -96,6 +102,90 @@ internal suspend fun SettingsHost.deleteImportedFont(font: TerminalFont): Boolea
     true
 }
 
+/** The Font page's [FontWork], kept in the open settings ([SettingsSession.slot]) until they close. */
+internal val FontWorkSlot = SettingsSlot<FontWork>("terminal-font")
+
+/**
+ * The Font page's list and the work on it: a font's import and its deletion. It belongs to the open settings, so an import
+ * that takes seconds ends as it would have when the page is left or the activity is made again meanwhile (#1377): the font
+ * is used, and the page says so, or why not, when it is open again. One at a time: a list read before an import ended
+ * never replaces the one that has its fonts. It holds nothing of an activity. Written on the main thread.
+ */
+@Stable
+internal class FontWork(private val host: SettingsHost, private val scope: CoroutineScope) {
+    var choices by mutableStateOf(TerminalFont.bundled)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    /** The fonts an import brought, until the page has turned its list to them ([shown]). */
+    var brought by mutableStateOf<List<TerminalFont>?>(null)
+        private set
+    private var read by mutableStateOf(false)
+    private var under by mutableIntStateOf(0)
+    private val turn = Mutex()
+
+    /** The list is being read or changed: nothing is picked from it meanwhile. */
+    val loading: Boolean get() = !read || under > 0
+
+    private suspend fun work(block: suspend () -> Unit) {
+        under++
+        try { turn.withLock { block() } } finally { under-- }
+    }
+
+    suspend fun load() = work {
+        choices = offMain(host.io) { host.fontChoices() }
+        read = true
+    }
+
+    /** Brings the fonts of [uri] and uses one: for [target], or as the terminal's font when it is null. */
+    fun bring(uri: Uri, target: FontSlot?) {
+        scope.launch {
+            work {
+                error = null
+                try {
+                    val (imported, catalog) = offMain(host.io) { host.importFont(uri) to host.fontChoices() }
+                    choices = catalog
+                    val face = target?.let { importedFace(imported, it) }
+                    brought = imported
+                    if (target == null) use(imported.first()) else useFace(target, face)
+                } catch (e: CancellationException) { throw e }
+                catch (_: FontTooLarge) { error = "Choose a font no larger than 32 MiB." }
+                catch (_: Exception) { error = "Velo couldn't read this font. Choose a TTF, OTF, or TTC file." }
+            }
+        }
+    }
+
+    fun delete(font: TerminalFont) {
+        scope.launch {
+            work {
+                val digest = importDigest(font.id)
+                if (host.deleteImportedFont(font)) {
+                    choices = choices.filterNot { importDigest(it.id) == digest }
+                    error = null
+                } else error = "Velo couldn't delete ${font.label}."
+            }
+        }
+    }
+
+    fun use(font: TerminalFont) {
+        if (font.id == host.settings.font.id) return
+        host.settings.saveFont(font)
+        host.pushFont()
+    }
+
+    fun useFace(target: FontSlot, face: TerminalFace?) {
+        if (face != null && face.id == host.settings.styleFaces[target]?.id) return
+        host.settings.saveFace(target, face)
+        host.pushFont()
+    }
+
+    /** The page shows what an import [brought]. */
+    fun shown() { brought = null }
+
+    /** The page that said the [error] is left. */
+    fun left() { error = null }
+}
+
 @Composable
 private fun FontChoice(font: TerminalFont, enabled: Boolean, remove: ((TerminalFont) -> Unit)?, choice: @Composable () -> Unit) {
     if (remove == null || importDigest(font.id) == null) return choice()
@@ -116,52 +206,38 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
     val settings = host.settings
     val space = VeloTheme.space
     val c = VeloTheme.surface
-    val scope = rememberCoroutineScope()
+    val session = LocalSettingsSession.current
+    val pageScope = rememberCoroutineScope()
+    val work = session?.slot(FontWorkSlot) { FontWork(host, session.scope) } ?: remember(host) { FontWork(host, pageScope) }
+    val choices = work.choices
+    val loading = work.loading
     // The application's: a shared face set keeps the manager it was made with, never the activity's.
     val assets = LocalContext.current.applicationContext.assets
     // A null slot edits the normal family; all other slots pick a single physical face.
     var slot by rememberSaveable { mutableStateOf<FontSlot?>(null) }
     var all by rememberSaveable { mutableStateOf(!settings.font.fixedPitch) }
     var query by rememberSaveable { mutableStateOf("") }
-    var choices by remember { mutableStateOf(TerminalFont.bundled) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
-    var removing by remember { mutableStateOf<TerminalFont?>(null) }
+    var removing by retain { mutableStateOf<TerminalFont?>(null) }
     val remove: ((TerminalFont) -> Unit)? = if (host.fontStore == null) null else { font -> removing = font }
     removing?.let { font ->
         val digest = importDigest(font.id)
         val families = choices.filter { importDigest(it.id) == digest }
         VeloDialog("Delete imported font?", { removing = null }, "Delete", {
             removing = null
-            loading = true
-            scope.launch {
-                val deleted = host.deleteImportedFont(font)
-                loading = false
-                if (deleted) {
-                    choices = choices.filterNot { importDigest(it.id) == digest }
-                    error = null
-                } else {
-                    error = "Velo couldn't delete ${font.label}."
-                    list.scrollToItem(0)
-                }
-            }
+            work.delete(font)
         }, text = "Delete ${families.joinToString { it.label }} and all styles in this file from Velo? " +
             "An active font returns to JetBrains Mono and affected styles to Automatic.", destructive = true, focusCancel = true)
     }
-    LaunchedEffect(host) {
-        choices = offMain(host.io) { host.fontChoices() }
-        loading = false
-    }
-    fun use(font: TerminalFont) {
-        if (font.id == settings.font.id) return
-        settings.saveFont(font)
-        host.pushFont()
-    }
-    fun useFace(target: FontSlot, face: TerminalFace?) {
-        if (face != null && face.id == settings.styleFaces[target]?.id) return
-        settings.saveFace(target, face)
-        host.pushFont()
+    LaunchedEffect(work) { work.load() }
+    // Why a font was not brought or deleted is said at the list's top, until the page is left.
+    LaunchedEffect(work.error) { if (work.error != null) list.scrollToItem(0) }
+    RetainedEffect(work) { onRetire { work.left() } }
+    LaunchedEffect(work.brought) {
+        val brought = work.brought ?: return@LaunchedEffect
+        query = ""
+        all = brought.any { !it.fixedPitch }
+        work.shown()
     }
     val selected = settings.font
     val renderer = remember(assets) { lazy { GlyphRasterizer(assets) } }
@@ -175,25 +251,7 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
         produceState<Result<FontFamily>?>(null) { value = runCatching { faceOf(selected) } }
     }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
-            loading = true
-            error = null
-            try {
-                val (imported, catalog) = offMain(host.io) {
-                    host.importFont(uri) to host.fontChoices()
-                }
-                choices = catalog
-                query = ""
-                val target = slot
-                val face = target?.let { importedFace(imported, it) }
-                val family = face?.family ?: imported.first()
-                all = imported.any { !it.fixedPitch }
-                if (target == null) use(family) else useFace(target, face)
-            } catch (e: CancellationException) { throw e }
-            catch (_: FontTooLarge) { error = "Choose a font no larger than 32 MiB." }
-            catch (_: Exception) { error = "Velo couldn't read this font. Choose a TTF, OTF, or TTC file." }
-            finally { loading = false }
-        }
+        if (uri != null) work.bring(uri, slot)
     }
     val visibleFonts = remember(choices, all) { if (all) choices else choices.filter { it.fixedPitch } }
     val editingFamily = slot == null
@@ -239,20 +297,20 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
                 else Text("${slot?.label}: ${settings.styleFaces[slot]?.label ?: "Automatic"}", style = VeloTheme.type.value, color = c.text)
                 VeloButton(ImportFont, { importer.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth().shownSetting("font-import-button"), enabled = !loading,
                     icon = rememberVectorPainter(Icons.Default.Upload), tag = "font-import-button")
-                error?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = c.dangerText) }
+                work.error?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = c.dangerText) }
             }
         }
         val target = slot
         if (target != null) {
             val current = settings.styleFaces[target]?.id
             item {
-                SelectMenuItem("Automatic", current == null, { useFace(target, null) }, enabled = !loading,
+                SelectMenuItem("Automatic", current == null, { work.useFace(target, null) }, enabled = !loading,
                     note = "Follow the normal font")
             }
             if (!loading && styleChoices.isEmpty()) item { Text("No matching faces", color = c.secondary) }
             items(styleChoices, key = { it.id }) { face ->
                 FontChoice(face.family, !loading, remove) {
-                    SelectMenuItem(face.label, current == face.id, { useFace(target, face) }, enabled = !loading,
+                    SelectMenuItem(face.label, current == face.id, { work.useFace(target, face) }, enabled = !loading,
                         note = fontGroup(face.family).title)
                 }
             }
@@ -281,7 +339,7 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
                         for (font in chunk) {
                             val face by produceState(faces[font.id], font.id) { value = runCatching { faceOf(font) }.getOrNull() }
                             FontChoice(font, !loading, remove) {
-                                FontRow(font, face, checked = selected.id == font.id, enabled = !loading) { use(font) }
+                                FontRow(font, face, checked = selected.id == font.id, enabled = !loading) { work.use(font) }
                             }
                         }
                     }
