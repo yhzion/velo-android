@@ -55,15 +55,18 @@ internal class ManualUnread(saved: String? = null, private val persist: (String)
 }
 
 /** One host's latest records, with read receipts keyed by pane, record ID and the server's update time. */
-internal class ActivityReadState(saved: String? = null, val manual: ManualUnread = ManualUnread(), private val persist: (String) -> Unit = {}) {
+internal class ActivityReadState(
+    saved: String? = null, val manual: ManualUnread = ManualUnread(),
+    private val parse: (String) -> Instant = Instant::parse, private val persist: (String) -> Unit = {},
+) {
     @Serializable
     private data class Receipt(val target: PaneAddress, val id: String?, val state: String, val updatedAt: String?)
     /**
      * A pane's latest [record] and its time, read from its text once (#1322). [update] keeps the same one while the
      * record stays the same, so a report that arrives again changes nothing a composition has read.
      */
-    private class Timed(val record: SeenReport) {
-        val at by lazy(LazyThreadSafetyMode.NONE) { record.updatedAt?.let(Instant::parse) }
+    private inner class Timed(val record: SeenReport) {
+        val at by lazy(LazyThreadSafetyMode.NONE) { record.updatedAt?.let(parse) }
     }
     /** A report that can take the tile; [read] when it is one to see and was seen as it is now. */
     private class Candidate(val target: PaneAddress, val mark: TabIndicator, val icon: String?, val at: Instant?, val read: Boolean) {
@@ -96,7 +99,7 @@ internal class ActivityReadState(saved: String? = null, val manual: ManualUnread
     fun update(target: PaneAddress, latest: Map<String, SeenReport>) {
         val fallback = seen[target to null]
         val fallbackAt = fallback?.updatedAt
-        val fallbackMillis = fallbackAt?.let { Instant.parse(it).toEpochMilli() }
+        val fallbackMillis = fallbackAt?.let { parse(it).toEpochMilli() }
         val visible = views.values.any { target in it }
         var changed = false
         // Legacy reports can omit their time. An intervening state or removal ends the old receipt.
@@ -114,7 +117,7 @@ internal class ActivityReadState(saved: String? = null, val manual: ManualUnread
             // A pane can be drawn before its initial records arrive. Bridge its millisecond snapshot once.
             // The same string is the same time: only another spelling is parsed.
             val readFromSnapshot = fallback != null && fallback.state == record.state && fallbackAt != null &&
-                (receipt.updatedAt == fallbackAt || receipt.updatedAt?.let { Instant.parse(it).toEpochMilli() } == fallbackMillis)
+                (receipt.updatedAt == fallbackAt || receipt.updatedAt?.let { parse(it).toEpochMilli() } == fallbackMillis)
             if (visible || readFromSnapshot) changed = remember(receipt) || changed
         }
         if (fallback != null) {

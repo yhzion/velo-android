@@ -200,6 +200,39 @@ class ActivityReadStateTest {
         assertTrue(invalidates(later))
     }
 
+    @Test fun aReportsTimeIsParsedOnceHoweverOftenItArrivesAndIsDrawn() {
+        var parses = 0
+        val state = ActivityReadState(parse = { parses++; java.time.Instant.parse(it) })
+        // A pane's report can arrive again unchanged, and every message from the remote reads each tab's tile again.
+        repeat(3) {
+            state.update(lead, mapOf("turn" to SeenReport("done", time)))
+            assertEquals(TabIndicator.Done, state.activity(row, true).badge)
+        }
+        assertEquals(1, parses)
+        // Another report of the same pane is parsed alone: the first one is as it was.
+        repeat(3) {
+            state.update(lead, mapOf("turn" to SeenReport("done", time), "work" to SeenReport("error", later)))
+            assertEquals(TabIndicator.Error, state.activity(row, true).badge)
+        }
+        assertEquals(2, parses)
+    }
+
+    @Test fun aSnapshotIsDrawnWithoutParsingItsTime() {
+        var parses = 0
+        val state = ActivityReadState(parse = { parses++; java.time.Instant.parse(it) })
+        val ms = java.time.Instant.parse(time).toEpochMilli()
+        assertEquals(ms, state.activity(row.copy(activity = "done", since = ms, indicator = TabIndicator.Done), true).since)
+        assertEquals(0, parses)
+    }
+
+    @Test fun aWaitingReportThatChangesOnlyItsKindShowsTheNewKind() {
+        val state = ActivityReadState()
+        state.update(lead, mapOf("turn" to SeenReport("blocked", time, kind = "question")))
+        assertEquals(TabIndicator.Question, state.activity(row, true).badge)
+        state.update(lead, mapOf("turn" to SeenReport("blocked", time, kind = "permission")))
+        assertEquals(TabIndicator.Permission, state.activity(row, true).badge)
+    }
+
     /** A `node` tab whose pane runs Claude: the tile is Claude only because a report names it. */
     private val node = row.copy(icon = "node", program = "node")
 
@@ -219,6 +252,14 @@ class ActivityReadStateTest {
         val unseen = state.activity(node, true)
         assertEquals("claude", unseen.icon)
         assertEquals(TabIndicator.Done, unseen.badge)
+    }
+
+    @Test fun aReportThatChangesOnlyItsAgentShowsTheNewAgent() {
+        val state = ActivityReadState()
+        state.update(lead, mapOf("turn" to SeenReport("done", time, agent = "claude")))
+        assertEquals("claude", state.activity(node, true).icon)
+        state.update(lead, mapOf("turn" to SeenReport("done", time, agent = "codex")))
+        assertEquals("codex", state.activity(node, true).icon)
     }
 
     @Test fun aSeenReportThatLeavesThePaneTakesItsAgentWithIt() {
