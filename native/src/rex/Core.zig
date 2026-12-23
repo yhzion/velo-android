@@ -4240,7 +4240,7 @@ pub const Core = struct {
 
     /// New Tab was asked for by `request`: what the focused pane gets from here on is for the new tab.
     fn holdInput(self: *Core, request: u64) void {
-        _ = self.dropHeldInput("conflict", "another new tab was asked for");
+        self.dropHeldInput("conflict", "another new tab was asked for");
         const focused = focusedBlock(self.view) orelse return;
         const copy = self.gpa.dupe(u8, focused) catch return;
         self.held_input = .{ .request = request, .pane = copy, .asked_ms = ds.nowMs(self.io) };
@@ -4279,24 +4279,23 @@ pub const Core = struct {
         };
     }
 
-    /// No tab comes for what is held, for `reason`: it is dropped, never typed into the tab
-    /// before, and the person is told. Whether there was any; with none nothing is said.
-    fn dropHeldInput(self: *Core, code: []const u8, reason: []const u8) bool {
-        var held = self.held_input orelse return false;
+    /// No tab comes for what is held, for `reason`, or for the one the server refused it with: it
+    /// is dropped, never typed into the tab before, and the person is told. With none nothing is said.
+    fn dropHeldInput(self: *Core, code: []const u8, reason: []const u8) void {
+        var held = self.held_input orelse return;
         self.held_input = null;
         defer held.deinit(self.gpa);
-        if (held.items.items.len == 0 or held.arrived != null) return false;
-        const message = std.fmt.allocPrint(self.gpa, "{s}; what you typed for the new tab was not sent", .{reason}) catch return false;
+        if (held.items.items.len == 0 or held.arrived != null) return;
+        const message = std.fmt.allocPrint(self.gpa, "{s}; what you typed for the new tab was not sent", .{if (held.refused) |e| e.message else reason}) catch return;
         defer self.gpa.free(message);
-        self.noteError(code, message);
-        return true;
+        self.noteError(if (held.refused) |e| e.code else code, message);
     }
 
     /// Whether the hold ended at `now`, the tab not being there in time.
     fn heldInputOver(self: *Core, now: i64) bool {
         const held = if (self.held_input) |*h| h else return false;
         if (held.left(now) > 0) return false;
-        _ = self.dropHeldInput("new_tab_late", "the new tab did not open in time");
+        self.dropHeldInput("new_tab_late", "the new tab did not open in time");
         return true;
     }
 
@@ -9096,8 +9095,8 @@ pub const Core = struct {
             .new_tab => |asked| {
                 const held = if (self.held_input) |*h| (if (h.request == request_id) h else null) else null;
                 if (err) |e| {
-                    if (held == null or !self.dropHeldInput(e.code, e.message)) self.noteResponseError(e);
-                    return;
+                    if (held) |h| h.refuse(gpa, e.code, e.message);
+                    return self.noteResponseError(e);
                 }
                 const window = model.str(model.get(payload orelse .null, "window_id")) orelse return;
                 self.noteCreated(asked.session, window, asked.tag);
@@ -12508,7 +12507,7 @@ pub const Core = struct {
         self.invalidateComposerLocked();
         self.leaveFocusTold(false);
         // With the code that is no reason for the remote being down.
-        _ = self.dropHeldInput("not_connected", "the connection ended");
+        self.dropHeldInput("not_connected", "the connection ended");
         // A request that another thread waits for ends: no answer comes on a new link.
         self.lock.signal();
         // A new link takes no tunnel block.

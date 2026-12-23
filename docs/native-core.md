@@ -1512,9 +1512,11 @@ rules in `rex/HeldInput.zig`) and sends it to the new tab.
   paste of several lines it does not take as a paste is refused with `paste_needs_confirm`, as any other.
 - The app gets the state that names the tab a moment after the core has it, and sends what is typed meanwhile to the pane before.
   Until `hold_ms` is over that goes to the new pane as well, while the new pane has the focus (`HeldInput.arrived`).
-- It never goes to the tab before. When the server refuses the tab, when the tab is not there within `HeldInput.hold_ms` (two
-  seconds) of the intent, when the link ends, or when another new tab is asked for first, it is dropped and an error says so.
-  With nothing held nothing is said. After that the pane on screen takes its input again.
+- It never goes to the tab before. When the tab is not there within `HeldInput.hold_ms` (two seconds) of the intent, when the link
+  ends, or when another new tab is asked for first, it is dropped and an error says so. With nothing held nothing is said. After
+  that the pane on screen takes its input again.
+- A refusal is told at once, but comes before anyone can have seen it: what is typed goes on being held until the two seconds are
+  over, and is dropped then with the server's reason (`HeldInput.refused`).
 - Picking a tab, a pane or a session, and every intent that makes or closes one, ends the holding (`leaveHeldInput`): input from
   there on goes where it is addressed. What is held already still waits for its tab.
 - Only `newWindow` holds input. A split, a floating pane and a new session do not.

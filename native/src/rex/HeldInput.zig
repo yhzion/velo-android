@@ -7,7 +7,8 @@
 //! So for the rest of `hold_ms` that goes to the new pane too, while the new pane has the focus.
 //!
 //! It never goes to the tab before: an Enter among it would run a command there, later than it was typed. When the tab
-//! does not come, or not within `hold_ms`, it is dropped, and the person is told.
+//! does not come, or not within `hold_ms`, it is dropped, and the person is told. A refusal comes before anyone can have
+//! seen it, so what is typed after it is held and dropped the same way until `hold_ms` is over.
 //!
 //! Pure: `Core` gives the time, asks where input goes, and sends.
 
@@ -47,6 +48,8 @@ window: ?[]u8 = null,
 taking: bool = true,
 /// The new tab's pane, once it got what was held. Owned.
 arrived: ?[]u8 = null,
+/// The error the server refused the tab with. Owned.
+refused: ?struct { code: []u8, message: []u8 } = null,
 /// What waits, in the order it was typed; once the tab is there, the keys that went to it.
 items: std.ArrayList(Item) = .empty,
 
@@ -55,6 +58,10 @@ pub fn deinit(self: *HeldInput, gpa: Allocator) void {
     self.items.deinit(gpa);
     if (self.window) |window| gpa.free(window);
     if (self.arrived) |block| gpa.free(block);
+    if (self.refused) |e| {
+        gpa.free(e.code);
+        gpa.free(e.message);
+    }
     gpa.free(self.pane);
     self.* = undefined;
 }
@@ -75,6 +82,14 @@ pub fn takesKey(self: *const HeldInput, key: Key) bool {
     if (key.action != 1) return true;
     for (self.items.items) |item| if (item == .key and item.key.code == key.code) return true;
     return false;
+}
+
+/// The server refused the tab. Without memory for its words, the tab counts as one that did not come in time.
+pub fn refuse(self: *HeldInput, gpa: Allocator, code: []const u8, message: []const u8) void {
+    if (self.refused != null) return;
+    const code_copy = gpa.dupe(u8, code) catch return;
+    const message_copy = gpa.dupe(u8, message) catch return gpa.free(code_copy);
+    self.refused = .{ .code = code_copy, .message = message_copy };
 }
 
 pub fn left(self: *const HeldInput, now: i64) i64 {

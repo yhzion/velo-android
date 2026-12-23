@@ -31824,7 +31824,7 @@ test "Core: a tab another client made meanwhile gets nothing of what was typed f
     try testing.expectEqualStrings("", try typedInto(core, a, "block:x"));
 }
 
-test "Core: what was typed for a tab the server refused is dropped, and that is told once (#1353)" {
+test "Core: a tab refused at once leaves nobody time to see it: what is typed goes nowhere for two seconds (#1353)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -31834,20 +31834,35 @@ test "Core: what was typed for a tab the server refused is dropped, and that is 
     defer core.destroy();
 
     const made = try askTab(core);
-    try testing.expect(core.sendText(term_block, "rm x"));
+    try testing.expect(core.sendText(term_block, "rm "));
     try answerError(core, made, "internal");
+    // The refusal is told at once.
     try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
     try testing.expectEqualStrings("internal", recorder.errors.items[0]);
-    try testing.expectEqualStrings("no; what you typed for the new tab was not sent", recorder.messages.items[0]);
+    try testing.expectEqualStrings("no", recorder.messages.items[0]);
+    try testing.expect(core.sendText(term_block, "x"));
+    core.key(term_block, 66, 0, 0, 0, 0);
     try testing.expectEqual(@as(usize, 0), queued(core, terminal_write));
+    try testing.expect(core.watchLink(ds.nowMs(core.io) + 2_000) == .deliver);
     // The next letter is for the pane on screen again.
     try testing.expect(core.sendText(term_block, "a"));
     try testing.expectEqualStrings("a", try typedInto(core, a, term_block));
+    try testing.expectEqual(@as(usize, 2), recorder.errors.items.len);
+    try testing.expectEqualStrings("internal", recorder.errors.items[1]);
+    try testing.expectEqualStrings("no; what you typed for the new tab was not sent", recorder.messages.items[1]);
 
     // With nothing typed, the server's word stands alone.
     try answerError(core, try askTab(core), "internal");
-    try testing.expectEqual(@as(usize, 2), recorder.errors.items.len);
-    try testing.expectEqualStrings("no", recorder.messages.items[1]);
+    try testing.expect(core.watchLink(ds.nowMs(core.io) + 2_000) == .deliver);
+    try testing.expect(core.sendText(term_block, "b"));
+    try testing.expectEqual(@as(usize, 3), recorder.errors.items.len);
+    try testing.expectEqualStrings("no", recorder.messages.items[2]);
+
+    // Who saw it and picked the pane types there at once.
+    try answerError(core, try askTab(core), "internal");
+    core.command("{\"op\":\"focus\",\"block\":\"" ++ term_block ++ "\"}");
+    try testing.expect(core.sendText(term_block, "c"));
+    try testing.expectEqualStrings("abc", try typedInto(core, a, term_block));
 }
 
 test "Core: a tab not there two seconds after New Tab gets nothing typed before (#1353)" {
