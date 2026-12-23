@@ -68,9 +68,9 @@ class UndoCloseOffWorkspaceTest {
     // Two shell tabs with nothing unread: either closes at once, with no question in the way.
     private val state = UiState(status = "connected", server = "velo", session = "s", window = "w1", focused = "a",
         sessions = listOf(SessionInfo("s", "build", listOf(
-            TabInfo("w1", label = "logs", program = "zsh", block = "a"), TabInfo("w2", label = "notes", program = "zsh", block = "b")))),
+            TabInfo("w1", label = "logs", program = "zsh", block = "a", atPrompt = true), TabInfo("w2", label = "notes", program = "zsh", block = "b", atPrompt = true)))),
         windows = listOf(WindowInfo("w1", label = "logs", layout = LayoutNode(block = "a")), WindowInfo("w2", label = "notes", layout = LayoutNode(block = "b"))),
-        blocks = mapOf("a" to BlockInfo(title = "logs", program = "zsh"), "b" to BlockInfo(title = "notes", program = "zsh")))
+        blocks = mapOf("a" to BlockInfo(title = "logs", program = "zsh", atPrompt = true), "b" to BlockInfo(title = "notes", program = "zsh", atPrompt = true)))
 
     @After fun destroy() {
         app?.destroy()

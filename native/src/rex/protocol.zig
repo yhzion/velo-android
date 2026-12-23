@@ -396,10 +396,11 @@ pub fn bootstrap(gpa: Allocator, attach: Attach) Allocator.Error![]u8 {
 }
 
 /// `session.create` with one window holding a shell, so the session is usable at once.
-/// Without `label` the server names the session (`quiet-meadow` and the like). `key` is the
-/// request's `idempotency_key` (`createKey`): a server that runs the same key twice makes one
-/// session (#796).
-pub fn createSession(gpa: Allocator, label: ?[]const u8, key: []const u8) Allocator.Error![]u8 {
+/// Without `label` the server names the session (`quiet-meadow` and the like). With `cwd` the
+/// shell starts there (`shellLayout`), and without it the request names no folder (#1335). `key`
+/// is the request's `idempotency_key` (`createKey`): a server that runs the same key twice makes
+/// one session (#796).
+pub fn createSession(gpa: Allocator, label: ?[]const u8, cwd: ?[]const u8, key: []const u8) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
@@ -409,7 +410,7 @@ pub fn createSession(gpa: Allocator, label: ?[]const u8, key: []const u8) Alloca
     b.beginArray();
     b.begin();
     b.key("layout");
-    shellLayout(&b, null, null);
+    shellLayout(&b, cwd, null);
     b.end();
     b.endArray();
     b.end();
@@ -1742,8 +1743,9 @@ pub fn portsAnswer(arena: Allocator, payload: ?json.Value) PortsAnswer {
 }
 
 /// The shell starts in `cwd` when it is given. The server takes an absolute path only: it
-/// does not expand `~`, and any other path starts the shell in the home directory. With
-/// `start` the block runs that shell or command line ([TabStart]) in place of the default one.
+/// does not expand `~`, and any other path, or one to no folder, starts the shell in the home
+/// directory (measured on 1.0.1 and 1.1.0-preview.3, #1335). With `start` the block runs that
+/// shell or command line ([TabStart]) in place of the default one.
 fn shellLayout(b: *Builder, cwd: ?[]const u8, start: ?TabStart) void {
     b.begin();
     b.key("block");

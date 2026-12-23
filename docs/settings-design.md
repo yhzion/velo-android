@@ -121,7 +121,7 @@ Gboard opened from hidden on the first rail Keyboard tap and closed on Back in 7
 
 **Customize tabs** opens a page with three groups. **Tab icons** holds the two [program icon menus](#program-icons). **Tab behavior › Overview** arranges tab previews in a Row or Grid. **Closing tabs** controls what happens to the session when its last tab closes.
 
-**Session on last tab closed** is **Keep** (default: the session stays, with no tabs) or **Close**. With Close, closing a session's only tab (from the sidebar, a tab menu, the pane menu, the palette or the overview) first asks the session's question, which counts the tabs that end as the state is while it shows: a tab another device adds meanwhile makes it two, and confirming closes the session. A tab whose program ends never closes its session. This preference stays on this phone only.
+**Session on last tab closed** is **Keep** (default: the session stays, with no tabs) or **Close**. With Close, closing a session's only tab (from the sidebar, a tab menu, the pane menu, the palette or the overview) closes the session. Where [Confirm before closing](#closing) asks first, it asks the session's question, which counts the tabs that end as the state is while it shows: a tab another device adds meanwhile makes it two, and confirming closes the session. A tab whose program ends never closes its session. This preference stays on this phone only.
 
 **Four-finger full screen** (Customize tabs › Gestures) is on by default. Spread four fingers on the workspace to enter Tab Full Screen and pinch to leave. Switching this off leaves the rail, tab menu and palette commands available. Tab Full Screen keeps its state when switching tabs or opening the overview and does not change a tab's split layout or pane zoom.
 
@@ -160,13 +160,25 @@ The workspace outlines the pane that takes input. Changing focus moves the outli
 - **Splits & focus › Balance splits after opening or closing** is off by default. On, a split or a pane close made on this phone is followed by **Balance Splits** for that tab once the server shows the new layout. A split, close or divider drag made on another device, and a divider dragged on this phone, are left as they are. When that balance evens out a split that came with a ratio of its own, as another device's `rex split --ratio` makes one, a notice says so and how to keep such a ratio: turn this setting off.
 - **Floating windows › Minimized windows** puts the minimized capsules in a corner: **Top left**, **Top right**, **Bottom left** (default) or **Bottom right**; the palette offers **Move Minimized Windows** to each corner. This choice stays on this phone only.
 
-### Undo Close
+### Closing
+
+**Confirm before closing** is **Never**, **Automatic** (default) or **Always**, as in Rex (#1333). It covers every close of a pane, a tab or a session made on this phone: from the rows and menus of the sidebar and of Activity, the pane menu, the command palette, and the overview's cards and session strip, **Close Other Tabs** and **Close Other Panes** included. What each choice asks about is `closeAsks` in `ui/SidebarModel.kt`; whether a pane's shell is at its prompt is the core's to say (`atPrompt` in [the state](native-core.md)). This preference stays on this phone only.
+
+- **Automatic** closes at once only what Undo Close can bring back and what is known to hold nothing but shells at their prompts. It asks about the rest:
+  - a program or a script that runs, also `bash deploy.sh`, which the server calls `bash`;
+  - a pane for as long as Velo shows a report of it: working, waiting, failed or done, seen or not;
+  - what is marked unread, and minimized panes;
+  - two or more tabs or panes that would close together, and a session without tabs, since no undo is offered for those;
+  - whatever Velo does not know: a pane that has not answered yet, a tab list that has not arrived, a shell started inside another, a Windows shell, and everything while the remote is not connected.
+
+  A job in the background that reports nothing (`sleep 600 &`) and a script read into the shell itself (`source deploy.sh`) look like an idle prompt, so they close at once.
+- **Always** asks every time. **Never** never asks, not even where a close cannot be undone; the line under the setting says that without Undo Close a close is final.
 
 **Undo Close lasts** is **Off**, **30 seconds**, **1 minute** (default), **2 minutes** or **5 minutes**, Rex's range. Each core asks the server to hold a close for that time, so **Undo Close** can be asked for as long as the server keeps the close: the notice after a close stays as long as the close is held, with its Undo Close, and the command stays in the command palette and on its shortcut until the hold ends. A Rex server with control API revision below 33 (the stable 1.0.1 is one; Rex 1.0.2-preview.1 is not) knows only a hold of one minute: there **2 minutes** and **5 minutes** hold a close for a minute, and **30 seconds** holds it for 30 seconds. With **Off** a close shows no notice, **Undo Close** is not in the command palette, and the request asks the server for no hold. This preference is sent to every core (`setting{undoCloseSecs}`); a close already held keeps the time it was sent with.
 
 ## Terminal
 
-Terminal has three groups, **Typography**, **Colors** and **Cursor**, each a heading over its card with the same spacing as the other categories. **Font**, **Terminal palette** and **Cursor** are rows of their cards that open their own pages.
+Terminal has four groups, **Typography**, **Colors**, **Cursor** and **New Sessions**, each a heading over its card with the same spacing as the other categories. **Font**, **Terminal palette** and **Cursor** are rows of their cards that open their own pages.
 
 ### Typography
 
@@ -201,6 +213,12 @@ The **Cursor** group's row shows the current style and opens the editor (#906).
 
 - **Cursor style** picks Block (default), Bar, or Underline: the cursor's shape where a program asks for none. A program that asks for a shape, like Vim's insert bar, still gets it unless **Force style** (off by default) is on. A change shows in every pane on the next frame.
 - **Thickness** sets a fraction of the cell or leaves it at Default. **Rounded corners** starts off. **Smooth movement** starts on; Reduce Motion suppresses the glide without erasing that choice. The page observes the system animator scale and sends the effective cursor setting again when it changes.
+
+### New Sessions
+
+**Default folder** is the folder a session made on this phone starts in, on every remote (#1335): from the sidebar, the overview, the command palette or a home screen shortcut. It is empty by default, and the field then shows **Home folder**: the request names no folder, and the server picks it. The path is saved, without the spaces around it, with the keyboard's Done, when the field loses the focus and when the page is left; until then no core hears it. A new tab still starts where its session's focused pane is.
+
+Only a full path is saved, one that starts with `/` or with a Windows drive such as `C:\`. Any other shows an error under the field, and the folder saved before stays (`fullPath` in `native/src/rex/model.zig`). A server starts the session in the home folder for such a path without a word: it does not put the home folder in for `~`, and the phone does not know that folder. It does the same for a full path that leads to no folder there, which the line under the field says (measured on Rex 1.0.1 and 1.1.0-preview.3). The preference is kept on this phone and sent to every core (`setting{newSessionFolder}`).
 
 ## Keyboard
 
@@ -403,11 +421,12 @@ These are Android `SharedPreferences` names, not search tags or core setting nam
 | Interface › Toolbar › Customize tabs › Gestures | `fourFingerFullScreen` |
 | Retired pane colors, preserved for older versions | `paneHighlight`, `paneHighlightCustom` |
 | Interface › Panes › Customize panes | `autoBalanceSplits`, `capsuleCorner` |
-| Interface › Undo Close | `undoCloseLasts` |
+| Interface › Closing | `confirmClose` (`never`, `automatic`, `always`), `undoCloseLasts` |
 | Terminal › Typography | `fontSize`, `lineHeightScale` |
 | Terminal › Typography › Terminal font | `font`, `fontBoldFace`, `fontItalicFace`, `fontBoldItalicFace` |
 | Terminal › Colors | `terminalPalettesV1`, `textContrast`, `boldBright` |
 | Terminal › Cursor | `cursorStyle`, `forceCursorStyle`, `cursorThickness`, `cursorRounded`, `cursorSmooth` |
+| Terminal › New Sessions | `newSessionFolder` |
 | General › This device | `keepScreenOn` |
 | Sidebar state | `sidebarDocked`, `foldedRemotes`, `foldedSessions` |
 | Keyboard › Bar & shortcuts | `keyBar`, `keyBarOrdered`, `keyBarGrid`, `twoRowWidth`, `keyBarSurface` (absent for device default, otherwise `on` or `off`), `keyMacros` (JSON) |
@@ -437,12 +456,12 @@ These are Android `SharedPreferences` names, not search tags or core setting nam
 
 ## Settings migration table (#1068)
 
-The first column records the former paths at `91ef9b10`, checked again at `0ae1b91f`. The second column gives the current locations. [SettingsCatalog](../app/src/main/java/io/github/yhzion/velo/ui/SettingsSearch.kt) and [SettingsSearchReachTest.expected](../app/src/test/java/io/github/yhzion/velo/ui/SettingsSearchReachTest.kt) agree on 86 direct entries and 14 generated alerts. Four program kinds contribute three entries each. Terminal notifications uses its notification switch as the title result, so it contributes two.
+The first column records the former paths at `91ef9b10`, checked again at `0ae1b91f`. The second column gives the current locations. [SettingsCatalog](../app/src/main/java/io/github/yhzion/velo/ui/SettingsSearch.kt) and [SettingsSearchReachTest.expected](../app/src/test/java/io/github/yhzion/velo/ui/SettingsSearchReachTest.kt) agree on 88 direct entries and 14 generated alerts. Four program kinds contribute three entries each. Terminal notifications uses its notification switch as the title result, so it contributes two.
 
 - **Baseline (93)** includes Appearance 19, Workspace 8, Keyboard 20, Notifications 20, Remotes 18 and About 8.
-- **Current catalog (100)** includes Interface 16, Terminal 14, Keyboard 21, Notifications 20, Remote Hosts 20 and General 9.
+- **Current catalog (102)** includes Interface 17, Terminal 15, Keyboard 21, Notifications 20, Remote Hosts 20 and General 9.
 - **Additions since baseline.** No catalog entries were added through `0ae1b91f`. Color scheme adds one Interface entry. Tint with theme adds one Interface entry (#1115). The overview's Show New Tab card and Show New Session chip add two Interface entries (#1126). Terminal palette adds one Terminal entry. Highlight color and Custom color have been retired. The sign-in callback wording and temporary sign-in forward label changed within existing remote controls. `SettingsNavigationEntries` adds two separate results, Customize tabs and Customize panes. Both open the page at its top. Neither adds a preference.
-  Tab Full Screen adds one Interface entry and one Keyboard entry (#1203). The switches for a program's sound and for the microphone add two Remote Hosts entries (#1289).
+  Tab Full Screen adds one Interface entry and one Keyboard entry (#1203). The switches for a program's sound and for the microphone add two Remote Hosts entries (#1289). Confirm before closing adds one Interface entry (#1333) and Default folder one Terminal entry (#1335).
 
 Each line in the third column pairs a search title with its normal jump tag or a page top. Several titles share a destination. Paths include section headings. Only the [subpages](#page-routes-and-actions-outside-the-catalog) add a Back step. The [preference keys](#preference-keys) stay in their existing stores, with `velo` as the default. Terminal choices apply across this phone's connections.
 
@@ -464,7 +483,9 @@ Each line in the third column pairs a search title with its normal jump tag or a
 | Workspace › Layout | Interface › Panes › Customize panes › Floating windows | Minimized windows → `workspace-minimized` | Phone, `capsuleCorner` | #1083 |
 | Workspace › Tabs & splits | Interface › Toolbar › Customize tabs › Closing tabs | Session on last tab closed → `workspace-last-tab` | This phone's close policy, `lastTabClose` | #1082 |
 | New | Interface › Toolbar › Customize tabs › Gestures | Four-finger full screen → `workspace-four-finger-full-screen` | Phone, `fourFingerFullScreen` | #1203 |
-| Workspace › Tabs & splits | Interface › Undo Close | Undo Close lasts → `workspace-undo-close` | Tabs and panes, `undoCloseLasts` | #1084 |
+| New | Terminal › New Sessions | Default folder → `terminal-default-folder` | Sessions made on this phone, `newSessionFolder` | New setting (#1335) |
+| New | Interface › Closing | Confirm before closing → `workspace-confirm-close` | Closes made on this phone, `confirmClose` | New setting (#1333) |
+| Workspace › Tabs & splits | Interface › Closing | Undo Close lasts → `workspace-undo-close` | Tabs and panes, `undoCloseLasts` | #1084 |
 | Workspace › Tabs & splits | Interface › Panes › Customize panes › Splits & focus | Balance splits after opening or closing → `workspace-auto-balance` | Splits changed on this phone, `autoBalanceSplits` | #1083 |
 | Workspace › Phone | General › This device | Keep screen on while using Velo → `workspace-keep-screen-on` | Phone activity, `keepScreenOn` | #1086 |
 | Keyboard › Bar & shortcuts | Keyboard › Bar & shortcuts | Key bar → `keyboard-layout`<br>Layout → `keyboard-layout`<br>Split one row again → `keyboard-split-again`<br>Draw keys on their own surface → `keyboard-bar-surface` | Phone, `keyBar`, `keyBarOrdered`, `keyBarGrid`, `twoRowWidth`, `keyBarSurface` | Keep |
@@ -518,7 +539,7 @@ Each line in the third column pairs a search title with its normal jump tag or a
 
 ### Placement exceptions and conditional destinations
 
-- **Toolbar.** Rail position and Switch action appear directly under Toolbar. Customize tabs contains the two icon menus, Row/Grid overview and last-tab policy. Undo Close also covers panes, so it belongs directly on Interface. General › This device holds the screen-on switch.
+- **Toolbar.** Rail position and Switch action appear directly under Toolbar. Customize tabs contains the two icon menus, Row/Grid overview and last-tab policy. Confirm before closing and Undo Close also cover panes, so their group, Closing, stands directly on Interface. General › This device holds the screen-on switch.
 - **Panes.** Customize panes holds only split balancing and the four minimized-window corners. Pane style changes Comfortable/Compact spacing. The theme supplies the input outline. Mac Pane material and Reflect highlighted edges have no Velo entry. Customize tabs and Customize panes are peer pages under Interface.
 - **Keyboard.** All 20 entries remain in their Android groups. The key bar and macros stay together, and Key sounds stays under Key feel & sounds. Mac Shortcuts and Developer contribute no entries.
 - **Permissions.** Remote Hosts › Permissions, after Saved, contains the global switches for what programs may do with this phone, each with its explanation: write to its clipboard, play sound on it and use its microphone (#1289). The clipboard switch grants no clipboard read access. Links and questions from Rex stays per remote. M1 placed the clipboard switch under Terminal (#1081); #1150 returned it so that Terminal keeps the shared group spacing within its page budget.
@@ -559,7 +580,7 @@ The [#1068 inspection](https://github.com/yhzion/velo-android/issues/1068) on 20
 | Pane material was visible under Appearance. Reflect highlighted edges appeared only in search under Appearance Effects. Minimum size grouped Padding X and Padding Y. | Record the grouped labels together. Keep Velo's spacing and active edge color under Interface › Panes. Investigate material and reflection separately. |
 | The owner reported typing sounds in Developer. Neither the page nor search reproduced the option on this build. | Recheck conditions on a later build. Keep Keyboard › Software keyboard › Key feel & sounds › Key sounds (`keyboard-key-sounds`, device `keySounds`, [TypingSettingsTest](../app/src/test/java/io/github/yhzion/velo/ui/TypingSettingsTest.kt)). |
 | Import Theme had a section without an individual setting anchor. | Preserve the section in the comparison. Leave theme import outside the move table. |
-| The earlier release comparison identified Default folder for new sessions. Velo's New Tab with saves shells and commands per remote. | Leave `remote-details-tab-starts` in the saved host's details. [TabStartStoreTest](../app/src/test/java/io/github/yhzion/velo/TabStartStoreTest.kt) covers the per-ID store. A working directory requires separate evaluation. |
+| The earlier release comparison identified Default folder for new sessions. Velo's New Tab with saves shells and commands per remote. | Leave `remote-details-tab-starts` in the saved host's details. [TabStartStoreTest](../app/src/test/java/io/github/yhzion/velo/TabStartStoreTest.kt) covers the per-ID store. A working directory requires separate evaluation; it became Terminal › New Sessions › Default folder (#1335). |
 | Bold text uses bright colors already existed in Velo. | Move `appearance-bold-bright` to Terminal › Colors (#1079), keeping `boldBright` across connections. Check the route in `SettingsSearchReachTest`. |
 | Velo connects to servers and offers a global program-to-phone clipboard write switch. | Keep pairing research in #1058 and clipboard reads in #1059. Move only the existing write permission (#1081). [RemoteControlSettingTest](../app/src/test/java/io/github/yhzion/velo/ui/RemoteControlSettingTest.kt) distinguishes it from per-host automation. |
 

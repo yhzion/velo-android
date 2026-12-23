@@ -1067,7 +1067,9 @@ class SidebarModelTest {
         // It was split meanwhile.
         assertEquals("Close notes? vim is still running, and its 2 panes will end.", closeQuestion(with(notes.copy(panes = 2)), target))
         // vim was quit: the dialog was opened to ask, so it still asks, and claims nothing that is no longer true.
-        assertEquals("Close notes?", closeQuestion(with(notes.copy(program = "zsh")), target))
+        assertEquals("Close notes?", closeQuestion(with(notes.copy(program = "zsh", atPrompt = true)), target))
+        // A shell that is not at its prompt may run a script (#1333).
+        assertEquals("Close notes? It may be running a program.", closeQuestion(with(notes.copy(program = "zsh")), target))
     }
 
     @Test

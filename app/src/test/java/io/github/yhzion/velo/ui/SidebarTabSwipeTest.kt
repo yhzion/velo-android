@@ -88,8 +88,8 @@ class SidebarTabSwipeTest {
 
     // The shown tab "work", a shell tab "logs" with its own label, and "editor" running vim.
     private val state = UiState(status = "connected", server = "velo", sessions = listOf(SessionInfo("session:s", "build", listOf(
-            TabInfo("window:w1", block = "a", title = "work", program = "zsh", cwd = "~"),
-            TabInfo("window:w2", "logs", block = "b", title = "logs", program = "zsh", cwd = "~"),
+            TabInfo("window:w1", block = "a", title = "work", program = "zsh", cwd = "~", atPrompt = true),
+            TabInfo("window:w2", "logs", block = "b", title = "logs", program = "zsh", cwd = "~", atPrompt = true),
             TabInfo("window:w3", block = "c", title = "editor", program = "vim", cwd = "~"),
         ))), session = "session:s",
         windows = listOf(
@@ -97,8 +97,8 @@ class SidebarTabSwipeTest {
             WindowInfo("window:w2", "logs", layout = LayoutNode(block = "b")),
             WindowInfo("window:w3", layout = LayoutNode(block = "c")),
         ), window = "window:w1", focused = "a", blocks = mapOf(
-            "a" to BlockInfo(title = "work", program = "zsh", cwd = "~"),
-            "b" to BlockInfo(title = "logs", program = "zsh", cwd = "~"),
+            "a" to BlockInfo(title = "work", program = "zsh", cwd = "~", atPrompt = true),
+            "b" to BlockInfo(title = "logs", program = "zsh", cwd = "~", atPrompt = true),
             "c" to BlockInfo(title = "editor", program = "vim", cwd = "~"),
         ))
 

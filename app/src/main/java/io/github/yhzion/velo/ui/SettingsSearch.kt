@@ -209,8 +209,13 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
     SettingEntry("Balance splits after opening or closing", "분할 균형 맞추기", Workspace, SettingsLevel.CustomizePanes, tag = "workspace-auto-balance", subtitle = BalanceCaption,
         sectionWords = "tabs & splits, 패널 사용자화, 분할 및 포커스", words = "split, balance, panes, 자동, 분할, 균형", section = "Panes", subsection = "Splits & focus"),
     SettingEntry("Minimized windows", "최소화된 창", Workspace, SettingsLevel.CustomizePanes, tag = "workspace-minimized", sectionWords = "layout, 패널 사용자화, 플로팅 창", words = "capsule, corner, minimize, 캡슐, 모서리, 위치, 최소화", section = "Panes", subsection = "Floating windows"),
+    // It was never under Workspace, and its caption names Undo Close: that old name with those words is the next row's alone.
+    SettingEntry(CONFIRM_CLOSE, "닫기 전 확인", Workspace, tag = "workspace-confirm-close", formerCategory = null,
+        subtitle = ConfirmCloseCaption, choices = listOf("Never", "Automatic", "Always", "안 함", "자동", "항상"),
+        words = "ask before closing, close confirmation, warning, prompt, never ask, always confirm, running program, close tab, close pane, close session, 닫을 때 묻기, 닫기 확인, 경고, 실행 중인 프로그램, 탭 닫기, 패널 닫기, 세션 닫기",
+        section = "Closing"),
     SettingEntry("Undo Close lasts", "닫기 되돌리기 시간", Workspace, tag = "workspace-undo-close",
-        sectionWords = "tabs & splits", words = "undo, restore, reopen, 되돌리기, 실행 취소, 복원", section = "Undo Close"),
+        sectionWords = "tabs & splits", words = "undo, restore, reopen, 되돌리기, 실행 취소, 복원", section = "Closing"),
 
     SettingEntry("Font", "글꼴", Terminal, SettingsLevel.Font, words = "terminal font, typeface, 폰트, 서체, 터미널 글꼴", section = "Typography"),
     SettingEntry(ImportFont, "글꼴 가져오기", Terminal, SettingsLevel.Font, "font-import-button", words = "ttf, otf, ttc, 폰트 가져오기", section = "Typography"),
@@ -233,6 +238,9 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
         subtitle = CURSOR_ROUNDED_LINE, words = "cursor, round, 커서"),
     SettingEntry("Smooth movement", "부드러운 이동", Terminal, SettingsLevel.Cursor, "appearance-cursor-smooth",
         subtitle = CURSOR_SMOOTH_LINE, words = "cursor, animation, glide, reduce motion, 커서, 애니메이션"),
+    SettingEntry(DEFAULT_FOLDER, "기본 폴더", Terminal, tag = "terminal-default-folder", section = "New Sessions",
+        words = "new session, start folder, working directory, cwd, path, home folder, 새 세션, 시작 폴더, 작업 디렉터리, 경로, 홈 폴더",
+        notes = listOf(DEFAULT_FOLDER_HELP)),
 
     SettingEntry("Key bar", "키 바", Keyboard, SettingsLevel.KeyBar, "keyboard-layout", words = "keys, extra keys, toolbar, 키바, 단축키",
         notes = listOf(OneRowHint, TwoRowsStartHint, TwoRowsHint)),

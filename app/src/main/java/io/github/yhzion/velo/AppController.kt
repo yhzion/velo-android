@@ -277,6 +277,8 @@ class AppController(
         localNetwork = localNetwork,
         isDark = appIsDark,
     )
+    /** The session this phone made last, on any of the remotes, for the sidebar to show (#1332). */
+    internal val madeSession get() = env.madeSession
     private val resolver = context.contentResolver
     /** Set by [destroy], read on [SystemCalls] and the main thread. */
     @Volatile private var destroyed = false

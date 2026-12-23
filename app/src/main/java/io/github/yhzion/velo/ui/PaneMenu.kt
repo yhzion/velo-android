@@ -53,7 +53,7 @@ private class PasteAsked(val title: String, val text: String)
  * in the menu's place: the menu counts as open until the dialog is answered. [onMoveToNewTab]
  * moves the pane out as the overview's New Tab card does, so that its notice and Undo follow.
  * Forward Port… only closes the menu: [onForwardPort] opens the workspace's dialog for the pane.
- * [onCloseOthers] asks before the tab's other panes close (#663). [onRename] opens the dialog that names the pane
+ * [onCloseOthers] closes the tab's other panes, asked about first or not (#663, #1333). [onRename] opens the dialog that names the pane
  * (#665); without it the menu has no Rename Pane…. A pane of another creator than Rex's terminal (#1220) has none of
  * what works through that creator alone: Compose…, Forward Port… ([needsShell]) and Pane notifications…. Its Paste
  * takes text alone, asked about as a terminal without bracketed paste is, and none while its plugin is unavailable.
@@ -83,7 +83,7 @@ internal fun PaneMenu(
     val shell = conn.steady.shellBlock(block)
     // Kept by the menu, which stays open (unseen) while it asks; closing the menu, or another pane, ends the question.
     var pasteAsked by remember(block, expanded) { mutableStateOf<PasteAsked?>(null) }
-    // Every action changes or reads the panes, so it follows the compact rule; Close only opens its dialog.
+    // Every action changes or reads the panes, so it follows the compact rule; Close may open its dialog first.
     fun act(f: () -> Unit) = showing { onDismiss(); f() }()
     fun perform(action: PaneAction) = when (action) {
         is PaneSplit, PaneAction.Float, PaneAction.Dock, PaneAction.RestoreInNewTab, PaneAction.NewFloating,

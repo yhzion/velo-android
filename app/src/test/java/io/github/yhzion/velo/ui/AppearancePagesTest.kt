@@ -82,6 +82,9 @@ class AppearancePagesTest {
         }
     }
 
+    /** 720 until New Sessions joined the Terminal page (#1335): a heading and a field with two lines under it, 180 dp. */
+    private val TerminalLimit = 860.dp
+
     private fun tag(name: String) = compose.onNodeWithTag(name, useUnmergedTree = true)
 
     private fun checkPage(page: String, endTag: String, first: String, vararg others: String) {
@@ -91,8 +94,9 @@ class AppearancePagesTest {
         val last = tag(endTag).getUnclippedBoundsInRoot().bottom
         assertEquals("$page bottom margin", 24f, (content.bottom - last).value, .5f)
         println("$page at 393dp Medium: ${content.height}")
-        // 960 until Tint with theme added its row to the Appearance card (#1115).
-        val limit = if (page == "workspace") 1030.dp else 720.dp
+        // 960 until Tint with theme added its row to the Appearance card (#1115), 1030 until Confirm before closing
+        // added its own above Undo Close lasts (#1333).
+        val limit = if (page == "workspace") 1090.dp else TerminalLimit
         assertTrue("$page $content", content.height <= limit)
     }
 
@@ -160,12 +164,12 @@ class AppearancePagesTest {
             fake.settings.saveBoldBright(BoldBright.Light)
             session.select(SettingsCategory.Terminal)
         }
-        checkPage("terminal", "terminal-cursor-group", "appearance-terminal", "terminal-colors", "terminal-cursor")
+        checkPage("terminal", "terminal-new-sessions-group", "appearance-terminal", "terminal-colors", "terminal-cursor", "terminal-new-sessions")
         tag("remotes-program-copy-row").assertDoesNotExist()
         // Device and imported font names can be longer than any of the bundled families.
         compose.runOnIdle { fake.settings.saveFont(fake.settings.font.copy(label = "Monospace Extended ".repeat(7))) }
         tag("appearance-font-value").assertTextEquals(fake.settings.font.label)
-        checkPage("terminal", "terminal-cursor-group", "appearance-terminal", "terminal-colors", "terminal-cursor")
+        checkPage("terminal", "terminal-new-sessions-group", "appearance-terminal", "terminal-colors", "terminal-cursor", "terminal-new-sessions")
         beside("appearance-bold-bright", "menu")
         uncut("appearance-bold-bright-menu", listOf(fake.settings.boldBright.label))
         tag("appearance-font-grid").assertExists()
@@ -206,7 +210,7 @@ class AppearancePagesTest {
                 assertEquals(name, ceil(px * effectiveLineHeight(line, 1f)), with(density) { sample.layoutInput.style.lineHeight.toPx() }, .01f)
                 val height = tag("terminal-content").getUnclippedBoundsInRoot().height
                 println("$name: $height, preview ${preview.getUnclippedBoundsInRoot().height}")
-                assertTrue("$name: $height", height <= 720.dp)
+                assertTrue("$name: $height", height <= TerminalLimit)
                 for (id in targets) {
                     val target = tag(id).assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).fetchSemanticsNode()
                     assertEquals("$name $id clipped", target.size.height.toFloat(), target.boundsInRoot.height, 1f)
@@ -284,7 +288,7 @@ class AppearancePagesTest {
         assertFalse(sample.hasVisualOverflow)
         val height = tag("terminal-content").getUnclippedBoundsInRoot().height
         println("Terminal 393dp Medium at max spacing: $height")
-        assertTrue("Terminal at max spacing: $height", height <= 720.dp)
+        assertTrue("Terminal at max spacing: $height", height <= TerminalLimit)
     }
 
     @Test fun terminalGroupsUseTheSharedHeadingsAndThePaletteIsARowOfItsCard() {
@@ -296,7 +300,7 @@ class AppearancePagesTest {
         // other category; each heading sits right over its own card (#1150).
         val first = tag("appearance-terminal-header").getUnclippedBoundsInRoot().height
         assertEquals("first heading", 35f, first.value, .5f)
-        for (group in listOf("terminal-colors", "terminal-cursor")) {
+        for (group in listOf("terminal-colors", "terminal-cursor", "terminal-new-sessions")) {
             val heading = tag("$group-header").getUnclippedBoundsInRoot()
             val card = tag("$group-group").getUnclippedBoundsInRoot()
             assertEquals("$group heading", 43f, heading.height.value, .5f)

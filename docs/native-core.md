@@ -384,9 +384,10 @@ pub fn parseView(arena: std.mem.Allocator, value: std.json.Value) !View;
 pub const Status = enum { idle, connecting, connected, reconnecting, @"error" };
 pub const Activity = enum { idle, done, working, @"error", blocked };
 /// What the core learned about one terminal block beyond the view: the OSC title, the
-/// foreground program and its directory (`com.superlogical.terminal.process`), and the
-/// most urgent state its programs reported (`com.superlogical.terminal.program_status`).
-pub const BlockInfo = struct { title: []const u8 = "", program: []const u8 = "", cwd: []const u8 = "", activity: Activity = .idle };
+/// foreground program and its directory (`com.superlogical.terminal.process`), the
+/// most urgent state its programs reported (`com.superlogical.terminal.program_status`),
+/// and whether its own shell is in front, at its prompt (`TabMetadata.atPrompt`, #1333).
+pub const BlockInfo = struct { title: []const u8 = "", program: []const u8 = "", cwd: []const u8 = "", activity: Activity = .idle, at_prompt: bool = false };
 pub const UiState = struct {
     status: Status, server: []const u8, url: []const u8,
     /// Operating system account the server runs as (`server.whoami`); "" until it answers.
@@ -405,10 +406,10 @@ pub fn leadBlock(w: *const Window) ?*const Block;
 /// The JSON Kotlin consumes (app/src/main/java/io/github/yhzion/velo/core/UiState.kt):
 /// {status, server, url, account, hosts:[{id,label,endpoints:[…],icon}], hostsHash,
 ///  sessions:[{id,label,tabs:[{id,label,panes,active,minimized,block,title,program,cwd,
-///  activity,attention}]}], session, windows:[{id,label,icon,
+///  activity,attention,atPrompt?}]}], session, windows:[{id,label,icon,
 ///  layout, zoomed, minimized, minimizedBlocks:[id], minimizedLayers:[[id]],
 ///  floating:[{block,x,y,w,h,layer?,box?}], floatingLayouts?:[{layer,layout}]}], window, focused,
-///  blocks:{id:{title,program,cwd,activity,attention}}}
+///  blocks:{id:{title,program,cwd,activity,attention,atPrompt?}}}
 /// A floating pane's `layer` is its layer's id (left out when the server gave none); `box` is
 /// that layer's own [x,y,w,h], left out when it is the pane's (a layer of one pane) (#567).
 /// `floatingLayouts` has the layout of each floating layer with a split, in the shape of
@@ -426,6 +427,10 @@ pub fn leadBlock(w: *const Window) ?*const Block;
 /// not an ID-made "Block 89abcdef" or "Window 89abcdef"), left out otherwise. The app names the pane
 /// by it before the terminal's title, which stays `title` so its signs still show, and a tab with no
 /// label of its own follows its lead pane's name; #665).
+/// `atPrompt` is true for a pane whose own shell is in front at its prompt, and for a tab when that is
+/// so of every pane it draws: what closes without a question (#1333). A script is no prompt, though its
+/// `program` is a shell's name too. Left out when it is not so, and while it is not known: before the
+/// first answer, after a failed one, and after a lost link until the pane has answered again.
 /// `minimized` (always written; the same value in the tab and in the selected session's
 /// entry of `windows`) is true when the tab has at least one block in a minimized layer:
 /// a program that runs where nothing draws it. Such a block is not in `panes`, never the
@@ -1121,7 +1126,8 @@ Behaviour:
   one, then `session.new_layer` in the tab that pane is in (named when the intent comes, so a tab picked before the
   answer does not get it; the active tab when no tab holds the pane), at the usual floating bounds (`FloatMove.floated`),
   with that directory and `focus: true`; refused with `unsupported` while `canNewFloating` is false; newSession →
-  `session.create` (one shell window) then `session.attach` to its answer; the id the answer
+  `session.create` (one shell window, its shell in the folder of the setting `newSessionFolder`; "", the default,
+  names none and sends no `cwd`, #1335) then `session.attach` to its answer; the id the answer
   to either names is told to the app first, as `onCreated(session, window, tag)` with the number
   `tag` the intent was sent with (#634);
   selectWindow → `session.focus_window`; closeWindow → `session.close_window` and closeSession → `session.destroy`,
@@ -1312,7 +1318,7 @@ Behaviour:
 - Undo a close (#631). For `close`, `closeLastPane`, `closeWindow` and `closeSession`, and each close that
   `closeOtherTabs` and `closeOtherPanes` send, the core uses
   `protocol.CloseHold.negotiated` to request a hold when supported: the seconds of the setting
-  `undoCloseSecs` (#793). [Interface › Undo Close › Undo Close lasts](settings-design.md#undo-close)
+  `undoCloseSecs` (#793). [Interface › Closing › Undo Close lasts](settings-design.md#closing)
   saves `undoCloseLasts` on the phone. The default is one minute. Off sends 0,
   which asks for no hold and offers no undo. At revision 33 or later the time goes in `undoable_for_secs`
   (0 to 600); below it the only field is `undoable`, whose hold is always 60 s, so a longer time is asked
@@ -1588,7 +1594,7 @@ lists each session's tabs.
   session's events. For each session other than the selected one the core holds a
   `Follow` (the view its bootstrap or attach answer carried, read again when a change
   names a newer revision) and, per tab whose lead block is a terminal, a
-  `Lead` (title, program, directory, activity). Nothing of a followed session reaches
+  `Lead` (title, program, directory, activity, prompt). Nothing of a followed session reaches
   the size rules, although the connection is attached to it, and its only panes and data
   streams are those of the blocks the app demands (below).
 - Demanded blocks (`Core.demandBlocks`, #506): the app names the terminal blocks of the
@@ -3692,6 +3698,7 @@ Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
 `Java_io_github_yhzion_velo_core_VeloCore_qrCodes` (`net/QrCode.zig`; on Kotlin `object VeloCore`, no core),
 `Java_io_github_yhzion_velo_core_VeloCore_hostLinks` (`rex/HostLinks.zig`; on Kotlin `object VeloCore`, no core),
 `Java_io_github_yhzion_velo_core_VeloCore_keptFolds` (`sidebar/Folds.zig`; on Kotlin `object VeloCore`, and it needs no core),
+`Java_io_github_yhzion_velo_core_VeloCore_fullPath` (`rex/model.zig`, #1335; on Kotlin `object VeloCore`, and it needs no core),
 `Java_io_github_yhzion_velo_core_VeloCore_tabSwipe` (`sidebar/TabSwipe.zig`; on Kotlin `object VeloCore`, and it needs no core),
 `Java_io_github_yhzion_velo_core_VeloCore_arrowStick` (`input/ArrowStick.zig`; on Kotlin `object VeloCore`, and it
 needs no core),

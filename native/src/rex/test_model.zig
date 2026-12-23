@@ -1382,7 +1382,7 @@ test "payload builders: documented field names" {
         try testing.expectEqual(true, model.boolean(model.get(p, "focus")).?);
     }
     {
-        const p = try parseValue(a, try protocol.createSession(a, "work", create_key));
+        const p = try parseValue(a, try protocol.createSession(a, "work", null, create_key));
         try expectFields(p, &.{ "label", "idempotency_key", "initial_windows" });
         try expectStr(p, "label", "work");
         const windows = model.items(model.get(p, "initial_windows"));
@@ -1392,9 +1392,37 @@ test "payload builders: documented field names" {
     }
     {
         // No label: the server picks the name; the shell window is still requested.
-        const p = try parseValue(a, try protocol.createSession(a, null, create_key));
+        const p = try parseValue(a, try protocol.createSession(a, null, null, create_key));
         try expectFields(p, &.{ "idempotency_key", "initial_windows" });
         try testing.expectEqual(@as(usize, 1), model.items(model.get(p, "initial_windows")).len);
+    }
+    {
+        // Without a folder the request is, byte for byte, the one before there was a Default folder (#1335).
+        try testing.expectEqualStrings(
+            "{\"label\":\"work\",\"idempotency_key\":\"" ++ create_key ++
+                "\",\"initial_windows\":[{\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\"}}}]}",
+            try protocol.createSession(a, "work", null, create_key),
+        );
+        // With one the session's shell starts there, in the options a new tab's block has. A folder is
+        // written as it was typed: the root, a space, quotes, backslashes, letters outside ASCII.
+        const Folder = struct { typed: []const u8, written: []const u8 };
+        for ([_]Folder{
+            .{ .typed = "/srv/work", .written = "/srv/work" },
+            .{ .typed = "/", .written = "/" },
+            .{ .typed = "/srv/my folder", .written = "/srv/my folder" },
+            .{ .typed = "/srv/a\"b\\c/한글", .written = "/srv/a\\\"b\\\\c/한글" },
+            .{ .typed = "C:\\Users\\me\\src", .written = "C:\\\\Users\\\\me\\\\src" },
+        }) |folder| for ([_]?[]const u8{ null, "work" }) |label| try testing.expectEqualStrings(
+            try std.mem.concat(a, u8, &.{
+                "{",
+                if (label == null) "" else "\"label\":\"work\",",
+                "\"idempotency_key\":\"" ++ create_key ++
+                    "\",\"initial_windows\":[{\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\",\"options\":{\"cwd\":\"",
+                folder.written,
+                "\"}}}}]}",
+            }),
+            try protocol.createSession(a, label, folder.typed, create_key),
+        );
     }
     {
         const p = try parseValue(a, try protocol.focusWindow(a, session_id, window_id));
@@ -1496,7 +1524,7 @@ fn buildAll(gpa: std.mem.Allocator) !void {
     defer gpa.free(write);
     const boot = try protocol.bootstrap(gpa, .{ .sessions = &.{session_id} });
     defer gpa.free(boot);
-    const create = try protocol.createSession(gpa, "work", create_key);
+    const create = try protocol.createSession(gpa, "work", null, create_key);
     defer gpa.free(create);
     const close = try protocol.closeWindow(gpa, session_id, window_id);
     defer gpa.free(close);
@@ -2072,6 +2100,49 @@ test "stateJson: a tab of another session names its other panes' programs in lay
     try testing.expect(glyphs[1] == .null and glyphs[2] == .null);
 }
 
+test "stateJson: atPrompt marks a pane at its shell's prompt, and a tab when every pane it draws is (#1333)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const shell = ",\"creator_name\":\"com.superlogical.terminal\"}";
+    const view = try model.parseView(a, try parseValue(a, "{\"session_id\":\"s\",\"label\":\"s\",\"revision\":1,\"windows\":[" ++
+        "{\"window_id\":\"both\",\"layers\":[{\"kind\":\"tiled\",\"blocks\":[{\"block_id\":\"b1\"" ++ shell ++ ",{\"block_id\":\"b2\"" ++ shell ++ "]}]}," ++
+        "{\"window_id\":\"one of two\",\"layers\":[{\"kind\":\"tiled\",\"blocks\":[{\"block_id\":\"o1\"" ++ shell ++ ",{\"block_id\":\"o2\"" ++ shell ++ "]}]}," ++
+        "{\"window_id\":\"empty\",\"layers\":[{\"kind\":\"tiled\",\"blocks\":[]}]}," ++
+        // A minimized pane is not drawn: the tab's `minimized` says that it has one.
+        "{\"window_id\":\"stash\",\"layers\":[{\"kind\":\"tiled\",\"blocks\":[{\"block_id\":\"s1\"" ++ shell ++ "]}," ++
+        "{\"kind\":\"floating\",\"state\":\"minimized\",\"layer_id\":\"h\",\"blocks\":[{\"block_id\":\"h1\"" ++ shell ++ ",{\"block_id\":\"h2\"" ++ shell ++ "]}]}]}"));
+    var infos: std.StringHashMapUnmanaged(model.BlockInfo) = .empty;
+    for ([_][]const u8{ "b1", "b2", "o1", "s1", "h1" }) |id| try infos.put(a, id, .{ .program = "zsh", .at_prompt = true });
+    // Its name alone says no more than that a shell is in front.
+    for ([_][]const u8{ "o2", "h2" }) |id| try infos.put(a, id, .{ .program = "zsh" });
+
+    for ([_]bool{ true, false }) |selected| {
+        const text = try model.stateJson(testing.allocator, .{
+            .status = .connected,
+            .server = "rex.test.example",
+            .sessions = &.{.{ .id = "s", .label = "s", .view = &view }},
+            .session = if (selected) "s" else null,
+            .view = if (selected) &view else null,
+            .blocks = if (selected) &infos else &.empty,
+            .leads = if (selected) null else &infos,
+        });
+        defer testing.allocator.free(text);
+        // Said where it is so, and left out everywhere else.
+        try testing.expect(std.mem.find(u8, text, "\"atPrompt\":false") == null);
+        const root = try parseValue(a, text);
+        const tabs = model.items(model.get(model.items(model.get(root, "sessions"))[0], "tabs"));
+        try testing.expectEqual(@as(usize, 4), tabs.len);
+        for (tabs, [_]bool{ true, false, false, true }) |tab, want| try testing.expectEqual(want, model.get(tab, "atPrompt") != null);
+        const blocks = model.get(root, "blocks").?;
+        for ([_][]const u8{ "b1", "b2", "o1", "s1", "h1" }) |id| {
+            const block = model.get(blocks, id) orelse if (selected) return error.NoSuchBlock else continue;
+            try testing.expectEqual(true, model.boolean(model.get(block, "atPrompt")).?);
+        }
+        for ([_][]const u8{ "o2", "h2" }) |id| if (model.get(blocks, id)) |block| try testing.expect(model.get(block, "atPrompt") == null);
+    }
+}
+
 test "glyph: parked, selected and patch state retain unknown slots and process-only matches" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -2367,6 +2438,50 @@ test "tildePath and absolutePath keep a backslash a POSIX home's name character 
     try testing.expectEqualStrings("/etc", model.tildePath(&buf, "/etc", "/"));
 }
 
+/// Texts typed as the folder of new sessions, and whether each is a full path (`model.fullPath`). The
+/// JVM tests' stand-in for the rule is held to these rows too (`FullPathStandInTest` in app/src/test
+/// reads them from here).
+const full_paths = [_]struct { path: []const u8, full: bool }{
+    .{ .path = "/", .full = true },
+    .{ .path = "/srv/work", .full = true },
+    .{ .path = "/srv/work/", .full = true },
+    .{ .path = "/srv/my folder", .full = true },
+    .{ .path = "/srv/a\"b\\c/한글", .full = true },
+    .{ .path = "C:\\", .full = true },
+    .{ .path = "C:\\Users\\me\\src", .full = true },
+    .{ .path = "d:/work", .full = true },
+    .{ .path = "", .full = false },
+    .{ .path = " /srv", .full = false },
+    .{ .path = "~", .full = false },
+    .{ .path = "~/src", .full = false },
+    .{ .path = "$HOME/src", .full = false },
+    .{ .path = "src", .full = false },
+    .{ .path = "./src", .full = false },
+    .{ .path = "../src", .full = false },
+    .{ .path = "file:///srv", .full = false },
+    .{ .path = "C", .full = false },
+    .{ .path = "C:", .full = false },
+    .{ .path = "C:src", .full = false },
+    .{ .path = "1:\\src", .full = false },
+    .{ .path = "\\src", .full = false },
+    .{ .path = "\\\\server\\share", .full = false },
+    .{ .path = "/srv/one\n/srv/two", .full = false },
+    .{ .path = "/srv\t", .full = false },
+    .{ .path = "/srv\x7f", .full = false },
+};
+
+test "fullPath: a path from the root or from a drive's, and no other text a server would start in the home folder for (#1335)" {
+    for (full_paths) |row| testing.expectEqual(row.full, model.fullPath(row.path)) catch |err| {
+        std.debug.print("path: {s}\n", .{row.path});
+        return err;
+    };
+    // As long as a system opens one, and a byte more.
+    var long: [std.fs.max_path_bytes]u8 = @splat('a');
+    long[0] = '/';
+    try testing.expect(model.fullPath(long[0 .. long.len - 1]));
+    try testing.expect(!model.fullPath(&long));
+}
+
 test "a create's key is its 16 random bytes in lowercase hex, and two makes differ (#796)" {
     const low = protocol.createKey(.{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 });
     const high = protocol.createKey(.{ 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0 });
@@ -2383,8 +2498,9 @@ test "every create builder writes the idempotency_key it is given, and only that
     const bounds: [4]f64 = .{ 0.15, 0.15, 0.7, 0.7 };
     const Case = struct { name: []const u8, payload: []const u8, fields: []const []const u8 };
     const cases = [_]Case{
-        .{ .name = "session.create", .payload = try protocol.createSession(a, "work", create_key), .fields = &.{ "label", "idempotency_key", "initial_windows" } },
-        .{ .name = "session.create without a label", .payload = try protocol.createSession(a, null, create_key), .fields = &.{ "idempotency_key", "initial_windows" } },
+        .{ .name = "session.create", .payload = try protocol.createSession(a, "work", null, create_key), .fields = &.{ "label", "idempotency_key", "initial_windows" } },
+        .{ .name = "session.create without a label", .payload = try protocol.createSession(a, null, null, create_key), .fields = &.{ "idempotency_key", "initial_windows" } },
+        .{ .name = "session.create in a folder", .payload = try protocol.createSession(a, null, "/srv", create_key), .fields = &.{ "idempotency_key", "initial_windows" } },
         .{ .name = "session.new_window", .payload = try protocol.newWindow(a, session_id, null, create_key), .fields = &.{ "session_id", "idempotency_key", "layout", "focus" } },
         .{ .name = "session.new_window with a start", .payload = try protocol.newWindowWith(a, session_id, "/srv", .{ .shell = "fish" }, create_key), .fields = &.{ "session_id", "idempotency_key", "layout", "focus" } },
         .{ .name = "session.new_split", .payload = try protocol.newSplit(a, session_id, block_a, .below, null, create_key), .fields = &.{ "session_id", "anchor_id", "direction", "side", "idempotency_key", "layout", "focus" } },
@@ -2402,7 +2518,7 @@ test "every create builder writes the idempotency_key it is given, and only that
     // The key is the caller's: another one is written as it is.
     try testing.expect(std.mem.indexOf(
         u8,
-        try protocol.createSession(a, null, "ffffffffffffffffffffffffffffffff"),
+        try protocol.createSession(a, null, null, "ffffffffffffffffffffffffffffffff"),
         "\"idempotency_key\":\"ffffffffffffffffffffffffffffffff\"",
     ) != null);
 }

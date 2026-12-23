@@ -868,6 +868,30 @@ class SettingsSearchTest {
         assertEquals("remote-details-advanced", first("프록시", listOf(ssh)).route.setting)
     }
 
+    @Test fun theFolderOfNewSessionsIsFoundInEnglishAndKorean() {
+        for (query in listOf("Default folder", "default folder", "start folder", "cwd", "working directory", "full path",
+            "기본 폴더", "기본폴더", "새 세션 기본 폴더", "시작 폴더", "새 세션 폴더", "작업 디렉터리")) {
+            assertEquals(query, settingRoute("terminal-default-folder"), first(query).route)
+        }
+        assertEquals("Terminal › New Sessions", first("default folder").place)
+    }
+
+    @Test fun whetherACloseAsksFirstIsFoundInEnglishAndKorean() {
+        for (query in listOf("Confirm before closing", "ask before closing", "close confirmation", "never ask", "Always confirm",
+            "confirm", "닫기 전 확인", "닫기전확인", "닫기 확인", "닫을 때 묻기", "세션 닫기", "닫기 자동")) {
+            assertEquals(query, settingRoute("workspace-confirm-close"), first(query).route)
+        }
+        // Both rows of the group say where it is.
+        for (query in listOf("confirm before closing", "undo close")) assertEquals(query, "Interface › Closing", first(query).place)
+        // The rows beside it stay first for their own words, and it is listed after them.
+        assertEquals(settingRoute("workspace-undo-close"), first("undo close").route)
+        assertEquals(settingRoute("workspace-last-tab"), first("마지막 탭 닫기").route)
+        for (query in listOf("close tab", "close session")) {
+            assertEquals(query, listOf(settingRoute("workspace-last-tab"), settingRoute("workspace-confirm-close")), find(query, emptyList()).map { it.route }.take(2))
+        }
+        assertEquals(settingRoute("appearance-color-scheme"), first("자동").route)
+    }
+
     @Test fun theRemotesSpeakerAndMicrophoneAreFoundByTheirNamesAndTheAppsOwnSoundsStayFirst() {
         for (query in listOf("rex speaker", "스피커")) assertEquals(query, settingRoute("remotes-program-sound"), first(query).route)
         for (query in listOf("rex microphone", "마이크")) assertEquals(query, settingRoute("remotes-program-microphone"), first(query).route)

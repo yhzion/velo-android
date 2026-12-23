@@ -79,8 +79,10 @@ import io.github.yhzion.velo.ui.theme.GroupDivider
 import io.github.yhzion.velo.ui.theme.GroupHeader
 import io.github.yhzion.velo.ui.theme.LocalOverlayCount
 import io.github.yhzion.velo.ui.theme.LocalShownSetting
+import io.github.yhzion.velo.ui.theme.MenuButton
 import io.github.yhzion.velo.ui.theme.MinTouch
 import io.github.yhzion.velo.ui.theme.NavigationRow
+import io.github.yhzion.velo.ui.theme.SelectMenu
 import io.github.yhzion.velo.ui.theme.SettingMenuRow
 import io.github.yhzion.velo.ui.theme.SettingRow
 import io.github.yhzion.velo.ui.theme.SwitchRow
@@ -96,7 +98,10 @@ import kotlinx.coroutines.flow.first
 internal const val OverviewCaption = "Arrange tab previews."
 internal const val RailCaption = "Dynamic can switch sides."
 internal const val SwitchCaption = "What moves the rail to the other side."
-internal const val LastTabCaption = "Keep leaves it open. Close asks first."
+internal const val LastTabCaption = "Keep leaves it open. Close closes it too."
+internal const val CONFIRM_CLOSE = "Confirm before closing"
+// Never asks about nothing, so the row itself says when no close can be taken back: with Undo Close lasts at Off, or on a server without it.
+internal const val ConfirmCloseCaption = "Automatic closes idle shells at once. Without Undo Close, a close is final."
 internal const val BalanceCaption = "Only for changes on this phone."
 internal const val TintCaption = "Workspace and Settings take the look’s tint."
 // Not "does not apply": space-free search would read "not apply" as "tap" and find this row for the key bar's taps.
@@ -148,14 +153,34 @@ internal fun InterfaceSettings(host: SettingsHost, session: SettingsSession) {
             NavigationRow(SettingsLevel.CustomizePanes.title, { session.openLevel(SettingsLevel.CustomizePanes) },
                 tag = "workspace-customize-panes")
         }
-        GroupHeader("Undo Close", Modifier.testTag("workspace-undo-header"))
+        GroupHeader("Closing", Modifier.testTag("workspace-undo-header"))
         GroupCard(Modifier.testTag("workspace-undo-group")) {
+            ConfirmCloseRow(s)
+            GroupDivider()
             SettingMenuRow("Undo Close lasts", "workspace-undo-close", UndoCloseLasts.entries, s.undoCloseLasts, { it.label },
                 optionTag = { "workspace-undo-close-${it.saved}-option" }) { lasts ->
                 s.saveUndoCloseLasts(lasts)
                 // Every remote's core hears it: the next close anywhere is held for that time.
                 host.pushSetting(UNDO_CLOSE_SETTING, lasts.secs)
             }
+        }
+    }
+}
+
+/**
+ * Confirm before closing (#1333), [ConfirmClose]; kept on this phone only. A menu as the row under it has, since the
+ * three choices side by side do not fit beside the label on a phone.
+ */
+@Composable
+private fun ConfirmCloseRow(s: Settings) {
+    val tag = "workspace-confirm-close"
+    var choosing by remember { mutableStateOf(false) }
+    WorkspaceChoice(CONFIRM_CLOSE, ConfirmCloseCaption, tag = tag, saidByControl = true) {
+        Box {
+            val value = s.confirmClose.label
+            MenuButton(value, { choosing = true }, contentDescription = "$CONFIRM_CLOSE: $value. $ConfirmCloseCaption", tag = "$tag-menu")
+            SelectMenu(choosing, { choosing = false }, ConfirmClose.entries, s.confirmClose, { it.label }, s::saveConfirmClose,
+                modifier = Modifier.testTag("$tag-options"), optionTag = { "$tag-${it.saved}-option" }, spoken = { it.label })
         }
     }
 }

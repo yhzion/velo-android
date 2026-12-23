@@ -1,11 +1,15 @@
 package io.github.yhzion.velo.ui.theme
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -15,10 +19,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -73,30 +79,45 @@ fun TabListRow(
     val c = VeloTheme.surface
     val type = VeloTheme.type
     fun Modifier.part(name: String) = if (id != null) testTag("$name-$id") else this
-    Row(
-        modifier.part("tab-row").fillMaxWidth().heightIn(min = VeloTheme.sizes.tabRow).clip(Capsule)
-            .background(if (selected) c.selected else Color.Transparent)
+    val presses = remember { MutableInteractionSource() }
+    Box(
+        modifier.part("tab-row").fillMaxWidth().heightIn(min = VeloTheme.sizes.tabRow)
+            .background(if (selected) c.selected else Color.Transparent, Capsule)
             // The shown tab needs a stronger outline than the nearby filter field (#1188).
             .then(if (selected) Modifier.border(VeloTheme.sizes.selectionRing, c.selectedEdge, Capsule) else Modifier)
-            .combinedClickable(onLongClickLabel = onLongClickLabel, onLongClick = onLongClick, onClick = onClick)
+            .combinedClickable(presses, null, onLongClickLabel = onLongClickLabel, onLongClick = onLongClick, onClick = onClick)
             .semantics {
                 contentDescription = (tileSaid + listOfNotNull(title.takeIf { titleSaid }, subtitleSaid ?: subtitle)).joinToString(", ")
                 if (selected) this.selected = true
-            }
-            .padding(start = VeloTheme.space.s12, end = VeloTheme.space.s6),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(VeloTheme.space.s12),
+            },
+        propagateMinConstraints = true,
     ) {
-        tile()
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(VeloTheme.space.s2)) {
-            // The row says the title and the line; their texts stay for what reads them, hidden from a screen reader.
-            if (titleContent != null) Box(Modifier.part("tab-title").fillMaxWidth().clearAndSetSemantics { text = AnnotatedString(title); hideFromAccessibility() }) { titleContent() }
-            else Text(rememberTitleText(drawnTitle), Modifier.part("tab-title").fillMaxWidth().semantics { hideFromAccessibility() }, style = type.body.naturalLines(), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle != null) Text(subtitle, Modifier.part("tab-status").fillMaxWidth()
-                .then(if (subtitleSaid != null) Modifier.clearAndSetSemantics { text = AnnotatedString(subtitleSaid); hideFromAccessibility() }
-                    else Modifier.semantics { hideFromAccessibility() }), style = type.caption.naturalLines(), color = c.secondary,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(
+            Modifier.padding(start = VeloTheme.space.s12, end = VeloTheme.space.s6),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(VeloTheme.space.s12),
+        ) {
+            tile()
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(VeloTheme.space.s2)) {
+                // The row says the title and the line; their texts stay for what reads them, hidden from a screen reader.
+                if (titleContent != null) Box(Modifier.part("tab-title").fillMaxWidth().clearAndSetSemantics { text = AnnotatedString(title); hideFromAccessibility() }) { titleContent() }
+                else Text(rememberTitleText(drawnTitle), Modifier.part("tab-title").fillMaxWidth().semantics { hideFromAccessibility() }, style = type.body.naturalLines(), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (subtitle != null) Text(subtitle, Modifier.part("tab-status").fillMaxWidth()
+                    .then(if (subtitleSaid != null) Modifier.clearAndSetSemantics { text = AnnotatedString(subtitleSaid); hideFromAccessibility() }
+                        else Modifier.semantics { hideFromAccessibility() }), style = type.caption.naturalLines(), color = c.secondary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (trailing != null) trailing()
         }
-        if (trailing != null) trailing()
+        PressMark(presses, Capsule)
     }
+}
+
+/**
+ * What a press shows in a tab's row (its ripple), over the row's parts and cut to its [shape]. The row itself cuts nothing: a waiting tab's
+ * icon jumps up to the row's top, where the round corners would take a part of it and of its dot.
+ */
+@Composable
+internal fun BoxScope.PressMark(presses: MutableInteractionSource, shape: Shape) {
+    Box(Modifier.matchParentSize().clip(shape).indication(presses, LocalIndication.current))
 }

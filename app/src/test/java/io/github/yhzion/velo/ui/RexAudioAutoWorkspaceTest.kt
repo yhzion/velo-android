@@ -399,6 +399,8 @@ class RexAudioAutoWorkspaceTest {
         }
         inWorkspace { app, conn ->
             waitFor { starts("speaker") == 1 }
+            // The refusal comes from the stream's worker, in real time: the clock below does not wait for it.
+            waitFor { conn.error != null }
             // In the same session the block is not taken back, however long passes.
             pass(2_000)
             assertEquals(1, starts("speaker"))

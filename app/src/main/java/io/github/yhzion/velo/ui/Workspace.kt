@@ -635,22 +635,28 @@ internal fun Workspace(
     fun dismissCloseNotice(it: ClosedNotice<HostConnection>) {
         if (closeNotice === it) closeNotice = null
     }
-    fun askToClose(target: CloseTarget) {
-        if (closeQuestion(conn.state, target) != null) confirm = Confirm(conn, target)
+    /**
+     * Close [target] on [c] as Confirm before closing says ([closeAsks], #1333): at once, or once its question is
+     * answered. Every control that closes a pane, a tab or a session comes through here, and a card lifted away in the
+     * overview through [closeFlownTab]. What cannot be closed now ([closeQuestion]) is neither asked about nor sent.
+     */
+    fun closeOrAsk(c: HostConnection, target: CloseTarget) {
+        if (closeQuestion(c.state, target) == null) return
+        if (closeAsks(s.confirmClose, c.state, target, c.activityReadState)) confirm = Confirm(c, target) else close(c, target)
     }
-    fun askToClosePane(block: String) = askToClose(CloseTarget.Pane(block))
-    fun askToCloseFromPaneMenu(block: String) {
+    fun closePane(block: String) = closeOrAsk(conn, CloseTarget.Pane(block))
+    fun closeFromPaneMenu(block: String) {
         val current = conn.state
         val session = current.session
         val tab = current.windows.firstOrNull { tabBlocks(it).singleOrNull() == block }
         // The only pane of a session's only tab may close the session ([tabCloseTarget], Session on last tab closed).
-        if (session != null && tab != null) askToClose(tabCloseTarget(current, session, tab.id, s.lastTabClose).takeIf { it is CloseTarget.Session }
+        if (session != null && tab != null) closeOrAsk(conn, tabCloseTarget(current, session, tab.id, s.lastTabClose).takeIf { it is CloseTarget.Session }
             ?: CloseTarget.LastPane(session, tab.id, block))
-        else askToClosePane(block)
+        else closePane(block)
     }
-    /** Close Other Panes of [block]'s tab [tab] in the shown session, after asking ([closeOtherPanesQuestion]). */
-    fun askToCloseOtherPanes(tab: String, block: String) {
-        conn.state.session?.let { askToClose(CloseTarget.OtherPanes(it, tab, block)) }
+    /** Close Other Panes of [block]'s tab [tab] in the shown session ([closeOtherPanesQuestion]). */
+    fun closeOtherPanes(tab: String, block: String) {
+        conn.state.session?.let { closeOrAsk(conn, CloseTarget.OtherPanes(it, tab, block)) }
     }
 
     /**
@@ -661,18 +667,11 @@ internal fun Workspace(
         tabStep(sessionTabOrder(c.state, session), tab, forward)?.let { c.moveTab(session, it) }
     }
 
-    /**
-     * Close a tab: at once when it is known to hold only a shell with nothing unread, else after asking ([closeTabQuestion]).
-     * A session's last tab with Session on last tab closed at Close asks to close its session instead ([tabCloseTarget]).
-     */
-    fun closeTab(c: HostConnection, row: TabRow) {
-        val target = tabCloseTarget(c.state, row.session, row.tab, s.lastTabClose)
-        if (target is CloseTarget.Tab && closeTabQuestion(row, c.activityReadState, c.connected) == null) close(c, target) else confirm = Confirm(c, target)
-    }
+    /** Close a tab, or its session when it is that session's last tab and Session on last tab closed says so ([tabCloseTarget]). */
+    fun closeTab(c: HostConnection, row: TabRow) = closeOrAsk(c, tabCloseTarget(c.state, row.session, row.tab, s.lastTabClose))
     /**
      * A card of the overview was lifted away and is out of sight (#216): its tab closes as by every
-     * other close control, unasked when it holds only a shell with nothing unread, else after asking
-     * ([closeTabQuestion]), or as its session's last tab after the session's question ([tabCloseTarget]). When nothing
+     * other close control ([closeTab]), asked about where they ask ([closeAsks]). When nothing
      * closes, the card comes back.
      */
     fun closeFlownTab(id: String) {
@@ -680,13 +679,13 @@ internal fun Workspace(
         val row = session?.let { tabOf(conn.state, it, id) }
         if (row == null || !conn.connected) return overview.flownAway(id, closed = false)
         val target = tabCloseTarget(conn.state, row.session, row.tab, s.lastTabClose)
-        if (target is CloseTarget.Tab && closeTabQuestion(row, conn.activityReadState, conn.connected) == null) {
+        fun asks() = closeAsks(s.confirmClose, conn.state, target, conn.activityReadState)
+        if (!asks()) {
             // Nobody is asked: the close goes once the card is out of sight.
             overview.closeLater(id, row.name) {
                 // Asked again when it is sent: meanwhile a program may have started in the tab, or it became the last one.
-                val now = tabOf(conn.state, row.session, id)
-                if (!conn.connected || now == null || tabCloseTarget(conn.state, row.session, id, s.lastTabClose) != target ||
-                    closeTabQuestion(now, conn.activityReadState, true) != null) false
+                if (!conn.connected || tabOf(conn.state, row.session, id) == null ||
+                    tabCloseTarget(conn.state, row.session, id, s.lastTabClose) != target || asks()) false
                 else {
                     close(conn, target)
                     true
@@ -758,7 +757,7 @@ internal fun Workspace(
         stripRemote(remote)?.let(app::connectionOf)?.let { rename(it, RenameTarget.OfSession(chip.id)) }
     })
     val closeChipNow by rememberUpdatedState({ remote: StripRemote, chip: SessionChip ->
-        stripRemote(remote)?.let(app::connectionOf)?.let { confirm = Confirm(it, CloseTarget.Session(chip.id)) }
+        stripRemote(remote)?.let(app::connectionOf)?.let { closeOrAsk(it, CloseTarget.Session(chip.id)) }
     })
     // Remembered, with the actions read through their current state as [paneHandles] are: the stage and the
     // strip see the same object whenever the workspace runs again, and can skip (#335).
@@ -1360,7 +1359,7 @@ internal fun Workspace(
                 tabStarts = { remote -> app.store.tabStarts(remote.id) },
                 newTabWith = { remote, session, start -> showing { on(remote) { it.op("newWindow", *newTabWithArgs(session, start)) } }() },
                 renameSession = { remote, group -> app.connectionOf(remote)?.let { rename(it, RenameTarget.OfSession(group.id)) } },
-                closeSession = { remote, group -> app.connectionOf(remote)?.let { confirm = Confirm(it, CloseTarget.Session(group.id)) } },
+                closeSession = { remote, group -> app.connectionOf(remote)?.let { closeOrAsk(it, CloseTarget.Session(group.id)) } },
                 // The row's remote becomes the active one; while it is down its tab cannot be selected,
                 // so nothing is asked and the sidebar that covers the panes stays: nothing changed under it.
                 selectTab = { remote, row ->
@@ -1386,7 +1385,7 @@ internal fun Workspace(
                 moveTab = { remote, row, forward -> app.connectionOf(remote)?.let { moveTabOnePlace(it, row.session, row.tab, forward) } },
                 transferTab = { remote, row -> app.connectionOf(remote)?.let { transferring = TabTransfer(remote, it, row) } },
                 closeTab = { remote, row -> app.connectionOf(remote)?.let { closeTab(it, row) } },
-                closeOtherTabs = { remote, row -> app.connectionOf(remote)?.let { confirm = Confirm(it, CloseTarget.OtherTabs(row.session, row.tab)) } },
+                closeOtherTabs = { remote, row -> app.connectionOf(remote)?.let { closeOrAsk(it, CloseTarget.OtherTabs(row.session, row.tab)) } },
                 toggleDock = ::toggleDock,
                 changeRemoteIcon = { remote, icon -> app.setRemoteIcon(remote.id, icon) },
                 disconnectRemote = { remote -> app.disconnectRemote(remote.id) },
@@ -1414,7 +1413,7 @@ internal fun Workspace(
                     }
                 } else null,
                 // The folds are the app's: they outlive the sidebar's closing, and a restart (#668).
-                state = remember(s) { SidebarState(s.sidebarFolds) })
+                state = remember(s) { SidebarState(s.sidebarFolds) }, made = app.madeSession)
             if (!covers) Spacer(Modifier.width(gap))
         }
         if (!panesHidden) Box(paneColumnSlot()) {
@@ -1661,7 +1660,7 @@ internal fun Workspace(
                         PaneMenu(window, b, onDismiss = { menuFor = null }, conn = conn,
                             onCopyMode = { copyModeFor = it },
                             onAutoSplit = ::autoSplit, onFind = ::openSearch, onNotifications = ::editAlerts, onCompose = ::openComposer,
-                            onClose = ::askToCloseFromPaneMenu, onCloseOthers = ::askToCloseOtherPanes, showing = ::showing, keyboard = true, onMoveToTab = ::pickPlaceFor, onMoveToNewTab = ::moveToNewTab,
+                            onClose = ::closeFromPaneMenu, onCloseOthers = ::closeOtherPanes, showing = ::showing, keyboard = true, onMoveToTab = ::pickPlaceFor, onMoveToNewTab = ::moveToNewTab,
                             beforePaste = input::finishCompositionBeforePaste, onForwardPort = ::forwardPortFor, onRename = ::renamePane)
                     }
                 }
@@ -1908,7 +1907,7 @@ internal fun Workspace(
                     PaneMenu(window, railTarget ?: focused, onDismiss = { railMenuFor = null }, conn = conn,
                         onCopyMode = { copyModeFor = it },
                         onAutoSplit = ::autoSplit, onFind = ::openSearch, onNotifications = ::editAlerts, onCompose = ::openComposer,
-                        onClose = ::askToCloseFromPaneMenu, onCloseOthers = ::askToCloseOtherPanes, showing = ::showing, expanded = railTarget != null, onMoveToTab = ::pickPlaceFor,
+                        onClose = ::closeFromPaneMenu, onCloseOthers = ::closeOtherPanes, showing = ::showing, expanded = railTarget != null, onMoveToTab = ::pickPlaceFor,
                         onMoveToNewTab = ::moveToNewTab, beforePaste = input::finishCompositionBeforePaste, onForwardPort = ::forwardPortFor, onRename = ::renamePane)
                 }
             },
@@ -2044,9 +2043,9 @@ internal fun Workspace(
                 PaletteAction.MoveTabForward -> tab?.let { moveTabOnePlace(conn, it.session, it.tab, true) }
                 PaletteAction.MoveTabBackward -> tab?.let { moveTabOnePlace(conn, it.session, it.tab, false) }
                 PaletteAction.CloseTab -> tab?.let { closeTab(conn, it) }
-                PaletteAction.CloseSession -> session?.let { confirm = Confirm(conn, CloseTarget.Session(it)) }
+                PaletteAction.CloseSession -> session?.let { closeOrAsk(conn, CloseTarget.Session(it)) }
                 is PaneSplit -> pane?.let { target ->
-                    runPaneLayoutAction(action, target, conn::op, ::askToClosePane) {
+                    runPaneLayoutAction(action, target, conn::op, ::closePane) {
                         autoSplitIme = terminalImeOccupiedSpace
                         autoSplitTarget = it
                     }
@@ -2059,17 +2058,17 @@ internal fun Workspace(
                         units.hasTiledPane -> PaneAction.Dock
                         else -> PaneAction.RestoreInNewTab
                     }
-                    runPaneLayoutAction(paneAction, it, conn::op, ::askToClosePane, ::autoSplit)
+                    runPaneLayoutAction(paneAction, it, conn::op, ::closePane, ::autoSplit)
                 }
                 PaletteAction.Minimize -> pane?.let {
-                    runPaneLayoutAction(PaneAction.Minimize, it, conn::op, ::askToClosePane, ::autoSplit)
+                    runPaneLayoutAction(PaneAction.Minimize, it, conn::op, ::closePane, ::autoSplit)
                 }
                 PaletteAction.MinimizeAll -> window?.let { w ->
                     floatingToggle(w)?.let { minimize -> conn.op("minimizeFloating", "window" to w.id, "minimize" to minimize) }
                 }
                 is PaletteAction.MoveCapsules -> s.saveCapsuleCorner(action.corner)
                 is PaletteAction.MovePane -> pane?.let { movePaneToward(it, action.direction) }
-                PaletteAction.ClosePane -> pane?.let(::askToClosePane)
+                PaletteAction.ClosePane -> pane?.let(::closePane)
                 PaletteAction.UndoClose -> undo?.let(::undoClose)
                 PaletteAction.InsertPhoto, PaletteAction.InsertFile -> insert(insertMime(action), session, pane)
                 PaletteAction.UploadToShellFolder -> session?.let { s -> pane?.let { openShellUpload(s, it) } }
@@ -2162,7 +2161,7 @@ internal fun Workspace(
 
     confirm?.let { c ->
         // The question is what closing would end now, not at the tap; an unavailable target ends the dialog.
-        val question = closeQuestion(c.conn.state, c.target) { unreadOutput(it, c.conn.activityReadState, c.conn.connected) }
+        val question = closeQuestion(c.conn.state, c.target) { unreadOutput(it, c.conn.activityReadState) }
         if (question == null) LaunchedEffect(c) { if (confirm === c) confirm = null }
         else ConfirmDialog(question, when (c.target) {
             is CloseTarget.Pane -> "Close Pane"

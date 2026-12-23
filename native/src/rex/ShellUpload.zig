@@ -483,7 +483,7 @@ fn literalText(text: []const u8) bool {
 /// a server) has its own name and is no prompt, whatever runs in front of it.
 const shells = [_][]const u8{ "ash", "bash", "csh", "dash", "elvish", "fish", "ksh", "mksh", "nu", "sh", "tcsh", "xonsh", "yash", "zsh" };
 
-fn knownShell(name: []const u8) bool {
+pub fn knownShell(name: []const u8) bool {
     for (shells) |shell| if (std.mem.eql(u8, name, shell)) return true;
     return false;
 }

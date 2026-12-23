@@ -137,6 +137,20 @@ class RexBlocksTest {
         }
     }
 
+    /**
+     * Waits until all but [running] runs have ended and their answers were taken on the main thread. The stand-in for the
+     * core drops a run while its worker still has to post the answer, so the worker's thread must have ended too: a busy
+     * machine can stop it in between. No clock moves here but the main thread's own.
+     */
+    private fun answered(running: Int = 0, runs: Int? = null) {
+        compose.waitUntil(10000) {
+            val workers = Thread.getAllStackTraces().keys.count { it.name == "rex-block" }
+            val ended = workers == running && ShadowVeloCore.rexRunning.size == running && (runs == null || ShadowVeloCore.rexRuns.size == runs)
+            shadowOf(Looper.getMainLooper()).idle()
+            ended
+        }
+    }
+
     @Test
     fun aSpeakerOnlyHostOffersNoCaptureAndStartSpeakerSendsTheServerRequestRatherThanPlayback() {
         open("""{"speaker":true,"foreign":true}""")
@@ -176,10 +190,7 @@ class RexBlocksTest {
 
         // The native worker returned (rexRunning), not only given up its token: nothing starts again by itself.
         fun released(runs: Int) {
-            compose.waitUntil(5000) {
-                shadowOf(Looper.getMainLooper()).idle()
-                ShadowVeloCore.rexRuns.size == runs && ShadowVeloCore.rexRunning.isEmpty()
-            }
+            answered(runs = runs)
         }
 
         fun quiet() {
@@ -233,12 +244,12 @@ class RexBlocksTest {
         // The page goes: the microphone stops with it, the speaker goes on.
         compose.onNodeWithText("Back").performClick()
         waitFor("Rex Blocks")
-        compose.waitUntil(5000) { shadowOf(Looper.getMainLooper()).idle(); ShadowVeloCore.rexRunning.size == 1 }
+        answered(running = 1)
         compose.onNodeWithText("Rex Audio…").performScrollTo().performClick()
         waitFor("Stop speaker")
         compose.onNodeWithText("Start microphone").assertIsEnabled()
         compose.onNodeWithText("Stop speaker").performScrollTo().performClick()
-        compose.waitUntil(5000) { shadowOf(Looper.getMainLooper()).idle(); ShadowVeloCore.rexRunning.isEmpty() }
+        answered()
         assertEquals(3, ShadowVeloCore.rexRuns.size)
     }
 
@@ -528,6 +539,8 @@ class RexBlocksTest {
         val before = asks.size
         compose.onNodeWithText("Open").performClick()
         compose.waitUntil(5000) { shadowOf(Looper.getMainLooper()).idle(); asks.size > before }
+        // The answer ends the page's wait: Open takes no tap before it.
+        answered()
         assertEquals(before + 1, asks.size)
         return Json.parseToJsonElement(asks.last().removePrefix("s:")).jsonObject.getValue("path").jsonPrimitive.content
     }
@@ -846,10 +859,7 @@ class RexBlocksTest {
         compose.waitForIdle()
         assertEquals(listOf(Triple(token, 7L, "")), ShadowVeloCore.rexSteps)
         compose.onNodeWithText("Back").performClick()
-        compose.waitUntil(5000) {
-            shadowOf(Looper.getMainLooper()).idle()
-            ShadowVeloCore.rexRuns.size == 2 && ShadowVeloCore.rexRunning.isEmpty()
-        }
+        answered(runs = 2)
     }
 
     @Test
@@ -873,10 +883,7 @@ class RexBlocksTest {
         compose.onNodeWithText("Close").assertDoesNotExist()
         compose.onAllNodesWithText("Changing steps updates this guide for everyone viewing it.").assertCountEquals(0)
         compose.onNodeWithText("Back").performClick()
-        compose.waitUntil(5000) {
-            shadowOf(Looper.getMainLooper()).idle()
-            ShadowVeloCore.rexRuns.size == 2 && ShadowVeloCore.rexRunning.isEmpty()
-        }
+        answered(runs = 2)
     }
 
     @Test
@@ -984,14 +991,13 @@ class RexBlocksTest {
         ShadowVeloCore.rexScopeEndsHeld = false
         ShadowVeloCore.rexScope = 20L
         waitFor("connection changed")
+        // The page says so as it stops the run; its Start is back once the run has answered.
+        answered()
         compose.onNodeWithText("Start").assertIsNotEnabled()
         compose.onAllNodesWithText("Remote 127.0.0.1:8080 → phone 127.0.0.1:9090").assertCountEquals(0)
         compose.onNodeWithText("Back").performClick()
         waitFor("Rex Blocks")
-        compose.waitUntil(5000) {
-            shadowOf(Looper.getMainLooper()).idle()
-            ShadowVeloCore.rexRunning.isEmpty()
-        }
+        answered()
         assertEquals(listOf("s:{\"action\":\"listen\",\"remote\":8080,\"phone\":9090}"), asks.drop(1))
     }
 
@@ -1093,10 +1099,7 @@ class RexBlocksTest {
         compose.onNodeWithText("Close").assertDoesNotExist()
         compose.onAllNodesWithText("Changing steps updates this guide for everyone viewing it.").assertCountEquals(0)
         compose.onNodeWithText("Back").performClick()
-        compose.waitUntil(5000) {
-            shadowOf(Looper.getMainLooper()).idle()
-            ShadowVeloCore.rexRuns.size == 2 && ShadowVeloCore.rexRunning.isEmpty()
-        }
+        answered(runs = 2)
     }
 
     @Test
@@ -1145,10 +1148,7 @@ class RexBlocksTest {
         compose.onNodeWithText("Stop speaker").assertIsEnabled()
         assertEquals(1, ShadowVeloCore.rexRunning.size)
         compose.onNodeWithText("Stop speaker").performScrollTo().performClick()
-        compose.waitUntil(5000) {
-            shadowOf(Looper.getMainLooper()).idle()
-            ShadowVeloCore.rexRunning.isEmpty()
-        }
+        answered()
         waitFor("Start speaker")
         // The replaced scope starts nothing more from this dialog, and says why first.
         compose.onNodeWithText("Start speaker").performScrollTo().performClick()
@@ -1235,7 +1235,7 @@ class RexBlocksTest {
     /**
      * Gives the main thread its turn and a frame, until the page shows that the run the core ended has
      * ended: at most [frames] frames, fewer than the watch's wait from the look the test holds after. The
-     * worker posts its answer to the main thread once it has returned.
+     * worker has posted its answer to the main thread by then ([answered]).
      */
     private fun drawEnded(frames: Int, ended: () -> Boolean) {
         repeat(frames) {
@@ -1264,7 +1264,7 @@ class RexBlocksTest {
         val seen = looks
         try {
             ShadowVeloCore.rexScope = 20L
-            compose.waitUntil(5000) { shadowOf(Looper.getMainLooper()).idle(); ShadowVeloCore.rexRunning.isEmpty() }
+            answered()
             drawEnded(8) {
                 compose.onAllNodesWithText("Stop").fetchSemanticsNodes(atLeastOneRootRequired = false).isEmpty()
             }

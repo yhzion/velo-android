@@ -223,6 +223,17 @@ internal class ActivityReadState(
             reportedAgent = if (result.target.block != row.block) TabAgent.from(result.agent) else null)
     }
 
+    /**
+     * The states of the reports the app shows for the pane [target], seen or not (Confirm before closing, #1333): of
+     * "working", "blocked", "done" and "error", what its records say and what the state's snapshot of it, [activity],
+     * does. A cleared or an idle report, and a state the app does not know, is none. Null when nothing is known of its
+     * reports: it has no records yet, and the state does not describe it.
+     */
+    fun reports(target: PaneAddress, activity: String?): Set<String>? {
+        val latest = records[target]?.values?.map { it.record.state } ?: if (activity == null) return null else emptyList()
+        return (latest + listOfNotNull(activity)).intersect(badgeStates + "working")
+    }
+
     /** The pane whose report the tile draws with the tab's report [report]: none while it is idle with no mark. */
     private fun drawnBlock(report: TileReport) = report.block.takeIf { report.mark != null || report.activity != "idle" }
 

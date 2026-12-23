@@ -32,7 +32,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Settings › Interface › Undo Close › Undo Close lasts (#793): with Rex's range and a
+ * Settings › Interface › Closing › Undo Close lasts (#793): with Rex's range and a
  * minute picked until the person picks another. Each pick is kept, and every remote's core hears it
  * (`setting{undoCloseSecs}`), with 0 for Off.
  */

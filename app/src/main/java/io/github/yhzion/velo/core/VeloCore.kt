@@ -72,6 +72,12 @@ object VeloCore {
      * off 2). A pure rule that needs no core: use it through io.github.yhzion.velo.ui's NativeTabSwipeRules.
      */
     @JvmStatic external fun tabSwipe(shown: Boolean, fromPx: Float, toPx: Float, revealPx: Float, widthPx: Float): Int
+    /**
+     * Whether [path] is a full path, the only form of a folder a server starts a session in: from the root, or from a
+     * Windows drive's (`fullPath` in `native/src/rex/model.zig`, #1335). A pure rule that needs no core: the settings
+     * ask it through [io.github.yhzion.velo.ui.SettingsHost.fullPath].
+     */
+    @JvmStatic external fun fullPath(path: String): Boolean
     // The key bar's Arrows key (`native/src/input/ArrowStick.zig`, #669): a pure rule that needs no core. Use it through
     // io.github.yhzion.velo.ui's NativeArrowStickRules, which reads the Long it crosses as (`ArrowStick.pack`).
     /**

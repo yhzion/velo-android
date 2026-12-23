@@ -213,7 +213,7 @@ class SidebarActions(
     val selectSession: (Remote, session: String) -> Unit,
     val newTab: (Remote, session: String) -> Unit,
     val renameSession: (Remote, SessionGroup) -> Unit,
-    /** "Close Session": always asks first. */
+    /** "Close Session": asked about first or not, as Confirm before closing says ([closeAsks]). */
     val closeSession: (Remote, SessionGroup) -> Unit,
     // Tab: its row.
     val selectTab: (Remote, TabRow) -> Unit,
@@ -221,11 +221,11 @@ class SidebarActions(
     /** "Move Tab Forward" (one place toward the end of its session) or "Move Tab Backward". */
     val moveTab: (Remote, TabRow, forward: Boolean) -> Unit,
     /**
-     * Close the tab: at once when it is known to hold only a shell with nothing unread, else after asking ([closeTabQuestion]).
-     * A session's last tab with Session on last tab closed at Close asks to close its session instead ([tabCloseTarget]).
+     * Close the tab, asked about first or not, as Confirm before closing says ([closeAsks]).
+     * A session's last tab with Session on last tab closed at Close closes its session instead ([tabCloseTarget]).
      */
     val closeTab: (Remote, TabRow) -> Unit,
-    /** "Close Other Tabs": every other tab of the row's session, after asking ([closeOtherTabsQuestion], #663). */
+    /** "Close Other Tabs": every other tab of the row's session, asked about as [closeTab] is ([closeOtherTabsQuestion], #663). */
     val closeOtherTabs: (Remote, TabRow) -> Unit = { _, _ -> },
     /** App: the toolbar's pin, where the window can dock the sidebar. Docks it beside the panes or undocks it ([toggleSidebarDock]). */
     val toggleDock: () -> Unit = {},
@@ -443,6 +443,8 @@ internal fun Sidebar(
     /** The list of remotes and the long press that reorders its sessions (#316), which a scene may hold to lift one. */
     list: LazyListState = rememberLazyListState(),
     drag: RowDrag = remember(list) { RowDrag(list) },
+    /** The session this phone made last, for the list to bring into view (#1332). */
+    made: MadeSession = remember { MadeSession() },
 ) = VeloSurface(VeloTheme.colors.sidebar) {
     val c = VeloTheme.surface
     val context = LocalContext.current
@@ -526,6 +528,9 @@ internal fun Sidebar(
         keepInView(list, itemIndex, row, rules, SESSION_ORDER_HOLD_MS) { list.layoutInfo.viewportEndOffset - band }
         if (keeping === row) keeping = null
     }
+    // The header of a session made on this phone comes into view (#1332).
+    val hold = remember { ListHold() }
+    ShowMadeSession(made, hosts, list, itemIndex, rules, hold, height = with(LocalDensity.current) { 44.bd.roundToPx() }, band, animates(motion))
     // Each change of a remote's sessions: a held order the server's list now shows, or no longer can, goes. A drag goes
     // where the rules would not lift it now (Activity, the filter, the connection), or as a session is made or closed.
     LaunchedEffect(hosts, drag) {
@@ -589,7 +594,7 @@ internal fun Sidebar(
         }
         seen[1] = headRow
         Box {
-            LazyColumn(Modifier.fillMaxSize().rowDrag(drag), state = list, contentPadding = PaddingValues(bottom = VeloTheme.sizes.field + 28.bd)) { indexed(itemIndex) {
+            LazyColumn(Modifier.fillMaxSize().listHold(hold).rowDrag(drag), state = list, contentPadding = PaddingValues(bottom = VeloTheme.sizes.field + 28.bd)) { indexed(itemIndex) {
                 if (headRow) item(key = "head:${folds[0]}", contentType = if (folded) HeadRow.Head else HeadRow.Left) { if (folded) head() }
                 // Activity on: Rex for Mac lists every remote's reporting tabs in one list, by priority (#247).
                 // Reordering the remotes (#317): the sidebar's rows, the removed one in its place. While one is lifted every
