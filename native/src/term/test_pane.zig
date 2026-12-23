@@ -1915,6 +1915,293 @@ test "encodeKey: a text-only key event still goes out as text while mode 9001 is
     try std.testing.expectEqualStrings("", p.encodeKey(&out, 0, 0, 'a', 1));
 }
 
+test "encodeKey: Space, [, / and shifted characters typed without a key keep Ctrl and Alt, as their keys do (#1326)" {
+    const p = try newPane();
+    defer p.destroy();
+    var out: [64]u8 = undefined;
+    const ctrl = Keys.META_CTRL_ON;
+    const alt = Keys.META_ALT_ON | Keys.META_ALT_LEFT_ON;
+
+    // The soft keyboard sends such a character with key code 0. What it types with Ctrl or Alt armed: the legacy
+    // bytes, which go by the character, Kitty's, and the win32 record. The last two are what the character's key
+    // on a US keyboard sends, with Shift for a character that Shift makes on it.
+    const cases = [_]struct { char: u8, meta: i32, legacy: []const u8, kitty: []const u8, win32: []const u8 }{
+        .{ .char = ' ', .meta = ctrl, .legacy = "\x00", .kitty = "\x1b[32;5u", .win32 = "\x1b[32;57;32;1;8;1_" },
+        .{ .char = ' ', .meta = alt, .legacy = "\x1b ", .kitty = "\x1b[32;3u", .win32 = "\x1b[32;57;32;1;2;1_" },
+        .{ .char = '[', .meta = ctrl, .legacy = "\x1b[91;5u", .kitty = "\x1b[91;5u", .win32 = "\x1b[219;26;27;1;8;1_" },
+        .{ .char = '[', .meta = alt, .legacy = "\x1b[", .kitty = "\x1b[91;3u", .win32 = "\x1b[219;26;91;1;2;1_" },
+        .{ .char = '/', .meta = ctrl, .legacy = "\x1f", .kitty = "\x1b[47;5u", .win32 = "\x1b[191;53;0;1;8;1_" },
+        .{ .char = '/', .meta = alt, .legacy = "\x1b/", .kitty = "\x1b[47;3u", .win32 = "\x1b[191;53;47;1;2;1_" },
+        .{ .char = '?', .meta = ctrl, .legacy = "\x7f", .kitty = "\x1b[47;6u", .win32 = "\x1b[191;53;0;1;24;1_" },
+        .{ .char = '?', .meta = alt, .legacy = "\x1b?", .kitty = "\x1b[47;4u", .win32 = "\x1b[191;53;63;1;18;1_" },
+        .{ .char = '{', .meta = ctrl, .legacy = "\x1b[123;5u", .kitty = "\x1b[91;6u", .win32 = "\x1b[219;26;0;1;24;1_" },
+        .{ .char = '!', .meta = ctrl, .legacy = "\x1b[33;5u", .kitty = "\x1b[49;6u", .win32 = "\x1b[49;2;0;1;24;1_" },
+        // Ctrl+@ stays NUL for a program without Kitty's protocol: told with Shift it would be `CSI 64 ; 5 u`.
+        .{ .char = '@', .meta = ctrl, .legacy = "\x00", .kitty = "\x1b[50;6u", .win32 = "\x1b[50;3;0;1;24;1_" },
+    };
+    for (cases) |k| try std.testing.expectEqualStrings(k.legacy, p.encodeKey(&out, 0, k.meta, k.char, 0));
+    p.write("\x1b[>1u");
+    for (cases) |k| try std.testing.expectEqualStrings(k.kitty, p.encodeKey(&out, 0, k.meta, k.char, 0));
+    p.write("\x1b[<u\x1b[?9001h");
+    for (cases) |k| try std.testing.expectEqualStrings(k.win32, p.encodeKey(&out, 0, k.meta, k.char, 0));
+    p.write("\x1b[?9001l");
+
+    // Every other character of a US keyboard: what its key sends with Ctrl on a hardware keyboard, where Android
+    // gives no character.
+    p.write("\x1b[>1u");
+    var by_key: [64]u8 = undefined;
+    for ("0123456789`-=[]\\;',./", ")!@#$%^&*(~_+{}|:\"<>?") |plain, shifted| {
+        var code: i32 = Keys.KEYCODE_0;
+        while (Keys.mapKey(code).unshifted != plain) code += 1;
+        try std.testing.expectEqualStrings(p.encodeKey(&by_key, code, ctrl, 0, 0), p.encodeKey(&out, 0, ctrl, plain, 0));
+        try std.testing.expectEqualStrings(p.encodeKey(&by_key, code, ctrl | Keys.META_SHIFT_ON, 0, 0), p.encodeKey(&out, 0, ctrl, shifted, 0));
+    }
+    p.write("\x1b[<u");
+
+    // A keyboard that types Enter or Tab as a character sends it so too: with a modifier it is the key, in every mode.
+    try std.testing.expectEqualStrings("\x1b[27;5;13~", p.encodeKey(&out, 0, ctrl, '\n', 0));
+    try std.testing.expectEqualStrings("\x1b[27;2;13~", p.encodeKey(&out, 0, Keys.META_SHIFT_ON, '\r', 0));
+    try std.testing.expectEqualStrings("\x1b\t", p.encodeKey(&out, 0, alt, '\t', 0));
+    p.write("\x1b[>1u");
+    try std.testing.expectEqualStrings("\x1b[13;5u", p.encodeKey(&out, 0, ctrl, '\n', 0));
+    try std.testing.expectEqualStrings("\x1b[9;3u", p.encodeKey(&out, 0, alt, '\t', 0));
+    p.write("\x1b[<u");
+
+    // Shift alone made the character: it is typed. Asked for every key as an escape code, it is its key's code.
+    p.write("\x1b[>1u");
+    try std.testing.expectEqualStrings("{", p.encodeKey(&out, 0, Keys.META_SHIFT_ON, '{', 0));
+    p.write("\x1b[<u\x1b[>25u");
+    try std.testing.expectEqualStrings("\x1b[91;2;123u", p.encodeKey(&out, 0, Keys.META_SHIFT_ON, '{', 0));
+    p.write("\x1b[<u");
+
+    // A program that asks for releases gets the key's.
+    p.write("\x1b[>3u");
+    try std.testing.expectEqualStrings("\x1b[32;5u", p.encodeKey(&out, 0, ctrl, ' ', 0));
+    try std.testing.expectEqualStrings("\x1b[32;5:3u", p.encodeKey(&out, 0, ctrl, ' ', 1));
+}
+
+test "encodeKey: a character no US key types keeps Ctrl and Alt under Kitty (#1326)" {
+    const p = try newPane();
+    defer p.destroy();
+    var out: [64]u8 = undefined;
+    const ctrl = Keys.META_CTRL_ON;
+    const alt = Keys.META_ALT_ON | Keys.META_ALT_LEFT_ON;
+
+    try std.testing.expectEqualStrings("\x1b[233;5u", p.encodeKey(&out, 0, ctrl, 'é', 0));
+    try std.testing.expectEqualStrings("\x1b€", p.encodeKey(&out, 0, alt, '€', 0));
+    p.write("\x1b[>3u");
+    try std.testing.expectEqualStrings("\x1b[233;5u", p.encodeKey(&out, 0, ctrl, 'é', 0));
+    try std.testing.expectEqualStrings("\x1b[233;5:3u", p.encodeKey(&out, 0, ctrl, 'é', 1));
+    try std.testing.expectEqualStrings("\x1b[8364;3u", p.encodeKey(&out, 0, alt, '€', 0));
+    try std.testing.expectEqualStrings("\x1b[1089;5u", p.encodeKey(&out, 0, ctrl, 'с', 0)); // Cyrillic
+    try std.testing.expectEqualStrings("\x1b[233;9u", p.encodeKey(&out, 0, Keys.META_META_ON, 'é', 0));
+    p.write("\x1b[<u");
+    // What is no character stands for nothing.
+    for ([_]u32{ 0, 0x1F, 0x7F, 0x9F, 0xD800, 0xDFFF, 0x110000, Keys.COMBINING_ACCENT, 0xFFFFFFFF }) |none| {
+        try std.testing.expectEqual(null, Keys.chordOf(none, ctrl));
+    }
+    // A win32 record names a key: such a character goes as text, as it did.
+    p.write("\x1b[?9001h");
+    try std.testing.expectEqualStrings("é", p.encodeKey(&out, 0, ctrl, 'é', 0));
+}
+
+test "encodeKey: letters, composed text and text without a modifier are as they were (#1326)" {
+    const p = try newPane();
+    defer p.destroy();
+    var out: [64]u8 = undefined;
+    const ctrl = Keys.META_CTRL_ON;
+    const key_c = Keys.KEYCODE_A + 2;
+
+    // A letter brings its key code. Its case tells the program no Shift.
+    try std.testing.expectEqualStrings("\x03", p.encodeKey(&out, key_c, ctrl, 'c', 0));
+    // Legacy tells Alt with any character, one that an input method composes too.
+    try std.testing.expectEqualStrings("\x1b한", p.encodeKey(&out, 0, Keys.META_ALT_ON, '한', 0));
+    p.write("\x1b[>1u");
+    try std.testing.expectEqualStrings("\x1b[99;5u", p.encodeKey(&out, key_c, ctrl, 'c', 0));
+    try std.testing.expectEqualStrings("\x1b[99;5u", p.encodeKey(&out, key_c, ctrl, 'C', 0));
+    // What an input method composes is text with a modifier armed too: Hangul, kana, bopomofo and Han.
+    for ([_][]const u8{ "한", "ㅎ", "\u{1112}", "\u{A960}", "\u{D7B0}", "\u{FFA1}", "か", "ボ", "ㇰ", "\u{FF76}", "ㄅ", "ㆠ", "漢", "㐀", "⺀", "\u{F900}", "𠀀", "々", "〆", "〇", "〡", "〩", "〸", "〻" }) |text| {
+        const char = try std.unicode.utf8Decode(text);
+        try std.testing.expectEqualStrings(text, p.encodeKey(&out, 0, ctrl, char, 0));
+    }
+    p.write("\x1b[<u");
+    // Asked for every key as an escape code: text without a modifier, and a letter that Shift alone made, are text.
+    p.write("\x1b[>25u");
+    try std.testing.expectEqualStrings(" ", p.encodeKey(&out, 0, 0, ' ', 0));
+    try std.testing.expectEqualStrings("é", p.encodeKey(&out, 0, 0, 'é', 0));
+    try std.testing.expectEqualStrings("É", p.encodeKey(&out, 0, Keys.META_SHIFT_ON, 'É', 0));
+}
+
+test "encodeKey: a character typed with AltGr goes alone, and right Alt that types none stays Alt (#1327)" {
+    const p = try newPane();
+    defer p.destroy();
+    var out: [64]u8 = undefined;
+    const alt_gr = Keys.META_ALT_ON | Keys.META_ALT_RIGHT_ON;
+    const left_alt = Keys.META_ALT_ON | Keys.META_ALT_LEFT_ON;
+    const key_c = Keys.KEYCODE_A + 2;
+    const key_e = Keys.KEYCODE_A + 4;
+    const dead_tilde = Keys.COMBINING_ACCENT | 0x02DC;
+
+    // AZERTY: AltGr+0 is @, AltGr+E is €. The program gets the character, without ESC.
+    try std.testing.expectEqualStrings("@", p.encodeKey(&out, Keys.KEYCODE_0, alt_gr, '@', 0));
+    try std.testing.expectEqualStrings("€", p.encodeKey(&out, key_e, alt_gr, '€', 0));
+    try std.testing.expectEqualStrings("@", p.encodeKey(&out, Keys.KEYCODE_0, alt_gr, '@', 2));
+    try std.testing.expectEqualStrings("É", p.encodeKey(&out, key_e, alt_gr | Keys.META_SHIFT_ON, 'É', 0));
+    // The Russian layout names - for right Alt too, to be typed among the Latin letters that AltGr types there.
+    try std.testing.expectEqualStrings("-", p.encodeKey(&out, Keys.KEYCODE_MINUS, alt_gr, '-', 0));
+    // A US layout names nothing for right Alt, and Android gives no character: it stays Alt.
+    try std.testing.expectEqualStrings("\x1b0", p.encodeKey(&out, Keys.KEYCODE_0, alt_gr, 0, 0));
+    // Left Alt stays Alt, with a character of its own too (Android's Generic layout: Alt+C is ç), and beside right Alt.
+    try std.testing.expectEqualStrings("\x1bç", p.encodeKey(&out, key_c, left_alt, 'ç', 0));
+    try std.testing.expectEqualStrings("\x1bç", p.encodeKey(&out, key_c, left_alt | alt_gr, 'ç', 0));
+    // With Ctrl held Android gives no character: the key goes with both. A layout that names one leaves Ctrl with it.
+    try std.testing.expectEqualStrings("\x1b0", p.encodeKey(&out, Keys.KEYCODE_0, alt_gr | Keys.META_CTRL_ON, 0, 0));
+    try std.testing.expectEqualStrings("\x00", p.encodeKey(&out, Keys.KEYCODE_0, alt_gr | Keys.META_CTRL_ON, '@', 0));
+    // A dead key typed with AltGr still types nothing by itself.
+    try std.testing.expectEqualStrings("", p.encodeKey(&out, Keys.KEYCODE_0 + 2, alt_gr, dead_tilde, 0));
+
+    // modifyOtherKeys 2 tells every modifier it is given.
+    p.write("\x1b[>4;2m");
+    try std.testing.expectEqualStrings("@", p.encodeKey(&out, Keys.KEYCODE_0, alt_gr, '@', 0));
+    p.write("\x1b[>4;0m");
+
+    // Kitty: typed as text. The release tells no Alt either, whether AltGr is still held or was let go first.
+    p.write("\x1b[>3u");
+    try std.testing.expectEqualStrings("@", p.encodeKey(&out, Keys.KEYCODE_0, alt_gr, '@', 0));
+    try std.testing.expectEqualStrings("€", p.encodeKey(&out, key_e, alt_gr, '€', 0));
+    try std.testing.expectEqualStrings("@", p.encodeKey(&out, Keys.KEYCODE_0, alt_gr, '@', 2));
+    try std.testing.expectEqualStrings("\x1b[48;1:3u", p.encodeKey(&out, Keys.KEYCODE_0, alt_gr, '@', 1));
+    try std.testing.expectEqualStrings("\x1b[48;1:3u", p.encodeKey(&out, Keys.KEYCODE_0, 0, 'à', 1));
+    // A Shift held with AltGr is still told there.
+    try std.testing.expectEqualStrings("\x1b[101;2:3u", p.encodeKey(&out, key_e, alt_gr | Keys.META_SHIFT_ON, 'É', 1));
+    try std.testing.expectEqualStrings("\x1b[48;3u", p.encodeKey(&out, Keys.KEYCODE_0, alt_gr, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[99;3u", p.encodeKey(&out, key_c, left_alt, 'ç', 0));
+    try std.testing.expectEqualStrings("\x1b[48;7u", p.encodeKey(&out, Keys.KEYCODE_0, alt_gr | Keys.META_CTRL_ON, 0, 0));
+    try std.testing.expectEqualStrings("\x1b[48;5u", p.encodeKey(&out, Keys.KEYCODE_0, alt_gr | Keys.META_CTRL_ON, '@', 0));
+    p.write("\x1b[<u");
+    // Asked for every key as an escape code, with its text.
+    p.write("\x1b[>25u");
+    try std.testing.expectEqualStrings("\x1b[48;;64u", p.encodeKey(&out, Keys.KEYCODE_0, alt_gr, '@', 0));
+    p.write("\x1b[<u");
+
+    // win32: a program reads left Alt with a character as a shortcut, so the record names no Alt.
+    p.write("\x1b[?9001h");
+    try std.testing.expectEqualStrings("\x1b[48;11;64;1;0;1_", p.encodeKey(&out, Keys.KEYCODE_0, alt_gr, '@', 0));
+    try std.testing.expectEqualStrings("\x1b[48;11;48;1;2;1_", p.encodeKey(&out, Keys.KEYCODE_0, alt_gr, 0, 0));
+    try std.testing.expectEqualStrings("", p.encodeKey(&out, Keys.KEYCODE_0 + 2, alt_gr, dead_tilde, 0));
+}
+
+test "encodeKey: a dead key typed with AltGr keeps its Alt, as it types no character (#1327)" {
+    const p = try newPane();
+    defer p.destroy();
+    var out: [64]u8 = undefined;
+    const alt_gr = Keys.META_ALT_ON | Keys.META_ALT_RIGHT_ON;
+    const dead_tilde = Keys.COMBINING_ACCENT | 0x02DC;
+    // French AltGr+2. Without the Alt a program takes the code for a typed accent.
+    p.write("\x1b[>3u");
+    try std.testing.expectEqualStrings("\x1b[771;3u", p.encodeKey(&out, Keys.KEYCODE_0 + 2, alt_gr, dead_tilde, 0));
+    try std.testing.expectEqualStrings("\x1b[771;3:2u", p.encodeKey(&out, Keys.KEYCODE_0 + 2, alt_gr, dead_tilde, 2));
+    try std.testing.expectEqualStrings("\x1b[771;3:3u", p.encodeKey(&out, Keys.KEYCODE_0 + 2, alt_gr, dead_tilde, 1));
+}
+
+test "encodeKey: a capital typed without a key goes by the letter its key types without Shift (#1326)" {
+    const p = try newPane();
+    defer p.destroy();
+    var out: [64]u8 = undefined;
+    const ctrl = Keys.META_CTRL_ON;
+    p.write("\x1b[>1u");
+    try std.testing.expectEqualStrings("\x1b[233;6u", p.encodeKey(&out, 0, ctrl | Keys.META_SHIFT_ON, 'É', 0));
+    try std.testing.expectEqualStrings("\x1b[1089;5u", p.encodeKey(&out, 0, ctrl, 'С', 0)); // Cyrillic
+    p.write("\x1b[<u");
+
+    // Each a capital and its small letter: the ends of every range, and the pairs that keep to no rule.
+    const pairs = [_][2]u21{
+        .{ 'À', 'à' },
+        .{ 'Ö', 'ö' },
+        .{ 'Ø', 'ø' },
+        .{ 'Þ', 'þ' },
+        .{ 'Ā', 'ā' },
+        .{ 'Į', 'į' },
+        .{ 'İ', 'i' },
+        .{ 'Ĳ', 'ĳ' },
+        .{ 'Ķ', 'ķ' },
+        .{ 'Ĺ', 'ĺ' },
+        .{ 'Ň', 'ň' },
+        .{ 'Ŋ', 'ŋ' },
+        .{ 'Ŷ', 'ŷ' },
+        .{ 'Ÿ', 'ÿ' },
+        .{ 'Ź', 'ź' },
+        .{ 'Ž', 'ž' },
+        .{ 'Ά', 'ά' },
+        .{ 'Έ', 'έ' },
+        .{ 'Ί', 'ί' },
+        .{ 'Ό', 'ό' },
+        .{ 'Ύ', 'ύ' },
+        .{ 'Ώ', 'ώ' },
+        .{ 'Α', 'α' },
+        .{ 'Ρ', 'ρ' },
+        .{ 'Σ', 'σ' },
+        .{ 'Ϋ', 'ϋ' },
+        .{ 'Ѐ', 'ѐ' },
+        .{ 'Џ', 'џ' },
+        .{ 'А', 'а' },
+        .{ 'Я', 'я' },
+        .{ 'Ѡ', 'ѡ' },
+        .{ 'Ҁ', 'ҁ' },
+        .{ 'Ҋ', 'ҋ' },
+        .{ 'Ҿ', 'ҿ' },
+        .{ 'Ӏ', 'ӏ' },
+        .{ 'Ӂ', 'ӂ' },
+        .{ 'Ӎ', 'ӎ' },
+        .{ 'Ӑ', 'ӑ' },
+        .{ 'Ԯ', 'ԯ' },
+    };
+    for (pairs) |pair| for (pair) |char| {
+        try std.testing.expectEqual(@as(u32, pair[1]), Keys.chordOf(char, ctrl).?.unshifted);
+    };
+    // No capital: a sign among the letters, and small letters without a pair.
+    for ([_]u21{ '×', '÷', 'ß', 'ı', 'ĸ', 'ŉ', 'ſ', 'ς', '҂', '€' }) |char| {
+        try std.testing.expectEqual(@as(u32, char), Keys.chordOf(char, ctrl).?.unshifted);
+    }
+}
+
+test "encodeKey: a full-width character typed without a key is its ASCII one with Ctrl or Alt (#1326)" {
+    const p = try newPane();
+    defer p.destroy();
+    var out: [64]u8 = undefined;
+    var ascii: [64]u8 = undefined;
+    const ctrl = Keys.META_CTRL_ON;
+    const alt = Keys.META_ALT_ON | Keys.META_ALT_LEFT_ON;
+    // Legacy gets the bytes of the ASCII one: Ctrl+ｃ interrupts.
+    try std.testing.expectEqualStrings("\x03", p.encodeKey(&out, 0, ctrl, 'ｃ', 0));
+    try std.testing.expectEqualStrings("\x03", p.encodeKey(&out, 0, ctrl, 'Ｃ', 0));
+    try std.testing.expectEqualStrings("\x0b", p.encodeKey(&out, 0, ctrl, 'ｋ', 0));
+    try std.testing.expectEqualStrings("\x00", p.encodeKey(&out, 0, ctrl, 0x3000, 0));
+    try std.testing.expectEqualStrings("\x00", p.encodeKey(&out, 0, ctrl, '＠', 0));
+    try std.testing.expectEqualStrings("\x1b[", p.encodeKey(&out, 0, alt, '［', 0));
+    try std.testing.expectEqualStrings("\x1b ", p.encodeKey(&out, 0, alt, 0x3000, 0));
+    // A key that came types what it types.
+    try std.testing.expectEqualStrings("\x1b［", p.encodeKey(&out, Keys.KEYCODE_LEFT_BRACKET, alt, '［', 0));
+
+    for ([_][2][]const u8{ .{ "", "" }, .{ "\x1b[>1u", "\x1b[<u" }, .{ "\x1b[>25u", "\x1b[<u" }, .{ "\x1b[?9001h", "\x1b[?9001l" } }) |mode| {
+        p.write(mode[0]);
+        for ([_]i32{ ctrl, alt }) |meta| {
+            try std.testing.expectEqualStrings(p.encodeKey(&ascii, 0, meta, ' ', 0), p.encodeKey(&out, 0, meta, 0x3000, 0));
+            for (0x21..0x7F) |char| {
+                const wide: u32 = @intCast(char + 0xFEE0);
+                // An ASCII letter brings its key code.
+                const code: i32 = if (std.ascii.isAlphabetic(@intCast(char))) Keys.KEYCODE_A + std.ascii.toLower(@intCast(char)) - 'a' else 0;
+                try std.testing.expectEqualStrings(p.encodeKey(&ascii, code, meta, @intCast(char), 0), p.encodeKey(&out, 0, meta, wide, 0));
+            }
+        }
+        // Without Ctrl or Alt it is the text it is.
+        try std.testing.expectEqualStrings("［", p.encodeKey(&out, 0, 0, '［', 0));
+        try std.testing.expectEqualStrings("［", p.encodeKey(&out, 0, Keys.META_SHIFT_ON, '［', 0));
+        try std.testing.expectEqualStrings("\u{3000}", p.encodeKey(&out, 0, Keys.META_SHIFT_ON, 0x3000, 0));
+        p.write(mode[1]);
+    }
+}
+
 var window_a: u8 = 0;
 var window_b: u8 = 0;
 

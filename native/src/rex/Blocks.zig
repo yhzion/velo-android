@@ -1,6 +1,7 @@
 //! The built-in blocks that can be opened from the session's Rex Blocks dialog.
-//! Only a shell and the browser get windows. Service blocks use the existing control
-//! link, and a single-use ticket and its issuing address never cross into Android.
+//! Only a shell and the browser get windows, and the file viewer a pane beside another. Service
+//! blocks use the existing control link, and a single-use ticket and its issuing address never
+//! cross into Android.
 const std = @import("std");
 const model = @import("model.zig");
 const protocol = @import("protocol.zig");
@@ -17,6 +18,10 @@ const encode = std.json.Stringify.valueAlloc;
 const prefix = "com.superlogical.";
 /// The flavor of the block a reverse forward listens in.
 pub const tunnel_listen = prefix ++ "tunnel.listen";
+/// The flavor of the block that shows one file, from Rex Server 1.1.0-preview.2 on.
+const viewer_flavor = prefix ++ "viewer.file";
+/// The longest label the server takes for a block, in characters.
+const max_label = 128;
 const audio_revision = 40;
 const max_connections = 8;
 
@@ -32,6 +37,7 @@ fn hasTerminalUi(f: Value) bool {
 pub const Catalog = struct {
     shell: bool = false,
     browser: bool = false,
+    viewer: bool = false,
     send: bool = false,
     receive: bool = false,
     guide: bool = false,
@@ -62,6 +68,8 @@ pub const Catalog = struct {
                         c.receive = has(api, "methods", "download_begin");
                     }
                 }
+                if (eq(name, prefix ++ "viewer") and eq(flavor, viewer_flavor) and
+                    revision >= protocol.block_ui_revision and hasTerminalUi(f)) c.viewer = true;
                 if (eq(name, prefix ++ "onboarding") and eq(flavor, prefix ++ "onboarding.onboarding")) {
                     c.guide = has(api, "methods", "state") and has(api, "methods", "set_step") and has(api, "events", "step_changed");
                 }
@@ -81,7 +89,7 @@ pub const Catalog = struct {
     }
 };
 
-pub const Action = enum { catalog, browser, send, receive, guide, listen, microphone, speaker };
+pub const Action = enum { catalog, browser, viewer, send, receive, guide, listen, microphone, speaker };
 const Request = struct {
     action: Action,
     path: []const u8 = "",
@@ -91,6 +99,10 @@ const Request = struct {
     phone: u16 = 0,
     remote: u16 = 0,
     replace: bool = false,
+    /// The pane a file opens beside, and the side of it: the app knows which pane it draws in
+    /// front, and in what size.
+    block: []const u8 = "",
+    side: protocol.SplitDirection = .right,
 };
 
 const Guide = struct {
@@ -382,6 +394,23 @@ pub const Book = struct {
                 }, .{ .emit_null_optional_fields = false }));
                 if (str(get(answer, "window_id")) == null) return error.BadAnswer;
             },
+            // The viewer says in its own pane what it cannot show, so nothing is asked of the file here.
+            .viewer => {
+                if (!validPath(req.path)) return error.BadPath;
+                if (req.block.len == 0) return error.PaneGone;
+                const request_id = core.next_id;
+                const answer = try run.call(a, protocol.methods.newSplit, try encode(core.gpa, .{
+                    .session_id = session,
+                    .anchor_id = req.block,
+                    .direction = protocol.splitAxis(req.side),
+                    .side = protocol.splitSide(req.side),
+                    .idempotency_key = @as([]const u8, &core.createKey()),
+                    .focus = true,
+                    .layout = .{ .block = .{ .flavor = viewer_flavor, .label = fileLabel(req.path), .options = .{ .path = req.path } } },
+                }, .{}));
+                if (model.items(get(answer, "block_ids")).len == 0) return error.BadAnswer;
+                core.splitAnswered(session, request_id, req.block, answer);
+            },
             .send => {
                 if (!upload.plainPath(req.path)) return error.BadPath;
                 if (!req.replace) {
@@ -408,6 +437,16 @@ pub const Book = struct {
 
 fn validPath(path: []const u8) bool {
     return upload.plainPath(path) or eq(path, "~") or (std.mem.startsWith(u8, path, "~/") and upload.plainPath(path[1..]));
+}
+
+/// What the pane that shows `path`, a `validPath`, is called: the file's name, up to the 128
+/// characters a label may have. The root and the home folder have none, and go by their path.
+fn fileLabel(path: []const u8) []const u8 {
+    const slash = std.mem.lastIndexOfScalar(u8, path, '/') orelse return path;
+    const name = path[slash + 1 ..];
+    if (name.len == 0) return path;
+    var it = std.unicode.Utf8View.initUnchecked(name).iterator();
+    return it.peek(max_label);
 }
 
 fn usableName(name: []const u8) bool {
@@ -711,7 +750,7 @@ pub const Run = struct {
     fn walkthrough(self: *Run, a: Allocator) !void {
         const flavor = prefix ++ "onboarding.onboarding";
         for (try self.blocks(a)) |b| {
-            if (eq(str(get(b, "flavor")), flavor) and get(b, "host") == null) {
+            if (eq(str(get(b, "flavor")), flavor) and str(get(b, "host")) == null) {
                 const block = str(get(b, "block_id")) orelse return error.BadAnswer;
                 if (block.len == 0) return error.BadAnswer;
                 self.block = block;
@@ -1216,6 +1255,36 @@ test "Rex Blocks: old connections, unknown creators and missing methods hide uns
         \\{"creators":[{"name":"com.superlogical.fs","flavors":[{"flavor":"com.superlogical.fs.browser"}]}]}
     , .{});
     try testing.expect(!Catalog.read(no_ui, 47).browser);
+}
+
+test "Rex Blocks: the file viewer is offered where the server lists it with a terminal interface (#1331)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const terminal = ",\"ui\":[\"terminal\"]";
+    for ([_]struct { creator: []const u8 = prefix ++ "viewer", state: []const u8 = "", flavor: []const u8 = viewer_flavor, ui: []const u8 = terminal, revision: i64 = protocol.block_ui_revision, offered: bool = false }{
+        .{ .offered = true },
+        .{ .ui = ",\"ui\":[\"map\",\"terminal\"]", .offered = true },
+        .{ .state = ",\"availability\":null", .offered = true },
+        // The interfaces are listed from this revision on.
+        .{ .revision = protocol.block_ui_revision - 1 },
+        .{ .revision = 0 },
+        .{ .ui = "" },
+        .{ .ui = ",\"ui\":[]" },
+        .{ .ui = ",\"ui\":[\"map\"]" },
+        .{ .flavor = prefix ++ "viewer.other" },
+        // Another creator's block of that name is not Rex's viewer, nor is one the file creator lists.
+        .{ .creator = "foreign" },
+        .{ .creator = prefix ++ "fs" },
+        .{ .state = ",\"availability\":{\"state\":\"unavailable\",\"reason\":\"plugin_crashed\"}" },
+        .{ .state = ",\"availability\":{\"state\":\"starting\",\"reason\":\"x\"}" },
+    }) |case| {
+        const text = try std.fmt.allocPrint(a, "{{\"creators\":[{{\"name\":\"{s}\"{s},\"flavors\":[{{\"flavor\":\"{s}\"{s}}}]}}]}}", .{ case.creator, case.state, case.flavor, case.ui });
+        errdefer std.debug.print("{s} at {d}\n", .{ text, case.revision });
+        const catalog = Catalog.read(try std.json.parseFromSliceLeaky(Value, a, text, .{}), case.revision);
+        try testing.expectEqual(Catalog{ .viewer = case.offered }, catalog);
+    }
+    try testing.expectEqual(Catalog{}, Catalog.read(try std.json.parseFromSliceLeaky(Value, a, "{\"creators\":[]}", .{}), protocol.block_ui_revision));
 }
 
 test "Rex Blocks: old and duplicate guide updates cannot rewind the shared step" {

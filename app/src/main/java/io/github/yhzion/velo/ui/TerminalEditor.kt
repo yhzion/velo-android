@@ -204,6 +204,8 @@ internal class TerminalEditorState(
  * A composition of Latin letters goes to the remote as it is typed, through [finish] as the
  * composition's own text ([TerminalEditorState.sent], #18); [latinFinal] is false while the
  * keyboard turns Latin letters into other characters ([keyboardLatinIsFinal]).
+ * What the remote has of a composition is erased with [makeRoom] when other text takes its place, and
+ * with the Backspace [key] when nothing does: that one the person typed, with the armed modifier.
  * An image the keyboard inserts goes to [content] with its flags (#160): true when it was taken.
  */
 internal class TerminalEditor(
@@ -220,6 +222,7 @@ internal class TerminalEditor(
     private val paste: (String) -> Unit = commit,
     private val latinFinal: () -> Boolean = { true },
     private val content: (InputContentInfo, Int) -> Boolean = { _, _ -> false },
+    private val makeRoom: () -> Unit = { key(KeyEvent.KEYCODE_DEL) },
 ) : BaseInputConnection(view, true) {
     private var closed = false
     init { state.attach(this) }
@@ -287,7 +290,9 @@ internal class TerminalEditor(
         // Only while this editor writes at once: an interrupted one defers what it gets. Of a
         // composition the remote has the front of, the key is what was typed after it: the jamo,
         // not the digit taken back (#282), and the letter, not the word streamed before it (#18).
-        if (active() && armedKey(remoteEdit(text.toString(), state.sent).second)) return true
+        // A text that changes what the remote has, as é made of the e taken back, is no key typed after it.
+        val (erase, typed) = remoteEdit(text.toString(), state.sent)
+        if (active() && erase == 0 && armedKey(typed)) return true
         if (!super.setComposingText(text, newCursorPosition)) return false
         follow()
         state.setComposing(this)
@@ -307,10 +312,11 @@ internal class TerminalEditor(
      */
     private fun follow() {
         val erase = state.releaseSent()
+        val replaced = state.preedit.length > state.sent.length
         val rest = if (active()) state.stream(latinFinal) else ""
         if (erase == 0 && rest.isEmpty()) return
         write {
-            repeat(erase) { key(KeyEvent.KEYCODE_DEL) }
+            repeat(erase) { if (replaced) makeRoom() else key(KeyEvent.KEYCODE_DEL) }
             if (rest.isNotEmpty()) finish(rest)
         }
     }
@@ -320,13 +326,14 @@ internal class TerminalEditor(
         if (text != null && text.isEmpty()) state.forgetContext()
         submitTerminalComposition(state.preedit, text, state::clearPreedit, state.sent) { erase, value, whole ->
             write {
-                repeat(erase) { key(KeyEvent.KEYCODE_DEL) }
+                repeat(erase) { if (value.isNotEmpty()) makeRoom() else key(KeyEvent.KEYCODE_DEL) }
                 if (keyboardTextIsPaste(value)) {
                     state.forgetContext()
                     paste(value)
                 } else {
                     val plain = atEnd && plainInput()
-                    if (value.isNotEmpty()) send(value)
+                    // What takes the place of a character is text, no key for a modifier that waits.
+                    if (value.isNotEmpty()) (if (erase > 0 && !plainInput()) finish else send)(value)
                     // The character before the cursor is the last of the whole text, sent now or before.
                     if (plain && whole.isNotEmpty()) state.remember(this, whole) else state.forgetContext()
                 }

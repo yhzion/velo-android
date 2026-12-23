@@ -62,6 +62,9 @@ class LocalForwardsTest {
         assertEquals("The remote is not connected.", forwardFailure(ForwardAnswer.parse("""{"status":"error","code":"NotConnected"}"""), link))
         assertEquals("Velo could not forward localhost:5173 (Timeout).", forwardFailure(ForwardAnswer.parse("""{"status":"error","code":"Timeout"}"""), link))
         assertEquals("Velo could not forward localhost:5173 (unreadable).", forwardFailure(ForwardAnswer.parse(null), link))
+        // A pane of another machine (#1330): the core's own words name no address of it.
+        assertEquals("The pane runs on another machine, and Rex could not forward a port from it.", forwardFailure(ForwardAnswer.parse(
+            """{"status":"error","code":"OtherHost","message":"The pane runs on another machine, and Rex could not forward a port from it."}"""), link))
         assertNull(forwardFailure(ForwardAnswer.parse("""{"status":"ok","port":5173}"""), link))
         assertEquals(5173, ForwardAnswer.parse("""{"status":"ok","port":5173}""").port)
     }
@@ -84,6 +87,53 @@ class LocalForwardsTest {
         assertFalse(hasForward(forwards, loopbackLink("http://localhost:5174/")!!))
         assertFalse(hasForward(forwards, loopbackLink("http://127.0.0.1:5173/")!!))
         assertFalse(hasForward(emptyList(), loopbackLink("http://localhost:5173/")!!))
+    }
+
+    @Test
+    fun onePortOfTwoMachinesHasTwoNamesAndNoneShowsTheServersRecordOfAMachine() {
+        val here = ForwardInfo("block:f", "localhost", 3000, 3000)
+        val there = ForwardInfo("block:g", "localhost", 3000, 41000, rexHost = "host:0199abcd")
+        val further = ForwardInfo("block:h", "localhost", 3000, 41001, rexHost = "host:6f1c1d4e")
+        fun names(vararg forwards: ForwardInfo) = forwards.map { forwardLabel(it, forwards.toList()) }
+        assertEquals(listOf("localhost:3000", "localhost:3000 on another machine"), names(here, there))
+        // Two other machines would read the same, so the phone's port tells them apart.
+        assertEquals(listOf("localhost:3000", "localhost:3000 on another machine (phone port 41000)", "localhost:3000 on another machine (phone port 41001)"),
+            names(here, there, further))
+        // A forward of the server's own machine reads as it did, also beside a sign-in's of the same port.
+        assertEquals(listOf("localhost:3000", "localhost:3000"), names(here, ForwardInfo("block:s", "localhost", 3000, 3000, callbackHost = "::1")))
+        assertEquals("[::1]:3000 on another machine", ForwardInfo("block:g", "::1", 3000, 41000, rexHost = "host:0199abcd").label)
+    }
+
+    @Test
+    fun aForwardOfTheSameAddressOnAnotherMachineIsNotTheLinks() {
+        val link = loopbackLink("http://localhost:5173/")!!
+        val here = ForwardInfo("block:f", "localhost", 5173, 41000, 0)
+        val there = ForwardInfo("block:g", "localhost", 5173, 41001, 0, rexHost = "host:1")
+        assertTrue(hasForward(listOf(here, there), link))
+        assertTrue(hasForward(listOf(here, there), link, rexHost = "host:1"))
+        assertFalse(hasForward(listOf(there), link))
+        assertFalse(hasForward(listOf(here), link, rexHost = "host:1"))
+        assertFalse(hasForward(listOf(there), link, rexHost = "host:2"))
+        // A sign-in's forward is none a tap uses, on that machine as on the server's own.
+        assertFalse(hasForward(listOf(there.copy(callbackHost = "127.0.0.1")), link, rexHost = "host:1"))
+        // Without a forward of its own machine the tap asks, and says whose port it opens.
+        var opened = 0
+        val question = forwardTap(link, hidden = false, forwards = listOf(here), remote = "workstation", rexHost = "host:1") { opened++ }!!
+        assertEquals(
+            "http://localhost:5173/\n\nA program in the terminal printed this link. To open it, Velo forwards port 5173 of another machine of workstation to this phone. " +
+                "While the forward is open, apps on this phone can reach that port of that machine. It stays open until you stop it in Settings › Remote Hosts.",
+            question.text,
+        )
+        assertEquals(0, opened)
+        // A link the terminal did not show gets that question too, not the one for a forward that is open.
+        assertEquals("Forward port 5173?", forwardTap(link, hidden = true, forwards = listOf(here), remote = "workstation", rexHost = "host:1") { opened++ }!!.title)
+        assertEquals("Open http link?", forwardTap(link, hidden = true, forwards = listOf(there), remote = "workstation", rexHost = "host:1") { opened++ }!!.title)
+        assertEquals(0, opened)
+        assertNull(forwardTap(link, hidden = false, forwards = listOf(there), remote = "workstation", rexHost = "host:1") { opened++ })
+        assertEquals(1, opened)
+        // Who asked for the link stays the remote's name.
+        assertTrue(forwardTap(link, hidden = false, forwards = emptyList(), remote = "workstation", asked = true, rexHost = "host:1") {}!!.text
+            .contains("Rex on workstation asked Velo to open this link. To open it, Velo forwards port 5173 of another machine of workstation to this phone."))
     }
 
     @Test

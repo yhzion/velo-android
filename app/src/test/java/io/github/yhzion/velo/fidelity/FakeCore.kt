@@ -127,6 +127,30 @@ class ShadowVeloCore {
         @JvmStatic @Implementation fun panePorts(core: Long, block: String): String? =
             ports.takeIf { block == "block:one" && android.os.Looper.myLooper() != android.os.Looper.getMainLooper() }
 
+        /**
+         * Each forward asked of a core since a test last cleared it (#1330): the pane it goes through, the machine the
+         * request names (null for `forwardOpen`, which takes the pane's own; "" for the server's) and the port. No
+         * answer is a forward that failed.
+         */
+        val forwards = CopyOnWriteArrayList<Triple<String, String?, String>>()
+
+        /** Each forward a core was asked to close, by its tunnel's block, since a test last cleared it. */
+        val forwardsClosed = CopyOnWriteArrayList<String>()
+
+        @JvmStatic @Implementation fun forwardOpen(core: Long, block: String, host: String, port: Int): String? {
+            forwards += Triple(block, null, "$host:$port")
+            return null
+        }
+
+        @JvmStatic @Implementation fun forwardRequested(core: Long, block: String, rexHost: String, host: String, port: Int): String? {
+            forwards += Triple(block, rexHost, "$host:$port")
+            return null
+        }
+
+        @JvmStatic @Implementation fun forwardClose(core: Long, block: String) {
+            forwardsClosed += block
+        }
+
         @Volatile
         var rexReply: ((String, String) -> String?)? = null
 

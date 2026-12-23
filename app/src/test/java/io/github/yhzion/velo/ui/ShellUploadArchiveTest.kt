@@ -234,11 +234,13 @@ class ShellUploadArchiveTest {
     @Test fun onlyARefusalKnownToSayNothingWasPublishedSaysNotUploaded() {
         assertEquals(UploadResult.Inserted("/tmp/a"), ShellUploadOutcome.Inserted("/tmp/a").toResult())
         assertEquals(UploadResult.Saved("/tmp/a"), ShellUploadOutcome.Saved("/tmp/a").toResult())
-        for (code in listOf("Canceled", "TargetChanged", "FileExists", "Unsupported", "Busy", "FileTooLarge", "BadFileName", "BadArchive", "TooManyEntries", "NoMemory")) {
+        for (code in listOf("Canceled", "TargetChanged", "FileExists", "Unsupported", "Busy", "FileTooLarge", "BadFileName", "BadArchive", "TooManyEntries", "NoMemory", "OtherHost")) {
             assertEquals(code, UploadResult.NotUploaded::class, ShellUploadOutcome.Refused(code).toResult()::class)
         }
         assertEquals(UploadResult.NotUploaded(UPLOAD_EXISTS), ShellUploadOutcome.Refused("FileExists").toResult())
         assertEquals(UploadResult.NotUploaded(UPLOAD_CANCELED), ShellUploadOutcome.Refused("Canceled").toResult())
+        assertEquals("Not uploaded. This pane runs on another machine, and that machine could not take the upload.",
+            (ShellUploadOutcome.Refused("OtherHost").toResult() as UploadResult.NotUploaded).reason)
         // A timeout, a code this app does not know, or no answer: the folder may hold the item.
         for (code in listOf("Timeout", "Unknown", "Whatever", "")) {
             assertEquals(code, UploadResult.Unconfirmed(UPLOAD_UNCONFIRMED), ShellUploadOutcome.Refused(code).toResult())

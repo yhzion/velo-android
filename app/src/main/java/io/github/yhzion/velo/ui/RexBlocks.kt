@@ -11,9 +11,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.lifecycle.Lifecycle
@@ -30,6 +32,7 @@ import io.github.yhzion.velo.ui.theme.VeloDialog
 import io.github.yhzion.velo.ui.theme.VeloTextField
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObjectBuilder
@@ -114,6 +117,8 @@ internal data class RexCatalog(
     val shell: Boolean = false, val browser: Boolean = false, val send: Boolean = false, val receive: Boolean = false,
     val guide: Boolean = false, val dial: Boolean = false, val listen: Boolean = false,
     val microphone: Boolean = false, val speaker: Boolean = false,
+    /** Rex's file viewer (#1331), which a server before 1.1.0-preview.2 does not list. */
+    val viewer: Boolean = false,
 )
 
 @Serializable
@@ -131,6 +136,10 @@ internal fun rexFailure(code: String?) = when (code) {
     "NoDevice", "NoSource", "Starting" -> "The remote audio device isn't ready. Check the audio driver on the remote."
     "Unsupported", "NoHelper" -> "This server doesn't support that action."
     "BadPath", "BadFileName" -> "Check the remote path and file name."
+    // A split the server refused (#1331) is no matter of the path: the tab or the server holds as many panes as it may,
+    // or the pane it was to stand beside is gone. The page then has the pane in focus now.
+    "NoRoom" -> "This tab or this server is at its limit of panes. Close one, then try again."
+    "PaneGone" -> "The pane was closed. Try again to open the file beside the one in focus now."
     "FileExists" -> "That name is already in use. Nothing was replaced."
     "TooLarge", "TooManyEntries", "FileTooLarge" -> "Choose up to 256 items and 8 MiB in all."
     "ServerRefused" -> "The server refused the request. Check the path, port or permissions."
@@ -256,10 +265,17 @@ internal fun rememberRexAction(panel: RexPanel): RexAction {
 internal fun BlockNote(text: String) =
     Text(text, style = VeloTheme.type.value, color = VeloTheme.colors.overlay.secondary)
 
-private enum class Page { Blocks, Browser, Send, Receive, Guide, Listen, Audio }
+private enum class Page { Blocks, Browser, Viewer, Send, Receive, Guide, Listen, Audio }
 
+/**
+ * The dialog of Rex Blocks…. [beside] is the focused pane as the tab draws it, null where it draws none: Open File…
+ * opens beside it, whatever the pane holds, on the side [splitRoom] finds once this dialog's keyboard has closed.
+ */
 @Composable
-internal fun RexBlocks(panel: RexPanel, audio: RexAudioRuns, onClose: () -> Unit, onForward: (String) -> Unit) = key(panel) {
+internal fun RexBlocks(
+    panel: RexPanel, audio: RexAudioRuns, beside: String?, splitRoom: suspend (block: String) -> SplitRoom,
+    onClose: () -> Unit, onForward: (String) -> Unit,
+) = key(panel) {
     var page by remember { mutableStateOf(Page.Blocks) }
     var catalog by remember { mutableStateOf<RexCatalog?>(null) }
     val load = rememberRexAction(panel)
@@ -307,6 +323,13 @@ internal fun RexBlocks(panel: RexPanel, audio: RexAudioRuns, onClose: () -> Unit
                             if (options.browser) MenuItem("File Browser…", { page = Page.Browser })
                         }
                     }
+                    if (options.viewer) {
+                        BlockNote("Open a split")
+                        MenuItem(
+                            "Open File…", { page = Page.Viewer }, enabled = beside != null,
+                            note = if (beside == null) "Select a pane first" else "Beside the pane in focus"
+                        )
+                    }
                     if (options.send || options.receive || options.guide || options.dial || options.listen || options.microphone || options.speaker) {
                         BlockNote("Session tools")
                         Column {
@@ -348,14 +371,15 @@ internal fun RexBlocks(panel: RexPanel, audio: RexAudioRuns, onClose: () -> Unit
                                 note = "Velo's five steps, shared with every viewer"
                             )
                         }
-                    } else if (!options.shell && !options.browser) BlockNote("This server didn't list any supported blocks.")
+                    } else if (!options.shell && !options.browser && !options.viewer) BlockNote("This server didn't list any supported blocks.")
                     // A forward belongs to this phone and this remote, whatever session opened it. The
                     // dialog names one session, so the rows say where the forwards come from.
                     val forwards = conn.steady.forwards.filter { it.callbackHost == null }
                     if (forwards.isNotEmpty()) BlockNote("Forwards to this remote, from any of its sessions")
                     forwards.forEach { forward ->
                         MenuItem(
-                            "Stop forwarding port ${forward.port}",
+                            // The line under it, its phone port, tells two other machines apart.
+                            "Stop forwarding port ${forward.port}" + if (forward.rexHost == null) "" else " of another machine",
                             {
                                 if (panel.usable()) conn.closeForward(forward.block)
                                 else if (panel.current()) panel.replaced.value = true
@@ -369,6 +393,7 @@ internal fun RexBlocks(panel: RexPanel, audio: RexAudioRuns, onClose: () -> Unit
             }
 
             Page.Browser -> BrowserPanel(panel, back, ::close)
+            Page.Viewer -> ViewerPanel(panel, beside, splitRoom, back, ::close)
             Page.Send -> SendPanel(panel, back)
             Page.Receive -> ReceivePanel(panel, back)
             Page.Guide -> GuidePanel(panel, back)
@@ -379,12 +404,18 @@ internal fun RexBlocks(panel: RexPanel, audio: RexAudioRuns, onClose: () -> Unit
 }
 
 /** Why a starting folder is refused, as its field says it in place of its label; null when it may be used (an empty one is the home folder). */
-internal fun browserProblem(folder: String): String? {
-    if (folder.isEmpty()) return null
-    if (!(folder.startsWith('/') || folder == "~" || folder.startsWith("~/"))) return "Start with / or ~/."
-    if (folder.any { it.isISOControl() }) return "Remove control characters from the folder path."
-    if (folder.toByteArray().size > 4096) return "The folder path is too long."
-    if (folder != "/" && folder != "~/" && folder.endsWith('/')) return "Omit the trailing slash."
+internal fun browserProblem(folder: String): String? = remotePathProblem(folder, "folder path")
+
+/** Why a file or folder to open is refused, as [browserProblem] says it of a folder; null for an empty one, which the page asks for. */
+internal fun viewerProblem(path: String): String? = remotePathProblem(path, "path")
+
+/** The core's rule for the path of a pane it opens (`validPath` in `rex/Blocks.zig`), with the reason; [what] names the path in it. */
+private fun remotePathProblem(path: String, what: String): String? {
+    if (path.isEmpty()) return null
+    if (!(path.startsWith('/') || path == "~" || path.startsWith("~/"))) return "Start with / or ~/."
+    if (path.any { it.isISOControl() }) return "Remove control characters from the $what."
+    if (path.toByteArray().size > 4096) return "The $what is too long."
+    if (path != "/" && path != "~/" && path.endsWith('/')) return "Omit the trailing slash."
     return null
 }
 
@@ -419,6 +450,64 @@ private fun BrowserPanel(panel: RexPanel, back: () -> Unit, close: () -> Unit) {
             action.message
                 ?: "Browse with the arrow keys and Enter. Enter is on the on-screen keyboard. Open it with the keyboard icon at the bottom of the right rail."
         )
+    }
+}
+
+/**
+ * Asks for one file or folder of the remote and opens it in Rex's viewer, in a split beside the pane [beside] (#1331).
+ * Whether it exists and can be read is the viewer's to say, in its own pane.
+ */
+@Composable
+private fun ViewerPanel(panel: RexPanel, beside: String?, splitRoom: suspend (block: String) -> SplitRoom, back: () -> Unit, close: () -> Unit) {
+    var typed by remember { mutableStateOf("") }
+    // Keyboards add a space after a word: one at either end is no part of the path.
+    val path = typed.trim(' ')
+    val action = rememberRexAction(panel)
+    val problem = viewerProblem(path)
+    val replaced = scopeReplaced(panel)
+    val scope = rememberCoroutineScope()
+    // From the tap on, first the pane is measured, then the request runs.
+    var measuring by remember { mutableStateOf(false) }
+    val waiting = measuring || action.running
+    fun open(path: String, pane: String) {
+        action.message = null
+        measuring = true
+        scope.launch {
+            val room = splitRoom(pane)
+            measuring = false
+            if (room.side == null) action.message = room.refusal
+            else action.start("viewer", args = { put("path", path); put("block", pane); put("side", room.side.wireName) }) { if (it != null) close() }
+        }
+    }
+    VeloDialog("Open File", back, "Open", { if (beside != null) open(path, beside) }, text = panel.target,
+        confirmEnabled = beside != null && !replaced && path.isNotEmpty() && problem == null && !waiting, cancelText = "Back", focusCancel = true) {
+        // The field's keyboard squeezes the pane whose shape decides the side. It is of this dialog's window, so it closes from here.
+        val keyboard = LocalSoftwareKeyboardController.current
+        LaunchedEffect(measuring) { if (measuring) keyboard?.hide() }
+        // The line names what is missing, above the field, as it does for a file to receive.
+        if (replaced) BlockNote(rexFailure("TargetChanged"))
+        else if (path.isEmpty()) BlockNote("Enter the remote file or folder to open.")
+        VeloTextField(
+            typed, {
+                // A refusal named the path before a change: another path is another request, which it doesn't name.
+                if (!waiting && !replaced) {
+                    typed = it
+                    action.message = null
+                }
+            }, label = "Remote file or folder",
+            // As in the browser: the field names a refused path in place of its label, but on a replaced page it
+            // keeps its name and takes nothing.
+            error = if (replaced) null else problem,
+            errorAsLabel = true,
+            enabled = !replaced,
+            tagPrefix = "viewer-path"
+        )
+        if (!replaced) BlockNote(action.message ?: when {
+            waiting -> "Opening…"
+            // The last pane went while the page was open.
+            beside == null -> "This tab shows no pane to open the file beside."
+            else -> "Shows a file without changing it. A folder, zip or tar lists what is inside."
+        })
     }
 }
 

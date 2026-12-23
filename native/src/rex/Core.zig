@@ -821,6 +821,8 @@ const UrlKept = struct {
     deadline: i64,
     callback: ?CallbackConsent = null,
     callback_scan: ?u64 = null,
+    /// The pane a loopback link was asked for in; null when the request names none.
+    asked_in: ?AskedIn = null,
 
     fn call(self: UrlKept) []const u8 {
         return self.text[0..self.call_len];
@@ -830,6 +832,24 @@ const UrlKept = struct {
         gpa.free(self.text);
         gpa.free(self.requester);
         if (self.callback) |c| c.deinit(gpa);
+        if (self.asked_in) |pane_name| pane_name.deinit(gpa);
+    }
+};
+
+/// The pane a request names, which need not be a shown one. Owned.
+const AskedIn = struct {
+    session: []u8,
+    block: []u8,
+
+    fn init(gpa: Allocator, session: []const u8, block: []const u8) Allocator.Error!AskedIn {
+        const named = try gpa.dupe(u8, session);
+        errdefer gpa.free(named);
+        return .{ .session = named, .block = try gpa.dupe(u8, block) };
+    }
+
+    fn deinit(self: AskedIn, gpa: Allocator) void {
+        gpa.free(self.session);
+        gpa.free(self.block);
     }
 };
 
@@ -1401,6 +1421,10 @@ const ShellUploadOp = struct {
     link_lost: bool = false,
     /// The Files dialog targets a folder directly, not a terminal's foreground process.
     folder: ?[]const u8 = null,
+    /// The other host the terminal runs on (`Core.paneHost`), read once: every block this upload
+    /// makes runs there, the cleanup's too when the pane is gone by then. Null for the server's own
+    /// machine, where a folder send always goes. Owned.
+    rex_host: ?[]u8 = null,
     canceled: ?*const bool = null,
     /// The run that owns the fs block of a folder send, from the moment it was told of it.
     owner: ?UploadOwner = null,
@@ -1448,6 +1472,18 @@ const ShellUploadOp = struct {
         if (op.folder != null) {
             if (op.generation != op.core.services.scope or !op.core.isSelected(op.session)) return error.TargetChanged;
         } else if (op.generation != op.core.composerGeneration(op.session, op.block)) return error.TargetChanged;
+    }
+
+    /// `err` as the person is told of it: what is refused for a pane of another host is that
+    /// host's to give, and says nothing of the server's own machine (#1330).
+    fn blamed(op: *const ShellUploadOp, err: anyerror) anyerror {
+        if (op.rex_host == null) return err;
+        return switch (err) {
+            // No answer is one too: a host that is off or away. Once the item may be in place the
+            // upload ends without an error, so nothing was published.
+            error.Unsupported, error.NoHelper, error.ServerRefused, error.Timeout => error.OtherHost,
+            else => err,
+        };
     }
 
     fn checkEffect(op: *const ShellUploadOp) error{ Canceled, TargetChanged, Busy }!void {
@@ -1555,6 +1591,10 @@ const ShellUploadOp = struct {
             if (current == op) core.shell_upload = null;
         }
         op.freeBlocks(core.gpa);
+        if (op.rex_host) |record| {
+            op.rex_host = null;
+            core.gpa.free(record);
+        }
         if (op.cwd) |cwd| {
             op.cwd = null;
             core.gpa.free(cwd);
@@ -1707,6 +1747,7 @@ const PortsWatch = struct {
 };
 
 const too_old_message = "This remote's Rex server is too old to forward ports.";
+const other_host_message = "The pane runs on another machine, and Rex could not forward a port from it.";
 
 /// The connections one forward serves at a time. Any app on the phone can connect to its
 /// port, and each connection costs a task here and a stream on the remote. A browser that
@@ -1777,6 +1818,9 @@ const CallbackOpen = struct { call: []const u8, hint: url_open.Callback };
 const Forward = struct {
     session: []u8,
     block: []u8,
+    /// The other host of the server that dials `host`:`port`, by the server's record of it; null
+    /// for the server's own machine (#1330).
+    rex_host: ?[]u8 = null,
     host: []u8,
     port: u16,
     local_port: u16,
@@ -1803,6 +1847,7 @@ const Forward = struct {
     fn destroy(self: *Forward, gpa: Allocator) void {
         gpa.free(self.session);
         gpa.free(self.block);
+        if (self.rex_host) |record| gpa.free(record);
         gpa.free(self.host);
         if (self.callback) |watch| watch.deinit(gpa);
         gpa.destroy(self);
@@ -2099,6 +2144,9 @@ pub const Core = struct {
     /// Ordinary tunnel creates whose returned block is not yet registered.
     ordinary_forward_creates: usize = 0,
     sweep_waiters: if (builtin.is_test) usize else void = if (builtin.is_test) 0 else {},
+    /// How long an answer that can be another host's is waited for: what a tunnel says of itself, a
+    /// new tunnel, and the process of a terminal to upload to. A test shortens it.
+    host_wait_ms: i64 = ticket_wait_ms,
     /// While a sign-in tunnel is made, the sweep must not close its block as an orphan.
     callback_setup: union(enum) { idle, creating, checking: []const u8 } = .idle,
     /// After the path frame leaves, input waits for its answer or the link's end, even if
@@ -3782,6 +3830,15 @@ pub const Core = struct {
         if (model.str(model.get(value, "created_split_id"))) |id| self.keepMadeSplit(session, id, revision);
     }
 
+    /// `answer` is what a worker's `session.new_split`, sent as request `request` to split
+    /// `anchor`, was answered: the split it made is this phone's own and its tab is balanced
+    /// after it, as with a split the `split` command makes. Called with the lock held.
+    pub fn splitAnswered(self: *Core, session: []const u8, request: u64, anchor: []const u8, answer: json.Value) void {
+        self.splitMade(session, answer);
+        self.expectBalance(request, anchor, true);
+        self.balanceAnswered(request, answer, false);
+    }
+
     fn keepMadeSplit(self: *Core, session: []const u8, id: []const u8, revision: ?i64) void {
         if (id.len == 0) return;
         for (self.made_splits.items) |kept| {
@@ -4145,13 +4202,14 @@ pub const Core = struct {
 
     /// A key pressed, let go or held on `entry`'s block of another creator, with every field
     /// `client.key` names (`block_keys.key`). A key Velo cannot name that types nothing tells the
-    /// block nothing. A press takes the block, as typing into a terminal does.
+    /// block nothing, but the release of a character without a key does: it says which it is.
+    /// A press takes the block, as typing into a terminal does.
     fn keyIntoBlock(self: *Core, entry: *Entry, key_code: i32, meta: i32, unicode: u32, action: u8) void {
         const session = self.blockInputSession(entry) orelse return;
         const act = block_keys.action(action) orelse return;
         var scratch: block_keys.Scratch = .{};
         const k = block_keys.key(&scratch, key_code, meta, unicode, act);
-        if (std.mem.eql(u8, k.key, "unidentified") and k.text.len == 0 and !k.composing) return;
+        if (std.mem.eql(u8, k.key, "unidentified") and k.text.len == 0 and k.unshifted_codepoint == 0 and !k.composing) return;
         if (action != 1) self.sizeStep(entry, .used);
         _ = self.sendBlockInput(entry, protocol.blockKey(self.gpa, session, entry.id, k));
     }
@@ -5234,6 +5292,12 @@ pub const Core = struct {
         } else try self.ask(&asked, method, payload, stop, ticket_wait_ms);
         if (asked.code) |code| {
             if (std.mem.eql(u8, code, "revision_too_low") or std.mem.eql(u8, code, "method_not_found")) return error.Unsupported;
+            // A split is refused for the pane it is made beside, or for want of room, before what it
+            // is to show is looked at (#1331).
+            if (std.mem.eql(u8, method, protocol.methods.newSplit)) {
+                if (std.mem.eql(u8, code, "not_found")) return error.PaneGone;
+                if (std.mem.eql(u8, code, "conflict")) return error.NoRoom;
+            }
             if (std.mem.eql(u8, code, "conflict")) return error.Busy;
             return error.ServerRefused;
         }
@@ -5268,25 +5332,44 @@ pub const Core = struct {
         self.ask(&close, protocol.methods.closeBlock, protocol.closeBlock(self.gpa, session, block) catch return, null, shell_tidy_wait_ms) catch {};
     }
 
-    fn findForward(self: *const Core, host: []const u8, port: u16) ?*Forward {
+    /// The other host of the server that the pane `block` of `session` runs on (`model.Block.host`),
+    /// by the view held of that session; null for the server's own machine. Every block made for the
+    /// pane names it in its create: it is for the files and the ports of that machine (#1330). A pane
+    /// no held view names is `UnknownBlock`, and never taken for one of the server's own machine.
+    /// The answer is the view's: a caller that lets the lock go keeps a copy.
+    fn paneHost(self: *const Core, session: []const u8, block: []const u8) error{UnknownBlock}!?model.Id {
+        const view = self.viewOf(session) orelse return error.UnknownBlock;
+        return (model.findBlock(view, block) orelse return error.UnknownBlock).host;
+    }
+
+    fn findForward(self: *const Core, rex_host: ?[]const u8, host: []const u8, port: u16) ?*Forward {
         for (self.forwards.items) |f| {
             if (f.callback != null) continue;
+            // The same port of another machine is another one. A record is never empty.
+            if (!std.mem.eql(u8, f.rex_host orelse "", rex_host orelse "")) continue;
             if (f.port == port and std.mem.eql(u8, f.host, host)) return f;
         }
         return null;
     }
 
-    /// Blocking, on an app thread: makes `host`:`port` of the remote, which a link in the
-    /// terminal `block` names, reachable on the phone, and answers where as JSON:
+    /// Blocking, on an app thread: makes `host`:`port` of the machine the terminal `block` runs
+    /// on, which a link in it names, reachable on the phone, and answers where as JSON:
     /// `{"status":"ok","port":N}` (the phone's `127.0.0.1:N`), or `{"status":"error","code",
-    /// "message"}`. A forward of the same host and port is used again. The phone listens on
-    /// the same port when it can, so the browser's origin is the one on the remote.
+    /// "message"}`. A forward of the same host and port of the same machine is used again. The phone
+    /// listens on the same port when it can, so the browser's origin is the one on the remote.
     pub fn forwardOpen(self: *Core, gpa: Allocator, block: []const u8, host: []const u8, port: u16) ![]u8 {
-        return self.openForward(gpa, block, host, port, null);
+        return self.openForward(gpa, block, null, host, port, null);
+    }
+
+    /// `forwardOpen` for a link Rex was asked to open: `block` is the shown pane it goes through
+    /// (`forwardPane`), and the port is one of `rex_host`, the machine the link was asked for on, as
+    /// the hand-over names it (`UrlOpen.withHost`); "" for the server's own (#1330).
+    pub fn forwardRequested(self: *Core, gpa: Allocator, block: []const u8, rex_host: []const u8, host: []const u8, port: u16) ![]u8 {
+        return self.openForward(gpa, block, rex_host, host, port, null);
     }
 
     pub fn callbackForward(self: *Core, gpa: Allocator, call: []const u8, block: []const u8, hint: url_open.Callback) ![]u8 {
-        return self.openForward(gpa, block, hint.host, hint.port, .{ .call = call, .hint = hint });
+        return self.openForward(gpa, block, null, hint.host, hint.port, .{ .call = call, .hint = hint });
     }
 
     pub fn callbackReady(self: *Core, call: []const u8) bool {
@@ -5303,9 +5386,14 @@ pub const Core = struct {
             target.generation == self.composerGeneration(self.selected orelse return false, target.pane);
     }
 
-    fn openForward(self: *Core, gpa: Allocator, block: []const u8, host: []const u8, port: u16, callback: ?CallbackOpen) ![]u8 {
+    /// `asked_on` is the machine a request names (`forwardRequested`); null for the pane's own.
+    fn openForward(self: *Core, gpa: Allocator, block: []const u8, asked_on: ?[]const u8, host: []const u8, port: u16, callback: ?CallbackOpen) ![]u8 {
         var watch: ?CallbackWatch = null;
         defer if (watch) |w| w.deinit(self.gpa);
+        // The other host that dials, if any (#1330): a copy, as the view goes with the next one. The
+        // forward takes it at the end.
+        var rex_host: ?[]u8 = null;
+        defer if (rex_host) |record| self.gpa.free(record);
         var remote_host = host;
         var callback_epoch: u64 = 0;
         var ports: Ask = .{};
@@ -5316,7 +5404,9 @@ pub const Core = struct {
             // Only a terminal of Rex's own names its ports (#1220).
             if (self.shellEntry(block) == null) return error.UnknownBlock;
             if (!self.ready) return error.NotConnected;
-            if (callback == null) if (self.findForward(host, port)) |f| {
+            const machine = asked_on orelse try self.paneHost(self.selected orelse return error.NotConnected, block) orelse "";
+            if (rex_host == null and machine.len != 0) rex_host = try self.gpa.dupe(u8, machine);
+            if (callback == null) if (self.findForward(rex_host, host, port)) |f| {
                 if (!f.gone) {
                     const result = try forwardAnswer(gpa, f.local_port);
                     self.lock.unlock();
@@ -5376,13 +5466,21 @@ pub const Core = struct {
         }
         var made: Ask = .{};
         defer made.deinit(self.gpa);
-        const tunnel_request = try protocol.newTunnel(self.gpa, session, remote_host, port, local_port, &self.createKey());
+        const tunnel_request = try protocol.newTunnel(self.gpa, session, rex_host, remote_host, port, local_port, &self.createKey());
         const notices = self.forward_notices;
-        try self.askBlock(&made, session, tunnel_request, null, if (callback != null) 3000 else ticket_wait_ms);
+        self.askBlock(&made, session, tunnel_request, null, if (callback != null) 3000 else self.host_wait_ms) catch |err| {
+            // The server answers for a host that went silent only after about a minute: Velo says before that
+            // which machine it was. A tunnel made late is closed when its answer comes.
+            if (err == error.Timeout and rex_host != null) return forwardRefusal(gpa, "OtherHost", other_host_message);
+            return err;
+        };
         var arena: std.heap.ArenaAllocator = .init(self.gpa);
         defer arena.deinit();
         const tunnel_block = made.string(arena.allocator(), "block_id") orelse {
             const code = made.code orelse "internal";
+            // The server made the pane there, so it is not too old, and what it says of the other host
+            // holds that host's address (measured on 1.1.0-preview.3): the person reads Velo's own words.
+            if (rex_host != null) return forwardRefusal(gpa, "OtherHost", other_host_message);
             // A server before API revision 14 has no tunnel blocks.
             if (std.mem.eql(u8, code, "not_found")) return forwardRefusal(gpa, "too_old", too_old_message);
             return forwardRefusal(gpa, code, made.message orelse "The remote did not make the forward.");
@@ -5409,7 +5507,7 @@ pub const Core = struct {
             if (!sameCallback(expected, url_open.callbackListener(checked.ports_payload orelse .null, hint))) return error.ListenerUnavailable;
         }
         // Another tap made the same forward meanwhile: that one stays.
-        if (callback == null) if (self.findForward(host, port)) |f| if (!f.gone) {
+        if (callback == null) if (self.findForward(rex_host, host, port)) |f| if (!f.gone) {
             return forwardAnswer(gpa, f.local_port);
         };
         const answer = if (callback != null) try callbackAnswer(gpa, local_port, tunnel_block) else try forwardAnswer(gpa, local_port);
@@ -5427,6 +5525,7 @@ pub const Core = struct {
                 self.gpa.destroy(fwd);
                 return err;
             },
+            .rex_host = rex_host,
             .port = port,
             .local_port = local_port,
             .listener = listener,
@@ -5458,6 +5557,7 @@ pub const Core = struct {
         };
         self.forwards.appendAssumeCapacity(fwd);
         session_owned = false;
+        rex_host = null;
         listener_owned = false;
         other = null;
         watch = null;
@@ -5738,6 +5838,7 @@ pub const Core = struct {
         defer blocks_answer.deinit(gpa);
         var info: Ask = .{};
         defer info.deinit(gpa);
+        var silent = false;
         for (sessions.items) |session| {
             try self.ask(&blocks_answer, protocol.methods.listBlocks, try protocol.sessionView(gpa, session), null, ticket_wait_ms);
             var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -5753,7 +5854,15 @@ pub const Core = struct {
                 // A listen block that a Rex Blocks run holds, or may be making now, is that run's to end.
                 if (listen and self.services.holds(id)) continue;
                 if (self.heldForwardBlock(id)) continue;
-                try self.ask(&info, protocol.methods.tunnelInfo, try protocol.blockCall(gpa, session, id), null, ticket_wait_ms);
+                self.ask(&info, protocol.methods.tunnelInfo, try protocol.blockCall(gpa, session, id), null, self.host_wait_ms) catch |err| switch (err) {
+                    // The server does not answer for a host that went silent (measured on 1.1.0-preview.3,
+                    // for about a minute): the tunnels after that one are looked at all the same (#1330).
+                    error.Timeout => {
+                        silent = true;
+                        continue;
+                    },
+                    else => return err,
+                };
                 if (!self.isMe(info.string(arena.allocator(), "last_owner"))) continue;
                 // A detached tunnel's create reply can follow the sweep's read.
                 while (self.callback_setup == .creating or self.ordinary_forward_creates != 0) {
@@ -5772,6 +5881,8 @@ pub const Core = struct {
                 _ = self.sendRequest(protocol.methods.closeBlock, try protocol.closeBlock(gpa, session, id), .close);
             }
         }
+        // A tunnel that did not answer may still be this phone's: the app sweeps again.
+        if (silent) return error.Timeout;
     }
 
     fn heldForwardBlock(self: *const Core, id: []const u8) bool {
@@ -6156,6 +6267,8 @@ pub const Core = struct {
     /// Blocking, on an app worker: `archive`, one item named `name`, goes into the working
     /// directory of the shell of the terminal `block` of the focused pane of `session`, under
     /// that name and over nothing, and then its quoted path is typed there without Enter.
+    /// That is on the machine the terminal runs on, and so is every helper. Another host that cannot
+    /// make them, or take the upload, is `OtherHost`, and nothing is tried on the server's own.
     /// The server's own upload replaces names that exist, so the tar goes to a private stage
     /// first and a helper moves it into place with a step that fails when the name is taken
     /// (`FileExists`: what was there stays). Before the tar, before the publish and before
@@ -6178,10 +6291,12 @@ pub const Core = struct {
         if (epoch == 0 or epoch != self.composerGeneration(session, block)) return self.shellRefusal(error.TargetChanged);
         // Only a terminal of Rex's own has a shell and a folder to upload to (#1220).
         if (self.shellEntry(block) == null) return self.shellRefusal(error.Unsupported);
-        var op: ShellUploadOp = .{ .core = self, .session = session, .block = block, .generation = epoch, .link_epoch = self.epoch, .token = token };
+        const there = self.paneHost(session, block) catch return self.shellRefusal(error.TargetChanged);
+        const rex_host = if (there) |record| try self.gpa.dupe(u8, record) else null;
+        var op: ShellUploadOp = .{ .core = self, .session = session, .block = block, .generation = epoch, .link_epoch = self.epoch, .token = token, .rex_host = rex_host };
         op.prepare(self);
         defer op.finish(self);
-        return self.shellRun(&op, session, block, name, archive, entries, size) catch |err| self.shellRefusal(err);
+        return self.shellRun(&op, session, block, name, archive, entries, size) catch |err| self.shellRefusal(op.blamed(err));
     }
 
     /// The same Linux no-replace staging as shellUpload, without typing into a pane. `owner` is
@@ -6203,6 +6318,7 @@ pub const Core = struct {
         const code: []const u8 = switch (err) {
             error.Canceled => "Canceled",
             error.TargetChanged => "TargetChanged",
+            error.OtherHost => "OtherHost",
             error.FileExists => "FileExists",
             error.Unsupported, error.NoHelper => "Unsupported",
             error.Timeout => "Timeout",
@@ -6302,7 +6418,7 @@ pub const Core = struct {
     /// target. Asked of the server afresh each time.
     fn shellTarget(self: *Core, asked: *Ask, a: Allocator, op: *ShellUploadOp, session: []const u8, block: []const u8) ShellError!shell_upload.Target {
         try op.checkTarget();
-        try self.askUpload(asked, protocol.methods.terminalProcess, try protocol.blockCall(self.gpa, session, block), op, ticket_wait_ms);
+        try self.askUpload(asked, protocol.methods.terminalProcess, try protocol.blockCall(self.gpa, session, block), op, self.host_wait_ms);
         if (asked.code != null) return error.ServerRefused;
         return shell_upload.target(try shellPayload(a, asked.payload)) orelse error.TargetChanged;
     }
@@ -6322,7 +6438,7 @@ pub const Core = struct {
         if (kind != .clean) try op.checkTarget();
         var buffer: [shell_upload.command_len][]const u8 = undefined;
         const argv = shell_upload.command(&buffer, kind, cwd, &op.stage_name, &op.marker, name);
-        const payload = try protocol.newHelper(self.gpa, session, cwd, argv);
+        const payload = try protocol.newHelper(self.gpa, session, op.rex_host, cwd, argv);
         const unnamed = op.unnamed;
         if (kind == .publish) {
             try self.shellEffect(asked, op, protocol.methods.newBlock, payload, false);
@@ -6440,7 +6556,7 @@ pub const Core = struct {
         // block and closes it with the run; an upload with no run remembers its own.
         try op.checkTarget();
         const unnamed = op.unnamed;
-        try self.askBlockUpload(&asked, session, try protocol.newFsBlock(self.gpa, session, first.cwd), op, ticket_wait_ms);
+        try self.askBlockUpload(&asked, session, try protocol.newFsBlock(self.gpa, session, op.rex_host, first.cwd), op, ticket_wait_ms);
         const fs_block = (try shellMadeBlock(&asked, a)) orelse return error.Unsupported;
         // A notice that named no block came while this block was being made: it may have told of this one.
         // A run that took the block closes it on the server's word, whatever came. One that left it here,
@@ -6655,6 +6771,7 @@ pub const Core = struct {
             .local_port = f.local_port,
             .connections = f.connections,
             .callback_host = if (f.callback == null) null else if (f.other_listener != null) "localhost" else f.host,
+            .rex_host = f.rex_host,
         };
         var leads: std.StringHashMapUnmanaged(model.BlockInfo) = .empty;
         // The selected session's minimized panes are named from theirs (#233), the followed
@@ -9528,17 +9645,19 @@ pub const Core = struct {
                         return self.replyPerformed(call, wrongCallbackPane, .null);
                     target = pane_id;
                 }
-                self.keepAction(call, perform, model.str(model.get(args orelse .null, "url")) orelse "", target, requester) catch self.replyPerformed(call, untakenFor(perform.action()), .null);
+                self.keepAction(call, perform, model.str(model.get(args orelse .null, "url")) orelse "", target, requester, session, block) catch self.replyPerformed(call, untakenFor(perform.action()), .null);
             },
         }
     }
 
     const wrongCallbackPane: url_open.Refusal = .{ .code = .refused, .message = "Open the requesting pane in Velo before forwarding its sign-in callback." };
+    const unknown_machine: url_open.Refusal = .{ .code = .refused, .message = "Velo does not know yet which machine the requesting pane runs on. Try again." };
 
     /// Keeps a request the app would perform, and sends a mark after it. The app gets the
     /// request when the server answers the mark (`urlMarked`), unless the server said before
     /// that the request ended (`performEnded`) or sent the next one.
-    fn keepAction(self: *Core, call: []const u8, perform: client_actions.Perform, url: []const u8, through: ?[]const u8, requester: []const u8) Allocator.Error!void {
+    /// `session` and `block` are the pane the request names.
+    fn keepAction(self: *Core, call: []const u8, perform: client_actions.Perform, url: []const u8, through: ?[]const u8, requester: []const u8, session: ?[]const u8, block: ?[]const u8) Allocator.Error!void {
         const gpa = self.gpa;
         const handed = switch (perform) {
             .link => |target| try url_open.handoff(gpa, call, url, target, through),
@@ -9554,6 +9673,11 @@ pub const Core = struct {
         else
             null;
         errdefer if (callback) |c| c.deinit(gpa);
+        const asked_in: ?AskedIn = if (perform == .link and perform.link == .loopback and session != null and block != null)
+            try .init(gpa, session.?, block.?)
+        else
+            null;
+        errdefer if (asked_in) |pane_name| pane_name.deinit(gpa);
         if (!self.sendUrlMark(self.url_gate.check())) {
             self.url_gate.over();
             return error.OutOfMemory;
@@ -9565,6 +9689,7 @@ pub const Core = struct {
             .action = perform.action(),
             .deadline = ds.nowMs(self.io) + 9_000,
             .callback = callback,
+            .asked_in = asked_in,
             .kind = switch (perform) {
                 .link => |target| std.meta.activeTag(target),
                 .deed => null,
@@ -9607,7 +9732,24 @@ pub const Core = struct {
             self.url_kept = kept;
             return;
         }
+        // The port is one of the machine the pane that asked runs on, whichever pane it is forwarded
+        // through (#1330). Read now: a pane made a moment ago may not have been in a view before.
+        if (kept.asked_in) |pane_name| {
+            const there = self.askedHost(pane_name) catch return self.refuseKept(kept, unknown_machine);
+            if (there) |record| {
+                const text = url_open.withHost(self.gpa, kept.text, record) catch return self.refuseKept(kept, words(kept.action).untaken);
+                self.gpa.free(kept.text);
+                kept.text = text;
+            }
+        }
         self.handAction(kept);
+    }
+
+    /// The other host of the pane that asked for a link (`paneHost`). A server below revision 48
+    /// names none, so a pane no view tells of yet is there as one of its own machine, as ever.
+    fn askedHost(self: *const Core, asked_in: AskedIn) error{UnknownBlock}!?model.Id {
+        return self.paneHost(asked_in.session, asked_in.block) catch |err|
+            if ((self.control_api_revision orelse 0) < protocol.block_host_revision) null else err;
     }
 
     fn callbackScanRefusal(self: *Core, kept: UrlKept, consent: CallbackConsent) ?url_open.Refusal {
@@ -9716,6 +9858,8 @@ pub const Core = struct {
     /// the one the request names when it is shown, else the focused one, else any. Null while
     /// this remote shows no pane, as a parked core does.
     /// Only a terminal of Rex's own: a block of another creator neither forwards nor gives files (#1220).
+    /// One that stands in does not say whose port it is: that is the machine of the pane the request
+    /// names (`askedHost`).
     fn forwardPane(self: *const Core, named: ?[]const u8) ?[]const u8 {
         if (!self.ready or self.selected == null) return null;
         if (named) |block| if (self.shellEntry(block) != null) return block;
@@ -9734,6 +9878,7 @@ pub const Core = struct {
         defer if (owns_requester) gpa.free(kept.requester);
         var approval = kept.callback;
         defer if (approval) |c| c.deinit(gpa);
+        defer if (kept.asked_in) |pane_name| pane_name.deinit(gpa);
         const untaken = words(kept.action).untaken;
         const held = gpa.dupe(u8, kept.call()) catch {
             defer gpa.free(kept.text);

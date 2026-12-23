@@ -6,10 +6,15 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Added
 
+- Rex Blocks has Open File on servers with Rex's file viewer. It shows a remote file or folder in a split beside the focused pane.
 - Web links in the message a host sends while its SSH login waits can be tapped, and Open opens the message's only https address in the browser.
 
 ### Fixed
 
+- Port forwards and Upload to Shell Folder use the machine the pane runs on, also when that is another host of the Rex server. This needs Rex API revision 48.
+- Ctrl or Alt on the key bar now works with Space, [, é and other characters typed on the on-screen keyboard in programs that use the Kitty keyboard protocol.
+- With Ctrl, Alt or Shift on the key bar, Enter or Tab from a keyboard that types it as text now arrives as that key. Before, nothing was sent.
+- Hardware keyboard: a character typed with AltGr, such as @ on a French layout, no longer arrives with Escape in front of it.
 - A Rex pairing link opened from another app no longer does nothing: Velo says that it cannot pair with it yet, and what to do instead. A tap on one in the terminal says the same.
 - A tap on a path such as /home/My Docs/a.txt finds all of it, not one side of the space. A name in small letters, such as my docs/a.txt, is still cut there, in quotes too.
 

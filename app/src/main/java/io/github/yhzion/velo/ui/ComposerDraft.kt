@@ -19,9 +19,11 @@ private const val STALE_NO_TEXT = "The pane changed or disconnected. Reopen Comp
 /**
  * The draft's target as the line under the panes names it: the remote's label (the server's
  * name when it has none), then the shown tab's title. The URL and the ids mean little to the user.
+ * A pane [block] of another machine of the remote says so: its files go there (#1330).
  */
-internal fun composerTargetLabel(remoteLabel: String?, state: UiState): String {
-    val host = remoteLabel?.ifEmpty { null } ?: hostName(state)
+internal fun composerTargetLabel(remoteLabel: String?, state: UiState, block: String? = null): String {
+    val remote = remoteLabel?.ifEmpty { null } ?: hostName(state)
+    val host = if (state.blocks[block]?.rexHost == null) remote else "Another machine of $remote"
     val tab = state.windows.firstOrNull { it.id == state.window } ?: return host
     return "$host · ${tabTitle(state, tab)}"
 }

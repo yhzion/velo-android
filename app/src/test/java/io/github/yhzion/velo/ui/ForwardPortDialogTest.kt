@@ -163,7 +163,11 @@ class ForwardPortDialogTest {
         val notices = mutableListOf<String>()
         /** The forward that waits for its answer, when [answer] is null. */
         var pending: ((ForwardAnswer) -> Unit)? = null
+        /** The panes that run on another host of the server, by the record the server gives of it. */
+        val hosts = mutableMapOf<String, String>()
 
+        override fun rexHost(block: String) = hosts[block]
+        override fun openRequested(block: String, rexHost: String?, link: LoopbackLink, done: (ForwardAnswer) -> Unit) = openForward(block, link, done)
         override fun openForward(block: String, link: LoopbackLink, done: (ForwardAnswer) -> Unit) {
             opened += block to link
             answer?.let(done) ?: run { pending = done }
@@ -206,6 +210,28 @@ class ForwardPortDialogTest {
         assertEquals(listOf("block:one" to LoopbackLink("http", "127.0.0.2", 8765, "")), h.remote.opened)
         assertEquals(listOf("http://127.0.0.1:41000"), h.launched)
         assertNull(h.flow.asked)
+    }
+
+    @Test
+    fun aForwardOfTheServersOwnPortDoesNotStandForOneOfThePanesHost() {
+        val h = Harness(Remote(forwards = listOf(ForwardInfo("block:f", "127.0.0.1", 8765, 41000, 0))))
+        val row = ListeningPort(8765, "127.0.0.1", "127.0.0.1", "python3")
+        h.remote.hosts["block:one"] = "host:1"
+        h.flow.choose(target, row.link, typed = false) { true }
+        // Another machine's port (#1330): the person is asked, and hears whose it is.
+        assertEquals("Forward port 8765?", h.onScreen?.title)
+        assertTrue(h.onScreen!!.text.contains("Velo forwards port 8765 of another machine of workstation to this phone."))
+        assertTrue(h.remote.opened.isEmpty())
+        // Its own forward, once there is one, opens the page at once; on a third machine the question still comes.
+        h.flow.abandon()
+        h.remote.forwards += ForwardInfo("block:g", "127.0.0.1", 8765, 41001, 0, rexHost = "host:1")
+        h.flow.choose(target, row.link, typed = false) { true }
+        assertNull(h.onScreen)
+        assertEquals(listOf("block:one" to row.link), h.remote.opened)
+        h.remote.hosts["block:one"] = "host:2"
+        h.flow.choose(target, row.link, typed = false) { true }
+        assertEquals("Forward port 8765?", h.onScreen?.title)
+        assertEquals(1, h.remote.opened.size)
     }
 
     @Test

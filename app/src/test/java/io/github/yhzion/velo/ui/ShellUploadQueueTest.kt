@@ -221,6 +221,20 @@ class ShellUploadQueueTest {
         assertNull(host.uploadOwner)
     }
 
+    /** What another machine could not take (#1330) is not the pane's end: the next item is sent, and the list says nothing of a pane that changed. */
+    @Test fun anItemThePanesMachineCouldNotTakeDoesNotEndTheRun() {
+        val queue = queue("a.txt", "b.txt")
+        queue.start()
+        await { host.sends.size == 1 }
+        host.sends[0].done(HostConnection.shellUploadResult("""{"status":"error","code":"OtherHost"}"""))
+        assertEquals(UploadResult.NotUploaded(UPLOAD_OTHER_HOST), queue.items[0].done())
+        await { host.sends.size == 2 }
+        host.sends[1].done(ShellUploadOutcome.Inserted("/srv/b.txt"))
+        assertEquals(UploadResult.Inserted("/srv/b.txt"), queue.items[1].done())
+        assertFalse(queue.stopped)
+        assertNull(queue.notice)
+    }
+
     @Test fun thePaneChangingUnderASendCancelsItAndUploadsNothingMore() {
         val queue = queue("a.txt", "b.txt", "c.txt")
         val first = queue.items[0]

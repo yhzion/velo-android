@@ -398,6 +398,7 @@ class TerminalInputView(context: Context) : View(context) {
             commit = ::emitText,
             finish = { text -> boundPane { host, block -> sendFieldText(host, block, text) } },
             key = { code -> sendKey(code, 0, if (code == KeyEvent.KEYCODE_ENTER) 13 else 0) },
+            makeRoom = ::sendOwnBackspace,
             forward = { event -> boundPane { host, block -> forward(event, host, block) } },
             armedKey = ::sendArmedKey,
             plainInput = { stickyMeta == 0 },
@@ -513,6 +514,8 @@ class TerminalInputView(context: Context) : View(context) {
         val a = connection ?: return
         if (stickyMeta != 0 && text.codePointCount(0, text.length) == 1) {
             val cp = text.codePointAt(0)
+            // Android names a key for a letter and a digit only. Any other character goes with 0, and the core
+            // finds the key that types it (Keys.zig, chordOf): a program may need it to see the modifier (#1326).
             val code = KeyEvent.keyCodeFromString("KEYCODE_" + text.uppercase()).takeIf { it != KeyEvent.KEYCODE_UNKNOWN } ?: 0
             val shifted = if (stickyMeta and KeyEvent.META_SHIFT_ON != 0) {
                 val map = android.view.KeyCharacterMap.load(android.view.KeyCharacterMap.VIRTUAL_KEYBOARD)
@@ -555,16 +558,29 @@ class TerminalInputView(context: Context) : View(context) {
     }
 
     /**
+     * The Backspace with which the editor erases what a composition replaces. The person typed none, so
+     * the armed modifiers stay out of it and wait for a key: Ctrl+Backspace would delete a word.
+     */
+    private fun sendOwnBackspace() {
+        if (stickyMeta == 0) return sendKey(KeyEvent.KEYCODE_DEL, 0, 0)
+        boundPane { host, block ->
+            host.key(block, KeyEvent.KEYCODE_DEL, 0, 0, KeyEvent.ACTION_DOWN)
+            host.key(block, KeyEvent.KEYCODE_DEL, 0, 0, KeyEvent.ACTION_UP)
+        }
+    }
+
+    /**
      * With Ctrl or Alt of the key bar armed, [text] the keyboard composes — one jamo of the
      * two-set Korean layout or one Latin letter — is sent as that modifier with the Latin key
-     * of its place ([armedLatinKey]): Ctrl with the Korean C key is Ctrl+C, and so is the c a predicting
-     * English keyboard composes. True when it was sent. The keyboard still holds the text as
+     * of its place ([armedKeyText]): Ctrl with the Korean C key is Ctrl+C, and so is the c a predicting
+     * English keyboard composes. One other character that no input method converts, such as é or с, goes with the
+     * modifier too, as when it is committed. True when it was sent. The keyboard still holds the text as
      * its composition, so the editor is restarted and the next key starts afresh.
      */
     private fun sendArmedKey(text: String): Boolean {
-        val key = armedLatinKey(text, stickyMeta) ?: return false
+        val key = armedKeyText(text, stickyMeta) ?: return false
         // The armed modifier takes the key of the jamo or the letter, as it takes a direct commit.
-        sendText(key.toString())
+        sendText(key)
         restartEditor()
         return true
     }

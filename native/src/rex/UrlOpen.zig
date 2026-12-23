@@ -761,7 +761,8 @@ fn refuse(code: Code, message: []const u8) Verdict {
 /// link `"loopback":{"scheme","host","port","rest"}` with the host in lower case and
 /// `"block"`, the pane of the remote the forward is made for; for a file link `"file":{"path"}`
 /// with the path decoded, the path the remote is asked for, and `"block"`, the pane the
-/// download goes through; for a mail link `"mail":true`.
+/// download goes through; for a mail link `"mail":true`. A loopback link of another host of the
+/// server names it too, once it is handed over (`withHost`).
 pub fn handoff(gpa: Allocator, call: []const u8, url: []const u8, target: Target, pane: ?[]const u8) Allocator.Error![]u8 {
     var host_buf: [max_host_bytes]u8 = undefined;
     return switch (target) {
@@ -782,6 +783,12 @@ pub fn handoff(gpa: Allocator, call: []const u8, url: []const u8, target: Target
             .block = pane orelse "",
         }, .{}),
     };
+}
+
+/// `handed`, a loopback link's `handoff`, with `"rexHost"`: the other host of the server whose
+/// port the link names, by the server's record of it (#1330). Caller frees.
+pub fn withHost(gpa: Allocator, handed: []const u8, rex_host: []const u8) Allocator.Error![]u8 {
+    return std.fmt.allocPrint(gpa, "{s},\"rexHost\":{f}}}", .{ handed[0 .. handed.len - 1], json.fmt(rex_host, .{}) });
 }
 
 /// [path] with its percent escapes decoded, in memory of `gpa`. Caller frees.

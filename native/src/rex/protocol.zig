@@ -1,4 +1,4 @@
-//! Rex control/data protocol (API revision 47): message builders and parsers. No I/O.
+//! Rex control/data protocol (API revision 48): message builders and parsers. No I/O.
 //! Argument names follow the Method Reference of the server's /llms.txt.
 
 const std = @import("std");
@@ -26,9 +26,14 @@ pub const terminal_input_revision = 35;
 /// block of another creator that presents a terminal is drawn and used as one (#1220). Below it
 /// the server leaves both out, and only Rex's own terminals are drawn, as before.
 pub const block_ui_revision = 47;
+/// From revision 48 a block on another host of the server names that host (`host`), by the server's
+/// record of it; below it such a block looks like one of the server's own machine. A create takes a
+/// `host` from 45, and below that is made on the server itself without a word. Both measured on
+/// 1.1.0-preview.3 (#1330).
+pub const block_host_revision = 48;
 /// The revision the hello announces: the highest one a shipped feature uses, and no higher,
 /// because the server changes what it sends to a connection at a higher revision (#626).
-pub const api_revision = block_ui_revision;
+pub const api_revision = block_host_revision;
 pub const control_protocol = "rex.control.v1";
 pub const terminal_subprotocol = "rex.data.terminal.v1";
 pub const terminal_creator = model.terminal_creator;
@@ -449,15 +454,22 @@ pub fn streamConnect(gpa: Allocator, session: Id, block: Id, data_ref: []const u
 /// The flavor of tunnel block that connects each stream its owner opens to one host and port.
 pub const tunnel_dial = "com.superlogical.tunnel.dial";
 
-/// `session.new_block` of a dial tunnel to `host`:`port` of the remote, which the phone
-/// forwards from `127.0.0.1:client_port` (`client_address` is only shown to people). `key`
-/// is the request's `idempotency_key` (#796).
-pub fn newTunnel(gpa: Allocator, session: Id, host: []const u8, port: u16, client_port: u16, key: []const u8) Allocator.Error![]u8 {
+/// The other host of the server that a `session.new_block` runs its block on, by the server's
+/// record of it (`model.Block.host`). Without one the server runs the block itself (#1330).
+fn onHost(b: *Builder, rex_host: ?Id) void {
+    if (rex_host) |record| b.field("host", record);
+}
+
+/// `session.new_block` of a dial tunnel to `host`:`port` as `rex_host` reaches it (`onHost`),
+/// which the phone forwards from `127.0.0.1:client_port` (`client_address` is only shown to
+/// people). `key` is the request's `idempotency_key` (#796).
+pub fn newTunnel(gpa: Allocator, session: Id, rex_host: ?Id, host: []const u8, port: u16, client_port: u16, key: []const u8) Allocator.Error![]u8 {
     var address: [32]u8 = undefined;
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
     b.field("session_id", session);
+    onHost(&b, rex_host);
     b.field("flavor", tunnel_dial);
     b.field("idempotency_key", key);
     b.key("options");
@@ -474,12 +486,12 @@ pub const SplitDirection = enum { left, right, above, below };
 
 /// The server's split `direction` for a side of the anchor: left and right split it
 /// horizontally, above and below vertically.
-fn splitAxis(direction: SplitDirection) []const u8 {
+pub fn splitAxis(direction: SplitDirection) []const u8 {
     return if (direction == .above or direction == .below) "vertical" else "horizontal";
 }
 
 /// The server's `side` for a side of the anchor: left and above are the before part.
-fn splitSide(direction: SplitDirection) []const u8 {
+pub fn splitSide(direction: SplitDirection) []const u8 {
     return if (direction == .above or direction == .left) "before" else "after";
 }
 
@@ -1083,13 +1095,14 @@ pub fn uploadBegin(gpa: Allocator, session: Id, block: Id, random: [16]u8, name:
     return b.finish();
 }
 
-/// `session.new_block` of a `com.superlogical.fs.fs` block whose relative paths resolve
-/// against `cwd` (`fsUploadOffered`). Detached: no window shows it.
-pub fn newFsBlock(gpa: Allocator, session: Id, cwd: []const u8) Allocator.Error![]u8 {
+/// `session.new_block` of a `com.superlogical.fs.fs` block on `rex_host` (`onHost`) whose
+/// relative paths resolve against `cwd` (`fsUploadOffered`). Detached: no window shows it.
+pub fn newFsBlock(gpa: Allocator, session: Id, rex_host: ?Id, cwd: []const u8) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
     b.field("session_id", session);
+    onHost(&b, rex_host);
     b.field("flavor", fs_flavor);
     b.field("label", helper_label);
     b.key("options");
@@ -1103,14 +1116,15 @@ pub fn newFsBlock(gpa: Allocator, session: Id, cwd: []const u8) Allocator.Error!
 /// What a block Velo makes for an upload is called, in the session's list of blocks.
 pub const helper_label = "Velo upload";
 
-/// `session.new_block` of a detached terminal that runs `command` directly, with no shell
-/// (`shell` `none`), in `cwd`, and stays open once the program ends so its one answer
-/// can be read. Nothing is typed into it and no window shows it.
-pub fn newHelper(gpa: Allocator, session: Id, cwd: []const u8, command: []const []const u8) Allocator.Error![]u8 {
+/// `session.new_block` of a detached terminal on `rex_host` (`onHost`) that runs `command`
+/// directly, with no shell (`shell` `none`), in `cwd`, and stays open once the program ends so
+/// its one answer can be read. Nothing is typed into it and no window shows it.
+pub fn newHelper(gpa: Allocator, session: Id, rex_host: ?Id, cwd: []const u8, command: []const []const u8) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
     b.field("session_id", session);
+    onHost(&b, rex_host);
     b.field("flavor", shell_flavor);
     b.field("label", helper_label);
     b.key("options");

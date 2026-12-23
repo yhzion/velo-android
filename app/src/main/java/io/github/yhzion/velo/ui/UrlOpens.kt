@@ -11,12 +11,16 @@ import kotlinx.serialization.json.Json
  * ([loopback]) with the pane the forward is made through ([block]), for a `file:` link the
  * [file] with the pane its download goes through, and for a `mailto:` link [mail] (#791). The
  * core answers every other request itself, so what arrives here is a link the person let Rex open.
+ *
+ * [rexHost] is the machine whose loopback the link names, as [io.github.yhzion.velo.core.BlockInfo.rexHost] has it:
+ * that of the pane that asked (#1330). [block] can be another pane, on another machine, when the phone does not show
+ * the one that asked, so its own machine says nothing of the link's.
  */
 @Serializable
 internal data class UrlOpenRequest(
     val call: String, val url: String, val loopback: Loopback? = null, val block: String = "",
     val file: RemoteFile? = null, val mail: Boolean = false,
-    val callback: Callback? = null,
+    val callback: Callback? = null, val rexHost: String? = null,
 ) {
     @Serializable
     data class Loopback(val scheme: String, val host: String, val port: Int, val rest: String = "")
@@ -103,8 +107,14 @@ internal interface UrlOpenLink {
     /** The remote's ports forwarded to the phone now. */
     val forwards: List<ForwardInfo>
 
-    /** Forwards the port of [link] through the pane [block]; [done] hears where the phone reaches it. */
+    /** The other host of the remote's server that the pane [block] runs on, as [io.github.yhzion.velo.core.BlockInfo.rexHost] says. */
+    fun rexHost(block: String): String? = null
+
+    /** Forwards the port of [link] on the machine of the pane [block]; [done] hears where the phone reaches it. */
     fun openForward(block: String, link: LoopbackLink, done: (ForwardAnswer) -> Unit)
+
+    /** [openForward] for a link Rex asked for: the port is one of the machine [rexHost] ([UrlOpenRequest.rexHost]), whichever one [block] runs on. */
+    fun openRequested(block: String, rexHost: String?, link: LoopbackLink, done: (ForwardAnswer) -> Unit)
 
     fun callbackReady(call: String): Boolean = false
     fun openCallback(call: String, block: String, callback: UrlOpenRequest.Callback, done: (ForwardAnswer) -> Unit) =
@@ -134,9 +144,12 @@ internal fun mailQuestionText(uri: String, remote: String): String =
 /** The question before a file a Rex user on [remote] asked for is downloaded: worded as one a program set a link to is ([HIDDEN_FILE_TITLE]). */
 internal const val FILE_QUESTION_TITLE = "Open file?"
 
-/** The file's [path] on the remote named [remote] (cut after [LINK_QUESTION_CHARS]), and what Open does. */
-internal fun fileQuestionText(path: String, remote: String): String =
-    "${cutForQuestion(path)}\n\n${rexAsked(remote, "file")} Velo downloads it from $remote and opens it on this phone."
+/**
+ * The file's [path] on the remote named [remote] (cut after [LINK_QUESTION_CHARS]), and what Open does. [rexHost] is
+ * the machine of the pane the file is downloaded through ([machineName]).
+ */
+internal fun fileQuestionText(path: String, remote: String, rexHost: String? = null): String =
+    "${cutForQuestion(path)}\n\n${rexAsked(remote, "file")} Velo downloads it from ${machineName(remote, rexHost)} and opens it on this phone."
 
 /**
  * Opens the links Rex users ask one workspace for. A web link goes to the phone's app for it at once. A link
@@ -184,12 +197,12 @@ internal class UrlOpens(
         if (!shown) return conn.urlOpened(request.call, UrlOpenOutcome.Away)
         // A question is never swapped for another while the person may be about to answer it.
         if (questionOnScreen()) return conn.urlOpened(request.call, UrlOpenOutcome.Busy)
-        val asked = forwardTap(link, hidden = false, conn.forwards, remote, asked = true, declined = {
+        val asked = forwardTap(link, hidden = false, conn.forwards, remote, asked = true, rexHost = request.rexHost, declined = {
             waiting = null
             conn.urlOpened(request.call, UrlOpenOutcome.Declined)
         }) {
             waiting = null
-            conn.openForward(request.block, link) { answer ->
+            conn.openRequested(request.block, request.rexHost, link) { answer ->
                 val failure = forwardFailure(answer, link)
                 if (failure != null) {
                     conn.notice(failure)
@@ -237,6 +250,8 @@ internal class UrlOpens(
                     val message = when (answer.code) {
                         "CallbackPortUnavailable" -> "Port ${callback.port} is not available on this phone."
                         "ListenerUnavailable" -> "The sign-in program is no longer listening on the remote."
+                        // The core's own words: which machine it was, and that no port of it came (#1330).
+                        "OtherHost" -> answer.message
                         else -> "Velo couldn't forward the sign-in port."
                     }
                     conn.notice(message)
@@ -277,7 +292,7 @@ internal class UrlOpens(
      * ended answers the request, as a forward's answer does after Forward.
      */
     private fun takeFile(conn: UrlOpenLink, request: UrlOpenRequest, file: UrlOpenRequest.RemoteFile, shown: Boolean, remote: String) {
-        val asked = LinkQuestion(FILE_QUESTION_TITLE, fileQuestionText(file.path, remote), dismissed = {
+        val asked = LinkQuestion(FILE_QUESTION_TITLE, fileQuestionText(file.path, remote, conn.rexHost(request.block)), dismissed = {
             waiting = null
             conn.urlOpened(request.call, UrlOpenOutcome.Declined)
         }) {
