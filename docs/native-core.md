@@ -1035,6 +1035,17 @@ Behaviour:
   `pane.encodeKey` and sends `com.superlogical.terminal.write`. Touch actions from
   Android `MotionEvent`: 0 down, 1 up, 2 move, 3 cancel → Pane expects 0 down, 1 move,
   2 up: map 0→0, 2→1, 1/3→2.
+- A character without a key code (the soft keyboard sends a code only with letters and digits)
+  that comes with a modifier goes as the key that types it on a US keyboard (`Keys.chordOf`,
+  #1326). Kitty's protocol tells a modifier only with a key: Ctrl+`?` is Ctrl+Shift+`/` there.
+  Without that protocol the bytes go by the character, so Ctrl+`?` is DEL. A character no US key
+  types goes by its own code point, and one that an input method composes (Hangul, kana,
+  bopomofo, Han) stays text.
+- Right Alt that typed a character is AltGr: the program gets the character and no Alt
+  (`Keys.altGrTyped`, #1327). Android gives a character with right Alt held only when the layout
+  names one for it, so right Alt on a US layout stays Alt. Left Alt always does. In a block of
+  another creator both rules hold too (`BlockKeys.key`): its `client.key` tells the Alt as held
+  and as used for the character (`consumed_mods`).
 - Intents: split → `com.superlogical.terminal.pwd` of the anchor pane (when known as a
   terminal), then `session.new_split` with the directory it names, else the absolute
   directory Velo keeps for that pane (#646); float → `session.float_block` with bounds: the

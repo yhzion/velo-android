@@ -4,6 +4,9 @@ const c = @import("c");
 /// android.view.KeyEvent meta state bits.
 pub const META_SHIFT_ON: i32 = 0x1;
 pub const META_ALT_ON: i32 = 0x2;
+/// The side of a held Alt, set beside META_ALT_ON.
+pub const META_ALT_LEFT_ON: i32 = 0x10;
+pub const META_ALT_RIGHT_ON: i32 = 0x20;
 pub const META_CTRL_ON: i32 = 0x1000;
 pub const META_META_ON: i32 = 0x10000;
 pub const META_CAPS_LOCK_ON: i32 = 0x100000;
@@ -112,6 +115,92 @@ pub fn mapMods(meta: i32) c.GhosttyMods {
     if (meta & META_CAPS_LOCK_ON != 0) m |= c.GHOSTTY_MODS_CAPS_LOCK;
     if (meta & META_NUM_LOCK_ON != 0) m |= c.GHOSTTY_MODS_NUM_LOCK;
     return @intCast(m);
+}
+
+/// Whether right Alt typed the character `unicode`, as AltGr does: it is then no Alt to the program (#1327).
+/// Android gives a character with right Alt held only when the keyboard's layout names one for it (AOSP
+/// KeyCharacterMap::matchesMetaState). A US layout names none, so its right Alt comes with 0 and stays Alt.
+/// Left Alt always stays Alt, beside right Alt too.
+pub fn altGrTyped(meta: i32, unicode: u32) bool {
+    return unicode != 0 and meta & (META_ALT_LEFT_ON | META_ALT_RIGHT_ON) == META_ALT_RIGHT_ON;
+}
+
+/// What the keys of a US keyboard type without Shift and with it. A letter always comes with its key code.
+const us_keys = [_]struct { i32, u8, u8 }{
+    .{ KEYCODE_0, '0', ')' },
+    .{ KEYCODE_0 + 1, '1', '!' },
+    .{ KEYCODE_0 + 2, '2', '@' },
+    .{ KEYCODE_0 + 3, '3', '#' },
+    .{ KEYCODE_0 + 4, '4', '$' },
+    .{ KEYCODE_0 + 5, '5', '%' },
+    .{ KEYCODE_0 + 6, '6', '^' },
+    .{ KEYCODE_0 + 7, '7', '&' },
+    .{ KEYCODE_0 + 8, '8', '*' },
+    .{ KEYCODE_0 + 9, '9', '(' },
+    .{ KEYCODE_GRAVE, '`', '~' },
+    .{ KEYCODE_MINUS, '-', '_' },
+    .{ KEYCODE_EQUALS, '=', '+' },
+    .{ KEYCODE_LEFT_BRACKET, '[', '{' },
+    .{ KEYCODE_RIGHT_BRACKET, ']', '}' },
+    .{ KEYCODE_BACKSLASH, '\\', '|' },
+    .{ KEYCODE_SEMICOLON, ';', ':' },
+    .{ KEYCODE_APOSTROPHE, '\'', '"' },
+    .{ KEYCODE_COMMA, ',', '<' },
+    .{ KEYCODE_PERIOD, '.', '>' },
+    .{ KEYCODE_SLASH, '/', '?' },
+    .{ KEYCODE_SPACE, ' ', ' ' },
+    .{ KEYCODE_TAB, '\t', '\t' },
+    .{ KEYCODE_ENTER, '\r', '\r' },
+    .{ KEYCODE_ENTER, '\n', '\n' },
+};
+
+/// A key and the modifiers held with it, as a program is told them.
+pub const Chord = struct {
+    /// android.view.KeyEvent key code, 0 for a character that no US key types.
+    code: i32,
+    /// What the key types without Shift, 0 for a key that types no text.
+    unshifted: u32,
+    meta: i32,
+};
+
+/// The key of a character that came without a key code: the soft keyboard sends one with letters and digits only
+/// (#1326). It is the key that types the character on a US keyboard, with Shift where it takes Shift. A character
+/// that no US key types stands for itself, so that its Ctrl or Alt is told. Null for text: a character without a
+/// modifier, one that Shift alone made and no US key types, and one that an input method composes.
+pub fn chordOf(unicode: u32, meta: i32) ?Chord {
+    const held = meta & (META_SHIFT_ON | META_CTRL_ON | META_ALT_ON | META_META_ON);
+    if (held == 0) return null;
+    for (us_keys) |k| {
+        const code, const plain, const shifted = k;
+        if (unicode != plain and unicode != shifted) continue;
+        const shift = if (unicode == plain) 0 else META_SHIFT_ON;
+        return .{ .code = code, .unshifted = mapKey(code).unshifted, .meta = meta | shift };
+    }
+    if (held == META_SHIFT_ON or composed(unicode)) return null;
+    return switch (unicode) {
+        // No character: a control, half of a surrogate pair, or more than Unicode has.
+        0...0x1F, 0x7F...0x9F, 0xD800...0xDFFF, 0x110000...0xFFFFFFFF => null,
+        else => .{ .code = 0, .unshifted = unicode, .meta = meta },
+    };
+}
+
+/// Whether an input method composes the character: Hangul, kana, bopomofo and Han, as `composesInPlace` of
+/// TerminalComposition.kt reads them.
+fn composed(unicode: u32) bool {
+    return switch (unicode) {
+        0x1100...0x11FF, // Hangul jamo
+        0x2E80...0x2FDF, // Han radicals
+        0x3040...0x31FF, // kana, bopomofo, Hangul compatibility jamo
+        0x3400...0x4DBF, // Han
+        0x4E00...0x9FFF, // Han
+        0xA960...0xA97F, // Hangul jamo
+        0xAC00...0xD7FF, // Hangul syllables and jamo
+        0xF900...0xFAFF, // Han
+        0xFF66...0xFFDC, // halfwidth kana and Hangul
+        0x20000...0x3FFFF, // Han
+        => true,
+        else => false,
+    };
 }
 
 pub fn mapAction(action: u8) c.GhosttyKeyAction {

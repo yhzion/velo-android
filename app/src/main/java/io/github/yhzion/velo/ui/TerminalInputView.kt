@@ -513,6 +513,8 @@ class TerminalInputView(context: Context) : View(context) {
         val a = connection ?: return
         if (stickyMeta != 0 && text.codePointCount(0, text.length) == 1) {
             val cp = text.codePointAt(0)
+            // Android names a key for a letter and a digit only. Any other character goes with 0, and the core
+            // finds the key that types it (Keys.zig, chordOf): a program may need it to see the modifier (#1326).
             val code = KeyEvent.keyCodeFromString("KEYCODE_" + text.uppercase()).takeIf { it != KeyEvent.KEYCODE_UNKNOWN } ?: 0
             val shifted = if (stickyMeta and KeyEvent.META_SHIFT_ON != 0) {
                 val map = android.view.KeyCharacterMap.load(android.view.KeyCharacterMap.VIRTUAL_KEYBOARD)

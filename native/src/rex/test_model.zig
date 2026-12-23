@@ -2578,6 +2578,68 @@ test "BlockKeys: Android key events are named as client.key names them (#1220)" 
     try testing.expect(block_keys.action(3) == null);
 }
 
+test "BlockKeys: a character typed without a key and with a modifier names the key that types it (#1326)" {
+    var scratch: block_keys.Scratch = .{};
+    const ctrl: i32 = 0x1000 | 0x2000;
+    // Ctrl armed on the key bar, Space on the soft keyboard.
+    var k = block_keys.key(&scratch, 0, ctrl, ' ', "press");
+    try testing.expectEqualStrings("space", k.key);
+    try testing.expectEqualStrings("ctrl", k.mods);
+    try testing.expectEqualStrings("", k.consumed_mods);
+    try testing.expectEqualStrings(" ", k.text);
+    try testing.expectEqual(@as(u21, ' '), k.unshifted_codepoint);
+    // `?` is Shift with the slash key, which used that Shift for it.
+    k = block_keys.key(&scratch, 0, ctrl, '?', "press");
+    try testing.expectEqualStrings("slash", k.key);
+    try testing.expectEqualStrings("shift+ctrl", k.mods);
+    try testing.expectEqualStrings("shift", k.consumed_mods);
+    try testing.expectEqualStrings("?", k.text);
+    try testing.expectEqual(@as(u21, '/'), k.unshifted_codepoint);
+    // Letting it go names the same key.
+    k = block_keys.key(&scratch, 0, ctrl, '?', "release");
+    try testing.expectEqualStrings("slash", k.key);
+    try testing.expectEqualStrings("shift+ctrl", k.mods);
+    try testing.expectEqualStrings("", k.consumed_mods);
+    // Enter typed as a character is the Enter key.
+    k = block_keys.key(&scratch, 0, ctrl, '\n', "press");
+    try testing.expectEqualStrings("enter", k.key);
+    try testing.expectEqualStrings("", k.text);
+    try testing.expectEqual(@as(u21, 0), k.unshifted_codepoint);
+    // A character with no key of its own says which it is, for the modifier to go with it.
+    k = block_keys.key(&scratch, 0, ctrl, 'é', "press");
+    try testing.expectEqualStrings("unidentified", k.key);
+    try testing.expectEqualStrings("ctrl", k.mods);
+    try testing.expectEqualStrings("é", k.text);
+    try testing.expectEqual(@as(u21, 'é'), k.unshifted_codepoint);
+    // Hangul stays text.
+    k = block_keys.key(&scratch, 0, ctrl, 0xD55C, "press");
+    try testing.expectEqualStrings("unidentified", k.key);
+    try testing.expectEqualStrings("한", k.text);
+    try testing.expectEqual(@as(u21, 0), k.unshifted_codepoint);
+}
+
+test "BlockKeys: right Alt that typed the character is used up by it, and any other Alt is not (#1327)" {
+    var scratch: block_keys.Scratch = .{};
+    const alt_gr: i32 = 0x2 | 0x20;
+    // AZERTY: AltGr+0 is @. Alt is held, and is what the layout used for it.
+    for ([_][]const u8{ "press", "repeat" }) |act| {
+        const k = block_keys.key(&scratch, 7, alt_gr, '@', act);
+        try testing.expectEqualStrings("digit_0", k.key);
+        try testing.expectEqualStrings("alt+alt_side", k.mods);
+        try testing.expectEqualStrings("alt", k.consumed_mods);
+        try testing.expectEqualStrings("@", k.text);
+    }
+    // With Shift both are used; Ctrl never is.
+    try testing.expectEqualStrings("shift+alt", block_keys.key(&scratch, 33, alt_gr | 0x1, 'É', "press").consumed_mods);
+    try testing.expectEqualStrings("alt", block_keys.key(&scratch, 7, alt_gr | 0x1000, '@', "press").consumed_mods);
+    // Nothing is used up where nothing is typed: a release, a dead key, and right Alt on a US layout, which types none.
+    try testing.expectEqualStrings("", block_keys.key(&scratch, 7, alt_gr, '@', "release").consumed_mods);
+    try testing.expectEqualStrings("", block_keys.key(&scratch, 9, alt_gr, 0x8000_0000 | 0x02DC, "press").consumed_mods);
+    try testing.expectEqualStrings("", block_keys.key(&scratch, 7, alt_gr, 0, "press").consumed_mods);
+    // Left Alt stays Alt, also with a character of its own.
+    try testing.expectEqualStrings("", block_keys.key(&scratch, 31, 0x2 | 0x10, 'ç', "press").consumed_mods);
+}
+
 test "BlockKeys: typed text pastes its runs and presses the keys of its control characters, and a terminal sequence is not typable (#1220)" {
     const text = "ls\r\nx\ty\x7f\x03";
     try testing.expect(block_keys.typable(text));

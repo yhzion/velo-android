@@ -35,7 +35,9 @@ import org.robolectric.annotation.Config
 /**
  * Hardware dead-key composition through [TerminalInputView.dispatchHardwareKey] with real AOSP
  * [KeyEvent.getDeadChar], and proof that Android delivers hardware keys to the IME before
- * [MainActivity.dispatchKeyEvent] (#910).
+ * [MainActivity.dispatchKeyEvent] (#910). Also what the core is told of a character that comes with a
+ * modifier: one typed with AltGr (#1327), and one the soft keyboard commits while the key bar's Ctrl or
+ * Alt is armed (#1326). Which key and which modifiers the program gets is the core's rule (`Keys.zig`).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(shadows = [ShadowVeloCore::class], instrumentedPackages = [CorePackage])
@@ -131,6 +133,73 @@ class HardwareDeadKeyTest {
         assertTrue(editor.sendKeyEvent(keyEvent(KeyEvent.ACTION_DOWN, code, unicode = 'a'.code, repeat = 1)))
         assertTrue(editor.sendKeyEvent(keyEvent(KeyEvent.ACTION_UP, code, unicode = 'a'.code)))
         assertEquals(listOf(0, 2, 1), conn.sentKeys.map { it.action })
+    }
+
+    @Test fun aCharacterTypedWithAltGrGoesWithTheSideOfAltOnEveryEvent() {
+        val (view, conn) = setupView()
+        // AZERTY: AltGr+0 is @, and 0 alone is à. The core tells AltGr from Alt by the side and the character.
+        val altGr = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON
+        val zero: (Int) -> Int = { m -> if (m and KeyEvent.META_ALT_RIGHT_ON != 0) '@'.code else 'à'.code }
+        fun send(action: Int, meta: Int, repeat: Int = 0) =
+            assertTrue(view.dispatchHardwareKey(MappedKeyEvent(action, KeyEvent.KEYCODE_0, meta, zero, repeat), true))
+        send(KeyEvent.ACTION_DOWN, altGr)
+        send(KeyEvent.ACTION_DOWN, altGr, repeat = 1)
+        send(KeyEvent.ACTION_UP, altGr)
+        // AltGr let go before the key: the release has no Alt to tell.
+        send(KeyEvent.ACTION_DOWN, altGr)
+        send(KeyEvent.ACTION_UP, 0)
+        assertEquals(
+            listOf(Triple(altGr, '@', 0), Triple(altGr, '@', 2), Triple(altGr, '@', 1), Triple(altGr, '@', 0), Triple(0, 'à', 1))
+                .map { (meta, char, action) -> SentKey("pane-1", KeyEvent.KEYCODE_0, meta, char.code, action) },
+            conn.sentKeys,
+        )
+
+        // AltGr+2 is a dead tilde there. It goes with its Alt too, and makes ñ of the n after it.
+        conn.sentKeys.clear()
+        val deadTilde = KeyCharacterMap.COMBINING_ACCENT or 0x02DC
+        view.dispatchHardwareKey(keyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_2, altGr, deadTilde), true)
+        view.dispatchHardwareKey(keyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_2, altGr, deadTilde), true)
+        view.dispatchHardwareKey(keyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_N, 0, 'n'.code), true)
+        assertEquals(
+            listOf(
+                SentKey("pane-1", KeyEvent.KEYCODE_2, altGr, deadTilde, KeyEvent.ACTION_DOWN),
+                SentKey("pane-1", KeyEvent.KEYCODE_2, altGr, deadTilde, KeyEvent.ACTION_UP),
+                SentKey("pane-1", KeyEvent.KEYCODE_N, 0, 'ñ'.code, KeyEvent.ACTION_DOWN),
+            ),
+            conn.sentKeys,
+        )
+    }
+
+    @Test fun aCharacterTypedWhileAModifierIsArmedGoesWithIt() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val (view, conn) = setupView()
+        controller.get().setContentView(view)
+        controller.windowFocusChanged(true)
+        view.requestFocus()
+        shadowOf(Looper.getMainLooper()).idle()
+        val editor = view.onCreateInputConnection(EditorInfo())
+        val typed = mapOf<String, (String) -> Unit>("soft keyboard" to { editor.commitText(it, 1) }, "key bar" to view::sendText)
+        // Android names no key for these: they go with key code 0, and the core finds the key. A letter brings its own.
+        val codes = mapOf(" " to 0, "[" to 0, "/" to 0, "?" to 0, "é" to 0, "한" to 0, "\n" to 0, "c" to KeyEvent.KEYCODE_C)
+        for ((from, type) in typed) for (modifier in listOf("Ctrl", "Alt")) for ((text, code) in codes) {
+            val meta = stickyMeta(setOf(modifier))
+            conn.sentKeys.clear()
+            view.stickyMeta = meta
+            type(text)
+            assertEquals(
+                "$modifier with \"$text\" from the $from",
+                listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).map { SentKey("pane-1", code, meta, text[0].code, it) },
+                conn.sentKeys,
+            )
+        }
+        assertTrue("none went as text, without its modifier", conn.sentTexts.isEmpty())
+
+        // Several characters at once are text, as before.
+        conn.sentKeys.clear()
+        view.stickyMeta = stickyMeta(setOf("Ctrl"))
+        editor.commitText("ls", 1)
+        assertEquals(listOf("pane-1" to "ls"), conn.sentTexts)
+        assertTrue(conn.sentKeys.isEmpty())
     }
 
     @Test fun shiftSixThenATypesACircumflexAndKeepsDeadKeyOnRelease() {

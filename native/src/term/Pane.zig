@@ -4,7 +4,8 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("c");
-const Keys = @import("Keys.zig");
+/// Android's key events as a program is told them, for a block of another creator too (`rex/BlockKeys.zig`).
+pub const Keys = @import("Keys.zig");
 const Contrast = @import("Contrast.zig");
 
 pub const is_android = builtin.abi.isAndroid();
@@ -3242,7 +3243,8 @@ pub const Pane = struct {
     }
 
     /// Encode an Android key event with libghostty-vt's key encoder using the
-    /// terminal's current modes. action: 0 down, 1 up, 2 repeat.
+    /// terminal's current modes. `key_code` is 0 for a character typed without a key.
+    /// action: 0 down, 1 up, 2 repeat.
     pub fn encodeKey(self: *Pane, out: []u8, key_code: i32, meta_state: i32, unicode: u32, action: u8) []const u8 {
         self.lock.lock();
         defer self.lock.unlock();
@@ -3250,14 +3252,19 @@ pub const Pane = struct {
         // `set_from_terminal` resets win32-input-mode to false even when the
         // terminal has mode 9001 set; enable it here when the program asked for
         // it (#901). Kitty keyboard flags still take precedence inside the encoder.
-        if (self.modeEnabled(9001)) {
+        const win32 = self.modeEnabled(9001);
+        if (win32) {
             const on = true;
             _ = c.ghostty_key_encoder_set(self.encoder, c.GHOSTTY_KEY_ENCODER_OPT_WIN32_INPUT, &on);
         }
-        const mods = Keys.mapMods(meta_state);
+        var kitty_flags: c.GhosttyKittyKeyFlags = 0;
+        _ = c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, &kitty_flags);
+        // AltGr is no modifier to the program (#1327). Its Alt is taken out, not marked consumed as Shift is below:
+        // the encoder still tells a consumed one in a release, under Kitty's report-all and modifyOtherKeys 2, and
+        // in a win32 record.
+        const meta = if (Keys.altGrTyped(meta_state, unicode)) meta_state & ~Keys.META_ALT_ON else meta_state;
         const ev = self.key_event;
         _ = c.ghostty_key_event_set_action(ev, Keys.mapAction(action));
-        _ = c.ghostty_key_event_set_mods(ev, mods);
 
         // Keep text_buf in the outer scope: ghostty_key_event_set_utf8 borrows its pointer
         // until ghostty_key_encoder_encode returns.
@@ -3266,22 +3273,15 @@ pub const Pane = struct {
             // Neither Android nor pinned libghostty-vt 1.1.0 defines dead-key enum values.
             // Report the dead key as unidentified with the combining diacritic as its
             // unshifted code point (CSI <cp> u under Kitty) and no UTF-8 text. Outside
-            // Kitty mode, mark the event composing so legacy (including AltGr with
-            // alt-esc-prefix) and win32-input-mode emit nothing before the composed letter
-            // arrives (#910).
-            var kitty_flags: c.GhosttyKittyKeyFlags = 0;
-            _ = c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, &kitty_flags);
+            // Kitty mode, mark the event composing so legacy and win32-input-mode emit
+            // nothing before the composed letter arrives (#910).
             _ = c.ghostty_key_event_set_key(ev, c.GHOSTTY_KEY_UNIDENTIFIED);
+            _ = c.ghostty_key_event_set_mods(ev, Keys.mapMods(meta));
             _ = c.ghostty_key_event_set_unshifted_codepoint(ev, combining);
             _ = c.ghostty_key_event_set_composing(ev, kitty_flags == 0);
             _ = c.ghostty_key_event_set_utf8(ev, .{ .ptr = null, .len = 0 });
             _ = c.ghostty_key_event_set_consumed_mods(ev, 0);
         } else {
-            const m = Keys.mapKey(key_code);
-            _ = c.ghostty_key_event_set_key(ev, m.key);
-            _ = c.ghostty_key_event_set_unshifted_codepoint(ev, m.unshifted);
-            _ = c.ghostty_key_event_set_composing(ev, false);
-
             // Text the key produces. Android reports the shifted character in `unicode`
             // (0 for control/function keys and usually for Ctrl combinations).
             var text: []const u8 = &.{};
@@ -3292,6 +3292,17 @@ pub const Pane = struct {
                     text = text_buf[0..len];
                 } else |_| {}
             }
+            // A character typed without a key goes with the one that types it (#1326): Kitty's protocol and win32
+            // records name the key, and with none the encoder writes the character alone, its modifiers lost. Legacy
+            // goes by the character, and asks for the key only when it types no text, as Enter does.
+            const by_key = kitty_flags != 0 or win32 or text.len == 0;
+            const chord: Keys.Chord = (if (key_code == 0 and by_key) Keys.chordOf(unicode, meta) else null) orelse
+                .{ .code = key_code, .unshifted = Keys.mapKey(key_code).unshifted, .meta = meta };
+            const mods = Keys.mapMods(chord.meta);
+            _ = c.ghostty_key_event_set_key(ev, Keys.mapKey(chord.code).key);
+            _ = c.ghostty_key_event_set_mods(ev, mods);
+            _ = c.ghostty_key_event_set_unshifted_codepoint(ev, chord.unshifted);
+            _ = c.ghostty_key_event_set_composing(ev, false);
             _ = c.ghostty_key_event_set_utf8(ev, .{ .ptr = if (text.len > 0) text.ptr else null, .len = text.len });
             // Shift was used to produce the text, so the encoder must not report it again.
             const consumed: c.GhosttyMods = if (text.len > 0) mods & @as(c.GhosttyMods, @intCast(c.GHOSTTY_MODS_SHIFT)) else 0;
