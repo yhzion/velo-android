@@ -58,8 +58,15 @@ internal class ManualUnread(saved: String? = null, private val persist: (String)
 internal class ActivityReadState(saved: String? = null, val manual: ManualUnread = ManualUnread(), private val persist: (String) -> Unit = {}) {
     @Serializable
     private data class Receipt(val target: PaneAddress, val id: String?, val state: String, val updatedAt: String?)
-    private data class Candidate(val receipt: Receipt, val mark: TabIndicator, val icon: String?) {
-        val at = receipt.updatedAt?.let(Instant::parse)
+    /**
+     * A pane's latest [record] and its time, read from its text once (#1322). [update] keeps the same one while the
+     * record stays the same, so a report that arrives again changes nothing a composition has read.
+     */
+    private class Timed(val record: SeenReport) {
+        val at by lazy(LazyThreadSafetyMode.NONE) { record.updatedAt?.let(Instant::parse) }
+    }
+    /** A report that can take the tile; [read] when it is one to see and was seen as it is now. */
+    private class Candidate(val target: PaneAddress, val mark: TabIndicator, val icon: String?, val at: Instant?, val read: Boolean) {
         val rank get() = when (mark) {
             TabIndicator.Done -> 0
             TabIndicator.Working -> 1
@@ -72,7 +79,7 @@ internal class ActivityReadState(saved: String? = null, val manual: ManualUnread
     val entered = ActivityEntered()
 
     private val views = mutableMapOf<Any, Set<PaneAddress>>()
-    private val records = mutableStateMapOf<PaneAddress, Map<String, SeenReport>>()
+    private val records = mutableStateMapOf<PaneAddress, Map<String, Timed>>()
     private val seen = mutableStateMapOf<Pair<PaneAddress, String?>, Receipt>()
     private val order = LinkedHashSet<Pair<PaneAddress, String?>>()
 
@@ -93,10 +100,11 @@ internal class ActivityReadState(saved: String? = null, val manual: ManualUnread
         val visible = views.values.any { target in it }
         var changed = false
         // Legacy reports can omit their time. An intervening state or removal ends the old receipt.
-        for ((id, previous) in records[target].orEmpty()) {
-            if (previous.state != latest[id]?.state) changed = forget(target, id) || changed
+        val before = records[target].orEmpty()
+        for ((id, previous) in before) {
+            if (previous.record.state != latest[id]?.state) changed = forget(target, id) || changed
         }
-        records[target] = latest
+        records[target] = latest.mapValues { (id, record) -> before[id]?.takeIf { it.record == record } ?: Timed(record) }
         for ((id, record) in latest) {
             if (record.state !in badgeStates) {
                 changed = forget(target, id) || changed
@@ -175,9 +183,11 @@ internal class ActivityReadState(saved: String? = null, val manual: ManualUnread
             if (latest == null && !lead) continue
             val candidates = if (latest == null) {
                 listOfNotNull(row.indicator?.takeIf { row.activity in badgeStates || it == TabIndicator.Working }?.let {
-                    Candidate(Receipt(target, null, row.activity, instant(row.since)), it, row.icon)
+                    Candidate(target, it, row.icon, row.since?.let(Instant::ofEpochMilli),
+                        read = !it.animates && isRead(target, null, row.activity) { instant(row.since) })
                 })
-            } else latest.mapNotNull { (id, record) ->
+            } else latest.mapNotNull { (id, timed) ->
+                val record = timed.record
                 val mark = when (record.state) {
                     "working" -> TabIndicator.Working
                     "done" -> TabIndicator.Done
@@ -185,11 +195,10 @@ internal class ActivityReadState(saved: String? = null, val manual: ManualUnread
                     "blocked" -> blockedIndicator(record.kind ?: row.kind.takeIf { lead && row.activity == "blocked" })
                     else -> return@mapNotNull null
                 }
-                Candidate(Receipt(target, id, record.state, record.updatedAt), mark, record.agent)
+                Candidate(target, mark, record.agent, timed.at, read = !mark.animates && isRead(target, id, record.state) { record.updatedAt })
             }
             for (candidate in candidates) {
-                val receipt = candidate.receipt
-                if (!candidate.mark.animates && seen[target to receipt.id] == receipt) {
+                if (candidate.read) {
                     // Seen: no mark, but the agent it names still runs in the pane.
                     if (lead && candidate.agent != null && outranks(candidate, leadSeen)) leadSeen = candidate
                     continue
@@ -207,8 +216,8 @@ internal class ActivityReadState(saved: String? = null, val manual: ManualUnread
         val result = selected?.takeUnless { it.mark.animates && activityRank(report.activity) >= activityRank("working") }
             ?: return TabActivity(icon, report.mark, reminder, report.since, block = drawnBlock(report))
         return TabActivity(icon, result.mark, result.mark.takeUnless { it.animates } ?: reminder, result.at?.toEpochMilli(),
-            block = result.receipt.target.block,
-            reportedAgent = if (result.receipt.target.block != row.block) TabAgent.from(result.agent) else null)
+            block = result.target.block,
+            reportedAgent = if (result.target.block != row.block) TabAgent.from(result.agent) else null)
     }
 
     /** The pane whose report the tile draws with the tab's report [report]: none while it is idle with no mark. */
@@ -221,6 +230,10 @@ internal class ActivityReadState(saved: String? = null, val manual: ManualUnread
     private fun outranks(candidate: Candidate, best: Candidate?) =
         best == null || compareValuesBy(candidate, best, { it.rank }, { it.at }) > 0
 
+    /** Whether [target]'s report [id] was seen as it is now: in [state], at the time [updatedAt] writes. */
+    private inline fun isRead(target: PaneAddress, id: String?, state: String, updatedAt: () -> String?) =
+        seen[target to id]?.let { it == Receipt(target, id, state, updatedAt()) } == true
+
     /**
      * What a visit reads in one pane, the same for [show] and [markRead] so that neither leaves a badge the other
      * clears: each record of [target] that shows a badge or, until its records arrive, the snapshot of [activity] at
@@ -231,8 +244,8 @@ internal class ActivityReadState(saved: String? = null, val manual: ManualUnread
         val latest = records[target]
         if (latest != null) {
             var changed = false
-            for ((id, record) in latest) if (record.state in badgeStates) {
-                changed = remember(Receipt(target, id, record.state, record.updatedAt)) || changed
+            for ((id, timed) in latest) if (timed.record.state in badgeStates) {
+                changed = remember(Receipt(target, id, timed.record.state, timed.record.updatedAt)) || changed
             }
             return changed
         }

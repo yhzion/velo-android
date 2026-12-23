@@ -7,6 +7,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Changed
 
 - Panes that print colored text or run a full-screen program use less processor time.
+- Updates from a remote take less processor time while its tabs report what they do.
 
 ## 2.57.0 - 2026-12-23
 

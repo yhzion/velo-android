@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import androidx.compose.runtime.snapshots.Snapshot
 import io.github.yhzion.velo.PaneAddress
 import io.github.yhzion.velo.SeenReport
 import io.github.yhzion.velo.core.BlockInfo
@@ -154,6 +155,49 @@ class ActivityReadStateTest {
         state.hide(1)
         state.update(lead, mapOf("x" to SeenReport("done", java.time.Instant.ofEpochMilli(ms).toString())))
         assertNull(state.activity(finished, true).badge)
+    }
+
+    @Test fun theNewestReportTakesTheTileAlsoWithinAMillisecondAndAfterItReportsAgain() {
+        val state = ActivityReadState()
+        state.update(lead, mapOf("turn" to SeenReport("done", later)))
+        state.update(split, mapOf("turn" to SeenReport("done", time)))
+        assertEquals(lead.block, state.activity(row, true).block)
+        // The same record in the same state, later within the same millisecond.
+        state.update(split, mapOf("turn" to SeenReport("done", "2026-11-21T01:00:00.123999Z")))
+        assertEquals(split.block, state.activity(row, true).block)
+        state.update(lead, mapOf("turn" to SeenReport("done", "2026-11-21T01:00:07Z")))
+        val drawn = state.activity(row, true)
+        assertEquals(lead.block, drawn.block)
+        assertEquals(java.time.Instant.parse("2026-11-21T01:00:07Z").toEpochMilli(), drawn.since)
+    }
+
+    @Test fun aSnapshotIsDrawnAtItsOwnTimeAndGivesWayToARecordLaterInItsMillisecond() {
+        val state = ActivityReadState()
+        val ms = java.time.Instant.parse(time).toEpochMilli()
+        val finished = row.copy(activity = "done", since = ms, indicator = TabIndicator.Done)
+        val alone = state.activity(finished, true)
+        assertEquals(lead.block, alone.block)
+        assertEquals(ms, alone.since)
+        state.update(split, mapOf("turn" to SeenReport("done", time)))
+        assertEquals(split.block, state.activity(finished, true).block)
+    }
+
+    @Test fun aReportThatArrivesAgainUnchangedRedrawsNothing() {
+        val state = ActivityReadState()
+        fun invalidates(at: String): Boolean {
+            var changed = false
+            val handle = Snapshot.registerApplyObserver { _, _ -> changed = true }
+            try {
+                state.update(lead, mapOf("turn" to SeenReport("working", at)))
+                Snapshot.sendApplyNotifications()
+            } finally {
+                handle.dispose()
+            }
+            return changed
+        }
+        assertTrue(invalidates(time))
+        assertFalse(invalidates(time))
+        assertTrue(invalidates(later))
     }
 
     /** A `node` tab whose pane runs Claude: the tile is Claude only because a report names it. */
