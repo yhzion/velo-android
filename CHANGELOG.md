@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.58.1 - 2026-12-23
+
 ### Fixed
 
 - A new tab, split or floating pane made from a pane that runs on another host of the Rex server now runs on that host too, in the same folder.
