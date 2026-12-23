@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -239,9 +240,11 @@ internal fun ComposerDialog(
                     verticalArrangement = Arrangement.spacedBy(s.overlayPadding)) {
                     // The title's row holds the action that submits, a full button above Send: a tap where Send has
                     // always been must not run the draft (#797's reviews). The row keeps a button's height in every
-                    // state, so the dialog does not jump when the action goes.
-                    Row(Modifier.fillMaxWidth().heightIn(min = s.control), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Compose", Modifier.weight(1f).padding(horizontal = s.menuPadding).semantics { heading() },
+                    // state, so the dialog does not jump when the action goes. Where both do not fit, as at a large font
+                    // size, the action goes under the title, which would break inside its word else (#1371).
+                    FlowRow(Modifier.fillMaxWidth().heightIn(min = s.control), horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(s.menuPadding), itemVerticalAlignment = Alignment.CenterVertically) {
+                        Text("Compose", Modifier.padding(horizontal = s.menuPadding).semantics { heading() },
                             style = VeloTheme.type.overlayTitle, color = VeloTheme.surface.text)
                         if (!draft.discarding && !draft.sent && !draft.copyable) VeloButton(
                             if (draft.sending) "Sending…" else "Send and submit", ::sendAndSubmit,

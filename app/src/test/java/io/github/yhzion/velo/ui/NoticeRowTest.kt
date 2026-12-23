@@ -10,12 +10,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
@@ -107,7 +109,8 @@ class NoticeRowTest {
                 VeloTheme(UiSize.Medium) {
                     capsule = VeloTheme.sizes.capsule
                     Box(Modifier.background(Color.Magenta)) {
-                        NoticeRow(Modifier.width(320.dp).testTag("notice"), "Closed notes", "Undo Close", live = false,
+                        // Wide enough for the words at each size: where they are not, the notice is taller (#1371).
+                        NoticeRow(Modifier.width(390.dp).testTag("notice"), "Closed notes", "Undo Close", live = false,
                             onDismiss = {}, ring = { 0.6f }) {}
                     }
                 }
@@ -142,5 +145,44 @@ class NoticeRowTest {
             }
             assertTrue("$at: the disc draws ${drawn} differing pixels, the glyph and the ring together", drawn > 100)
         }
+    }
+
+    /** Shows a close's notice as wide as the narrowest sidebar leaves it, saying [words], at each font size asked for. */
+    private fun closeNotice(words: String): (Float) -> Unit {
+        val fontScale = mutableStateOf(1f)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale.value)) {
+                VeloTheme(UiSize.Medium) { NoticeRow(Modifier.width(281.dp).testTag("notice"), words, "Undo Close", onDismiss = {}) {} }
+            }
+        }
+        return { fontScale.value = it; compose.waitForIdle() }
+    }
+
+    private fun whole(words: String): Boolean {
+        val drawn = mutableListOf<TextLayoutResult>()
+        val text = compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode()
+        compose.runOnIdle { text.config[SemanticsActions.GetTextLayoutResult].action!!(drawn) }
+        return !drawn.single().isLineEllipsized(0)
+    }
+
+    @Test fun wordsThatWouldBeCutAtALargeFontSizeStandAboveTheButtons() {
+        val at = closeNotice("Closed notes")
+        for (scale in listOf(1f, 1.3f, 2f)) {
+            at(scale)
+            val words = compose.onNodeWithText("Closed notes", useUnmergedTree = true).getBoundsInRoot()
+            val undo = compose.onNodeWithText("Undo Close", useUnmergedTree = true).getBoundsInRoot()
+            val notice = compose.onNodeWithTag("notice").getBoundsInRoot()
+            assertTrue("x$scale: the words are whole", whole("Closed notes"))
+            assertEquals("x$scale: the button is under the words", scale > 1f, undo.top >= words.bottom)
+            assertTrue("x$scale: all of it is in the notice: $notice $words $undo", words.top > notice.top && undo.bottom < notice.bottom && undo.right < notice.right)
+        }
+    }
+
+    @Test fun aLongNameIsCutBesideTheButtonsAtTheUsualFontSize() {
+        closeNotice("Closed a-name-that-is-much-longer-than-the-sidebar")(1f)
+        val words = compose.onNodeWithText("Closed a-name-that-is-much-longer-than-the-sidebar", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue(!whole("Closed a-name-that-is-much-longer-than-the-sidebar"))
+        assertTrue(compose.onNodeWithText("Undo Close", useUnmergedTree = true).getBoundsInRoot().top < words.bottom)
     }
 }

@@ -1346,7 +1346,7 @@ private fun TabRowView(
         }
         VeloMenu(picking && starts.isNotEmpty(), onDismissRequest = { picking = false }) {
             for (start in starts) {
-                VeloMenuItem(start.name, { picking = false; onNewTabWith(start) }, icon = Icons.Default.Add, enabled = connected,
+                VeloMenuItem(start.name, { picking = false; onNewTabWith(start) }, icon = Icons.Default.Add, enabled = connected, lines = 1,
                     note = tabStartNote(start, starts))
             }
         }

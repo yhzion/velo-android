@@ -122,7 +122,7 @@ internal fun FullScreenTabControls(
                 Modifier.size(size).testTag("full-screen-tab-controls").onFocusChanged { reportFocus(it.isFocused) })
             VeloMenu(expanded, onDismissRequest = { onExpanded(false) }, keepImeTarget = true) {
                 fun action(run: () -> Unit): () -> Unit = { onExpanded(false); run() }
-                MenuItem(ExitTabFullScreen, action(onExit), icon = Icons.Default.FullscreenExit, wrapLabel = true)
+                MenuItem(ExitTabFullScreen, action(onExit), icon = Icons.Default.FullscreenExit)
                 MenuDivider()
                 MenuItem("Command Palette", action(onPalette), icon = Icons.Default.Search)
                 onOverview?.let { MenuItem(ShowTabOverview, action(it), icon = Icons.Default.GridView) }

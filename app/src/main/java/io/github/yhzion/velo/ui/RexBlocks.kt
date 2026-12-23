@@ -283,7 +283,7 @@ internal fun BlockNote(text: String) =
 @Composable
 internal fun BlockItem(
     text: String, onClick: () -> Unit, enabled: Boolean = true, note: String? = null, destructive: Boolean = false,
-) = MenuItem(text, onClick, enabled = enabled, note = note, destructive = destructive, wrapLabel = true)
+) = MenuItem(text, onClick, enabled = enabled, note = note, destructive = destructive)
 
 private enum class Page { Blocks, Browser, Viewer, Send, Receive, Guide, Listen, Audio }
 

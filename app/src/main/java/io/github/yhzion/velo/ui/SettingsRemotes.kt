@@ -378,7 +378,7 @@ private fun SavedRemoteRow(
                             else -> onAction(item.action)
                         }
                     }, glyph = remoteActionGlyph(item.action, remote), Modifier.testTag("remote-menu-${remoteActionTag(item.action)}"), enabled = item.enabled,
-                        destructive = item.action == RemoteAction.Remove, wrapLabel = true)
+                        destructive = item.action == RemoteAction.Remove)
                 }
             }
         }

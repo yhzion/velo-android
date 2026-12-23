@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,12 +52,15 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -85,9 +89,12 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -1058,6 +1065,9 @@ internal fun UndoNotice(conn: HostConnection, notice: MoveNotice?, onDone: () ->
  * lines make the notice as tall as they need, with room above and below them, in a rounded rectangle: a capsule is
  * half as round as it is tall, and over several lines at a large text size its ends cut into the first letter of the
  * first line and the last of the last (#859).
+ *
+ * Where the words would be cut with little of the notice left for them ([WordsShare]), as at a large font size, the
+ * buttons go under the words, so the notice still says what it is about (#1371).
  */
 @Composable
 internal fun NoticeRow(
@@ -1072,16 +1082,59 @@ internal fun NoticeRow(
             alpha = eased.value
             translationY = (1f - eased.value) * 8.dp.toPx()
         }
-        .then(if (more) Modifier.heightIn(min = sizes.capsule) else Modifier.height(sizes.capsule))
-        .glass(if (more) rounded(VeloTheme.radii.pill) else Capsule)
-    Row(if (more) row.padding(vertical = VeloTheme.space.s12) else row, verticalAlignment = Alignment.CenterVertically) {
+        .heightIn(min = sizes.capsule)
+        .glass(if (more) rounded(VeloTheme.radii.pill) else NoticeShape(sizes.capsule, rounded(VeloTheme.radii.pill)))
+    NoticeParts(if (more) row.padding(vertical = VeloTheme.space.s12) else row, words = {
         // Beside what follows it the words keep only the inset after them, so a name still fits where the capsule is narrow (#845).
-        Text(text, Modifier.weight(1f, fill = false).padding(start = sizes.rowPadding, end = if (onDismiss != null) sizes.cellInset else sizes.rowPadding)
+        Text(text, Modifier.padding(start = sizes.rowPadding, end = if (onDismiss != null) sizes.cellInset else sizes.rowPadding)
             .semantics { if (live) liveRegion = LiveRegionMode.Polite; if (spoken != null) contentDescription = spoken },
             color = VeloTheme.surface.onGlass, style = VeloTheme.type.body, maxLines = lines, overflow = TextOverflow.Ellipsis)
+    }) {
         // The action is the accent's words alone: the notice is a capsule already, and a rimmed button in it read as a pill in a pill.
         if (button != null) VeloButton(button, onClick, Modifier.padding(end = sizes.cellInset), kind = ButtonKind.Text)
         if (onDismiss != null) CloseButton(onDismiss, Modifier.padding(end = sizes.cellInset), contentDescription = DismissNotice,
             small = true, rim = ring)
+    }
+}
+
+/** A capsule at the [capsule]'s height, and [taller] once the notice's buttons stand under its words. */
+private data class NoticeShape(private val capsule: Dp, private val taller: Shape) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val one = with(density) { capsule.roundToPx() }
+        return (if (size.height > one + 1) taller else Capsule).createOutline(size, layoutDirection, density)
+    }
+}
+
+/**
+ * The share of a notice's width under which words that do not fit get a line of their own. At the usual font size they
+ * keep half of the narrowest sidebar beside Undo Close, so a long name is cut there as it was; from 130% they do not.
+ */
+private const val WordsShare = 0.45f
+
+/** The [words] of a notice with its [buttons] beside them, or under them where the words would keep less than [WordsShare] of it. */
+@Composable
+private fun NoticeParts(modifier: Modifier, words: @Composable () -> Unit, buttons: @Composable RowScope.() -> Unit) {
+    val above = VeloTheme.space.s12
+    Layout({
+        Box { words() }
+        Row(verticalAlignment = Alignment.CenterVertically, content = buttons)
+    }, modifier) { (text, actions), constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val end = actions.measure(loose)
+        val room = if (constraints.hasBoundedWidth) (constraints.maxWidth - end.width).coerceAtLeast(0) else Constraints.Infinity
+        val under = end.width > 0 && room < constraints.maxWidth * WordsShare && text.maxIntrinsicWidth(Constraints.Infinity) > room
+        val start = text.measure(if (under) loose else loose.copy(maxWidth = room))
+        val top = if (under) above.roundToPx() else 0
+        val width = constraints.constrainWidth(if (under) maxOf(start.width, end.width) else start.width + end.width)
+        val height = constraints.constrainHeight(if (under) top + start.height + end.height else maxOf(start.height, end.height))
+        layout(width, height) {
+            if (under) {
+                start.placeRelative(0, top)
+                end.placeRelative(width - end.width, top + start.height)
+            } else {
+                start.placeRelative(0, (height - start.height) / 2)
+                end.placeRelative(start.width, (height - end.height) / 2)
+            }
+        }
     }
 }

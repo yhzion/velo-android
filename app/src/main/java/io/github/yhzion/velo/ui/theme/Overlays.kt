@@ -321,15 +321,16 @@ fun MenuSurface(modifier: Modifier = Modifier, content: @Composable ColumnScope.
 /**
  * One item of a menu. One that is not [enabled] is dimmed and takes no tap; a [destructive]
  * one is drawn in the danger colour. A [note] is a line under the text that says more of it, such as why
- * the item is not enabled. A screen reader reads the text, then the note. [wrapLabel] keeps
- * long commands readable even in a narrow menu at large text sizes.
+ * the item is not enabled. A screen reader reads the text, then the note. The words of a command go on to another line,
+ * so the menu can be read at large text sizes (#1371); a name a person or a program gave can be of any length and takes
+ * [lines] = 1.
  */
 @Composable
 fun MenuItem(
     text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, enabled: Boolean = true, destructive: Boolean = false,
-    note: String? = null, contentDescription: String? = null, wrapLabel: Boolean = false,
+    note: String? = null, contentDescription: String? = null, lines: Int = Int.MAX_VALUE,
 ) = MenuItem(text, onClick, glyph = icon?.let { rememberVectorPainter(it) }, modifier = modifier, enabled = enabled, destructive = destructive, note = note,
-    contentDescription = contentDescription, wrapLabel = wrapLabel)
+    contentDescription = contentDescription, lines = lines)
 
 /** A [MenuItem] whose icon is a drawable ([glyph]): one Rex for Mac draws, tinted like the text. */
 @Composable
@@ -337,7 +338,7 @@ fun MenuItem(
     text: String, onClick: () -> Unit, glyph: Painter?, modifier: Modifier = Modifier, enabled: Boolean = true, destructive: Boolean = false,
     note: String? = null,
     /** What a screen reader says in place of [text] and [note], such as which key Copy copies. */
-    contentDescription: String? = null, wrapLabel: Boolean = false,
+    contentDescription: String? = null, lines: Int = Int.MAX_VALUE,
 ) {
     val icon = glyph
     val c = VeloTheme.surface
@@ -356,9 +357,9 @@ fun MenuItem(
             Spacer(Modifier.width(VeloTheme.space.s14))
         }
         // With a description, each text is hidden one by one: a hidden node's children are still said.
-        Column(Modifier.padding(vertical = if (note != null) s.menuPadding else 0.dp)) {
+        Column(Modifier.padding(vertical = s.menuPadding)) {
             Text(text, Modifier.saidBy(contentDescription), style = VeloTheme.type.body, color = color,
-                maxLines = if (wrapLabel) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
+                maxLines = lines, overflow = TextOverflow.Ellipsis)
             if (note != null) Text(note, Modifier.saidBy(contentDescription), style = VeloTheme.type.caption, color = c.secondary)
         }
     }
