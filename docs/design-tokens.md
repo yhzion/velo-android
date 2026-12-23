@@ -1041,7 +1041,8 @@ New programs (including btop) use the card rules below.
 
 | Part | Rule at Medium |
 |---|---|
-| Reserved space | `tileBox(size)` includes the face and three steps above it. `byFace` aligns a caption by the face alone. Adding a pane keeps the row's text in place. |
+| Reserved space | `tileBox(size)` includes the face and three steps above it. `byFace` aligns the tile by the face alone in a caption, a sidebar tab row and an Activity row, so the face is at the middle of the text beside it. In the two rows `tileRowRoom` keeps the box's room beside the face, where the state dot reaches. Adding a pane keeps the row's text in place. |
+| Stack in a row | In a sidebar tab row `tileRowDrop` puts the face 2 below the middle at four panes and 4 below from five, so the shown tab's outline does not touch the stack or cover the count. An Activity row has no outline: its face stays at the middle, and its first line and padding are at least as high as `tabRow`. |
 | Card | `cardGeometry` uses a 1.30 aspect ratio for the inner area and a 1 dp inset on each side. For width `w`, the short side is `(w − 2) / 1.30 + 2`. The radius is the rounded product of the short side and the configured ratio, bounded to half the shortest side. |
 | Surface | `tileConfiguration(place)` selects the appearance for the surface, the placement overrides and the two menus under [Interface › Toolbar › Customize tabs › Tab icons](settings-design.md#program-icons). The backing, shading, highlight, shadow and rim are layered under the mark. A fitted plain backing keeps its specified colour. |
 | Mark | `IconPlacement.kt` fits the full viewport and preserves its aspect ratio. It interpolates between caption and sidebar sizes. The visible geometry must satisfy the source's dp and pixel limits and the drawing must clear its detail threshold. A permitted single-ink edition or a neutral initial keeps the whole tile neutral in monochrome mode. |

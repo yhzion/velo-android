@@ -8,6 +8,12 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - Rex Blocks has Open File on servers with Rex's file viewer. It shows a remote file or folder in a split beside the focused pane.
 
+### Fixed
+
+- Port forwards and Upload to Shell Folder use the machine the pane runs on, also when that is another host of the Rex server. This needs Rex API revision 48.
+
+## 2.57.1 - 2026-12-23
+
 ### Changed
 
 - Panes that print colored text or run a full-screen program use less processor time.
@@ -15,7 +21,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Fixed
 
-- Port forwards and Upload to Shell Folder use the machine the pane runs on, also when that is another host of the Rex server. This needs Rex API revision 48.
+- Tab icons in the sidebar and in Activity no longer sit too low in their row. In the sidebar, the icon of a tab with four or more panes stays a little below the middle.
 
 ## 2.57.0 - 2026-12-23
 
