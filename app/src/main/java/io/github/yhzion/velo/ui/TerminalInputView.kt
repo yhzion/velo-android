@@ -39,10 +39,13 @@ class TerminalInputView(context: Context) : View(context) {
             field = value
         }
     /**
-     * What the keyboard composes, and the character before its cursor, are the pane's that has the focus as a new one is
-     * asked for ([HostConnection.finishTyping], #1362). All it types from there on is the new one's.
+     * What the keyboard composes, and the character before its cursor, are the pane's that has the focus as the person asks
+     * for a new one (#1362) or goes to another ([HostConnection.finishTyping], #1365). All it types from there on is that one's.
      */
-    private val finishTyping: () -> Unit = { if (!finishBarComposition()) forgetImeContext() }
+    private val finishTyping: () -> Unit = {
+        sendLeftComposition()
+        if (editors?.preedit.isNullOrEmpty()) forgetImeContext() else restartEditor()
+    }
     /** Whether panes of [connection] are on screen while their input is paused ([io.github.yhzion.velo.ui.panesPaused]): a hardware key then goes nowhere. */
     var panesPaused: () -> Boolean = { false }
     /** Sticky modifier meta state from the key bar (e.g. Ctrl); consumed by the next key. */
@@ -231,9 +234,11 @@ class TerminalInputView(context: Context) : View(context) {
 
     /**
      * The editors stay open and refuse input until the resume, so the keyboard never holds a closed
-     * one. What they compose and what waits behind another window is discarded, not sent.
+     * one. What they compose goes to its pane ([sendLeftComposition]). What waits behind another
+     * window is discarded, not sent.
      */
     internal fun onActivityPaused() {
+        sendLeftComposition()
         activityResumed = false
         hardwareDeadKey.clear()
         taps.cancel()
@@ -303,7 +308,7 @@ class TerminalInputView(context: Context) : View(context) {
      * Binds the editors to the pane that takes the keys now, or to none: as the workspace is drawn,
      * and before an editor writes. The editors stay open
      * and follow it: Android's connections to them are kept, and write to nothing while no pane
-     * is bound. A composition was for the pane before: it is retired ([retireComposition]), unless
+     * is bound. A composition was for the pane before: it is sent there ([sendLeftComposition]), unless
      * the pane is a new one that got what was typed for it ([HostConnection.inputWentOn]). There it
      * goes on, and the keyboard is told nothing: told of a cursor that moved, Gboard drops a
      * composition it has just started.
@@ -316,9 +321,10 @@ class TerminalInputView(context: Context) : View(context) {
         val wentOn = editorConnection === connection && before != null && block != null && connection?.inputWentOn(before, block) == true
         // The workspace has taken the keys, or the pane that asked is left: the question holds the paste now.
         pasteAsking = false
-        // Before the binding changes: the pane before still shows the composition that goes on or is dropped here.
+        // Before the binding changes: the pane before still shows the composition that goes on or ends here.
         if (wentOn) editors?.leavePane()
         else {
+            sendLeftComposition()
             hardwareDeadKey.clear()
             retireComposition()
         }
@@ -326,6 +332,23 @@ class TerminalInputView(context: Context) : View(context) {
         editorBlock = block
         editors?.showPreedit()
         accessibleEditor.invalidateTarget()
+    }
+
+    /**
+     * The input leaves the bound pane: something covers it, another one gets the focus, the app is left, or Android ends
+     * the keyboard's connection, as when a menu with a window of its own opens. What the keyboard composes goes to the pane
+     * first, as an ordinary text field keeps it (#1365): the pane shows it already, and a keyboard composes a whole Korean
+     * word until the space. The caller drops the composition then. Not sent: to a pane whose connection is down, which
+     * takes no input; lines, which could need a question ([pasteTextIntoPane]); and what was composed behind another
+     * window, as a dictation can be, which the pane never showed. True when the pane has all of it.
+     */
+    private fun sendLeftComposition(): Boolean {
+        val state = editors ?: return false
+        if (pasteAsking || !activityResumed || state.unseen) return false
+        val text = state.unsent()
+        if (keyboardTextIsPaste(text)) return false
+        boundPane { host, block -> return !paneInputPaused(host.state.status) && (text.isEmpty() || sendFieldText(host, block, text)) }
+        return false
     }
 
     /**
@@ -432,6 +455,7 @@ class TerminalInputView(context: Context) : View(context) {
             paste = { text -> boundPane { host, block -> pasteTextIntoPane(host, block, text) } },
             latinFinal = { keyboardLatinIsFinal(keyboardLanguage()) },
             content = ::pasteKeyboardContent,
+            left = { editors === state && sendLeftComposition() },
         )
     }
 

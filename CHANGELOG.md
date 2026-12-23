@@ -8,6 +8,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - Insert File, Rex Blocks and Upload to Shell Folder go on when Android restarts the screen, such as after you change the system font size. Before, the file you picked or the open list was gone.
 - What you type before a new split, floating pane or session has opened goes to it, not to the pane before, as it already did for a new tab.
+- A Korean word you have not ended with a space is no longer lost when you open a menu or the sidebar, go to another pane or leave Velo: it stays in its pane.
 - A Hangul syllable you are typing as a new tab or pane opens is no longer lost: it goes on in the new one.
 - With TalkBack, a pane's handle is read as the pane's menu, which is what a double tap opens. Before, it was read as Move Pane.
 - With TalkBack, the reason a path or port in Rex Blocks is refused is read once when it appears, not again after every letter.

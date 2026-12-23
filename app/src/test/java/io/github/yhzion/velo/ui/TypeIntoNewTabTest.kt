@@ -207,14 +207,14 @@ class TypeIntoNewTabTest {
         assertEquals(emptyList<Pair<String, String>>(), ShadowVeloCore.texts)
     }
 
-    @Test fun aSyllableBegunInTheOldTabGoesToNeither() {
+    @Test fun aSyllableBegunInTheOldTabStaysThere() {
         workspace()
         val editor = compose.runOnUiThread { input.onCreateInputConnection(EditorInfo()).also { assertTrue(it.setComposingText("ㅎ", 1)) } }
         beforeItIsDrawn(after) { assertFalse(editor.commitText("하", 1)) }
-        assertEquals(emptyList<Pair<String, String>>(), ShadowVeloCore.texts)
+        assertEquals(listOf("old-pane" to "ㅎ"), ShadowVeloCore.texts)
         // The keyboard starts afresh, in the new tab.
         compose.runOnUiThread { assertTrue(input.onCreateInputConnection(EditorInfo()).commitText("나", 1)) }
-        assertEquals(listOf("new-pane" to "나"), ShadowVeloCore.texts)
+        assertEquals(listOf("old-pane" to "ㅎ", "new-pane" to "나"), ShadowVeloCore.texts)
     }
 
     @Test fun aTabWithNoPaneYetTakesNothingAndNeitherDoesTheOldOne() {
@@ -230,6 +230,22 @@ class TypeIntoNewTabTest {
         }
         assertEquals(emptyList<Pair<String, String>>(), ShadowVeloCore.texts)
         assertTrue(ShadowVeloCore.keys.isEmpty())
+    }
+
+    /** The sidebar and a menu cover the panes without a command: the word the pane shows is sent as they open (#1365). */
+    @Test fun aWordGoesToItsPaneAsTheSidebarOpens() {
+        workspace()
+        compose.runOnUiThread { assertTrue(input.onCreateInputConnection(EditorInfo()).setComposingText("한글", 1)) }
+        compose.onNodeWithTag("rail-sidebar").performClick()
+        settle()
+        assertEquals(listOf("old-pane" to "한글"), ShadowVeloCore.texts)
+    }
+
+    @Test fun aWordIsNotSentToAPaneWhoseConnectionIsDown() {
+        workspace()
+        compose.runOnUiThread { assertTrue(input.onCreateInputConnection(EditorInfo()).setComposingText("한글", 1)) }
+        beforeItIsDrawn(before.copy(status = "connecting")) {}
+        assertEquals(emptyList<Pair<String, String>>(), ShadowVeloCore.texts)
     }
 
     @Test fun behindTheSidebarTheNewTabGetsNothing() {

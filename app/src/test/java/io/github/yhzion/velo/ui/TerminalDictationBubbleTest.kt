@@ -60,7 +60,7 @@ class TerminalDictationBubbleTest {
         }
         parent.addView(input)
         activity.setContentView(parent)
-        host = fakeConnection(activity, UiState(session = "session", focused = "pane"))
+        host = fakeConnection(activity, UiState(status = "connected", session = "session", focused = "pane"))
         shadowOf(Looper.getMainLooper()).idle()
         input.connection = host
         input.target = { "pane" }
@@ -111,6 +111,13 @@ class TerminalDictationBubbleTest {
             assertTrue("The bubble did not receive confirmation", confirmed)
             assertEquals(index + 1, changes)
         }
+    }
+
+    /** The text a service sets takes the place of what the keyboard composes, which is not sent as its editors close (#1365). */
+    @Test fun aSetTextTakesThePlaceOfWhatIsComposed() {
+        ime.setComposingText("받", 1)
+        assertTrue(setFieldText(transcript))
+        assertEquals(listOf(write), ShadowVeloCore.texts)
     }
 
     @Test fun aMissedEventDoesNotLookLikeAnUnchangedEmptyDocument() {

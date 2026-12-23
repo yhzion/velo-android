@@ -553,6 +553,7 @@ open class HostConnection(
     }
 
     private fun navigated() {
+        finishTyping?.invoke()
         if (!inOpeningStep) navigations++
     }
 
@@ -560,7 +561,6 @@ open class HostConnection(
     fun op(op: String, vararg args: Pair<String, Any?>): Long {
         if (destroyed) return 0
         if (op in SHOWN_OPS) navigated()
-        if (op in MAKING_OPS) finishTyping?.invoke()
         // A tab, a new tab or a new session the person went to: the history of the places visited is told (#634). A new
         // tab, or a new session, is sent with a number of its own, which the core's answer names again.
         val visits = placeVisits?.takeIf { op == "selectWindow" || op == "newWindow" || op == "newSession" }
@@ -942,7 +942,8 @@ open class HostConnection(
     fun heldPane(): String? = if (destroyed) null else VeloCore.heldPane(core)
     /**
      * Sends what the keyboard composes to the pane that has the focus. Set by the view that types into this remote, and
-     * called before an op of [MAKING_OPS]: from the op on, what is typed is for what the op makes.
+     * called before the person goes elsewhere ([navigated]): from there on, what is typed is for where they went. Before
+     * and not after, for the core may hold it for a new pane, and holds nothing more once they went elsewhere.
      */
     internal var finishTyping: (() -> Unit)? = null
     /** Text typed into the pane's terminal, as from a keyboard: sent as it is, with no command built for it. */
@@ -1568,9 +1569,6 @@ open class HostConnection(
             "selectWindow", "newWindow", "newSession", "restorePane", "focus", "zoom", "unzoom",
             "movePane", "swapPanes", "moveToNewTab", "restoreInNewTab", "undoMove", "split", "newFloating", "undoClose",
         )
-
-        /** The ops that make a pane and show it: the core holds what is typed until it is there (`HeldInput.zig`, #1353, #1361). */
-        private val MAKING_OPS = setOf("newWindow", "newSession", "split", "newFloating")
 
         /**
          * The failure that an answer of [VeloCore.sendComposer] stands for; null for "OK". A failure

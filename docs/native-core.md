@@ -1524,7 +1524,12 @@ intent on (`Core.held_input`, the rules in `rex/HeldInput.zig`) and sends it to 
   sends it before each of the four intents (`HostConnection.finishTyping`): it is the pane before's. A syllable begun after the
   intent goes on when the new pane gets the focus (#1362): `inputWentOn` says that the new pane is the one asked for, and
   `TerminalInputView.refreshEditorTarget` then binds the editors to it and tells the keyboard nothing, for told of a cursor that
-  moved, Gboard starts its composition over. In a pane the person picked, the composition is dropped as before.
+  moved, Gboard starts its composition over.
+- In every other case what is composed goes to the pane that shows it (#1365): before an intent by which the person goes to another
+  pane, tab or session (`HostConnection.navigated`), so that the core still holds it for a pane on its way, and as a menu, the
+  sidebar or another screen covers the panes, the app is left, or Android ends the keyboard's connection
+  (`TerminalInputView.sendLeftComposition`). It is dropped only when the connection is down, and when it was composed behind
+  another window, as a dictation can be: the pane never showed that.
 - A new session is shown a moment before its first pane is known. The app then goes on typing into the pane before (`heldPane`),
   as long as the core holds that for the new one. Without a held pane a workspace that shows none takes no input.
 

@@ -94,7 +94,14 @@ internal class TerminalEditorState(
 
     fun attach(source: TerminalEditor) { clients.add(source) }
 
-    fun setComposing(source: TerminalEditor) { composing = source.takeIf { preedit.isNotEmpty() } }
+    fun setComposing(source: TerminalEditor) {
+        composing = source.takeIf { preedit.isNotEmpty() }
+        if (preeditHidden) unseen = true
+    }
+
+    /** Whether some of the preedit was composed behind another window, where the pane did not show it ([preeditHidden]). */
+    var unseen = false
+        private set
 
     /**
      * Samsung Keyboard takes a digit or a letter before the cursor back into its composition
@@ -138,6 +145,7 @@ internal class TerminalEditorState(
 
     fun clearPreedit() {
         composing = null
+        unseen = false
         sent = ""
         preedit.clear()
         showPreedit()
@@ -158,12 +166,14 @@ internal class TerminalEditorState(
      * input call: the keyboard edits the preedit through the editable as well as by the calls.
      */
     fun showPreedit() {
-        // What the remote has of the composition is on the pane already, as the remote shows it.
-        val now = if (preeditHidden) "" else remoteEdit(preedit.toString(), sent).second
+        val now = if (preeditHidden) "" else unsent()
         if (now == shown) return
         shown = now
         preeditShown(now)
     }
+
+    /** What the remote does not have yet of the composition. The rest is on the pane already, as the remote shows it. */
+    fun unsent() = remoteEdit(preedit.toString(), sent).second
 
     /** The composition goes on in another pane (#1362): the pane before shows it no longer, and the next [showPreedit] is the new one's. */
     fun leavePane() {
@@ -196,7 +206,9 @@ internal class TerminalEditorState(
         if (source === composing || clients.isEmpty()) clearPreedit()
     }
 
+    /** Drops the composition: what of it is to be sent has been ([TerminalInputView.sendLeftComposition]). */
     fun close() {
+        clearPreedit()
         clients.toList().forEach { it.closeConnection() }
         discardDeferred()
     }
@@ -213,6 +225,8 @@ internal class TerminalEditorState(
  * What the remote has of a composition is erased with [makeRoom] when other text takes its place, and
  * with the Backspace [key] when nothing does: that one the person typed, with the armed modifier.
  * An image the keyboard inserts goes to [content] with its flags (#160): true when it was taken.
+ * [left] sends what the pane shows of the composition as the input leaves it, true when it did (#1365): asked as Android
+ * ends the composition behind another window, and as it ends the connection of a keyboard that still composes.
  */
 internal class TerminalEditor(
     view: View,
@@ -229,6 +243,7 @@ internal class TerminalEditor(
     private val latinFinal: () -> Boolean = { true },
     private val content: (InputContentInfo, Int) -> Boolean = { _, _ -> false },
     private val makeRoom: () -> Unit = { key(KeyEvent.KEYCODE_DEL) },
+    private val left: () -> Boolean = { false },
 ) : BaseInputConnection(view, true) {
     private var closed = false
     init { state.attach(this) }
@@ -308,7 +323,12 @@ internal class TerminalEditor(
 
     override fun commitText(text: CharSequence, newCursorPosition: Int) = submit(text, commit, newCursorPosition == 1)
 
-    override fun finishComposingText() = submit(null, finish)
+    override fun finishComposingText(): Boolean {
+        // Behind another window a write waits for the focus, and is gone when Android ends the connection meanwhile: it
+        // does both at once as a menu with a window of its own opens. What the pane showed before that goes now (#1365).
+        if (state.composing === this && !active() && interrupted(this) && left()) state.clearPreedit()
+        return submit(null, finish)
+    }
 
     /**
      * The remote follows the preedit the keyboard has just changed: it loses what it has past
@@ -425,6 +445,7 @@ internal class TerminalEditor(
     override fun closeConnection() {
         if (closed) return
         closed = true
+        if (state.composing === this) left()
         state.release(this)
         super.closeConnection()
     }

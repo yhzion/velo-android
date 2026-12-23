@@ -24,8 +24,9 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
- * What the keyboard composes while a new tab, pane or session opens (#1362): the syllable begun before the person asked
- * for it is the pane's before, and one begun after goes on in the new pane as if nothing had changed.
+ * What the keyboard composes as the input leaves its pane. While a new tab, pane or session opens (#1362) a syllable begun
+ * before the person asked for it is the pane's before, and one begun after goes on in the new pane as if nothing had
+ * changed. In every other case it goes to the pane that shows it (#1365).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(shadows = [ShadowVeloCore::class], instrumentedPackages = [CorePackage])
@@ -40,7 +41,7 @@ class TerminalNewPaneCompositionTest {
         val activity = controller.setup().get()
         input = TerminalInputView(activity)
         activity.setContentView(FrameLayout(activity).apply { addView(input) })
-        host = fakeConnection(activity, UiState(session = "session", focused = pane))
+        host = fakeConnection(activity, UiState(status = "connected", session = "session", focused = pane))
         shadowOf(Looper.getMainLooper()).idle()
         input.connection = host
         input.target = { pane }
@@ -91,32 +92,134 @@ class TerminalNewPaneCompositionTest {
         assertEquals("한", ime.getTextBeforeCursor(10, 0).toString())
     }
 
-    @Test fun aSyllableIsDroppedInAPaneThePersonPicked() {
+    @Test fun aSyllableStaysInThePaneBeforeWhenAnotherOneGetsTheFocus() {
         ime.setComposingText("하", 1)
         shows("beside", asked = false)
         assertEquals("old" to "", ShadowVeloCore.preedits.last())
+        assertEquals(listOf("old" to "하"), ShadowVeloCore.texts)
         // The keyboard was made to start over: what it still sends by the connection before goes nowhere.
         ime.commitText("한", 1)
+        assertEquals(listOf("old" to "하"), ShadowVeloCore.texts)
+    }
+
+    /** Samsung Keyboard takes the digit before the cursor back into its composition (#282): the pane has it already. */
+    @Test fun onlyWhatThePaneDoesNotHaveYetIsSent() {
+        ime.commitText("1", 1)
+        ime.setComposingRegion(0, 1)
+        ime.setComposingText("1하", 1)
+        shows("beside", asked = false)
+        assertEquals(listOf("old" to "1", "old" to "하"), ShadowVeloCore.texts)
+    }
+
+    @Test fun aWordGoesToItsPaneOnceAsTheAppIsLeft() {
+        ime.setComposingText("한글", 1)
+        input.onActivityPaused()
+        assertEquals(listOf("old" to "한글"), ShadowVeloCore.texts)
+        // Android ends the keyboard's composition as the window loses the focus, and starts its input anew on the way back.
+        ime.finishComposingText()
+        controller.windowFocusChanged(false)
+        controller.windowFocusChanged(true)
+        input.onActivityResumed()
+        assertEquals(listOf("old" to "한글"), ShadowVeloCore.texts)
+    }
+
+    @Test fun whatIsComposedBehindAnotherWindowIsNotSentAsTheAppIsLeft() {
+        controller.windowFocusChanged(false)
+        ime.setComposingText("받아쓰는 중", 1)
+        input.onActivityPaused()
         assertEquals(emptyList<Pair<String, String>>(), ShadowVeloCore.texts)
     }
 
-    @Test fun whatIsComposedAsANewPaneIsAskedForIsThePaneBefores() {
+    /** A menu with a window of its own takes the focus, and Android ends the keyboard's connection for it. */
+    @Test fun aWordGoesToItsPaneOnceAsAndroidEndsTheConnection() = connectionEnds(finishedFirst = false)
+    @Test fun aWordGoesToItsPaneOnceAsAndroidEndsTheCompositionAndTheConnection() = connectionEnds(finishedFirst = true)
+
+    private fun connectionEnds(finishedFirst: Boolean) {
+        ime.setComposingText("한글", 1)
+        controller.windowFocusChanged(false)
+        assertEquals(emptyList<Pair<String, String>>(), ShadowVeloCore.texts)
+        if (finishedFirst) ime.finishComposingText()
+        ime.closeConnection()
+        assertEquals(listOf("old" to "한글"), ShadowVeloCore.texts)
+        controller.windowFocusChanged(true)
+        input.refreshEditorTarget()
+        shows("beside", asked = false)
+        assertEquals(listOf("old" to "한글"), ShadowVeloCore.texts)
+    }
+
+    @Test fun aWordGoesToItsPaneBeforeACommandChosenInAMenuWithAWindowOfItsOwn() {
+        ime.setComposingText("한글", 1)
+        controller.windowFocusChanged(false)
+        ShadowVeloCore.onCommand = { assertEquals(listOf("old" to "한글"), ShadowVeloCore.texts) }
+        try { host.op("newSession") } finally { ShadowVeloCore.onCommand = null }
+        ime.closeConnection()
+        assertEquals(listOf("old" to "한글"), ShadowVeloCore.texts)
+    }
+
+    @Test fun whatIsComposedBehindAnotherWindowWaitsForTheFocusAndEndsWithTheConnection() {
+        ime.setComposingText("받", 1)
+        controller.windowFocusChanged(false)
+        ime.setComposingText("받아쓴 말", 1)
+        ime.finishComposingText()
+        assertEquals(emptyList<Pair<String, String>>(), ShadowVeloCore.texts)
+        controller.windowFocusChanged(true)
+        assertEquals(listOf("old" to "받아쓴 말"), ShadowVeloCore.texts)
+
+        controller.windowFocusChanged(false)
+        ime.setComposingText("끝나지 않은 말", 1)
+        ime.closeConnection()
+        assertEquals(listOf("old" to "받아쓴 말"), ShadowVeloCore.texts)
+    }
+
+    /** The word went to the pane by another way, as an accessibility service's insert: it is not sent again. */
+    @Test fun aRetiredWordIsNotSentAsItsEditorsClose() {
+        ime.setComposingText("한글", 1)
+        input.finishCompositionBeforePaste()
+        assertEquals(listOf("old" to "한글"), ShadowVeloCore.texts)
+        ime.closeConnection()
+        assertEquals(listOf("old" to "한글"), ShadowVeloCore.texts)
+    }
+
+    @Test fun aWordAfterADictationIsStillSentAsTheInputLeaves() {
+        controller.windowFocusChanged(false)
+        ime.setComposingText("받아쓴", 1)
+        ime.commitText("받아쓴 말", 1)
+        controller.windowFocusChanged(true)
+        ime.setComposingText("한글", 1)
+        shows("beside", asked = false)
+        assertEquals(listOf("old" to "받아쓴 말", "old" to "한글"), ShadowVeloCore.texts)
+    }
+
+    @Test fun composedLinesAreNotSentAsTheInputLeaves() {
+        ime.setComposingText("첫 줄\n다음 줄", 1)
+        shows("beside", asked = false)
+        assertEquals(emptyList<Pair<String, String>>(), ShadowVeloCore.texts)
+    }
+
+    @Test fun whatIsComposedAsThePersonGoesElsewhereIsThePaneBefores() {
         for ((op, args) in listOf(
+            "selectWindow" to arrayOf<Pair<String, Any?>>("window" to "w"), "focus" to arrayOf<Pair<String, Any?>>("block" to "beside"),
             "newWindow" to emptyArray(), "newSession" to emptyArray(),
             "split" to arrayOf<Pair<String, Any?>>("block" to "old", "dir" to "right"), "newFloating" to arrayOf<Pair<String, Any?>>("block" to "old"),
         )) {
             ShadowVeloCore.texts.clear()
             ime.setComposingText("한", 1)
-            ShadowVeloCore.onCommand = { assertEquals("sent before $op, which holds what comes after", listOf("old" to "한"), ShadowVeloCore.texts) }
+            ShadowVeloCore.onCommand = { assertEquals("sent before $op, after which the core counts what is typed as for another pane", listOf("old" to "한"), ShadowVeloCore.texts) }
             try { host.op(op, *args) } finally { ShadowVeloCore.onCommand = null }
             assertEquals(op, listOf("old" to "한"), ShadowVeloCore.texts)
             ime = checkNotNull(input.onCreateInputConnection(EditorInfo()))
         }
     }
 
+    @Test fun aWordGoesToThePaneBeforeAsThePersonChoosesAnotherSession() {
+        ime.setComposingText("한", 1)
+        host.selectSession("other")
+        assertEquals(listOf("old" to "한"), ShadowVeloCore.texts)
+    }
+
     @Test fun anotherCommandLeavesTheCompositionAlone() {
         ime.setComposingText("한", 1)
-        host.op("zoom", "block" to "old")
+        host.op("scroll", "block" to "old")
         assertEquals(emptyList<Pair<String, String>>(), ShadowVeloCore.texts)
         ime.commitText("한", 1)
         assertEquals(listOf("old" to "한"), ShadowVeloCore.texts)
