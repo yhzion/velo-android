@@ -265,6 +265,12 @@ internal fun rememberRexAction(panel: RexPanel): RexAction {
 internal fun BlockNote(text: String) =
     Text(text, style = VeloTheme.type.value, color = VeloTheme.colors.overlay.secondary)
 
+/** One thing to choose in the dialog. Its name goes on to the next line in a narrow tab or with large text (#1259). */
+@Composable
+internal fun BlockItem(
+    text: String, onClick: () -> Unit, enabled: Boolean = true, note: String? = null, destructive: Boolean = false,
+) = MenuItem(text, onClick, enabled = enabled, note = note, destructive = destructive, wrapLabel = true)
+
 private enum class Page { Blocks, Browser, Viewer, Send, Receive, Guide, Listen, Audio }
 
 /**
@@ -314,18 +320,18 @@ internal fun RexBlocks(
                     if (options.shell || options.browser) {
                         BlockNote("Open a tab")
                         Column {
-                            if (options.shell) MenuItem("New Shell", {
+                            if (options.shell) BlockItem("New Shell", {
                                 if (panel.usable()) {
                                     conn.op("newWindow", "session" to panel.session)
                                     close()
                                 } else if (panel.current()) panel.replaced.value = true
                             })
-                            if (options.browser) MenuItem("File Browser…", { page = Page.Browser })
+                            if (options.browser) BlockItem("File Browser…", { page = Page.Browser })
                         }
                     }
                     if (options.viewer) {
                         BlockNote("Open a split")
-                        MenuItem(
+                        BlockItem(
                             "Open File…", { page = Page.Viewer }, enabled = beside != null,
                             note = if (beside == null) "Select a pane first" else "Beside the pane in focus"
                         )
@@ -333,17 +339,17 @@ internal fun RexBlocks(
                     if (options.send || options.receive || options.guide || options.dial || options.listen || options.microphone || options.speaker) {
                         BlockNote("Session tools")
                         Column {
-                            if (options.send) MenuItem(
+                            if (options.send) BlockItem(
                                 "Send to Remote…",
                                 { page = Page.Send },
                                 note = "This phone to the remote"
                             )
-                            if (options.receive) MenuItem(
+                            if (options.receive) BlockItem(
                                 "Save to This Device…",
                                 { page = Page.Receive },
                                 note = "Remote to this phone"
                             )
-                            if (options.dial) MenuItem(
+                            if (options.dial) BlockItem(
                                 ForwardPortCommand,
                                 {
                                     if (pane != null) {
@@ -355,18 +361,18 @@ internal fun RexBlocks(
                                 enabled = pane != null,
                                 note = if (pane == null) "Select a shell pane first" else "This phone to the remote"
                             )
-                            if (options.listen) MenuItem(
+                            if (options.listen) BlockItem(
                                 "Reverse Forward…",
                                 { page = Page.Listen },
                                 note = "Remote to this phone"
                             )
-                            if (options.microphone || options.speaker) MenuItem(
+                            if (options.microphone || options.speaker) BlockItem(
                                 "Rex Audio…", { page = Page.Audio },
                                 note = listOfNotNull(
                                     "Microphone".takeIf { options.microphone },
                                     "Speaker".takeIf { options.speaker }).joinToString(" · ")
                             )
-                            if (options.guide) MenuItem(
+                            if (options.guide) BlockItem(
                                 "Setup Guide…", { page = Page.Guide },
                                 note = "Velo's five steps, shared with every viewer"
                             )
@@ -377,7 +383,7 @@ internal fun RexBlocks(
                     val forwards = conn.steady.forwards.filter { it.callbackHost == null }
                     if (forwards.isNotEmpty()) BlockNote("Forwards to this remote, from any of its sessions")
                     forwards.forEach { forward ->
-                        MenuItem(
+                        BlockItem(
                             // The line under it, its phone port, tells two other machines apart.
                             "Stop forwarding port ${forward.port}" + if (forward.rexHost == null) "" else " of another machine",
                             {
@@ -385,8 +391,7 @@ internal fun RexBlocks(
                                 else if (panel.current()) panel.replaced.value = true
                             },
                             note = forwardDetail(forward),
-                            destructive = true,
-                            wrapLabel = true
+                            destructive = true
                         )
                     }
                 }

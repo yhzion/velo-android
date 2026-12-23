@@ -7,6 +7,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Fixed
 
 - Compose keeps your draft, its files and the cursor when Android restarts the screen, such as after you change the system font size. Before, the draft was gone.
+- Rex Blocks shows the whole name of each item in a narrow split-screen window or with very large text. Before, the end of a long name was cut.
+- Rex Audio in Rex Blocks now says, over Start speaker, that other sound the remote plays may also come out of this phone.
 
 ## 2.58.2 - 2026-12-23
 

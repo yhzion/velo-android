@@ -26,7 +26,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import io.github.yhzion.velo.ui.theme.MenuItem
 import io.github.yhzion.velo.ui.theme.VeloButton
 import io.github.yhzion.velo.ui.theme.VeloDialog
 import io.github.yhzion.velo.ui.theme.VeloTheme
@@ -214,7 +213,7 @@ internal fun SendPanel(panel: RexPanel, back: () -> Unit) {
             if (item != null && valid) {
                 BlockNote("Destination: ${folder.trimEnd('/')}/${item.name}")
                 if (!safe) BlockNote("This server can't guarantee a new name. Only continue if it may replace existing files.")
-                MenuItem(
+                BlockItem(
                     if (replace) "Don't replace files" else "Allow replacement…",
                     { replace = !replace },
                     enabled = !replaced,

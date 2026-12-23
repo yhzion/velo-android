@@ -1081,6 +1081,10 @@ private fun AudioControl(
         else -> if (state.active && !action.automatic) "Playing remote audio" else "Listening · Waiting for remote audio"
     }
     BlockNote(note)
+    // Over the button, to be read before it is tapped (#1268). On a Linux server Rex Speaker becomes the default output
+    // while a client holds it, so what other programs play comes along; measured on a server without a sound card only,
+    // so it says "may".
+    if (!capture && !replaced) BlockNote("While the speaker is on, other sound the remote plays may also come out here.")
     VeloButton(
         when {
             awaiting -> "Send microphone"

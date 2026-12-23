@@ -170,6 +170,30 @@ class RexBlocksTest {
         assertEquals(emptyList<String>(), ShadowVeloCore.rexPcm)
     }
 
+    /** The server's own sound comes along while its default output is Rex Speaker (#1268): the page says so beside the start. */
+    @Test
+    fun theAudioPageSaysThatOtherSoundOfTheRemoteMayComeOutHereOnlyWhereItOffersASpeaker() {
+        val said = "While the speaker is on, other sound the remote plays may also come out here."
+        open("""{"speaker":true,"microphone":true}""")
+        waitFor("Rex Audio…")
+        compose.onNodeWithText("Rex Audio…").performScrollTo().performClick()
+        compose.onNodeWithText(said).assertExists()
+        // A page whose scope was replaced starts nothing, and says nothing of what a start does.
+        ShadowVeloCore.rexScope += 1
+        compose.onNodeWithText("Start speaker").performScrollTo().performClick()
+        waitFor("The connection changed.")
+        compose.onNodeWithText(said).assertDoesNotExist()
+    }
+
+    @Test
+    fun theAudioPageOfAServerWithoutASpeakerSaysNothingOfItsSound() {
+        open("""{"microphone":true}""")
+        waitFor("Rex Audio…")
+        compose.onNodeWithText("Rex Audio…").performScrollTo().performClick()
+        compose.onNodeWithText("Start microphone").assertExists()
+        compose.onAllNodesWithText("other sound the remote plays", substring = true).assertCountEquals(0)
+    }
+
     @Test
     fun aSpeakerStoppedWhileItConnectsReleasesItsWorkerAndLeavingThePageKeepsItRunning() {
         open("""{"speaker":true}""", hold = { _, request -> "\"action\":\"speaker\"" in request })
