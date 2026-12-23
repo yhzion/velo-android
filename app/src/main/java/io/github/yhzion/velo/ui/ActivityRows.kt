@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.contentDescription
 import io.github.yhzion.velo.ui.theme.Capsule
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,6 +68,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.yhzion.velo.ui.theme.PressMark
 import io.github.yhzion.velo.ui.theme.TabTile
 import io.github.yhzion.velo.ui.theme.VeloMenu
 import io.github.yhzion.velo.ui.theme.VeloTheme
@@ -135,48 +137,53 @@ internal fun ActivityRow(
     val description = activityRowDescription(listOfNotNull(said.description, said.state), row.name.takeIf { said.nameSaid },
         sessionSaid ?: entry.sessionLabel, age, third.orEmpty())
     Box(modifier) {
-        Column(Modifier.testTag("activity-row-$id").padding(horizontal = 8.bd).fillMaxWidth().clip(rounded(14.bd))
-            .background(if (row.shown) c.selected else Color.Transparent)
-            .combinedClickable(onLongClick = { menu = true }, onClick = onSelect)
-            .semantics { contentDescription = description; if (row.shown) selected = true }
-            .padding(start = 12.bd, end = 10.bd, top = pad, bottom = pad)) {
-            // With the row's padding, as high as a tab's row: the tile stands there by its face, and what is above the face
-            // (the tiles behind it, their count, its jump) needs that much to stay inside the row.
-            Row(Modifier.heightIn(min = VeloTheme.sizes.tabRow - pad * 2), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
-                TabTile(tile.icon, tileConfiguration(TabTilePlace.Activity), Modifier.tileRowRoom(),
-                    byFace = true, panes = tile.panes, behind = tile.behind,
-                    dot = tile.dot, ring = tabRowFill(row.shown), tag = "tab-tile-$id", contentDescription = null,
-                    progress = tile.progress, attentionScale = if (bouncesIcon(activity.badge)) motion else 0f)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.bd)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        // The row says the name, unless it only says again what the tile says (#150).
-                        Text(io.github.yhzion.velo.ui.theme.rememberTitleText(row.title), Modifier.weight(1f).testTag("activity-title-$id").semantics { hideFromAccessibility() },
-                            style = type.body.naturalLines(), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        // A tile with a progress pie already shows the work (#250): no dots then.
-                        if (rowMark(activity.indicator, tile) == RowMark.Working) {
-                            WorkingDots(5.bd, 4.bd, Modifier.padding(start = 8.bd).testTag("tab-working-$id"), description = null)
+        val presses = remember { MutableInteractionSource() }
+        val shape = rounded(14.bd)
+        Box(Modifier.testTag("activity-row-$id").padding(horizontal = 8.bd).fillMaxWidth()
+            .background(if (row.shown) c.selected else Color.Transparent, shape)
+            .combinedClickable(presses, null, onLongClick = { menu = true }, onClick = onSelect)
+            .semantics { contentDescription = description; if (row.shown) selected = true },
+            propagateMinConstraints = true) {
+            Column(Modifier.padding(start = 12.bd, end = 10.bd, top = pad, bottom = pad)) {
+                // With the row's padding, as high as a tab's row: the tile stands there by its face, and what is above the face
+                // (the tiles behind it, their count, its jump) needs that much to stay inside the row.
+                Row(Modifier.heightIn(min = VeloTheme.sizes.tabRow - pad * 2), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    TabTile(tile.icon, tileConfiguration(TabTilePlace.Activity), Modifier.tileRowRoom(),
+                        byFace = true, panes = tile.panes, behind = tile.behind,
+                        dot = tile.dot, ring = tabRowFill(row.shown), tag = "tab-tile-$id", contentDescription = null,
+                        progress = tile.progress, attentionScale = if (bouncesIcon(activity.badge)) motion else 0f)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.bd)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            // The row says the name, unless it only says again what the tile says (#150).
+                            Text(io.github.yhzion.velo.ui.theme.rememberTitleText(row.title), Modifier.weight(1f).testTag("activity-title-$id").semantics { hideFromAccessibility() },
+                                style = type.body.naturalLines(), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            // A tile with a progress pie already shows the work (#250): no dots then.
+                            if (rowMark(activity.indicator, tile) == RowMark.Working) {
+                                WorkingDots(5.bd, 4.bd, Modifier.padding(start = 8.bd).testTag("tab-working-$id"), description = null)
+                            }
                         }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        // The line keeps the words the row says for it, a pie's percent first, for what reads them.
-                        Text(entry.sessionLabel, Modifier.weight(1f).testTag("activity-session-$id")
-                            .clearAndSetSemantics { text = AnnotatedString(sessionSaid ?: entry.sessionLabel); hideFromAccessibility() },
-                            style = type.caption.naturalLines(), color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        age?.let {
-                            Text(it, Modifier.padding(start = 8.bd).testTag("activity-age-$id").semantics { hideFromAccessibility() },
-                                style = type.caption.naturalLines(), color = c.secondary, maxLines = 1)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            // The line keeps the words the row says for it, a pie's percent first, for what reads them.
+                            Text(entry.sessionLabel, Modifier.weight(1f).testTag("activity-session-$id")
+                                .clearAndSetSemantics { text = AnnotatedString(sessionSaid ?: entry.sessionLabel); hideFromAccessibility() },
+                                style = type.caption.naturalLines(), color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            age?.let {
+                                Text(it, Modifier.padding(start = 8.bd).testTag("activity-age-$id").semantics { hideFromAccessibility() },
+                                    style = type.caption.naturalLines(), color = c.secondary, maxLines = 1)
+                            }
                         }
                     }
                 }
-            }
-            if (message != null) Box(Modifier.padding(start = VeloTheme.sizes.tabTile + gap, top = 6.bd)) {
-                when (entry.priority) {
-                    ActivityPriority.Working -> MessageCapsule(message, motion, Modifier.testTag("activity-capsule-$id"))
-                    ActivityPriority.Blocked, ActivityPriority.Failed ->
-                        ReasonWell(wellReason(activity.indicator), message, Modifier.testTag("activity-well-$id"))
-                    ActivityPriority.Done -> Unit
+                if (message != null) Box(Modifier.padding(start = VeloTheme.sizes.tabTile + gap, top = 6.bd)) {
+                    when (entry.priority) {
+                        ActivityPriority.Working -> MessageCapsule(message, motion, Modifier.testTag("activity-capsule-$id"))
+                        ActivityPriority.Blocked, ActivityPriority.Failed ->
+                            ReasonWell(wellReason(activity.indicator), message, Modifier.testTag("activity-well-$id"))
+                        ActivityPriority.Done -> Unit
+                    }
                 }
             }
+            PressMark(presses, shape)
         }
         VeloMenu(menu, onDismissRequest = { menu = false }) {
             // Reordering is meaningful only in the session list; transferring is meaningful here too.
