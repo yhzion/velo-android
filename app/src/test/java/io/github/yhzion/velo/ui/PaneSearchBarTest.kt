@@ -575,7 +575,7 @@ class PaneSearchBarTest {
             // Actually closing search (`targetBlock = null`) MUST send the clear.
             host.targetBlock = null
             settle()
-            assertTrue("closing search must send a clear", ShadowVeloCore.finds.any { it == "a::0:0:0" })
+            waitUntil("closing search must send a clear") { ShadowVeloCore.finds.any { it == "a::0:0:0" } }
         } finally {
             conn.destroy()
         }
@@ -687,10 +687,9 @@ class PaneSearchBarTest {
             compose.onNodeWithTag("pane-search-chip-Regex").performClick()
             settle()
             assertEquals(SEARCH_OPT_REGEX, host.options)
-            assertTrue(
-                "copy-mode find must carry the host's mask",
-                ShadowVeloCore.finds.any { it.startsWith("block:two:copyneedle:0:") && it.endsWith(":$SEARCH_OPT_REGEX") },
-            )
+            waitUntil("copy-mode find must carry the host's mask") {
+                ShadowVeloCore.finds.any { it.startsWith("block:two:copyneedle:0:") && it.endsWith(":$SEARCH_OPT_REGEX") }
+            }
 
             // Pressing Escape closes the overlay bar and returns to copy mode without ending copy mode.
             searchField.performKeyInput { pressKey(Key.Escape) }
@@ -798,6 +797,7 @@ class PaneSearchBarTest {
         }
     }
 
+    /** For a native find, which runs on Dispatchers.Default: neither Compose's idle nor its clock waits for it. */
     private fun waitUntil(what: String, condition: () -> Boolean) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
         while (!condition() && System.nanoTime() < deadline) Thread.sleep(10)
@@ -1292,11 +1292,11 @@ class PaneSearchBarTest {
                 compose.waitForIdle()
             }
             val bar = compose.onNodeWithTag("pane-search-bar").getUnclippedBoundsInRoot()
-            val entry = ShadowVeloCore.finds.firstOrNull { it.startsWith("block:narrow:err:") }
-            assertTrue("the retained query must run a first find; finds=${ShadowVeloCore.finds}", entry != null)
+            waitUntil("the retained query must run a first find") { ShadowVeloCore.finds.any { it.startsWith("block:narrow:err:") } }
+            val entry = ShadowVeloCore.finds.first { it.startsWith("block:narrow:err:") }
             // The recorded shape is block:needle:direction:topInsetPx:options, and this block id
             // itself contains a colon, so the inset is the fifth field.
-            val inset = entry!!.split(":")[4].toInt()
+            val inset = entry.split(":")[4].toInt()
             val density = ApplicationProvider.getApplicationContext<Application>().resources.displayMetrics.density
             // The bar reports the outer box: the surface plus the 8 dp top inset.
             val expected = ((bar.height.value + 8f) * density).roundToInt()

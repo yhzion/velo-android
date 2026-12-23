@@ -33,6 +33,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * A remote the user disconnected (#630) over the app's controller, on the core's shadow: nothing reaches the remote
@@ -48,8 +49,8 @@ class RemoteDisconnectLaunchTest {
     private lateinit var context: Context
     private lateinit var app: AppController
     private lateinit var remote: Remote
-    /** Each dial to a remote, with the reconnect token it was given. */
-    private val dials = mutableListOf<Pair<String, String?>>()
+    /** Each dial to a remote, with the reconnect token it was given. A dial can come from another thread. */
+    private val dials = CopyOnWriteArrayList<Pair<String, String?>>()
 
     /** What the core's `PaneOpen.open` answers here: nothing to open, so a connected remote's gate ends at once. */
     private val openRules = object : PaneOpenRules {
@@ -66,7 +67,7 @@ class RemoteDisconnectLaunchTest {
         val (a, r) = appWithOneRemote(context)
         app = a
         remote = r
-        awaitFirstDial(checkNotNull(app.connectionOf(remote)))
+        awaitDial(checkNotNull(app.connectionOf(remote)))
         app.store.saveToken(remote.url, Token)
         dials.clear()
         ShadowVeloCore.commands.clear()
@@ -115,7 +116,7 @@ class RemoteDisconnectLaunchTest {
         val offered = checkNotNull(app.connectOffer)
         app.connectRemote(offered.id, makeActive = true)
         val conn = checkNotNull(app.connectionOf(remote))
-        awaitFirstDial(conn)
+        awaitDial(conn)
 
         assertEquals(listOf(remote.url to Token), dials)
         assertSame(conn, app.active)
@@ -137,7 +138,7 @@ class RemoteDisconnectLaunchTest {
 
         app.connectRemote(remote.id, makeActive = true)
         val conn = checkNotNull(app.connectionOf(remote))
-        awaitFirstDial(conn)
+        awaitDial(conn)
 
         // With the token the phone kept for it, and as the remote the workspace draws.
         assertEquals(listOf(remote.url to Token), dials)
@@ -201,7 +202,7 @@ class RemoteDisconnectLaunchTest {
         compose.waitForIdle()
 
         val conn = checkNotNull(app.connectionOf(remote))
-        awaitFirstDial(conn)
+        awaitDial(conn)
         assertEquals(listOf(remote.url to Token), dials)
         assertSame(conn, app.active)
         // The opening's own notice took over from the offer: it asks its rule what to do next.
@@ -238,6 +239,14 @@ class RemoteDisconnectLaunchTest {
         assertEquals("Not sent: the remote is no longer saved on this phone.", replyWithoutConnection(app.saved, remote.id))
         assertTrue(dials.isEmpty())
         assertTrue(ShadowVeloCore.commands.isEmpty())
+    }
+
+    /** Waits until [conn]'s first dial is in [dials]: the connection counts it before the core, and so this test, is told of it. */
+    private fun awaitDial(conn: HostConnection) {
+        awaitFirstDial(conn)
+        val until = System.currentTimeMillis() + 5_000
+        while (dials.isEmpty() && System.currentTimeMillis() < until) Thread.sleep(5)
+        check(dials.isNotEmpty()) { "the core was not told of the first dial" }
     }
 
     private fun shortcutRules() = RecordingShortcutRules({ ShortcutTarget(remote.id, "session:agents") }) { ShortcutOpening(ShortcutStep.Wait) }

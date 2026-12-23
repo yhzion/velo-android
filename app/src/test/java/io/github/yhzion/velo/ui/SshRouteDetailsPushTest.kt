@@ -55,6 +55,11 @@ class SshRouteDetailsPushTest {
         if (::app.isInitialized) app.destroy()
     }
 
+    /** Waits for the Host key row of [hostPort]: Compose can be idle while the panel reads the key on Dispatchers.IO. */
+    private fun awaitHostKeyRow(hostPort: String) = compose.waitUntil(5_000) {
+        compose.onAllNodesWithText("$hostPort · ED25519", substring = true).fetchSemanticsNodes().isNotEmpty()
+    }
+
     private fun click(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).performScrollTo().performClick()
 
     @Test fun aHopKeptInTheDetailsIsGivenToThePoolAtOnce() {
@@ -98,6 +103,7 @@ class SshRouteDetailsPushTest {
 
         compose.setContent { VeloTheme(UiSize.Medium) { RemoteDetailsPanel(app, app.saved.single()) {} } }
         // The Host key row is the hop's while that is the remote's last failure, and its Forget forgets that key.
+        awaitHostKeyRow("bastion.example:22")
         compose.onNodeWithContentDescription(SshDetail.HostKey.forgetDescription).performScrollTo().performClick()
         // It asks first, and names the host whose key it would forget: the jump host's, not the remote's own.
         compose.onNodeWithText(hostKeyForgetQuestion("bastion.example:22")).assertExists()
@@ -125,15 +131,13 @@ class SshRouteDetailsPushTest {
         // First reported at the hop as Unreachable: the Host key row stays the remote's own.
         ConnectionEnds.recordError(LAB, FailureReason.Unreachable, hop)
         compose.setContent { VeloTheme(UiSize.Medium) { RemoteDetailsPanel(app, app.saved.single()) {} } }
+        awaitHostKeyRow("studio.example:2222")
         compose.onNodeWithText("studio.example:2222 · ED25519", substring = true).assertExists()
 
         // While Details stays open, the same hop's failure becomes KeyChanged: the row recomposes to the hop's key
         // (ConnectionEnds.errors is snapshot state, #887's review P3), and Forget forgets the hop's key.
         compose.runOnUiThread { ConnectionEnds.recordError(LAB, FailureReason.KeyChanged, hop) }
-        // Compose can be idle while the panel reads the jump host's key on Dispatchers.IO.
-        compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("bastion.example:22 · ED25519", substring = true).fetchSemanticsNodes().isNotEmpty()
-        }
+        awaitHostKeyRow("bastion.example:22")
         compose.onNodeWithText("bastion.example:22 · ED25519", substring = true).assertExists()
         compose.onNodeWithContentDescription(SshDetail.HostKey.forgetDescription).performScrollTo().performClick()
         // It asks first, and names the host whose key it would forget: the jump host's, not the remote's own.
@@ -158,6 +162,7 @@ class SshRouteDetailsPushTest {
         val trusted = "ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
         app.sshSecrets.trustHostKey(sshHostPort(LAB)!!, trusted)
         compose.setContent { VeloTheme(UiSize.Medium) { RemoteDetailsPanel(app, app.saved.single()) {} } }
+        awaitHostKeyRow("studio.example:2222")
         compose.onNodeWithContentDescription(SshDetail.HostKey.forgetDescription).performScrollTo().performClick()
         // The question names both what goes: the key and the saved passwords (the words say so; nothing is erased yet).
         compose.onNodeWithText(HOST_KEY_FORGET_TITLE).assertExists()

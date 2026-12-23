@@ -112,7 +112,8 @@ class SshRoutePushTest {
     @Test fun aRouteKeptForALoginWhileThePoolRunsIsGivenAtOnce() {
         phone(null)
         startApp()
-        await("the pool's setup") { app.sshPoolReady }
+        // The dial too: it can come after the setup, and would then land in the list compared below.
+        await("the pool's setup and the dial") { app.sshPoolReady && at("connect $LAB") >= 0 }
         PoolRecorder.events.clear()
 
         assertTrue(app.saveSshRoute(LAB, SshRouteDraft(jumps = listOf("ops@bastion", "ops@inner:2222"))))
