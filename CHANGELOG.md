@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.58.4 - 2026-12-24
+
 ### Fixed
 
 - Insert File, Rex Blocks and Upload to Shell Folder go on when Android restarts the screen, such as after you change the system font size. Before, the file you picked or the open list was gone.
@@ -14,11 +16,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - With TalkBack, a pane's handle is read as the pane's menu, which is what a double tap opens. Before, it was read as Move Pane.
 - With TalkBack, the reason a path or port in Rex Blocks is refused is read once when it appears, not again after every letter.
 - Buttons keep all their words in a very narrow window with the largest text, such as Start microphone in Rex Audio.
-- With the largest text, a menu's commands go on to a second line instead of being cut, and the notice after a close says what was closed.
+- With large text, a menu is wider and shows its commands whole, the notice after a close says what was closed, and the empty find bar says "Find" instead of "Find i…".
 - An SSH key being imported is still imported when Android restarts the screen, and a wrong passphrase is still said. Before, the window closed without a word.
 - The download of an update goes on when Android restarts the screen, such as after you change the system font size. Before, it was gone and had to begin again.
 - A font you import is used even if you leave the Font page before it is read. Before, it was stored but not used, and nothing said so.
-- At a large font size a menu is wider, so its words are not broken, and the empty find bar says "Find" instead of "Find i…".
 
 ## 2.58.3 - 2026-12-24
 
