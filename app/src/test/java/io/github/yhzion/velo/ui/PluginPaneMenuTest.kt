@@ -8,30 +8,35 @@ import org.junit.Test
 
 /**
  * A pane of another creator than Rex's terminal (#1220): its menu and the palette drop what works through that
- * creator alone, and keep the layout, the local copy and search, Rename and Paste. A plugin that cannot run keeps
- * its menu, with Paste greyed out.
+ * creator alone, and keep the layout, the local copy and search, Rename and Paste. Its menu lists what its block can do
+ * instead (#1388). A plugin that cannot run keeps its menu, with what goes to the block greyed out.
  */
 class PluginPaneMenuTest {
     private val shellOnlyPaneItems = setOf(PaneAction.Compose, PaneAction.ForwardPort)
 
-    @Test fun aPluginPaneMenuIsTheShellMenuWithoutComposeAndForwardPort() {
+    @Test fun aPluginPaneMenuIsTheShellMenuWithBlockActionsInPlaceOfComposeAndForwardPort() {
         for (floating in listOf(false, true)) {
             val shell = paneMenu(floating, zoomed = false, paneCount = 2, canMoveToNewTab = true, canMoveToTab = true, canStash = true,
                 tiledPanes = 2, otherPanes = 1, canRename = true, canNewFloating = true)
             val plugin = paneMenu(floating, zoomed = false, paneCount = 2, canMoveToNewTab = true, canMoveToTab = true, canStash = true,
                 tiledPanes = 2, otherPanes = 1, canRename = true, canNewFloating = true, shell = false)
             assertTrue(shell.map { it.action }.containsAll(shellOnlyPaneItems))
-            // Everything else stays, in its place, enabled as it is for a shell.
-            assertEquals(shell.filter { it.action !in shellOnlyPaneItems }, plugin)
+            // Everything else stays, in its place, enabled as it is for a shell; what the block does comes first, after the splits.
+            assertEquals(shell.filter { it.action !in shellOnlyPaneItems }, plugin.filter { it.action != PaneAction.BlockActions })
+            assertEquals(PaneSplit.entries.size, plugin.indexOfFirst { it.action == PaneAction.BlockActions })
+            assertTrue(shell.none { it.action == PaneAction.BlockActions })
         }
     }
 
-    @Test fun anUnavailablePluginGreysOutPasteAndNothingElse() {
+    @Test fun aPluginThatCannotRunOrBeReachedGreysOutWhatGoesToItsBlock() {
+        val toTheBlock = setOf(PaneAction.Paste, PaneAction.BlockActions)
         val available = paneMenu(floating = false, zoomed = false, paneCount = 2, canRename = true, otherPanes = 1, shell = false)
         val unavailable = paneMenu(floating = false, zoomed = false, paneCount = 2, canRename = true, otherPanes = 1, shell = false, available = false)
-        assertTrue(available.single { it.action == PaneAction.Paste }.enabled)
-        assertFalse(unavailable.single { it.action == PaneAction.Paste }.enabled)
-        assertEquals(available.filter { it.action != PaneAction.Paste }, unavailable.filter { it.action != PaneAction.Paste })
+        assertTrue(available.filter { it.action in toTheBlock }.let { items -> items.size == 2 && items.all { it.enabled } })
+        assertTrue(unavailable.filter { it.action in toTheBlock }.none { it.enabled })
+        assertEquals(available.filter { it.action !in toTheBlock }, unavailable.filter { it.action !in toTheBlock })
+        val offline = paneMenu(floating = false, zoomed = false, paneCount = 2, otherPanes = 1, shell = false, connected = false)
+        assertFalse(offline.single { it.action == PaneAction.BlockActions }.enabled)
     }
 
     @Test fun thePaletteOfAFocusedPluginHasNoShellCommands() {

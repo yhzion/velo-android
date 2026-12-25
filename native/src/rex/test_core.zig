@@ -29137,7 +29137,7 @@ const terminal_methods = [_][]const u8{
     protocol.methods.downloadBegin,
 };
 
-test "Core: a block of another creator that presents a terminal gets a pane and a stream from data.connect, and no terminal method, size or colors (#1220)" {
+test "Core: a block of another creator that presents a terminal gets a pane and a stream from data.connect, and no terminal method or colors (#1220)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -29159,10 +29159,11 @@ test "Core: a block of another creator that presents a terminal gets a pane and 
     try testing.expect(std.mem.find(u8, connect, "\"session_id\":\"session:a\"") != null);
     try testing.expectEqual(@as(usize, 0), queuedFor(core, protocol.methods.dataConnect, speaker_block));
 
-    // Shown, the shell is sized to its surface; the browser's grid stays its stream's.
+    // Shown, the shell is sized to its surface, and so is the browser, by its own method.
     core.paneSurface(term_block, &fake_window, 1000, 600);
     core.paneSurface(plugin_block, &fake_window, 1000, 600);
     try testing.expect(queuedFor(core, resize, term_block) > 0);
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, protocol.methods.blockMethod, plugin_block));
 
     // With colors offered and both streams past their snapshot, only the shell is told the palette.
     core.command(palette_setting);
@@ -29714,6 +29715,144 @@ test "Core: shell-only commands for a block of another creator send no terminal 
     try testing.expectError(error.UnknownBlock, core.downloadBegin(testing.allocator, plugin_block, "/tmp/x", null, core.downloadGeneration()));
     try testing.expectError(error.UnknownBlock, core.panePorts(testing.allocator, plugin_block));
     for (terminal_methods) |method| try testing.expectEqual(@as(usize, 0), queuedFor(core, method, plugin_block));
+    try testing.expectEqual(@as(usize, 0), recorder.errorCount());
+}
+
+const list_actions = "com.superlogical.fs.shortcuts";
+
+/// Asks what a person can do with `block` on a thread of its own, as the app does (`VeloCore.blockActions`).
+const ActionsWorker = struct {
+    block: []const u8 = plugin_block,
+    answer: ?[]u8 = null,
+    err: ?anyerror = null,
+
+    fn ask(w: *ActionsWorker, core: *Core) void {
+        w.answer = core.blockActions(testing.allocator, w.block) catch |err| blk: {
+            w.err = err;
+            break :blk null;
+        };
+    }
+
+    fn deinit(w: *ActionsWorker) void {
+        if (w.answer) |a| testing.allocator.free(a);
+    }
+};
+
+test "Core: what a person can do with a block of another creator is asked of the server and of the block, and comes as the menu's items (#1388)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withPlugin(&recorder, "");
+    defer core.destroy();
+
+    var worker: ActionsWorker = .{};
+    defer worker.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, ActionsWorker.ask, .{ &worker, core });
+        defer t.join();
+        const described = try waitAsk(core, protocol.methods.describeBlock);
+        try expectRequest(core, protocol.methods.describeBlock, "{\"session_id\":\"session:a\",\"block_id\":\"block:p\"}");
+        try answer(core, described,
+            \\{"block":{"block_id":"block:p","creator_name":"com.superlogical.fs"},"api":{"methods":{"shortcuts":{},
+            \\"filter":{"input_schema":{"required":["text"]}},"toggle_hidden":{}}}}
+        );
+        const listed = try waitAsk(core, list_actions);
+        try expectRequest(core, list_actions, "{\"session_id\":\"session:a\",\"block_id\":\"block:p\"}");
+        try answer(core, listed,
+            \\{"actions":[{"method":"filter","title":"Filter This Folder","keys":["/"]},{"method":"toggle_hidden","title":"Toggle Hidden Files","keys":["."],"checked":true},
+            \\{"method":"close","title":"Close File Browser","keys":["q"]}]}
+        );
+    }
+    try testing.expectEqualStrings(
+        \\{"status":"ok","actions":[{"title":"Filter This Folder","method":"com.superlogical.fs.filter","press":"/","checked":false},{"title":"Toggle Hidden Files","method":"com.superlogical.fs.toggle_hidden","checked":true}]}
+    , worker.answer.?);
+    try testing.expectEqual(@as(usize, 0), recorder.errorCount());
+}
+
+test "Core: a block without a list of actions is asked for none, and a refusal is told in the server's words (#1388)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withPlugin(&recorder, "");
+    defer core.destroy();
+
+    var none: ActionsWorker = .{};
+    defer none.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, ActionsWorker.ask, .{ &none, core });
+        defer t.join();
+        try answer(core, try waitAsk(core, protocol.methods.describeBlock), "{\"block\":{\"creator_name\":\"com.superlogical.fs\"},\"api\":{\"methods\":{\"reload\":{}}}}");
+    }
+    try testing.expectEqualStrings("{\"status\":\"ok\",\"actions\":[]}", none.answer.?);
+    try testing.expectEqual(@as(usize, 0), queued(core, list_actions));
+
+    var refused: ActionsWorker = .{};
+    defer refused.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, ActionsWorker.ask, .{ &refused, core });
+        defer t.join();
+        try answer(core, try waitAsk(core, protocol.methods.describeBlock), "{\"block\":{\"creator_name\":\"com.superlogical.fs\"},\"api\":{\"methods\":{\"shortcuts\":{}}}}");
+        try answerError(core, try waitAsk(core, list_actions), "block_unavailable");
+    }
+    try testing.expectEqualStrings("{\"status\":\"error\",\"code\":\"block_unavailable\",\"message\":\"no\"}", refused.answer.?);
+    // The menu says it: it is no notice of the app's too.
+    try testing.expectEqual(@as(usize, 0), recorder.errorCount());
+
+    // Rex's own terminal and a pane that is not shown are asked nothing.
+    const asked = queued(core, protocol.methods.describeBlock);
+    try testing.expectError(error.UnknownBlock, core.blockActions(testing.allocator, term_block));
+    try testing.expectError(error.UnknownBlock, core.blockActions(testing.allocator, "block:elsewhere"));
+    try testing.expectEqual(asked, queued(core, protocol.methods.describeBlock));
+}
+
+test "Core: a block action calls the method the block listed with the arguments it named, and the server's refusal is reported (#1388)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withPlugin(&recorder, "");
+    defer core.destroy();
+
+    core.command("{\"op\":\"blockAction\",\"block\":\"block:p\",\"method\":\"com.superlogical.fs.toggle_hidden\"}");
+    try expectRequest(core, "com.superlogical.fs.toggle_hidden", "{\"session_id\":\"session:a\",\"block_id\":\"block:p\"}");
+    core.command("{\"op\":\"blockAction\",\"block\":\"block:p\",\"method\":\"com.superlogical.fs.go_to\",\"args\":{\"path\":\"~/a \\\"b\\\"\"}}");
+    try expectRequest(core, "com.superlogical.fs.go_to", "{\"session_id\":\"session:a\",\"block_id\":\"block:p\",\"args\":{\"path\":\"~/a \\\"b\\\"\"}}");
+    // The state it was listed for is over, such as line wrapping in a view without it.
+    try answerError(core, try requestId(core, "com.superlogical.fs.go_to", "block:p"), "conflict");
+    try testing.expectEqual(@as(usize, 1), recorder.errorCount());
+
+    // Rex's own terminal has no such list: nothing is sent to it, and nothing is said.
+    core.command("{\"op\":\"blockAction\",\"block\":\"block:t\",\"method\":\"com.superlogical.terminal.reset\"}");
+    try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.terminalReset));
+    try testing.expectEqual(@as(usize, 1), recorder.errorCount());
+    // An op without its method is no command the core knows.
+    core.command("{\"op\":\"blockAction\",\"block\":\"block:p\"}");
+    try testing.expectEqual(@as(usize, 2), recorder.errorCount());
+}
+
+test "Core: a block of another creator takes the size of its pane by its own resize, and one without the method keeps its grid unsaid (#1388)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withPlugin(&recorder, "");
+    defer core.destroy();
+    const method = protocol.methods.blockMethod;
+
+    core.paneSurface(plugin_block, &fake_window, 1000, 600);
+    const shell_size = blk: {
+        core.paneSurface(term_block, &fake_window, 1000, 600);
+        break :blk (try lastQueuedFor(core, resize, term_block)).?;
+    };
+    defer testing.allocator.free(shell_size);
+    const asked = (try lastQueuedFor(core, method, plugin_block)).?;
+    defer testing.allocator.free(asked);
+    // The same size a shell in that surface asks for, under the method's short name.
+    const args = shell_size[std.mem.find(u8, shell_size, "\"args\":").?..];
+    try testing.expect(std.mem.endsWith(u8, asked, args));
+    try testing.expect(std.mem.find(u8, asked, "\"session_id\":\"session:a\",\"block_id\":\"block:p\",\"method\":\"resize\"") != null);
+
+    // The keyboard comes up: the surface that has settled is asked for, and the same one is not asked for again.
+    core.paneSurface(plugin_block, &fake_window, 1000, 300);
+    core.command("{\"op\":\"fit\",\"block\":\"block:p\"}");
+    core.command("{\"op\":\"fit\",\"block\":\"block:p\"}");
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, method, plugin_block));
+    // A creator without the method refuses, which is told to nobody.
+    try answerError(core, try requestId(core, method, plugin_block), "method_not_found");
     try testing.expectEqual(@as(usize, 0), recorder.errorCount());
 }
 

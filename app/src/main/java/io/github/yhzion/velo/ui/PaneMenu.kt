@@ -58,6 +58,8 @@ private class PasteAsked(val title: String, val text: String)
  * (#665); without it the menu has no Rename Pane…. A pane of another creator than Rex's terminal (#1220) has none of
  * what works through that creator alone: Compose…, Forward Port… ([needsShell]) and Pane notifications…. Its Paste
  * takes text alone, asked about as a terminal without bracketed paste is, and none while its plugin is unavailable.
+ * Block Actions… is such a pane's alone (#1388): the list of what the block can do takes the menu's place. An action
+ * that opens a text field in the block is typed into it by [onTypeInto], which brings up the keyboard.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -68,7 +70,7 @@ internal fun PaneMenu(
     onCloseOthers: (tab: String, block: String) -> Unit, onCompose: (String, String) -> Unit, showing: (() -> Unit) -> () -> Unit,
     keyboard: Boolean = false, expanded: Boolean = true, onMoveToTab: ((String) -> Unit)? = null, onMoveToNewTab: (String) -> Unit,
     onForwardPort: (String) -> Unit,
-    beforePaste: () -> Boolean = { false }, onRename: ((String) -> Unit)? = null,
+    beforePaste: () -> Boolean = { false }, onRename: ((String) -> Unit)? = null, onTypeInto: (block: String, text: String) -> Unit = { _, _ -> },
 ) {
     val panes = tabBlocks(window)
     val label = paneLabel(panes, block) ?: return
@@ -84,11 +86,14 @@ internal fun PaneMenu(
     val shell = conn.steady.shellBlock(block)
     // Kept by the menu, which stays open (unseen) while it asks; closing the menu, or another pane, ends the question.
     var pasteAsked by retain(block, expanded) { mutableStateOf<PasteAsked?>(null) }
+    var actionsAsked by retain(block, expanded) { mutableStateOf<BlockActionsAsked?>(null) }
     // Every action changes or reads the panes, so it follows the compact rule; Close may open its dialog first.
     fun act(f: () -> Unit) = showing { onDismiss(); f() }()
     fun perform(action: PaneAction) = when (action) {
         is PaneSplit, PaneAction.Float, PaneAction.Dock, PaneAction.RestoreInNewTab, PaneAction.NewFloating,
         PaneAction.Minimize, PaneAction.Zoom, PaneAction.Restore -> act { runPaneLayoutAction(action, block, conn::op, onClose, onAutoSplit) }
+        // The list is asked for at the tap: it is what the block can do in its state then.
+        PaneAction.BlockActions -> actionsAsked = BlockActionsAsked().also { asked -> conn.blockActions(block) { asked.answer = it } }
         // On the tab, not the pane: the core works the ratios out from the tab's layout (#324).
         PaneAction.Balance -> act { conn.op("balanceSplits", "window" to window.id) }
         // A pane move, which tells of itself and offers Undo as a move across the overview does.
@@ -134,8 +139,8 @@ internal fun PaneMenu(
     fun run(action: PaneAction) {
         // Read at the tap (#1220): a menu drawn a moment before the pane's state changed does not reach a pane that
         // no longer takes the item. It only closes.
-        if (action.needsShell && !conn.state.shellBlock(block) || action == PaneAction.Paste && !conn.state.takesInput(block)) onDismiss()
-        else perform(action)
+        val gone = action.needsShell && !conn.state.shellBlock(block) || action.needsInput && !conn.state.takesInput(block)
+        if (gone) onDismiss() else perform(action)
     }
     pasteAsked?.let { asked ->
         // Asked while connected: a connection lost meanwhile has nothing to paste into, nor has a pane whose plugin
@@ -145,7 +150,15 @@ internal fun PaneMenu(
             act { if (conn.connected && conn.state.takesInput(block)) conn.paste(block, asked.text, confirmed = true) }
         }, text = PasteRunsLinesText, confirmEnabled = takes)
     }
-    VeloMenu(expanded && pasteAsked == null, onDismissRequest = onDismiss, anchor = if (keyboard) ({ null }) else null, keepImeTarget = true,
+    BlockActionsMenu(expanded, actionsAsked, enabled = conn.connected && conn.steady.takesInput(block), keyboard = keyboard, onDismiss = onDismiss) { action ->
+        act {
+            if (conn.state.takesInput(block)) {
+                if (action.press != null) onTypeInto(block, action.press)
+                else conn.op("blockAction", "block" to block, "method" to action.method, "args" to action.args)
+            }
+        }
+    }
+    VeloMenu(expanded && pasteAsked == null && actionsAsked == null, onDismissRequest = onDismiss, anchor = if (keyboard) ({ null }) else null, keepImeTarget = true,
         modifier = if (keyboard) Modifier.dismissWithEscape(onDismiss) else Modifier,
     ) {
         val first = remember { FocusRequester() }
@@ -233,7 +246,7 @@ internal fun keyboardPaneLabel(tabPanes: List<String>, block: String, focused: S
     return place + (if (block == focused) " (focused)" else "") + " · " + paneName(info)
 }
 
-private fun Modifier.dismissWithEscape(onDismiss: () -> Unit): Modifier = onPreviewKeyEvent {
+internal fun Modifier.dismissWithEscape(onDismiss: () -> Unit): Modifier = onPreviewKeyEvent {
     if (it.key != Key.Escape) return@onPreviewKeyEvent false
     if (it.type == KeyEventType.KeyUp) onDismiss()
     true
@@ -256,6 +269,7 @@ private val PaneAction.icon
     get() = when (this) {
         is PaneSplit, PaneAction.Float, PaneAction.Dock -> error("drawn from a drawable: $this")
         PaneAction.RestoreInNewTab, PaneAction.MoveToNewTab -> Icons.Default.OpenInNew
+        PaneAction.BlockActions -> Icons.Default.Widgets
         PaneAction.NewFloating -> Icons.Default.Add
         PaneAction.Minimize -> Icons.Default.Minimize
         PaneAction.MoveToTab -> Icons.Default.DragIndicator

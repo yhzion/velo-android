@@ -192,6 +192,8 @@ object VeloCore {
     @JvmStatic external fun forwardSweep(core: Long): Boolean
     /** Blocking: asks the programs of the pane [block] which ports they listen to (`Core.panePorts`); answers JSON. */
     @JvmStatic external fun panePorts(core: Long, block: String): String?
+    /** Blocking: asks what a person can do now with the pane [block] of another creator (`Core.blockActions`, #1388); answers JSON. */
+    @JvmStatic external fun blockActions(core: Long, block: String): String?
     @JvmStatic external fun paneLink(core: Long, block: String, x: Float, y: Float): String?
     @JvmStatic external fun paneMarkLink(core: Long, block: String, x: Float, y: Float): Boolean
     @JvmStatic external fun paneUnmarkLink(core: Long, block: String)

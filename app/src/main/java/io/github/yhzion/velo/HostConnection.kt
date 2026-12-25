@@ -36,6 +36,7 @@ import io.github.yhzion.velo.ui.SEARCH_COLORS_SETTING
 import io.github.yhzion.velo.ui.searchColorsSetting
 import io.github.yhzion.velo.ui.SearchFindGate
 import io.github.yhzion.velo.ui.theme.VeloPalettes
+import io.github.yhzion.velo.ui.BlockActionsAnswer
 import io.github.yhzion.velo.ui.ComposerAttachment
 import io.github.yhzion.velo.ui.ForwardAnswer
 import io.github.yhzion.velo.ui.PortsAnswer
@@ -1151,6 +1152,12 @@ open class HostConnection(
         if (portsFollowed == null) return
         portsFollowed = null
         op("portsUnfollow")
+    }
+
+    /** What a person can do now with the pane [block], one of another creator than Rex's terminal (#1388): asked on a worker, [done] on main. */
+    internal fun blockActions(block: String, done: (BlockActionsAnswer) -> Unit) {
+        if (destroyed) return done(BlockActionsAnswer())
+        forwardWork("block-actions", BlockActionsAnswer(), { BlockActionsAnswer.parse(VeloCore.blockActions(core, block)) }, done = done)
     }
 
     /**

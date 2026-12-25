@@ -17,6 +17,7 @@ const model = @import("model.zig");
 const tab_meta = @import("TabMetadata.zig");
 const protocol = @import("protocol.zig");
 const block_keys = @import("BlockKeys.zig");
+const block_actions = @import("BlockActions.zig");
 const tokens_mod = @import("Tokens.zig");
 const ds = @import("DataStream.zig");
 const size_rules = @import("SizeRules.zig");
@@ -542,8 +543,8 @@ const Entry = struct {
     minimized_preview: bool = false,
     /// Rex's own terminal (`model.Block.shellApi`), copied from the view: the
     /// `com.superlogical.terminal` methods, and everything the core asks them for (its title,
-    /// process, status, size, colors, ports, files), are for it alone. A block of another
-    /// creator has its stream, `session.own_block` and `block.event` input (#1220).
+    /// process, status, colors, ports, files), are for it alone. A block of another creator has
+    /// its stream, `session.own_block`, `block.event` input (#1220) and its own `resize` (#1388).
     shell: bool = true,
     /// The server says the block takes no calls or input now (`model.Block.unavailable`), copied
     /// from the view (the words stay the view's): it has no stream and gets no input until a view
@@ -2803,6 +2804,13 @@ pub const Core = struct {
                 if (!self.shellBlockUsable(session, block)) return;
                 const call = protocol.blockCall(gpa, session, block) catch return;
                 _ = self.sendRequest(protocol.methods.terminalReset, call, .reset_terminal);
+            },
+            // What the block listed a moment ago (`blockActions`). It may no longer apply, which
+            // the server says. A person did it, so the pane takes the block, as typing does.
+            .block_action => |call| if (self.entries.get(call.block)) |entry| if (self.blockInputSession(entry)) |session| {
+                self.sizeStep(entry, .used);
+                const payload = protocol.blockMethod(gpa, session, entry.id, call.args) catch return;
+                _ = self.sendRequest(call.method, payload, .{ .block_input = entry.serial });
             },
             .resize_pane => |resize| if (self.sessionForCommand()) |session|
                 self.sendCommand(protocol.methods.resizePane, protocol.resizePane(gpa, session, resize)),
@@ -5823,6 +5831,47 @@ pub const Core = struct {
             return json.Stringify.valueAlloc(gpa, PortsRefusal{ .code = "invalid", .message = "Velo could not read the remote's answer.", .read = read }, .{});
         const list = protocol.portsAnswer(asked.reply_arena.?.allocator(), reply);
         return json.Stringify.valueAlloc(gpa, PortsList{ .status = list.status, .ports = list.ports, .total = list.total, .read = read }, .{});
+    }
+
+    /// Blocking, on an app thread: what a person can do now with `block`, a pane of the selected
+    /// session of another creator than Rex's terminal (#1388). Answers as JSON
+    /// `{"status":"ok","actions":[{title,method,args?,press?,checked,disabledReason?}]}`, as
+    /// `block_actions.read` makes them, with no actions for a block that lists none, or
+    /// `{"status":"error","code","message"}` when the server refused. The lock is held for the
+    /// questions alone.
+    pub fn blockActions(self: *Core, gpa: Allocator, block: []const u8) ![]u8 {
+        var arena_state: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        var described: Ask = .{};
+        defer described.deinit(self.gpa);
+        try self.askOtherCreator(&described, block, protocol.methods.describeBlock);
+        if (described.code) |code| return blockActionsRefused(gpa, code, described.message);
+        const about = try json.parseFromSliceLeaky(json.Value, arena, described.payload orelse return error.BadAnswer, .{});
+        var actions: []const block_actions.Action = &.{};
+        if (try block_actions.listMethod(arena, about)) |method| {
+            var listing: Ask = .{};
+            defer listing.deinit(self.gpa);
+            try self.askOtherCreator(&listing, block, method);
+            if (listing.code) |code| return blockActionsRefused(gpa, code, listing.message);
+            actions = try block_actions.read(arena, about, try json.parseFromSliceLeaky(json.Value, arena, listing.payload orelse return error.BadAnswer, .{ .allocate = .alloc_always }));
+        }
+        return json.Stringify.valueAlloc(gpa, .{ .status = "ok", .actions = actions }, .{ .emit_null_optional_fields = false });
+    }
+
+    fn blockActionsRefused(gpa: Allocator, code: []const u8, message: ?[]const u8) ![]u8 {
+        return json.Stringify.valueAlloc(gpa, .{ .status = "error", .code = code, .message = message orelse "" }, .{});
+    }
+
+    /// Asks `method` of `block`, a pane that takes `block.event` input now, and waits for the
+    /// answer in `a`. Takes the lock.
+    fn askOtherCreator(self: *Core, a: *Ask, block: []const u8, method: []const u8) !void {
+        self.lock.lock();
+        defer self.release();
+        const entry = self.shownEntry(block) orelse return error.UnknownBlock;
+        if (entry.shell) return error.UnknownBlock;
+        const session = self.blockInputSession(entry) orelse return error.NotConnected;
+        try self.ask(a, method, try protocol.blockCall(self.gpa, session, entry.id), null, ticket_wait_ms);
     }
 
     /// A `ports_changed` of `block`: when it is the pane the app follows, its list is read
@@ -12627,16 +12676,17 @@ pub const Core = struct {
                 false;
             if (!sent) entry.size.take_inflight = false;
         }
-        // A block of another creator has no `resize`: its stream says its grid, which the pane
-        // takes and pans and scales within the surface, as it does any grid it did not ask for
-        // (#1220). It is taken all the same, as a pane of this device.
-        if (actions.resize) |size| if (entry.shell) {
-            const sent = if (protocol.terminalResize(gpa, to, entry.id, size.cols, size.rows, size.cell_w, size.cell_h)) |payload|
-                self.sendRequest(protocol.methods.terminalResize, payload, .{ .resize = entry.serial })
+        // A block of another creator is asked by its own `resize` (#1388). One without the method
+        // refuses, which is not told: the pane pans the grid its stream says, as any it did not ask for.
+        if (actions.resize) |size| {
+            const method = if (entry.shell) protocol.methods.terminalResize else protocol.methods.blockMethod;
+            const request = if (entry.shell) &protocol.terminalResize else &protocol.blockResize;
+            const sent = if (request(gpa, to, entry.id, size.cols, size.rows, size.cell_w, size.cell_h)) |payload|
+                self.sendRequest(method, payload, .{ .resize = entry.serial })
             else |_|
                 false;
             if (!sent) entry.size.asked = null;
-        };
+        }
     }
 
     // ----------------------------------------------------------- terminal theme

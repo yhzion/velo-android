@@ -807,6 +807,23 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_panePorts(env: Env, _: c.jcla
     return jni.newString(gpa, env, answer);
 }
 
+/// blockActions(core: Long, block: String): String?
+/// Blocking: asks the pane `block`, one of another creator than Rex's terminal, what a person can do with it now
+/// (`Core.blockActions`, #1388). `{"status":"ok","actions":[{title,method,args?,press?,checked,disabledReason?}]}`, or
+/// `{"status":"error","code","message"?}` when the server refused, nothing answered or the pane is not shown.
+export fn Java_io_github_yhzion_velo_core_VeloCore_blockActions(env: Env, _: c.jclass, core: c.jlong, block: c.jstring) callconv(.c) c.jstring {
+    const self = handleFrom(core) orelse return null;
+    const b = Text.init(env, block) orelse return null;
+    defer b.deinit();
+    const answer = self.core.blockActions(gpa, b.bytes) catch |err| {
+        var buf: [96]u8 = undefined;
+        const text = std.fmt.bufPrint(&buf, "{{\"status\":\"error\",\"code\":\"{s}\"}}", .{@errorName(err)}) catch return null;
+        return jni.newString(gpa, env, text);
+    };
+    defer gpa.free(answer);
+    return jni.newString(gpa, env, answer);
+}
+
 /// key(core: Long, block: String, keyCode: Int, metaState: Int, unicode: Int, action: Int, plain: Int)
 export fn Java_io_github_yhzion_velo_core_VeloCore_key(
     env: Env,

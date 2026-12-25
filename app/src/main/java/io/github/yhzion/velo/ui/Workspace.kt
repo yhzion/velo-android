@@ -1283,6 +1283,24 @@ internal fun Workspace(
         if (show && terminalKeyboardAllowed) input.showTerminalKeyboard() else input.hideTerminalKeyboard()
         paletteImeRequest = null
     }
+    /**
+     * A character to type into a pane from its menu (#1388): it opens a text field in the pane's block, and what is
+     * typed next goes to the focused pane, so the pane has the focus first and the keyboard comes up after.
+     */
+    var typingInto by remember(conn, state.session, window?.id) { mutableStateOf<Pair<String, String>?>(null) }
+    fun typeInto(block: String, text: String) {
+        if (block != focused) {
+            notification?.leave?.invoke()
+            conn.op("focus", "block" to block)
+        }
+        typingInto = block to text
+    }
+    LaunchedEffect(typingInto, focused) {
+        val (block, text) = typingInto ?: return@LaunchedEffect
+        if (block != focused) delay(3000) // A focus that comes starts this again; one that does not leaves the text untyped.
+        else if (conn.sendText(block, text)) paletteImeRequest = true
+        typingInto = null
+    }
     val currentImeTarget = if (keyboardBeforeFullScreen == null) null else imeTarget(focused)
     LaunchedEffect(keyboardBeforeFullScreen, currentImeTarget, fullScreen, canAcceptInput, settingsOpen, windowFocused) {
         val before = keyboardBeforeFullScreen ?: return@LaunchedEffect
@@ -1690,7 +1708,7 @@ internal fun Workspace(
                             onCopyMode = { copyModeFor = it },
                             onAutoSplit = ::autoSplit, onFind = ::openSearch, onNotifications = ::editAlerts, onCompose = ::openComposer,
                             onClose = ::closeFromPaneMenu, onCloseOthers = ::closeOtherPanes, showing = ::showing, keyboard = true, onMoveToTab = ::pickPlaceFor, onMoveToNewTab = ::moveToNewTab,
-                            beforePaste = input::finishCompositionBeforePaste, onForwardPort = ::forwardPortFor, onRename = ::renamePane)
+                            beforePaste = input::finishCompositionBeforePaste, onForwardPort = ::forwardPortFor, onRename = ::renamePane, onTypeInto = ::typeInto)
                     }
                 }
                 // What the hinge-high panes leave over under them, once the caption and the key bar took theirs (#261).
@@ -1937,7 +1955,7 @@ internal fun Workspace(
                         onCopyMode = { copyModeFor = it },
                         onAutoSplit = ::autoSplit, onFind = ::openSearch, onNotifications = ::editAlerts, onCompose = ::openComposer,
                         onClose = ::closeFromPaneMenu, onCloseOthers = ::closeOtherPanes, showing = ::showing, expanded = railTarget != null, onMoveToTab = ::pickPlaceFor,
-                        onMoveToNewTab = ::moveToNewTab, beforePaste = input::finishCompositionBeforePaste, onForwardPort = ::forwardPortFor, onRename = ::renamePane)
+                        onMoveToNewTab = ::moveToNewTab, beforePaste = input::finishCompositionBeforePaste, onForwardPort = ::forwardPortFor, onRename = ::renamePane, onTypeInto = ::typeInto)
                 }
             },
             strip = {

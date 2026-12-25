@@ -131,6 +131,15 @@ class ShadowVeloCore {
         @JvmStatic @Implementation fun panePorts(core: Long, block: String): String? =
             ports.takeIf { block == "block:one" && android.os.Looper.myLooper() != android.os.Looper.getMainLooper() }
 
+        /** What `blockActions` answers for each block, as the core's JSON does (#1388), and the blocks it was asked for. A test clears both. */
+        val blockActionLists = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val blockActionsAsked = CopyOnWriteArrayList<String>()
+
+        @JvmStatic @Implementation fun blockActions(core: Long, block: String): String? {
+            blockActionsAsked += block
+            return blockActionLists[block].takeIf { android.os.Looper.myLooper() != android.os.Looper.getMainLooper() }
+        }
+
         /**
          * Each forward asked of a core since a test last cleared it (#1330): the pane it goes through, the machine the
          * request names (null for `forwardOpen`, which takes the pane's own; "" for the server's) and the port. No
