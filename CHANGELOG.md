@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.58.5 - 2026-12-25
+
 ### Fixed
 
 - File browser and file viewer of Rex: a letter or sign typed on the on-screen keyboard or the key bar, such as j, / or ?, now works as the shortcut it is. Before, nothing happened.
