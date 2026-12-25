@@ -12406,11 +12406,10 @@ pub const Core = struct {
         entry.recovered = false;
         // The UI may not have seen an unavailable frame. Recheck the shown grid on
         // the next online step; SizeRules coalesces a later fit of the same surface.
-        if (back and entry.size.shown) {
-            entry.size.ask_pending = true;
-            // A plugin that started over may be another version, or have its first size again (#1388).
-            if (!caps.shell) entry.size.asked = null;
-        }
+        if (back and entry.size.shown) entry.size.ask_pending = true;
+        // A plugin that started over may be another version, or have its first size again (#1388):
+        // a pane that is not shown now asks when it is.
+        if (back and !caps.shell) entry.size.asked = null;
         if (entry.stream) |stream| {
             if (back) {
                 stream.stop();

@@ -29898,6 +29898,15 @@ test "Core: a plugin that is back takes the last size of its pane without anothe
     try sessionEvent(core, "session:a", "block_availability_changed", "{\"block_id\":\"block:p\"}");
     try answer(core, (try pendingId(core, .view)).?, try pluginView(&buf, 3, term_block, ""));
     try testing.expectEqual(@as(usize, 3), queuedFor(core, method, plugin_block));
+    // The same while the phone is locked: nothing is sent for a pane nobody sees, and it is told once it is shown again.
+    core.paneSuspend(plugin_block);
+    try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":4}");
+    try answer(core, (try pendingId(core, .view)).?, try pluginView(&buf, 4, term_block, plugin_crashed));
+    try sessionEvent(core, "session:a", "block_availability_changed", "{\"block_id\":\"block:p\"}");
+    try answer(core, (try pendingId(core, .view)).?, try pluginView(&buf, 4, term_block, ""));
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, method, plugin_block));
+    core.paneResume(plugin_block, &fake_window, 1000, 300);
+    try testing.expectEqual(@as(usize, 4), queuedFor(core, method, plugin_block));
 }
 
 test "Core: a minimized block of another creator is previewed on its own stream and takes no input (#1220)" {
