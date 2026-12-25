@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.59.0 - 2026-12-26
+
 ### Added
 
 - The menu of a file browser or file viewer pane has Block Actions…: what Rex can do there now, by name, such as hex view, line wrapping, a filter or hidden files. Before, you had to know its letters.
