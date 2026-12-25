@@ -45,7 +45,7 @@ pub const HiddenBlock = struct {
 };
 /// `terminal`: the block is drawn as a terminal (`presentsTerminal`). `shell`: no creator but
 /// Rex's own terminal creator is named for it, so the `com.superlogical.terminal.*` methods may
-/// be its; a block of another creator has only its stream and `block.event` (#1220). A block
+/// be its; a block of another creator has its stream, `block.event` and methods of its own (#1220). A block
 /// whose creator an older server left out keeps what it had: it is no terminal to draw, and
 /// the server judges what is asked of it. `unavailable`: what the server says keeps the block
 /// from taking calls or input now, in words for people; null while it is available

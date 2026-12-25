@@ -66,7 +66,7 @@ pub const Event = enum {
 pub const Actions = struct {
     /// `session.own_block` in mode `take`.
     take: bool = false,
-    /// `com.superlogical.terminal.resize` with this size.
+    /// `com.superlogical.terminal.resize` with this size, or the `resize` of another creator's block (#1388).
     resize: ?Size = null,
 };
 

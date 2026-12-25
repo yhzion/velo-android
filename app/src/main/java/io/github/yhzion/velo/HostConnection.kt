@@ -36,6 +36,7 @@ import io.github.yhzion.velo.ui.SEARCH_COLORS_SETTING
 import io.github.yhzion.velo.ui.searchColorsSetting
 import io.github.yhzion.velo.ui.SearchFindGate
 import io.github.yhzion.velo.ui.theme.VeloPalettes
+import io.github.yhzion.velo.ui.BlockActionsAnswer
 import io.github.yhzion.velo.ui.ComposerAttachment
 import io.github.yhzion.velo.ui.ForwardAnswer
 import io.github.yhzion.velo.ui.PortsAnswer
@@ -1153,6 +1154,12 @@ open class HostConnection(
         op("portsUnfollow")
     }
 
+    /** What a person can do now with the pane [block], one of another creator than Rex's terminal (#1388): asked on a worker, [done] on main. */
+    internal fun blockActions(block: String, done: (BlockActionsAnswer) -> Unit) {
+        if (destroyed) return done(BlockActionsAnswer())
+        forwardWork("block-actions", BlockActionsAnswer(), { BlockActionsAnswer.parse(VeloCore.blockActions(core, block)) }, done = done)
+    }
+
     /**
      * Receives each link a Rex user asked this phone to open (#546), decoded, on the main thread
      * ([onUrlOpen]). Its owner sets it; until then no screen takes the link.
@@ -1751,14 +1758,15 @@ internal const val MemberAccessHint =
         "or start the server with `--tailscale-allow-tailnet-members`."
 
 /**
- * What the app shows for an `onError` report: an SSH sentence as it is, else `code: message`. A connection the server
+ * What the app shows for an `onError` report: an SSH sentence as it is, else `code: message`, with the code said once
+ * where the server's message begins with it (#1388). A connection the server
  * refused with 403 adds [MemberAccessHint] on a line of its own: that is what a tailnet member who is not the
  * server's owner gets (`Core.runConnection` names the status).
  */
 internal fun errorText(code: String, message: String): String = when {
     code in sshSentenceCodes -> message
     code == "connect_failed" && message.endsWith("(HTTP 403)") -> "$code: $message\n$MemberAccessHint"
-    else -> "$code: $message"
+    else -> "$code: ${message.removePrefix("$code: ")}"
 }
 
 /**

@@ -343,6 +343,8 @@ class HostStoreTest {
             errorText("connect_failed", "the server refused the connection (HTTP 401)"))
         assertEquals("connect_failed: could not reach the server (ConnectionRefused)",
             errorText("connect_failed", "could not reach the server (ConnectionRefused)"))
+        // A server whose message begins with the code has it said once (#1388).
+        assertEquals("conflict: action \"toggle_wrap\" does not apply now", errorText("conflict", "conflict: action \"toggle_wrap\" does not apply now"))
     }
 
     @Test

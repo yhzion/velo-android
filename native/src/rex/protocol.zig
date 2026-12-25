@@ -85,6 +85,8 @@ pub const methods = struct {
     pub const setWindowLabel = "session.set_window_label";
     pub const setBlockLabel = "session.set_block_label";
     pub const blockEvent = "block.event";
+    /// Takes `blockResize`. Calls a method of the block by its short name, whichever creator made it.
+    pub const blockMethod = "block.method";
     pub const ownBlock = "session.own_block";
     pub const disownBlock = "session.disown_block";
     pub const terminalWrite = "com.superlogical.terminal.write";
@@ -97,6 +99,8 @@ pub const methods = struct {
     pub const attach = "session.attach";
     pub const newBlock = "session.new_block";
     pub const listBlocks = "session.list_blocks";
+    /// Takes `blockCall`. What the block is, and the methods it has with what each requires (#1388).
+    pub const describeBlock = "session.describe_block";
     pub const tunnelInfo = "com.superlogical.tunnel.info";
     /// Takes `blockCall`.
     pub const terminalTitle = "com.superlogical.terminal.title";
@@ -1412,6 +1416,16 @@ pub fn terminalResize(gpa: Allocator, session: Id, block: Id, cols: u16, rows: u
     return b.finish();
 }
 
+/// `block.method` with `resize` (#1388): what `terminalResize` asks of Rex's own terminal, of a block of another creator.
+pub fn blockResize(gpa: Allocator, session: Id, block: Id, cols: u16, rows: u16, cell_w_px: u16, cell_h_px: u16) Allocator.Error![]u8 {
+    return json.Stringify.valueAlloc(gpa, .{ .session_id = session, .block_id = block, .method = "resize", .args = .{
+        .columns = @max(cols, 1),
+        .rows = @max(rows, 1),
+        .cell_width_px = @max(cell_w_px, 1),
+        .cell_height_px = @max(cell_h_px, 1),
+    } }, .{});
+}
+
 /// `com.superlogical.terminal.set_theme`: replaces the terminal's default colors. They apply
 /// at once if the caller owns the block or no client does, and otherwise when the caller
 /// becomes the owner. `args_json` is what [`themeArgs`] wrote (#1158).
@@ -1475,6 +1489,11 @@ pub fn blockCall(gpa: Allocator, session: Id, block: Id) Allocator.Error![]u8 {
     b.field("block_id", block);
     b.end();
     return b.finish();
+}
+
+/// A block method called with `args`, a JSON object, or with none.
+pub fn blockMethod(gpa: Allocator, session: Id, block: Id, args: ?json.Value) Allocator.Error![]u8 {
+    return json.Stringify.valueAlloc(gpa, .{ .session_id = session, .block_id = block, .args = args }, .{ .emit_null_optional_fields = false });
 }
 
 /// `com.superlogical.terminal.clipboard_read` of the copy `id`, from the UTF-8 byte `offset`.
@@ -2005,6 +2024,9 @@ pub const Intent = union(enum) {
     clear_terminal: Id,
     /// Ask the server to reset the terminal `block` of the selected session (#647).
     reset_terminal: Id,
+    /// Do one of the things the block `block` of another creator listed (`Core.blockActions`): call
+    /// its method `method`, the full name, with `args` (#1388).
+    block_action: struct { block: Id, method: []const u8, args: ?json.Value },
     setting: struct { key: []const u8, value: json.Value },
     /// Show no session: the panes and their streams go; every attachment and the control
     /// connection stay.
@@ -2065,7 +2087,7 @@ pub const UndoMove = union(enum) {
 /// park, resumeSession{session?}, fence{prefix?},
 /// moveSession{session,before?}, urlOpened{call,outcome,detail?}, actionPerformed{call,outcome,detail?,result?},
 /// promptAnswered{call,answer:{text}|{ids}|{cancelled}}, promptDeclined{call,busy?},
-/// portsUnfollow.
+/// portsUnfollow, blockAction{block,method,args?}.
 /// An unknown op, or one missing a field, is `.unknown`, and so is a newWindow with both
 /// `shell` and `command` or with one that is blank, an undoMove beside with a
 /// ratio outside (0, 1), a moveLayer to an x or y that is not finite, a float with one of x
@@ -2080,7 +2102,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const session = model.str(model.get(root, "session"));
     const window = model.str(model.get(root, "window"));
 
-    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, closeOtherPanes, focus, fit, touch, clearTerminal, resetTerminal, newWindow, newFloating, newSession, selectWindow, closeWindow, closeOtherTabs, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, renameBlock, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened, actionPerformed, promptAnswered, promptDeclined, portsUnfollow };
+    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, closeOtherPanes, focus, fit, touch, clearTerminal, resetTerminal, newWindow, newFloating, newSession, selectWindow, closeWindow, closeOtherTabs, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, renameBlock, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened, actionPerformed, promptAnswered, promptDeclined, portsUnfollow, blockAction };
     switch (std.meta.stringToEnum(Op, op) orelse return .unknown) {
         .resizePane => {
             const direction = model.str(model.get(root, "direction")) orelse return .unknown;
@@ -2187,6 +2209,11 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
         .touch => return .{ .touch = block orelse return .unknown },
         .clearTerminal => return .{ .clear_terminal = block orelse return .unknown },
         .resetTerminal => return .{ .reset_terminal = block orelse return .unknown },
+        .blockAction => return .{ .block_action = .{
+            .block = block orelse return .unknown,
+            .method = model.str(model.get(root, "method")) orelse return .unknown,
+            .args = model.get(root, "args"),
+        } },
         .newSession => return .{ .new_session = .{ .label = model.str(model.get(root, "label")), .tag = model.int(model.get(root, "tag")) } },
         .newWindow => {
             const shell = model.str(model.get(root, "shell"));

@@ -177,6 +177,8 @@ internal fun automaticSplit(width: Float, height: Float, gap: Float): PaneSplit?
 internal class SplitRoom(val side: PaneSplit?, val refusal: String?)
 
 sealed interface PaneAction {
+    /** Opens the list of what the pane's block can do now, by its own names (#1388). */
+    data object BlockActions : PaneAction
     data object Float : PaneAction
     data object Dock : PaneAction
     data object RestoreInNewTab : PaneAction
@@ -220,10 +222,15 @@ sealed interface PaneAction {
  */
 internal val PaneAction.needsShell: Boolean get() = this == PaneAction.Compose || this == PaneAction.ForwardPort
 
+/** Whether the pane menu's [this] needs a pane that takes input now ([io.github.yhzion.velo.core.takesInput]). */
+internal val PaneAction.needsInput: Boolean get() = this == PaneAction.Paste || this == PaneAction.BlockActions
+
 private const val DockPaneLabel = "Dock Pane in Split Layout"
 private const val RestoreInNewTabLabel = "Restore Pane in New Tab"
 private const val MoveToTabLabel = "Move Pane to Tab…"
 private const val MoveToNewTabLabel = "Move Pane to New Tab"
+/** The pane menu's item that lists what a block of another creator can do (#1388). */
+const val BlockActionsCommand = "Block Actions…"
 /** The pane menu's and the palette's item that copies the pane's block ID (#665). */
 const val CopyPaneIdCommand = "Copy Pane ID"
 /** The pane menu's and the palette's item that names the pane (#665). */
@@ -251,8 +258,9 @@ const val NewFloatingPaneCommand = "New Floating Pane"
  * [canNewFloating] (the server has `session.new_layer`) lists `New Floating Pane` right after the item
  * that floats or docks the pane (Float, Dock, or Restore Pane in New Tab); a server without it has no such item at all (#664).
  * A pane that is no [shell] of Rex's own terminal creator (#1220) does not list what works through that creator alone
- * ([needsShell]); its layout items, Rename, Copy, Paste and the text size stay. Paste is greyed out while the pane is
- * not [available] (its plugin cannot run now), as it takes no input then.
+ * ([needsShell]); its layout items, Rename, Copy, Paste and the text size stay. After the splits it lists `Block Actions…` (#1388),
+ * which a shell has no use for. Both that and Paste are greyed out while the pane is not [available] (its plugin
+ * cannot run now), as it takes no input then.
  */
 fun paneMenu(
     floating: Boolean, zoomed: Boolean, paneCount: Int, canCompose: Boolean = true, hasTiledPane: Boolean = true, minimized: Boolean = false,
@@ -261,6 +269,7 @@ fun paneMenu(
     tunnels: Boolean = true, otherPanes: Int? = null, canRename: Boolean = false, canNewFloating: Boolean = false,
     shell: Boolean = true, available: Boolean = true,
 ): List<MenuItem<PaneAction>> = PaneSplit.entries.map { MenuItem<PaneAction>(it, it.label, connected) } + listOf<MenuItem<PaneAction>?>(
+    if (shell) null else MenuItem(PaneAction.BlockActions, BlockActionsCommand, connected && available),
     when {
         !floating -> MenuItem(PaneAction.Float, "Float", connected)
         hasTiledPane -> MenuItem(PaneAction.Dock, DockPaneLabel, connected)
