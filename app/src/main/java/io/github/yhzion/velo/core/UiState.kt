@@ -446,8 +446,8 @@ data class BlockInfo(
     /**
      * The block is a terminal of Rex's own creator, `com.superlogical.terminal` (#1220): its title, size, typed input,
      * Compose, uploads, clearing and resetting, port forwards and pane notifications are that creator's methods. A
-     * terminal of another creator draws and takes keys and pastes through the server's generic events alone. True
-     * when nothing is said, as for [terminalUi].
+     * terminal of another creator draws and takes keys and pastes through the server's generic events, and has methods
+     * of its own, such as its size (#1388). True when nothing is said, as for [terminalUi].
      */
     val terminalApi: Boolean = true,
     /**

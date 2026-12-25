@@ -1285,20 +1285,23 @@ internal fun Workspace(
     }
     /**
      * A character to type into a pane from its menu (#1388): it opens a text field in the pane's block, and what is
-     * typed next goes to the focused pane, so the pane has the focus first and the keyboard comes up after.
+     * typed next goes to the focused pane, so the pane has the focus first and the keyboard comes up after. Going
+     * elsewhere meanwhile ([HostConnection.navigations], the third) drops it.
      */
-    var typingInto by remember(conn, state.session, window?.id) { mutableStateOf<Pair<String, String>?>(null) }
+    var typingInto by remember(conn, state.session, window?.id) { mutableStateOf<Triple<String, String, Long>?>(null) }
     fun typeInto(block: String, text: String) {
         if (block != focused) {
             notification?.leave?.invoke()
             conn.op("focus", "block" to block)
         }
-        typingInto = block to text
+        typingInto = Triple(block, text, conn.navigations)
     }
     LaunchedEffect(typingInto, focused) {
-        val (block, text) = typingInto ?: return@LaunchedEffect
-        if (block != focused) delay(3000) // A focus that comes starts this again; one that does not leaves the text untyped.
-        else if (conn.sendText(block, text)) paletteImeRequest = true
+        val (block, text, navigations) = typingInto ?: return@LaunchedEffect
+        if (conn.navigations == navigations) {
+            if (block != focused) delay(3000) // A focus that comes starts this again; one that does not leaves the text untyped.
+            else if (conn.sendText(block, text)) paletteImeRequest = true
+        }
         typingInto = null
     }
     val currentImeTarget = if (keyboardBeforeFullScreen == null) null else imeTarget(focused)

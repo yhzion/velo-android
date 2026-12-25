@@ -12,6 +12,9 @@ const str = model.str;
 /// The method that lists what a block can do now. Rex's file browser and file viewer have it.
 pub const list_method = "shortcuts";
 
+/// The most items a menu gets: Rex's own blocks list about twenty actions, and a plugin may answer anything.
+const max_actions = 64;
+
 /// One item of the menu. The app sends `method` and `args` back as they are (`blockAction`), or,
 /// where `press` is set, types that character into the block instead.
 pub const Action = struct {
@@ -42,6 +45,7 @@ pub fn read(arena: Allocator, described: Value, listed: Value) ![]const Action {
     const methods = methodsOf(described);
     var out: std.ArrayList(Action) = .empty;
     for (model.items(get(listed, "actions"))) |item| {
+        if (out.items.len == max_actions) break;
         const method = str(get(item, "method")) orelse continue;
         const title = str(get(item, "title")) orelse continue;
         const keys = model.items(get(item, "keys"));
@@ -70,14 +74,15 @@ fn fullName(arena: Allocator, creator: []const u8, method: []const u8) ![]const 
 }
 
 /// Whether a menu has no use for the action. It closes the block, which the pane menu does; it is
-/// the list itself; or it only moves: it scrolls, turns a page, or moves the selection as an
-/// arrow, Home or End does. A finger and the key bar do that, and a menu that closes at each
-/// step does not. The viewer's Next File has keys of its own, so it stays.
+/// the list itself; or it moves by a step: it scrolls, turns a page, or moves the selection as an
+/// arrow does. A finger and the key bar do that, and a menu that closes at each step does not.
+/// Going to an end stays, as the key bar has no Home or End by default, and so does the viewer's
+/// Next File, which has a key of its own.
 fn needless(method: []const u8, keys: []const Value) bool {
     for ([_][]const u8{ "close", list_method }) |name| if (std.mem.eql(u8, method, name)) return true;
-    for ([_][]const u8{ "scroll_", "page_", "half_page_" }) |start| if (std.mem.startsWith(u8, method, start)) return true;
+    for ([_][]const u8{ "scroll_up", "scroll_down", "scroll_left", "scroll_right", "page_", "half_page_" }) |start| if (std.mem.startsWith(u8, method, start)) return true;
     if (!std.mem.startsWith(u8, method, "select_")) return false;
-    for (keys) |key| for ([_][]const u8{ "up", "down", "home", "end" }) |name| {
+    for (keys) |key| for ([_][]const u8{ "up", "down" }) |name| {
         if (std.mem.eql(u8, str(key) orelse "", name)) return true;
     };
     return false;
@@ -120,7 +125,7 @@ fn expectActions(described: []const u8, listed: []const u8, expected: []const u8
     try testing.expectEqualStrings(expected, try std.json.Stringify.valueAlloc(a, items, .{ .emit_null_optional_fields = false }));
 }
 
-test "BlockActions: the browser's list keeps its order and leaves out closing, moving, the list itself and what no key can ask for (#1388)" {
+test "BlockActions: the browser's list keeps its order and leaves out closing, single steps, the list itself and what no key can ask for (#1388)" {
     try expectActions(described_fs,
         \\{"actions":[{"method":"open_entry","title":"Open","description":"Enter a folder.","keys":["enter"]},
         \\{"method":"go_to","title":"Go to Folder"},
@@ -134,19 +139,19 @@ test "BlockActions: the browser's list keeps its order and leaves out closing, m
         \\{"method":"close","title":"Close File Browser","keys":["q"]},
         \\{"method":"shortcuts","title":"Keyboard Shortcuts","keys":["?"]}]}
     ,
-        \\[{"title":"Open","method":"com.superlogical.fs.open_entry","checked":false},{"title":"Filter This Folder","method":"com.superlogical.fs.filter","press":"/","checked":false},{"title":"Toggle Hidden Files","method":"com.superlogical.fs.toggle_hidden","checked":true}]
+        \\[{"title":"Open","method":"com.superlogical.fs.open_entry","checked":false},{"title":"Select First Item","method":"com.superlogical.fs.select_first","checked":false},{"title":"Select Last Item","method":"com.superlogical.fs.select_last","checked":false},{"title":"Filter This Folder","method":"com.superlogical.fs.filter","press":"/","checked":false},{"title":"Toggle Hidden Files","method":"com.superlogical.fs.toggle_hidden","checked":true}]
     );
 }
 
-test "BlockActions: the viewer's own keys for the files of its list stay, and scrolling goes (#1388)" {
+test "BlockActions: the viewer's files and the ends of a file stay, and scrolling goes (#1388)" {
     try expectActions(
         \\{"block":{"creator_name":"com.superlogical.viewer"},"api":{"methods":{"shortcuts":{},"show_view":{"input_schema":{"required":["view"]}}}}}
     ,
         \\{"actions":[{"action":"select_next","method":"select_next","title":"Next File","keys":["]"]},
-        \\{"method":"half_page_up","title":"Half Page Up","keys":["ctrl+u"]},{"method":"scroll_to_top","title":"Go to Start","keys":["g","home"]},
+        \\{"method":"half_page_up","title":"Half Page Up","keys":["ctrl+u"]},{"method":"scroll_down","title":"Scroll Down","keys":["j","down"]},{"method":"scroll_to_top","title":"Go to Start","keys":["g","home"]},
         \\{"method":"show_view","title":"Show View"},{"method":"next_view","title":"Next View","keys":["tab"]}]}
     ,
-        \\[{"title":"Next File","method":"com.superlogical.viewer.select_next","checked":false},{"title":"Next View","method":"com.superlogical.viewer.next_view","checked":false}]
+        \\[{"title":"Next File","method":"com.superlogical.viewer.select_next","checked":false},{"title":"Go to Start","method":"com.superlogical.viewer.scroll_to_top","checked":false},{"title":"Next View","method":"com.superlogical.viewer.next_view","checked":false}]
     );
 }
 
@@ -166,6 +171,16 @@ test "BlockActions: an answer without a list, or with items Velo cannot read, gi
         try expectActions(described_fs, listed, "[]");
     }
     try expectActions("{\"api\":{}}", "{\"actions\":[{\"method\":\"open_entry\",\"title\":\"Open\"}]}", "[]");
+}
+
+test "BlockActions: a list without end gives a menu of 64 items (#1388)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const entries: [100][]const u8 = @splat("{\"method\":\"open_entry\",\"title\":\"Open\"}");
+    const listed = try std.mem.concat(a, u8, &.{ "{\"actions\":[", try std.mem.join(a, ",", &entries), "]}" });
+    const items = try read(a, try std.json.parseFromSliceLeaky(Value, a, described_fs, .{}), try std.json.parseFromSliceLeaky(Value, a, listed, .{}));
+    try testing.expectEqual(@as(usize, 64), items.len);
 }
 
 test "BlockActions: a block without the method has no list to ask for (#1388)" {

@@ -32,8 +32,10 @@ class PluginPaneMenuTest {
         val toTheBlock = setOf(PaneAction.Paste, PaneAction.BlockActions)
         val available = paneMenu(floating = false, zoomed = false, paneCount = 2, canRename = true, otherPanes = 1, shell = false)
         val unavailable = paneMenu(floating = false, zoomed = false, paneCount = 2, canRename = true, otherPanes = 1, shell = false, available = false)
-        assertTrue(available.filter { it.action in toTheBlock }.let { items -> items.size == 2 && items.all { it.enabled } })
-        assertTrue(unavailable.filter { it.action in toTheBlock }.none { it.enabled })
+        for (action in toTheBlock) {
+            assertTrue(available.single { it.action == action }.enabled)
+            assertFalse(unavailable.single { it.action == action }.enabled)
+        }
         assertEquals(available.filter { it.action !in toTheBlock }, unavailable.filter { it.action !in toTheBlock })
         val offline = paneMenu(floating = false, zoomed = false, paneCount = 2, otherPanes = 1, shell = false, connected = false)
         assertFalse(offline.single { it.action == PaneAction.BlockActions }.enabled)

@@ -9104,7 +9104,9 @@ pub const Core = struct {
                 self.syncTheme(entry);
             },
             .resize => |serial| {
-                if (err == null) return;
+                const e = err orelse return;
+                // A block without the method (#1388) will not have it for the same size either.
+                if (std.mem.eql(u8, e.code, "method_not_found")) return;
                 // The server does not hold this size: the next fit asks again.
                 const entry = self.entryBySerial(serial) orelse return;
                 entry.size.asked = null;
@@ -12403,7 +12405,7 @@ pub const Core = struct {
         entry.recovered = false;
         // The UI may not have seen an unavailable frame. Recheck the shown grid on
         // the next online step; SizeRules coalesces a later fit of the same surface.
-        if (back and caps.shell and entry.size.shown) entry.size.ask_pending = true;
+        if (back and entry.size.shown) entry.size.ask_pending = true;
         if (entry.stream) |stream| {
             if (back) {
                 stream.stop();

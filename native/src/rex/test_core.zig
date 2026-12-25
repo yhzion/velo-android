@@ -29793,6 +29793,14 @@ test "Core: a block without a list of actions is asked for none, and a refusal i
         try answerError(core, try waitAsk(core, list_actions), "block_unavailable");
     }
     try testing.expectEqualStrings("{\"status\":\"error\",\"code\":\"block_unavailable\",\"message\":\"no\"}", refused.answer.?);
+    var unknown: ActionsWorker = .{};
+    defer unknown.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, ActionsWorker.ask, .{ &unknown, core });
+        defer t.join();
+        try answerError(core, try waitAsk(core, protocol.methods.describeBlock), "not_found");
+    }
+    try testing.expectEqualStrings("{\"status\":\"error\",\"code\":\"not_found\",\"message\":\"no\"}", unknown.answer.?);
     // The menu says it: it is no notice of the app's too.
     try testing.expectEqual(@as(usize, 0), recorder.errorCount());
 
@@ -29813,6 +29821,11 @@ test "Core: a block action calls the method the block listed with the arguments 
     try expectRequest(core, "com.superlogical.fs.toggle_hidden", "{\"session_id\":\"session:a\",\"block_id\":\"block:p\"}");
     core.command("{\"op\":\"blockAction\",\"block\":\"block:p\",\"method\":\"com.superlogical.fs.go_to\",\"args\":{\"path\":\"~/a \\\"b\\\"\"}}");
     try expectRequest(core, "com.superlogical.fs.go_to", "{\"session_id\":\"session:a\",\"block_id\":\"block:p\",\"args\":{\"path\":\"~/a \\\"b\\\"\"}}");
+    // Another client has the pane: a person's action on it takes it, as typing does.
+    try sessionEvent(core, "session:a", "block_owner_changed", "{\"block_id\":\"block:p\",\"owner\":\"client:other\",\"reason\":\"take\"}");
+    const takes = queuedFor(core, protocol.methods.ownBlock, plugin_block);
+    core.command("{\"op\":\"blockAction\",\"block\":\"block:p\",\"method\":\"com.superlogical.fs.reload\"}");
+    try testing.expectEqual(takes + 1, queuedFor(core, protocol.methods.ownBlock, plugin_block));
     // The state it was listed for is over, such as line wrapping in a view without it.
     try answerError(core, try requestId(core, "com.superlogical.fs.go_to", "block:p"), "conflict");
     try testing.expectEqual(@as(usize, 1), recorder.errorCount());
@@ -29851,9 +29864,33 @@ test "Core: a block of another creator takes the size of its pane by its own res
     core.command("{\"op\":\"fit\",\"block\":\"block:p\"}");
     core.command("{\"op\":\"fit\",\"block\":\"block:p\"}");
     try testing.expectEqual(@as(usize, 2), queuedFor(core, method, plugin_block));
-    // A creator without the method refuses, which is told to nobody.
+    // A refusal for now, such as a plugin that starts over, is told to nobody, and the size is asked for again.
+    try answerError(core, try requestId(core, method, plugin_block), "block_unavailable");
+    core.command("{\"op\":\"fit\",\"block\":\"block:p\"}");
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, method, plugin_block));
+    // A block without the method is not asked for the same size again.
     try answerError(core, try requestId(core, method, plugin_block), "method_not_found");
+    core.command("{\"op\":\"fit\",\"block\":\"block:p\"}");
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, method, plugin_block));
     try testing.expectEqual(@as(usize, 0), recorder.errorCount());
+}
+
+test "Core: a plugin that is back takes the last size of its pane without another fit (#1388)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withPlugin(&recorder, "");
+    defer core.destroy();
+    const method = protocol.methods.blockMethod;
+    core.paneSurface(plugin_block, &fake_window, 1000, 600);
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, method, plugin_block));
+    var buf: [2048]u8 = undefined;
+    try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":2}");
+    try answer(core, (try pendingId(core, .view)).?, try pluginView(&buf, 2, term_block, plugin_crashed));
+    core.paneSurface(plugin_block, &fake_window, 1000, 300);
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, method, plugin_block));
+    try sessionEvent(core, "session:a", "block_availability_changed", "{\"block_id\":\"block:p\"}");
+    try answer(core, (try pendingId(core, .view)).?, try pluginView(&buf, 2, term_block, ""));
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, method, plugin_block));
 }
 
 test "Core: a minimized block of another creator is previewed on its own stream and takes no input (#1220)" {

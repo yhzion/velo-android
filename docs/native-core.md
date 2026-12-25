@@ -649,14 +649,17 @@ it. A file that cannot be read is no refusal: the viewer says so in its own pane
 
 `ui` describes rendering, not support for the shell creator's methods. A file browser advertises `ui: ["terminal"]`
 but rejects shell `format`, `resize`, `title`, `write` and `input` calls. Velo uses its terminal stream and generic
-`block.event` instead. The block has a `resize` of its own, `<creator>.resize`, which the core calls as `block.method` with
-the method `resize`, by the size rules and with the size of a shell in the same pane (#1388). Without it the last rows,
-where the file browser opens its text fields, are behind the on-screen keyboard. A block without the method refuses, and
-the pane then pans over the grid its stream says. Measured on 1.1.0-preview.3, 1.1.0-preview.4 and 1.1.0-snapshot.3811 at
-revision 48. A bootstrap ticket requested for
-`com.superlogical.terminal` does not cover the file browser; the stream obtains one through `data.connect`.
-Shell-only actions are not offered on that pane. An availability change refreshes the view, including when its
-layout revision has not changed, so the pane can show the server's reason and resume with its current UI kind.
+`block.event` instead. A bootstrap ticket requested for `com.superlogical.terminal` does not cover the file browser;
+the stream obtains one through `data.connect`. Shell-only actions are not offered on that pane. An availability change
+refreshes the view, including when its layout revision has not changed, so the pane can show the server's reason and
+resume with its current UI kind.
+
+**The size of such a block (#1388).** It has a `resize` of its own, which the core calls as `block.method` with the
+method `resize`, by the size rules and with the size a shell in the same pane gets. At the server's own size its last
+rows, where the file browser opens its text fields, are behind the on-screen keyboard. `session.describe_block` names
+the method and `block_creator.list` does not, so the core asks without looking. A block without it refuses
+(`method_not_found`), is not asked for the same size again, and the pane pans over the grid its stream says. Measured
+with the browser and the viewer on 1.1.0-preview.3, 1.1.0-preview.4 and 1.1.0-snapshot.3811 at revision 48.
 
 **Typed text in such a block (#1384).** Its shortcuts read `key` events. A `paste` reaches it only while a text field of
 its own is open, such as the filter of the file browser. So text from the on-screen keyboard and the key bar goes two
@@ -678,12 +681,15 @@ person can do now. `BlockActions.read` makes the menu's items of the two answers
 
 An item also has the `args` the block named and a `disabledReason`, where there are any. A block without the method has no
 actions, and a refusal is `{"status":"error","code","message"}`. Left out is what a menu has no use for: closing the block,
-the list itself, and what only moves (`scroll_`, `page_`, `half_page_`, and a `select_` that an arrow, Home or End does).
-The snapshot marks what is for a menu (`api.methods[].actions`), but 1.1.0-preview.4 does not, so Velo does not read the
-mark. A method whose `input_schema` requires an argument the item does not bring is refused without it (`bad_request`).
+the list itself, and what moves by a step (scrolling, pages, and a `select_` that an arrow does); going to an end stays.
+A menu gets 64 items at most. The snapshot has marks of its own for a palette (`api.methods[].actions`), but they include
+closing and leave out what needs an argument, such as Filter and Rename, and 1.1.0-preview.4 has none, so Velo does not
+read them. A method whose `input_schema` requires an argument the item does not bring is refused without it (`bad_request`).
 Such an item has `press` instead, the character among its `keys` that opens a text field for it in the block; without
 one it is left out. The app types that character once the pane has the focus, and shows the keyboard. The block does not
-say whether a text field is open already, and then the character is typed into it. Any other item goes back as the op
+say whether a text field is open already, and then the character is typed into it. On the snapshot `client.action`
+with the full name and no arguments opens the field by itself, also over an open one, but 1.1.0-preview.3 and preview.4
+refuse it (`bad_request`), so Velo does not use it yet. The keys are those of the block's owner. Any other item goes back as the op
 `blockAction{block,method,args?}`, which calls the method; a state that is over is refused with `conflict` and reported.
 Measured on 1.1.0-preview.4 and 1.1.0-snapshot.3811 at revision 48; `shortcuts` gave the same items on both.
 

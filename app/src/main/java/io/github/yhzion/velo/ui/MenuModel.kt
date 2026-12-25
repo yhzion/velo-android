@@ -258,7 +258,7 @@ const val NewFloatingPaneCommand = "New Floating Pane"
  * [canNewFloating] (the server has `session.new_layer`) lists `New Floating Pane` right after the item
  * that floats or docks the pane (Float, Dock, or Restore Pane in New Tab); a server without it has no such item at all (#664).
  * A pane that is no [shell] of Rex's own terminal creator (#1220) does not list what works through that creator alone
- * ([needsShell]); its layout items, Rename, Copy, Paste and the text size stay. It lists `Block Actions…` first (#1388),
+ * ([needsShell]); its layout items, Rename, Copy, Paste and the text size stay. After the splits it lists `Block Actions…` (#1388),
  * which a shell has no use for. Both that and Paste are greyed out while the pane is not [available] (its plugin
  * cannot run now), as it takes no input then.
  */

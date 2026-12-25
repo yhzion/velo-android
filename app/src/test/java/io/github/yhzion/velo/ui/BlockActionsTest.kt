@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.FakeKeySoundCore
@@ -131,7 +133,8 @@ class BlockActionsTest {
     @Test fun anActionGoesToTheCoreAsTheBlockNamedItAndTheMenuCloses() {
         answers("""{"title":"Toggle Hidden Files","method":"com.superlogical.fs.toggle_hidden","checked":true},
             {"title":"Go to Downloads","method":"com.superlogical.fs.go_to","args":{"path":"~/Downloads"},"checked":false},
-            {"title":"Open","method":"com.superlogical.fs.open_entry","checked":false,"disabledReason":"Nothing is selected."}""")
+            {"title":"Open","method":"com.superlogical.fs.open_entry","checked":false,"disabledReason":"Nothing is selected."},
+            {"title":"Toggle Line Wrapping","method":"com.superlogical.fs.toggle_wrap","checked":true,"disabledReason":"Not in this view."}""")
         menu()
         assertTrue("asked only at the tap", ShadowVeloCore.blockActionsAsked.isEmpty())
         list("Toggle Hidden Files")
@@ -141,6 +144,7 @@ class BlockActionsTest {
         compose.onNodeWithText("Toggle Hidden Files").assert(hasText("On"))
         compose.onNodeWithText("Go to Downloads").assert(!hasText("On"))
         compose.onNodeWithText("Open").assertIsNotEnabled().assert(hasText("Nothing is selected."))
+        compose.onNodeWithText("Toggle Line Wrapping").assertIsNotEnabled().assert(hasText("On · Not in this view."))
         assertEquals(emptyList<String>(), commands())
 
         compose.onNodeWithText("Toggle Hidden Files").performClick()
@@ -165,6 +169,12 @@ class BlockActionsTest {
         ShadowVeloCore.blockActionLists[files] = """{"status":"error","code":"block_unavailable","message":"The block is starting."}"""
         compose.waitForIdle()
         list("The block is starting.")
+        for ((code, words) in listOf("not_found" to "This pane is gone.", "UnknownBlock" to "This pane is gone.", "NotConnected" to "The remote is not connected.")) {
+            open = false
+            ShadowVeloCore.blockActionLists[files] = """{"status":"error","code":"$code"}"""
+            compose.waitForIdle()
+            list(words)
+        }
         open = false
         answers("")
         compose.waitForIdle()
@@ -185,14 +195,31 @@ class BlockActionsTest {
         assertEquals(emptyList<String>(), commands())
     }
 
-    @Test fun anActionThatAsksForTextIsTypedIntoTheFocusedBlockAndTheKeyboardComesUp() {
+    @Test fun aTapOnAnItemDrawnBeforeTheBlockStoppedReachesNothing() {
+        answers("""{"title":"Refresh Folder","method":"com.superlogical.fs.reload"}""")
+        val conn = menu()
+        list("Refresh Folder")
+        // No frame is drawn after the news, so the item still looks as it did.
+        compose.mainClock.autoAdvance = false
+        conn.publish(state(info = browser.copy(unavailableReason = "The Files plugin stopped.")))
+        shadowOf(Looper.getMainLooper()).idle()
+        compose.onNodeWithText("Refresh Folder").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertFalse(open)
+        assertEquals(emptyList<String>(), commands())
+    }
+
+    private lateinit var input: TerminalInputView
+
+    /** The workspace with the shell focused beside the files pane, whose list has an action that asks for text. */
+    private fun workspace(): HostConnection {
         answers("""{"title":"Filter This Folder","method":"com.superlogical.fs.filter","press":"/"}""")
         val a = AppController(ApplicationProvider.getApplicationContext<Application>(), FakeRailRules(), FakeRailTapJudges()::make,
             FakeRailShake(), FakeKeySoundCore(), FakeGlobalTabRules()).also { app = it }
         a.addRemote("velo", "https://velo.example.ts.net")
         val conn = checkNotNull(a.active)
         conn.publish(state())
-        lateinit var input: TerminalInputView
         compose.setContent {
             val view = LocalView.current
             CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalRemoteTapRules provides FakeRemoteTapRules(),
@@ -205,13 +232,17 @@ class BlockActionsTest {
             }
         }
         settle()
-        fun keyboardUp() = shadowOf(input.context.getSystemService(InputMethodManager::class.java)).isSoftInputVisible
         if (keyboardUp()) compose.runOnIdle { input.hideTerminalKeyboard() }
         settle()
         assertFalse(keyboardUp())
         commands()
+        return conn
+    }
 
-        // The menu of the pane beside the focused one.
+    private fun keyboardUp() = shadowOf(input.context.getSystemService(InputMethodManager::class.java)).isSoftInputVisible
+
+    /** Filter This Folder from the menu of the files pane, which has not the focus. */
+    private fun filterBesideTheFocus() {
         compose.runOnIdle { input.onPaneMenuShortcut!!.invoke() }
         settle()
         compose.onNode(hasText("Pane 2", substring = true)).performClick()
@@ -220,6 +251,34 @@ class BlockActionsTest {
         await("Filter This Folder")
         compose.onNodeWithText("Filter This Folder").performClick()
         settle()
+    }
+
+    @Test fun aFocusThatDoesNotComeInTimeLeavesTheTextUntyped() {
+        val conn = workspace()
+        filterBesideTheFocus()
+        compose.mainClock.advanceTimeBy(3_000)
+        settle()
+        // The person goes to the pane by themselves, long after.
+        conn.publish(state(focused = files))
+        settle()
+        assertEquals(emptyList<Pair<String, String>>(), ShadowVeloCore.texts.toList())
+        assertFalse(keyboardUp())
+    }
+
+    @Test fun goingToAnotherPaneBeforeTheFocusComesDropsTheText() {
+        val conn = workspace()
+        filterBesideTheFocus()
+        // The person taps the shell, and goes to the files pane after it: that is no wish to filter.
+        compose.runOnIdle { conn.op("focus", "block" to shell) }
+        conn.publish(state(focused = files))
+        settle()
+        assertEquals(emptyList<Pair<String, String>>(), ShadowVeloCore.texts.toList())
+        assertFalse(keyboardUp())
+    }
+
+    @Test fun anActionThatAsksForTextIsTypedIntoTheFocusedBlockAndTheKeyboardComesUp() {
+        val conn = workspace()
+        filterBesideTheFocus()
         // Typed now, what follows would go to the shell: the pane is focused first.
         assertEquals(listOf("""{"op":"focus","block":"b"}"""), commands().filter { "focus" in it })
         assertEquals(emptyList<Pair<String, String>>(), ShadowVeloCore.texts.toList())

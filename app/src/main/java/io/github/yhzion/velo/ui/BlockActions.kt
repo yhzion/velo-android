@@ -32,9 +32,16 @@ internal data class BlockAction(
     val checked: Boolean = false, val disabledReason: String? = null,
 )
 
-/** The core's answer to `blockActions`: the [actions] with the [status] `ok`, or why there are none ([message], the server's). */
+/** The core's answer to `blockActions`: the [actions] with the [status] `ok`, or why there are none ([code], and [message], the server's words). */
 @Serializable
-internal data class BlockActionsAnswer(val status: String = "error", val actions: List<BlockAction> = emptyList(), val message: String = "") {
+internal data class BlockActionsAnswer(val status: String = "error", val actions: List<BlockAction> = emptyList(), val code: String = "", val message: String = "") {
+    /** What the menu says in place of a list it has not. */
+    val failure: String get() = when (code) {
+        "not_found", "UnknownBlock" -> "This pane is gone."
+        "NotConnected" -> "The remote is not connected."
+        else -> message.ifBlank { BlockActionsFailedText }
+    }
+
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
 
@@ -68,7 +75,7 @@ internal fun BlockActionsMenu(expanded: Boolean, asked: BlockActionsAsked?, enab
         val answer = asked?.answer
         val instead = when {
             answer == null -> "Loading…"
-            answer.status != "ok" -> answer.message.ifBlank { BlockActionsFailedText }
+            answer.status != "ok" -> answer.failure
             answer.actions.isEmpty() -> NoBlockActionsText
             else -> null
         }
@@ -79,8 +86,9 @@ internal fun BlockActionsMenu(expanded: Boolean, asked: BlockActionsAsked?, enab
         val first = remember { FocusRequester() }
         val start = answer.actions.indexOfFirst { it.disabledReason == null }
         for ((index, action) in answer.actions.withIndex()) {
-            MenuItem(action.title, { onRun(action) }, modifier = if (index == start) Modifier.focusRequester(first) else Modifier,
-                enabled = enabled && action.disabledReason == null, note = action.disabledReason ?: "On".takeIf { action.checked })
+            // A name a program gave can be of any length.
+            MenuItem(action.title, { onRun(action) }, lines = 2, modifier = if (index == start) Modifier.focusRequester(first) else Modifier,
+                enabled = enabled && action.disabledReason == null, note = listOfNotNull("On".takeIf { action.checked }, action.disabledReason).joinToString(" · ").ifEmpty { null })
         }
         if (keyboard && start >= 0) LaunchedEffect(answer) { first.requestFocus() }
     }

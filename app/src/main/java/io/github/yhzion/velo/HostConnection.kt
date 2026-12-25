@@ -1758,14 +1758,15 @@ internal const val MemberAccessHint =
         "or start the server with `--tailscale-allow-tailnet-members`."
 
 /**
- * What the app shows for an `onError` report: an SSH sentence as it is, else `code: message`. A connection the server
+ * What the app shows for an `onError` report: an SSH sentence as it is, else `code: message`, with the code said once
+ * where the server's message begins with it (#1388). A connection the server
  * refused with 403 adds [MemberAccessHint] on a line of its own: that is what a tailnet member who is not the
  * server's owner gets (`Core.runConnection` names the status).
  */
 internal fun errorText(code: String, message: String): String = when {
     code in sshSentenceCodes -> message
     code == "connect_failed" && message.endsWith("(HTTP 403)") -> "$code: $message\n$MemberAccessHint"
-    else -> "$code: $message"
+    else -> "$code: ${message.removePrefix("$code: ")}"
 }
 
 /**
