@@ -23542,7 +23542,7 @@ test "Core: with the remote's switch off, off screen, or for a question Velo can
     defer PromptTaker.reset();
 
     try promptRequested(core, "1", fruit_pick);
-    try expectPromptReply(core, "\"call_id\":\"1\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.turned_off ++ "\"");
+    try expectPromptReply(core, "\"call_id\":\"1\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.turned_off.message ++ "\"");
     try testing.expectEqual(@as(usize, 0), PromptTaker.handed.items.len);
     // Without a call there is nothing to answer.
     try receiveFmt(core, "{{\"type\":\"event\",\"seq\":20,\"payload\":{{\"type\":\"client_prompt_requested\",\"payload\":{{\"prompt\":{s}}}}}}}", .{fruit_pick});
@@ -23557,12 +23557,12 @@ test "Core: with the remote's switch off, off screen, or for a question Velo can
     // Velo left the phone's screen.
     try onScreen(core, false);
     try promptRequested(core, "4", fruit_pick);
-    try expectPromptReply(core, "\"call_id\":\"4\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.away ++ "\"");
+    try expectPromptReply(core, "\"call_id\":\"4\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.away.message ++ "\"");
     try onScreen(core, true);
     // The app cannot read the question.
     PromptTaker.takes = false;
     try promptRequested(core, "5", fruit_pick);
-    try expectPromptReply(core, "\"call_id\":\"5\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.untaken ++ "\"");
+    try expectPromptReply(core, "\"call_id\":\"5\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.untaken.message ++ "\"");
     try testing.expectEqual(@as(usize, 5), queued(core, reply_method));
     try testing.expectEqual(@as(usize, 0), PromptTaker.handed.items.len);
 
@@ -23570,7 +23570,7 @@ test "Core: with the remote's switch off, off screen, or for a question Velo can
     PromptTaker.takes = true;
     try promptRequested(core, "6", fruit_pick);
     core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":false}");
-    try expectPromptReply(core, "\"call_id\":\"6\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.turned_off ++ "\"");
+    try expectPromptReply(core, "\"call_id\":\"6\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.turned_off.message ++ "\"");
     try testing.expectEqualStrings("{\"call\":\"6\",\"ended\":true}", PromptTaker.last().?);
     core.command("{\"op\":\"promptAnswered\",\"call\":\"6\",\"answer\":{\"ids\":[\"a\"]}}");
     try testing.expectEqual(@as(usize, 6), queued(core, reply_method));
@@ -23581,15 +23581,48 @@ test "Core: with the remote's switch off, off screen, or for a question Velo can
     core.command("{\"op\":\"promptDeclined\",\"call\":\"8\"}");
     try testing.expectEqual(@as(usize, 6), queued(core, reply_method));
     core.command("{\"op\":\"promptDeclined\",\"call\":\"7\"}");
-    try expectPromptReply(core, "\"call_id\":\"7\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.untaken ++ "\"");
+    try expectPromptReply(core, "\"call_id\":\"7\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.untaken.message ++ "\"");
     core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"ids\":[\"a\"]}}");
     try testing.expectEqual(@as(usize, 7), queued(core, reply_method));
 
     // Another remote's question is on the phone: the app does not replace it, and this one is refused as busy.
     try promptRequested(core, "9", fruit_pick);
     core.command("{\"op\":\"promptDeclined\",\"call\":\"9\",\"busy\":true}");
-    try expectPromptReply(core, "\"call_id\":\"9\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.busy ++ "\"");
+    try expectPromptReply(core, "\"call_id\":\"9\",\"error\":{\"code\":\"conflict\",\"message\":\"" ++ script_prompt.busy.message ++ "\"");
     try testing.expectEqual(@as(usize, 8), queued(core, reply_method));
+}
+
+test "Core: a second question from the same remote is refused as busy, and the first stays open for its answer (#1385)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withPromptTaker(&recorder, true);
+    defer core.destroy();
+    defer PromptTaker.reset();
+
+    try promptRequested(core, "1", branch_input);
+    try promptRequested(core, "2", fruit_pick);
+    try expectPromptReply(core, "\"call_id\":\"2\",\"error\":{\"code\":\"conflict\",\"message\":\"" ++ script_prompt.busy.message ++ "\"");
+    // The app heard of the first alone, and not that it ended.
+    try testing.expectEqual(@as(usize, 1), PromptTaker.handed.items.len);
+    // One that Velo cannot show says so, whatever the phone shows.
+    try promptRequested(core, "3", "{\"kind\":\"date\",\"title\":\"When\"}");
+    try expectPromptReply(core, "\"call_id\":\"3\",\"error\":{\"code\":\"not_supported\"");
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"1\",\"answer\":{\"text\":\"feature\"}}");
+    try expectPromptReply(core, "\"call_id\":\"1\",\"result\":{\"text\":\"feature\"}");
+    try testing.expectEqual(@as(usize, 3), queued(core, reply_method));
+
+    // Answered, it makes room for the next.
+    try promptRequested(core, "4", fruit_pick);
+    try testing.expect(std.mem.startsWith(u8, PromptTaker.last().?, "{\"call\":\"4\",\"action\""));
+    // So does one whose time is over, before the writer has closed it.
+    core.lock.lock();
+    core.prompt_open.?.due_ms = ds.nowMs(core.io);
+    core.lock.unlock();
+    try promptRequested(core, "5", fruit_pick);
+    try testing.expectEqual(@as(usize, 4), PromptTaker.handed.items.len);
+    try testing.expectEqualStrings("{\"call\":\"4\",\"ended\":true}", PromptTaker.handed.items[2]);
+    try testing.expect(std.mem.startsWith(u8, PromptTaker.last().?, "{\"call\":\"5\",\"action\""));
+    try testing.expectEqual(@as(usize, 3), queued(core, reply_method));
 }
 
 test "Core: a question closes on the phone when the server stops waiting for it, once, and a late answer is not sent" {
@@ -29209,7 +29242,9 @@ test "Core: keys and text for a block of another creator go as block.event key a
     core.key(plugin_block, 20, 0, 0, 1, 0); // and up
     core.key(plugin_block, 66, 0, 0, 0, 0); // KEYCODE_ENTER
     core.key(plugin_block, 66, 0, 0, 1, 0);
-    // Typed text goes as a paste; a key encoded for a terminal is not typed at all.
+    // A character typed alone is the key that types it, with its text: the block's shortcuts read it (#1384).
+    try testing.expect(core.sendText(plugin_block, "?"));
+    // Longer text goes as a paste; a key encoded for a terminal is not typed at all.
     try testing.expect(core.sendText(plugin_block, "dir a"));
     try testing.expect(!core.sendText(plugin_block, "\x1b[B"));
     // A paste that would submit is asked about first, as for a terminal without bracketed paste,
@@ -29227,6 +29262,8 @@ test "Core: keys and text for a block of another creator go as block.event key a
         key ++ "arrow_down" ++ plain ++ "release\"}}}",
         key ++ "enter" ++ plain ++ "press\"}}}",
         key ++ "enter" ++ plain ++ "release\"}}}",
+        key ++ "slash\",\"mods\":\"shift\",\"consumed_mods\":\"shift\",\"text\":\"?\",\"unshifted_codepoint\":47,\"composing\":false,\"action\":\"press\"}}}",
+        key ++ "slash\",\"mods\":\"shift\",\"consumed_mods\":\"\",\"text\":\"\",\"unshifted_codepoint\":47,\"composing\":false,\"action\":\"release\"}}}",
         "{\"session_id\":\"session:a\",\"block_id\":\"block:p\",\"event\":{\"type\":\"paste\",\"payload\":{\"text\":\"dir a\"}}}",
         "{\"session_id\":\"session:a\",\"block_id\":\"block:p\",\"event\":{\"type\":\"paste\",\"payload\":{\"text\":\"one\\ntwo\"}}}",
     };

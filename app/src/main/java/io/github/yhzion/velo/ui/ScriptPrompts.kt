@@ -158,7 +158,7 @@ internal enum class PromptStep {
  * [urlOpenStop] decides for a link. [enabled] is the person's switch, [resumed] that Velo is on the phone's screen,
  * [hosts] the workspaces there that show questions, and [held] the question on the phone now. A question is never
  * swapped for another remote's while the person may be about to answer it, as [UrlOpens] keeps a link question;
- * one remote asks one question at a time, so its newer one takes the place of its older one.
+ * a remote's core hands on a newer question only when its older one is over (#1385), so that one takes its place.
  */
 internal fun promptStep(prompt: ScriptPrompt, link: PromptLink, held: HeldPrompt?, enabled: Boolean, resumed: Boolean, hosts: Int): PromptStep =
     when {

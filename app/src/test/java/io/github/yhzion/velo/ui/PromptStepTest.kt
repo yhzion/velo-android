@@ -34,7 +34,7 @@ class PromptStepTest {
     fun anotherRemotesQuestionOnThePhoneIsNotReplaced() {
         val shown = HeldPrompt(mac, pick, "Mac mini")
         assertEquals(PromptStep.Busy, step(ScriptPrompt("1", kind = "input", title = "Branch name"), linux, shown))
-        // The same remote asks one question at a time: its newer one takes the place of the older.
+        // The same remote's core hands on a newer question only when the older one is over (#1385).
         assertEquals(PromptStep.Show, step(ScriptPrompt("2", kind = "pick", title = "Again"), mac, shown))
         // A question from a remote that went away is not on screen any more.
         assertEquals(PromptStep.Show, step(pick, linux, HeldPrompt(Link(live = false), pick, "Gone")))

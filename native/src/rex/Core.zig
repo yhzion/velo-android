@@ -2359,8 +2359,8 @@ pub const Core = struct {
     /// The answer to a request read before this link was ready (`replyPerformed`), sent once it
     /// is. Owned.
     url_reply_held: ?[]const u8 = null,
-    /// The question the host shows and the person has not answered (#657). The server asks a
-    /// client one question at a time.
+    /// The question the host shows and the person has not answered (#657). One at a time: a server
+    /// may ask another meanwhile, which is refused as busy (#1385).
     prompt_open: ?script_prompt.Open = null,
     /// The first fence command opts in, even if its prefix is empty. Lifting the fence
     /// does not stop tracking: a later prefix must still recognize our earlier creates.
@@ -4383,14 +4383,14 @@ pub const Core = struct {
         _ = self.sendBlockInput(entry, protocol.blockKey(self.gpa, session, entry.id, k));
     }
 
-    /// `named` pressed and let go on `entry`'s block. Whether both went.
+    /// `named` pressed, with the text it types, and let go on `entry`'s block. Whether both went.
     fn pressIntoBlock(self: *Core, entry: *Entry, session: []const u8, named: block_keys.Named) bool {
-        for ([_][]const u8{ "press", "release" }) |act| {
+        for ([_][]const u8{ "press", "release" }, [_][]const u8{ named.text, "" }) |act, text| {
             const k: protocol.BlockKey = .{
                 .key = named.key,
                 .mods = named.mods,
-                .consumed_mods = "",
-                .text = "",
+                .consumed_mods = if (text.len > 0) named.mods else "",
+                .text = text,
                 .unshifted_codepoint = named.unshifted,
                 .composing = false,
                 .action = act,
@@ -4401,8 +4401,9 @@ pub const Core = struct {
     }
 
     /// Text typed into `entry`'s block of another creator, as the keyboard or the IME commits
-    /// it: its runs as pastes, and the control characters a keyboard types as their keys
-    /// (`block_keys.Typed`). A text that holds a key encoded for a terminal sends nothing.
+    /// it: a character alone and the control characters a keyboard types as their keys, and its
+    /// longer runs as pastes (`block_keys.Typed`). A text that holds a key encoded for a terminal
+    /// sends nothing.
     fn typeIntoBlock(self: *Core, entry: *Entry, text: []const u8) bool {
         const session = self.blockInputSession(entry) orelse return false;
         if (!block_keys.typable(text)) return false;
@@ -10304,28 +10305,31 @@ pub const Core = struct {
     // ------------------------------------------------------------- questions (#657)
 
     /// A `client_prompt_requested` event: a Rex action asks the person a question. The host shows
-    /// it, or the core answers `not_supported` at once (`Prompt.read`).
+    /// it, or the core refuses it at once (`Prompt.read`).
     fn promptRequested(self: *Core, payload: json.Value) void {
         const call = model.str(model.get(payload, "call_id")) orelse return;
+        const now = ds.nowMs(self.io);
+        // One whose time is over is no reason to refuse the next.
+        _ = self.promptOver(now);
         const verdict = script_prompt.read(self.gpa, payload, .{
             .enabled = self.remote_control,
             .listening = self.host.onPrompt != null,
             .there = self.url_gate.there(self.event_seq),
-            .now_ms = ds.nowMs(self.io),
+            .asking = self.prompt_open != null,
+            .now_ms = now,
         }) catch return self.refusePrompt(call, script_prompt.untaken);
         switch (verdict) {
             .ignore => {},
-            .refuse => |message| self.refusePrompt(call, message),
+            .refuse => |why| self.refusePrompt(call, why),
             .show => |s| self.showPrompt(s.open, s.handoff),
         }
     }
 
-    /// Hands the question to the host and keeps it for the person's answer. Takes both.
+    /// Hands the question to the host and keeps it for the person's answer: the host shows none of
+    /// this remote's now (`Facts.asking`). Takes both.
     fn showPrompt(self: *Core, open: script_prompt.Open, handoff: []u8) void {
         const gpa = self.gpa;
         defer gpa.free(handoff);
-        // The server asks one question at a time: one the host still shows is over.
-        self.closePrompt();
         const text = std.mem.concat(gpa, u8, &.{ open.call, handoff }) catch {
             defer open.deinit(gpa);
             return self.refusePrompt(open.call, script_prompt.untaken);
@@ -10403,11 +10407,11 @@ pub const Core = struct {
         self.refusePrompt(open.call, if (busy) script_prompt.busy else script_prompt.untaken);
     }
 
-    /// `client.reply` for the question `call` that this phone does not show: `not_supported`
-    /// takes only this phone out of it.
-    fn refusePrompt(self: *Core, call: []const u8, message: []const u8) void {
-        action_log.info("question {s}: not_supported", .{call});
-        const payload = protocol.clientReply(self.gpa, call, .{ .code = "not_supported", .message = message }) catch return;
+    /// `client.reply` for the question `call` that this phone does not show, for `why`: it takes
+    /// only this phone out of it.
+    fn refusePrompt(self: *Core, call: []const u8, why: protocol.ReplyError) void {
+        action_log.info("question {s}: {s}", .{ call, why.code });
+        const payload = protocol.clientReply(self.gpa, call, why) catch return;
         _ = self.sendRequest(protocol.methods.clientReply, payload, .silent);
     }
 

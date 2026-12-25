@@ -4,6 +4,11 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- File browser and file viewer of Rex: a letter or sign typed on the on-screen keyboard or the key bar, such as j, / or ?, now works as the shortcut it is. Before, nothing happened.
+- A question from Rex stays open, with what you typed, when Rex asks another one. Before, the first one closed and the action that asked it got no answer.
+
 ## 2.58.4 - 2026-12-24
 
 ### Fixed
