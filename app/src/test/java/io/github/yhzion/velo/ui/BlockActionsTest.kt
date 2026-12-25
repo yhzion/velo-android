@@ -169,7 +169,8 @@ class BlockActionsTest {
         ShadowVeloCore.blockActionLists[files] = """{"status":"error","code":"block_unavailable","message":"The block is starting."}"""
         compose.waitForIdle()
         list("The block is starting.")
-        for ((code, words) in listOf("not_found" to "This pane is gone.", "UnknownBlock" to "This pane is gone.", "NotConnected" to "The remote is not connected.")) {
+        for ((code, words) in listOf("not_found" to "This pane is gone.", "UnknownBlock" to "This pane is gone.", "NotConnected" to "The remote is not connected.",
+            "Unavailable" to PaneUnavailableText)) {
             open = false
             ShadowVeloCore.blockActionLists[files] = """{"status":"error","code":"$code"}"""
             compose.waitForIdle()
@@ -265,11 +266,11 @@ class BlockActionsTest {
         assertFalse(keyboardUp())
     }
 
-    @Test fun goingToAnotherPaneBeforeTheFocusComesDropsTheText() {
+    @Test fun goingToAThirdPaneBeforeTheFocusComesDropsTheText() {
         val conn = workspace()
         filterBesideTheFocus()
-        // The person taps the shell, and goes to the files pane after it: that is no wish to filter.
-        compose.runOnIdle { conn.op("focus", "block" to shell) }
+        // The person goes to a third pane, and to the files pane after it: that is no wish to filter.
+        compose.runOnIdle { conn.op("focus", "block" to "c") }
         conn.publish(state(focused = files))
         settle()
         assertEquals(emptyList<Pair<String, String>>(), ShadowVeloCore.texts.toList())

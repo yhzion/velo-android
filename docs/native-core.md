@@ -682,15 +682,20 @@ person can do now. `BlockActions.read` makes the menu's items of the two answers
 An item also has the `args` the block named and a `disabledReason`, where there are any. A block without the method has no
 actions, and a refusal is `{"status":"error","code","message"}`. Left out is what a menu has no use for: closing the block,
 the list itself, and what moves by a step (scrolling, pages, and a `select_` that an arrow does); going to an end stays.
-A menu gets 64 items at most. The snapshot has marks of its own for a palette (`api.methods[].actions`), but they include
-closing and leave out what needs an argument, such as Filter and Rename, and 1.1.0-preview.4 has none, so Velo does not
-read them. A method whose `input_schema` requires an argument the item does not bring is refused without it (`bad_request`).
-Such an item has `press` instead, the character among its `keys` that opens a text field for it in the block; without
-one it is left out. The app types that character once the pane has the focus, and shows the keyboard. The block does not
-say whether a text field is open already, and then the character is typed into it. On the snapshot `client.action`
-with the full name and no arguments opens the field by itself, also over an open one, but 1.1.0-preview.3 and preview.4
-refuse it (`bad_request`), so Velo does not use it yet. The keys are those of the block's owner. Any other item goes back as the op
-`blockAction{block,method,args?}`, which calls the method; a state that is over is refused with `conflict` and reported.
+A menu gets 64 items at most. The snapshot has marks of its own for a palette (`api.methods[].actions`). At revision 48
+they include closing and leave out what needs an argument, such as Filter and Rename (at 73 those two are marked), and
+1.1.0-preview.4 has none, so Velo does not read them.
+
+A method whose `input_schema` requires an argument the item does not bring is refused without it (`bad_request`). Such an
+item has `press` instead, the character among its `keys` that opens a text field for it in the block; without one it is
+left out. The keys are those of the block's owner. The app types that character once the pane has the focus, and shows the
+keyboard. The block does not say whether a text field is open already, and then the character is typed into it. On the
+snapshot `client.action` with the full name and no arguments opened the field of Filter and of Rename by itself, Rename
+also over an open filter; the other way round nothing was drawn. 1.1.0-preview.3 and preview.4 refuse such a call
+(`bad_request`), so Velo does not use it yet.
+
+Any other item goes back as the op `blockAction{block,method,args?}`, which calls the method; a state that is over is
+refused with `conflict` and reported.
 Measured on 1.1.0-preview.4 and 1.1.0-snapshot.3811 at revision 48; `shortcuts` gave the same items on both.
 
 Answers measured the same at every revision from 22 to 37: `server.version`, `session.create`, `session.attach`,

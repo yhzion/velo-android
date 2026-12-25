@@ -39,6 +39,7 @@ internal data class BlockActionsAnswer(val status: String = "error", val actions
     val failure: String get() = when (code) {
         "not_found", "UnknownBlock" -> "This pane is gone."
         "NotConnected" -> "The remote is not connected."
+        "Unavailable" -> PaneUnavailableText
         else -> message.ifBlank { BlockActionsFailedText }
     }
 
@@ -86,7 +87,7 @@ internal fun BlockActionsMenu(expanded: Boolean, asked: BlockActionsAsked?, enab
         val first = remember { FocusRequester() }
         val start = answer.actions.indexOfFirst { it.disabledReason == null }
         for ((index, action) in answer.actions.withIndex()) {
-            // A name a program gave can be of any length.
+            // The words of a command, but a plugin gave them and they can be of any length.
             MenuItem(action.title, { onRun(action) }, lines = 2, modifier = if (index == start) Modifier.focusRequester(first) else Modifier,
                 enabled = enabled && action.disabledReason == null, note = listOfNotNull("On".takeIf { action.checked }, action.disabledReason).joinToString(" · ").ifEmpty { null })
         }

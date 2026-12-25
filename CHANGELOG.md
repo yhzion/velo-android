@@ -11,6 +11,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Fixed
 
 - A file browser or file viewer of Rex fits its pane, also above the on-screen keyboard. Before, it kept its own size, so text could be cut off and its filter and rename fields were behind the keyboard.
+- A message from Rex no longer begins with the same error code twice, as in "conflict: conflict: …".
 
 ## 2.58.5 - 2026-12-25
 

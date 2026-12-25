@@ -5870,6 +5870,7 @@ pub const Core = struct {
         defer self.release();
         const entry = self.shownEntry(block) orelse return error.UnknownBlock;
         if (entry.shell) return error.UnknownBlock;
+        if (entry.unavailable) return error.Unavailable;
         const session = self.blockInputSession(entry) orelse return error.NotConnected;
         try self.ask(a, method, try protocol.blockCall(self.gpa, session, entry.id), null, ticket_wait_ms);
     }
@@ -12405,7 +12406,11 @@ pub const Core = struct {
         entry.recovered = false;
         // The UI may not have seen an unavailable frame. Recheck the shown grid on
         // the next online step; SizeRules coalesces a later fit of the same surface.
-        if (back and entry.size.shown) entry.size.ask_pending = true;
+        if (back and entry.size.shown) {
+            entry.size.ask_pending = true;
+            // A plugin that started over may be another version, or have its first size again (#1388).
+            if (!caps.shell) entry.size.asked = null;
+        }
         if (entry.stream) |stream| {
             if (back) {
                 stream.stop();

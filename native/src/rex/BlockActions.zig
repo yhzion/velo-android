@@ -9,7 +9,8 @@ const Value = std.json.Value;
 const get = model.get;
 const str = model.str;
 
-/// The method that lists what a block can do now. Rex's file browser and file viewer have it.
+/// The method that lists what a block can do now. Rex's file browser and file viewer have it,
+/// the viewer from 1.1.0-preview.4 on.
 pub const list_method = "shortcuts";
 
 /// The most items a menu gets: Rex's own blocks list about twenty actions, and a plugin may answer anything.
