@@ -234,11 +234,27 @@ fn typed(buf: *[4]u8, unicode: u32) []const u8 {
     return buf[0..n];
 }
 
-/// A key typed text stands for, with the modifiers that make it (`client.key` names, `+` joined).
-pub const Named = struct { key: []const u8, mods: []const u8 = "", unshifted: u21 = 0 };
+/// A key typed text stands for (`client.key` names, `+` joined): `mods` make it, and where it types
+/// `text`, the layout used them for that.
+pub const Named = struct { key: []const u8, mods: []const u8 = "", unshifted: u21 = 0, text: []const u8 = "" };
 
 /// One part of typed text: a run that goes as a paste, or a key it presses.
 pub const Step = union(enum) { text: []const u8, key: Named };
+
+/// How the characters `run` go. One alone is the key that types it: a block reads its shortcuts from
+/// keys, and takes a paste only while a text field of its own is open (#1384). More of them, and one
+/// that an input method composes, are text.
+fn runStep(run: []const u8) Step {
+    const len = std.unicode.utf8ByteSequenceLength(run[0]) catch return .{ .text = run };
+    if (len != run.len) return .{ .text = run };
+    const chord = Keys.typedBy(std.unicode.utf8Decode(run) catch return .{ .text = run }) orelse return .{ .text = run };
+    return .{ .key = .{
+        .key = physical(chord.code).name,
+        .mods = if (chord.meta & meta_shift != 0) "shift" else "",
+        .unshifted = @intCast(chord.unshifted),
+        .text = run,
+    } };
+}
 
 /// Whether `text` can be typed into such a block (`Typed`): it holds no terminal sequence (ESC
 /// with more after it) and no control character a key does not type.
@@ -253,10 +269,10 @@ pub fn typable(text: []const u8) bool {
     return true;
 }
 
-/// Typed text, in order: each run of characters as one paste, and each control character as the
-/// key that types it: Return for CR, LF or CR LF, Tab, Backspace for DEL and BS, Escape for a lone
-/// ESC, and Ctrl with its letter for the others. Read only text that is `typable`: any other
-/// control character is passed over.
+/// Typed text, in order: each run of characters as one paste, a character alone as its key
+/// (`runStep`), and each control character as the key that types it: Return for CR, LF or CR LF, Tab,
+/// Backspace for DEL and BS, Escape for a lone ESC, and Ctrl with its letter for the others. Read only
+/// text that is `typable`: any other control character is passed over.
 pub const Typed = struct {
     text: []const u8,
     at: usize = 0,
@@ -265,7 +281,7 @@ pub const Typed = struct {
         while (it.at < it.text.len) {
             const start = it.at;
             while (it.at < it.text.len and !control(it.text[it.at])) it.at += 1;
-            if (it.at > start) return .{ .text = it.text[start..it.at] };
+            if (it.at > start) return runStep(it.text[start..it.at]);
             const byte = it.text[it.at];
             it.at += 1;
             switch (byte) {

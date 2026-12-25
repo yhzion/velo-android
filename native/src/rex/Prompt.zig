@@ -1,18 +1,22 @@
 //! The rules for a question a Rex action puts to the person on the phone (#657). An action in
 //! the server's configuration file that calls `rex.ui.input` or `rex.ui.pick` waits for an
 //! answer, and the server asks every app that can show the question with a
-//! `client_prompt_requested` event (an app at control API revision 17 or later, showing no other
-//! question). Pure decisions, no I/O: the core reports what the server asked and what it knows
-//! of the phone, and does what `read` returns. The app shows the question in the command palette
-//! and hands the person's answer back; `reply` checks it and words the `client.reply`.
+//! `client_prompt_requested` event (an app at control API revision 17 or later; up to
+//! 1.1.0-preview.4, one that shows no other question). Pure decisions, no I/O: the core reports
+//! what the server asked and what it knows of the phone, and does what `read` returns. The app
+//! shows the question in the command palette and hands the person's answer back; `reply` checks it
+//! and words the `client.reply`.
 //!
 //! - The person turns the action on for a remote first (its Details in Velo, #557). Until then
 //!   every question is answered `not_supported` at once, which takes only this phone out of it:
 //!   the other apps keep showing it.
 //! - A question asked while Velo was not on the phone's screen is answered `not_supported` too
-//!   (`UrlOpen.Gate.there`), as a link asked for then opens nothing: nobody sees it, and the
-//!   server would not ask this phone the next question while it holds one.
+//!   (`UrlOpen.Gate.there`), as a link asked for then opens nothing: nobody sees it, and it would
+//!   keep the phone from the next one.
 //! - A question of a kind Velo does not know, or one it cannot read, is answered `not_supported`.
+//! - The phone shows one question, and a newer one never takes its place: the person may be about
+//!   to answer it, and the server would wait for its answer in vain (#1385). The newer one is
+//!   answered `conflict` (`busy`).
 //! - The first answer from any device ends the question everywhere. Another device's answer comes
 //!   as `client_prompt_ended` for this phone's call: the app closes the question, and an answer
 //!   given after that is not sent. At its `timeout_ms` the server stops waiting: the core closes
@@ -57,6 +61,8 @@ pub const Facts = struct {
     listening: bool = true,
     /// The question was asked of a phone with Velo on its screen (`UrlOpen.Gate.there`).
     there: bool,
+    /// The phone shows a question of this remote.
+    asking: bool = false,
     /// When the question came (`ds.nowMs`).
     now_ms: i64,
 };
@@ -64,18 +70,24 @@ pub const Facts = struct {
 pub const Verdict = union(enum) {
     /// The event has no call: there is nothing to answer.
     ignore,
-    /// Answer `not_supported` with this message: this phone does not show the question.
-    refuse: []const u8,
+    /// Answer with this error: this phone does not show the question.
+    refuse: protocol.ReplyError,
     /// The app shows the question (`handoff`), and the core keeps `open` for its answer.
     show: struct { open: Open, handoff: []u8 },
 };
 
-pub const turned_off = "Questions from Rex are turned off for this remote. Turn on Links and questions from Rex in this remote's details in Velo.";
-pub const away = "Velo was not on the phone's screen when the question came.";
-pub const untaken = "Velo could not show the question.";
-pub const busy = "The phone is showing another question from Rex. Answer it, then ask again.";
-const unknown_kind = "Velo does not show this kind of question.";
-const unreadable = "Velo could not read the question.";
+pub const turned_off = unsupported("Questions from Rex are turned off for this remote. Turn on Links and questions from Rex in this remote's details in Velo.");
+pub const away = unsupported("Velo was not on the phone's screen when the question came.");
+pub const untaken = unsupported("Velo could not show the question.");
+/// Rex 1.0.1 to 1.1.0-preview.4 tell the action `failed` with this message, and later ones `busy`; for `not_supported`
+/// all tell it that no app can show questions (measured, #1385).
+pub const busy: protocol.ReplyError = .{ .code = "conflict", .message = "The phone is showing another question from Rex. Answer it, then ask again." };
+const unknown_kind = unsupported("Velo does not show this kind of question.");
+const unreadable = unsupported("Velo could not read the question.");
+
+fn unsupported(message: []const u8) protocol.ReplyError {
+    return .{ .code = "not_supported", .message = message };
+}
 
 /// What the core does with a `client_prompt_requested` event's `payload`. The handoff and the
 /// kept question are allocated with `gpa`; the caller owns them.
@@ -106,6 +118,7 @@ pub fn read(gpa: Allocator, payload: json.Value, facts: Facts) Allocator.Error!V
     };
     // Nothing is shown off screen, but a question that cannot be shown at all says so first.
     if (!facts.there) return .{ .refuse = away };
+    if (facts.asking) return .{ .refuse = busy };
 
     const handed = try json.Stringify.valueAlloc(gpa, Handoff{
         .call = call,

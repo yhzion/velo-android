@@ -654,6 +654,15 @@ but rejects shell `format`, `resize`, `title`, `write` and `input` calls. Velo u
 Shell-only actions are not offered on that pane. An availability change refreshes the view, including when its
 layout revision has not changed, so the pane can show the server's reason and resume with its current UI kind.
 
+**Typed text in such a block (#1384).** Its shortcuts read `key` events. A `paste` reaches it only while a text field of
+its own is open, such as the filter of the file browser. So text from the on-screen keyboard and the key bar goes two
+ways (`BlockKeys.Typed`). A character with no other next to it but a control character is the key of a US keyboard that types it,
+with Shift where it takes Shift and the character as `text`, pressed and let go. One that no US key types, such as é or an
+emoji, is the key `unidentified` with itself as `text`. Longer text goes as one `paste`, and so does what an input method
+composes (Hangul, kana, bopomofo, Han). Measured on 1.1.0-preview.3, 1.1.0-preview.4 and 1.1.0-snapshot.3811 at revision
+48: as a paste `j`, `?`, `x` and `G` did nothing in the browser and the viewer, as keys they did what their help says, and
+in an open filter both ways typed the character.
+
 Answers measured the same at every revision from 22 to 37: `server.version`, `session.create`, `session.attach`,
 `session.view`, `session.new_window`, `block.close`, `session.destroy`, `session.list`, `session.bootstrap` (shape).
 Between the API 31 and API 37 servers the other documented changes are additive (`tailscale.outbound`, `layer_id` on
@@ -3650,8 +3659,8 @@ configuration file (`rex.action{…}`) that calls `rex.ui.input` or `rex.ui.pick
 answer. Pure decisions, no I/O; its tests are in `rex/test_core.zig`
 (`zig build test -Dtest-filter=question`).
 
-The server asks every connected client whose `kind` is `app`, that offers revision 17 or later
-and shows no other question, with a `client_prompt_requested` event (`call_id`, `action`,
+The server asks every connected client whose `kind` is `app` and that offers revision 17 or later,
+with a `client_prompt_requested` event (`call_id`, `action`,
 `timeout_ms`, `prompt{kind,title,placeholder,value,confirm,multiple,allow_other,items[{id,title,
 subtitle,icon,detail,selected}]}`). Velo's hello says `app`, so it is asked whatever the switch
 says. `Core.promptRequested` answers or hands on every question (`Prompt.read`):
@@ -3676,9 +3685,15 @@ says. `Core.promptRequested` answers or hands on every question (`Prompt.read`):
   With no match it accepts trimmed, nonblank text only when allowed. Filtering a multiple
   pick preserves hidden checks and their original order.
 - The app declines a question it has no workspace on screen to show in (intent
-  `promptDeclined{call}`, or `Host.onPrompt` returning false): `not_supported`. While the phone
-  shows another remote's question, it declines a new one as busy (`promptDeclined{call,busy:true}`,
-  `Prompt.busy`): a question is not replaced while the person may be answering it.
+  `promptDeclined{call}`, or `Host.onPrompt` returning false): `not_supported`.
+- The phone shows one question, and a newer one never takes its place: the person may be answering
+  it. A second one of the same remote is refused by the core (`Prompt.Facts.asking`, #1385), and one
+  of another remote by the app (`promptDeclined{call,busy:true}`), both with `conflict`
+  (`Prompt.busy`). Up to 1.1.0-preview.4 a server asks no app that shows a question of its own and
+  tells the second action `busy` itself; 1.1.0-snapshot.3811 asks, at every revision. For
+  `conflict` it tells the action `busy` where no other app shows the question. 1.0.1 and preview.4
+  say `failed` with Velo's message there. For `not_supported` all three say `unsupported`, which
+  means that no app can show questions.
 - `client_prompt_ended` (`call_id`, `reason`) for the kept question, as when another device
   answered it first: the app hears `{"call","ended":true}` and closes it, and a later answer is
   not sent. So does its due time (`Prompt.left`, checked by the writer in `Core.watchLink`, which

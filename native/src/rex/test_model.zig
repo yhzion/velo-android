@@ -2873,14 +2873,49 @@ test "BlockKeys: right Alt that typed the character is used up by it, and any ot
     try testing.expectEqualStrings("", block_keys.key(&scratch, 31, 0x2 | 0x10, 'ç', "press").consumed_mods);
 }
 
+test "BlockKeys: a character typed alone is the key that types it, and longer or composed text stays text (#1384)" {
+    const Want = struct { []const u8, []const u8, []const u8, u21 };
+    for ([_]Want{
+        .{ "j", "key_j", "", 'j' },
+        // As a keyboard types them, with the Shift they take.
+        .{ "G", "key_g", "shift", 'g' },
+        .{ "?", "slash", "shift", '/' },
+        .{ "/", "slash", "", '/' },
+        .{ "2", "digit_2", "", '2' },
+        .{ " ", "space", "", ' ' },
+        // No key of a US keyboard types these: they say which they are.
+        .{ "é", "unidentified", "", 'é' },
+        .{ "É", "unidentified", "shift", 'é' },
+        .{ "\u{1F600}", "unidentified", "", 0x1F600 },
+    }) |w| {
+        const typed, const key, const mods, const unshifted = w;
+        var steps: block_keys.Typed = .{ .text = typed };
+        const named = steps.next().?.key;
+        try testing.expectEqualStrings(key, named.key);
+        try testing.expectEqualStrings(mods, named.mods);
+        try testing.expectEqual(unshifted, named.unshifted);
+        try testing.expectEqualStrings(typed, named.text);
+        try testing.expect(steps.next() == null);
+    }
+    // A Hangul syllable, a jamo, a Han character; two letters; a letter with a combining accent.
+    for ([_][]const u8{ "한", "ㅓ", "漢", "jj", "e\u{301}" }) |text| {
+        var steps: block_keys.Typed = .{ .text = text };
+        try testing.expectEqualStrings(text, steps.next().?.text);
+        try testing.expect(steps.next() == null);
+    }
+}
+
 test "BlockKeys: typed text pastes its runs and presses the keys of its control characters, and a terminal sequence is not typable (#1220)" {
     const text = "ls\r\nx\ty\x7f\x03";
     try testing.expect(block_keys.typable(text));
     var steps: block_keys.Typed = .{ .text = text };
-    const Want = union(enum) { text: []const u8, key: struct { []const u8, []const u8 } };
+    const Want = union(enum) { text: []const u8, key: struct { []const u8, []const u8, []const u8 } };
+    // A character with only control characters beside it is its key too, as in a macro of `j` and Return (#1384).
     const want = [_]Want{
-        .{ .text = "ls" },           .{ .key = .{ "enter", "" } },     .{ .text = "x" }, .{ .key = .{ "tab", "" } },
-        .{ .text = "y" },            .{ .key = .{ "backspace", "" } }, .{ .key = .{ "key_c", "ctrl" } },
+        .{ .text = "ls" },                    .{ .key = .{ "enter", "", "" } },
+        .{ .key = .{ "key_x", "", "x" } },    .{ .key = .{ "tab", "", "" } },
+        .{ .key = .{ "key_y", "", "y" } },    .{ .key = .{ "backspace", "", "" } },
+        .{ .key = .{ "key_c", "ctrl", "" } },
     };
     for (want) |w| {
         const step = steps.next() orelse return error.TestExpectedEqual;
@@ -2889,6 +2924,7 @@ test "BlockKeys: typed text pastes its runs and presses the keys of its control 
             .key => |named| {
                 try testing.expectEqualStrings(named[0], step.key.key);
                 try testing.expectEqualStrings(named[1], step.key.mods);
+                try testing.expectEqualStrings(named[2], step.key.text);
             },
         }
     }

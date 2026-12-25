@@ -236,18 +236,36 @@ pub const Chord = struct {
 pub fn chordOf(char: u32, meta: i32) ?Chord {
     const held = meta & (META_SHIFT_ON | META_CTRL_ON | META_ALT_ON | META_META_ON);
     if (held == 0) return null;
+    if (usChord(char, meta)) |chord| return chord;
+    // A letter's case tells no Shift, as when it comes with its key code.
+    return if (held == META_SHIFT_ON or composed(char)) null else ownChord(smallLetter(char), meta);
+}
+
+/// The key that types the character `char` with nothing else held, for a character typed without a key event that a
+/// program is to read as a key (#1384): the same keys as `chordOf`, with Shift for a capital too, as a keyboard types
+/// it. Null for what an input method composes, and for no character.
+pub fn typedBy(char: u32) ?Chord {
+    if (usChord(char, 0)) |chord| return chord;
+    const small = smallLetter(char);
+    return if (composed(char)) null else ownChord(small, if (small == char) 0 else META_SHIFT_ON);
+}
+
+/// The key of a US keyboard that types `char`, but for the letters, with Shift added to `meta` where it takes Shift.
+fn usChord(char: u32, meta: i32) ?Chord {
     for (us_keys) |k| {
         const code, const plain, const shifted = k;
         if (char != plain and char != shifted) continue;
         const shift = if (char == plain) 0 else META_SHIFT_ON;
         return .{ .code = code, .unshifted = mapKey(code).unshifted, .meta = meta | shift };
     }
-    if (held == META_SHIFT_ON or composed(char)) return null;
-    const small = smallLetter(char);
+    return null;
+}
+
+/// The key of the small letter `small`, or of a character that no US key types, which stands for itself.
+fn ownChord(small: u32, meta: i32) ?Chord {
     return switch (small) {
         // No character: a control, half of a surrogate pair, or more than Unicode has.
         0...0x1F, 0x7F...0x9F, 0xD800...0xDFFF, 0x110000...0xFFFFFFFF => null,
-        // A letter's case tells no Shift, as when it comes with its key code.
         'a'...'z' => .{ .code = KEYCODE_A + @as(i32, @intCast(small - 'a')), .unshifted = small, .meta = meta },
         else => .{ .code = 0, .unshifted = small, .meta = meta },
     };
