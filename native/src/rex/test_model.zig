@@ -2910,7 +2910,7 @@ test "BlockKeys: typed text pastes its runs and presses the keys of its control 
     try testing.expect(block_keys.typable(text));
     var steps: block_keys.Typed = .{ .text = text };
     const Want = union(enum) { text: []const u8, key: struct { []const u8, []const u8, []const u8 } };
-    // A character alone between two of them is its key too, as in a macro of `j` and Return (#1384).
+    // A character with only control characters beside it is its key too, as in a macro of `j` and Return (#1384).
     const want = [_]Want{
         .{ .text = "ls" },                    .{ .key = .{ "enter", "", "" } },
         .{ .key = .{ "key_x", "", "x" } },    .{ .key = .{ "tab", "", "" } },

@@ -656,7 +656,7 @@ layout revision has not changed, so the pane can show the server's reason and re
 
 **Typed text in such a block (#1384).** Its shortcuts read `key` events. A `paste` reaches it only while a text field of
 its own is open, such as the filter of the file browser. So text from the on-screen keyboard and the key bar goes two
-ways (`BlockKeys.Typed`). A character alone, or between two control characters, is the key of a US keyboard that types it,
+ways (`BlockKeys.Typed`). A character with no other next to it but a control character is the key of a US keyboard that types it,
 with Shift where it takes Shift and the character as `text`, pressed and let go. One that no US key types, such as é or an
 emoji, is the key `unidentified` with itself as `text`. Longer text goes as one `paste`, and so does what an input method
 composes (Hangul, kana, bopomofo, Han). Measured on 1.1.0-preview.3, 1.1.0-preview.4 and 1.1.0-snapshot.3811 at revision
