@@ -11,12 +11,12 @@
 //!   every question is answered `not_supported` at once, which takes only this phone out of it:
 //!   the other apps keep showing it.
 //! - A question asked while Velo was not on the phone's screen is answered `not_supported` too
-//!   (`UrlOpen.Gate.there`), as a link asked for then opens nothing: nobody sees it, and the
-//!   server would not ask this phone the next question while it holds one.
+//!   (`UrlOpen.Gate.there`), as a link asked for then opens nothing: nobody sees it, and it would
+//!   keep the phone from the next one.
 //! - A question of a kind Velo does not know, or one it cannot read, is answered `not_supported`.
 //! - The phone shows one question, and a newer one never takes its place: the person may be about
 //!   to answer it, and the server would wait for its answer in vain (#1385). The newer one is
-//!   answered `conflict`, which tells its action that the phone is busy.
+//!   answered `conflict` (`busy`).
 //! - The first answer from any device ends the question everywhere. Another device's answer comes
 //!   as `client_prompt_ended` for this phone's call: the app closes the question, and an answer
 //!   given after that is not sent. At its `timeout_ms` the server stops waiting: the core closes

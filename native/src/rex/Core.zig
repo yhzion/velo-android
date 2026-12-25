@@ -4348,9 +4348,10 @@ pub const Core = struct {
     //
     // A block of another creator drawn as a terminal reads no bytes encoded for a terminal and
     // takes no `com.superlogical.terminal.write`. Its input goes as `block.event`s, which run in
-    // the order they are sent: each key as `client.key` names it, text as `paste`, and the
-    // pointer as the `mouse` and `wheel` a terminal's program gets. None of it is kept for
-    // later: nothing typed goes again on a new link, or to a plugin that started over.
+    // the order they are sent: each key and each character typed alone as `client.key` names it,
+    // longer text as `paste`, and the pointer as the `mouse` and `wheel` a terminal's program gets.
+    // None of it is kept for later: nothing typed goes again on a new link, or to a plugin that
+    // started over.
 
     /// The session input for `entry`'s block of another creator goes to now; null when none may:
     /// a watched or minimized pane takes none, nor a block the server says is unavailable, nor

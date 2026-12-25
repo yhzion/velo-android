@@ -23534,7 +23534,7 @@ test "Core: a question another device answered first closes on the phone, and a 
     try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
 }
 
-test "Core: with the remote's switch off, off screen, or for a question Velo cannot show, the server hears not_supported" {
+test "Core: with the remote's switch off, off screen, or for a question Velo cannot show, the server hears why" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
     const core = try withPromptTaker(&recorder, false);

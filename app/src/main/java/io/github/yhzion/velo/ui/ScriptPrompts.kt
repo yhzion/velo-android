@@ -130,7 +130,7 @@ internal interface PromptLink {
     val live: Boolean
     fun answered(call: String, answer: PromptAnswer)
     /**
-     * This phone does not show the question: the core answers it `not_supported`, and the other devices keep it.
+     * This phone does not show the question: the core refuses it (`Prompt.untaken`, `Prompt.busy`), and the other devices keep it.
      * [busy]: another remote's question is on the phone, and a new one does not replace it.
      */
     fun declined(call: String, busy: Boolean = false)

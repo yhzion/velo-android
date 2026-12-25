@@ -2906,13 +2906,16 @@ test "BlockKeys: a character typed alone is the key that types it, and longer or
 }
 
 test "BlockKeys: typed text pastes its runs and presses the keys of its control characters, and a terminal sequence is not typable (#1220)" {
-    const text = "ls\r\nxy\tyz\x7f\x03";
+    const text = "ls\r\nx\ty\x7f\x03";
     try testing.expect(block_keys.typable(text));
     var steps: block_keys.Typed = .{ .text = text };
-    const Want = union(enum) { text: []const u8, key: struct { []const u8, []const u8 } };
+    const Want = union(enum) { text: []const u8, key: struct { []const u8, []const u8, []const u8 } };
+    // A character alone between two of them is its key too, as in a macro of `j` and Return (#1384).
     const want = [_]Want{
-        .{ .text = "ls" }, .{ .key = .{ "enter", "" } },     .{ .text = "xy" },                .{ .key = .{ "tab", "" } },
-        .{ .text = "yz" }, .{ .key = .{ "backspace", "" } }, .{ .key = .{ "key_c", "ctrl" } },
+        .{ .text = "ls" },                    .{ .key = .{ "enter", "", "" } },
+        .{ .key = .{ "key_x", "", "x" } },    .{ .key = .{ "tab", "", "" } },
+        .{ .key = .{ "key_y", "", "y" } },    .{ .key = .{ "backspace", "", "" } },
+        .{ .key = .{ "key_c", "ctrl", "" } },
     };
     for (want) |w| {
         const step = steps.next() orelse return error.TestExpectedEqual;
@@ -2921,6 +2924,7 @@ test "BlockKeys: typed text pastes its runs and presses the keys of its control 
             .key => |named| {
                 try testing.expectEqualStrings(named[0], step.key.key);
                 try testing.expectEqualStrings(named[1], step.key.mods);
+                try testing.expectEqualStrings(named[2], step.key.text);
             },
         }
     }
