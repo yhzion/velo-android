@@ -1,0 +1,30 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100">
+  <title>Velo</title>
+  <defs>
+    <radialGradient id="velo-wash" gradientUnits="userSpaceOnUse" cx="23.60416666667" cy="-8.333333333333" r="115.2708333333">
+      <stop offset="0" stop-color="#8befff" />
+      <stop offset="0.27" stop-color="#37abff" />
+      <stop offset="0.55" stop-color="#206df3" />
+      <stop offset="0.82" stop-color="#163daf" />
+      <stop offset="1" stop-color="#102578" />
+    </radialGradient>
+    <radialGradient id="velo-pearl" cx="0.28" cy="0.25" r="0.76">
+      <stop offset="0" stop-color="#ffffff" />
+      <stop offset="0.55" stop-color="#e7ebfc" />
+      <stop offset="1" stop-color="#a4afdd" />
+    </radialGradient>
+  </defs>
+  <g id="velo-background" inkscape:groupmode="layer" inkscape:label="배경">
+    <rect x="0" y="0" width="100" height="100" rx="0" fill="url(#velo-wash)" id="velo-background-shape" />
+  </g>
+  <g id="velo-left-display-frame" inkscape:groupmode="layer" inkscape:label="왼쪽 창">
+    <rect x="18.25" y="26.4" width="27.15" height="47.2" rx="7.3" fill="none" stroke="url(#velo-pearl)" stroke-width="5.45" id="velo-left-display-frame-shape" />
+  </g>
+  <g id="velo-right-display-frame" inkscape:groupmode="layer" inkscape:label="오른쪽 창" opacity=".62">
+    <rect x="54.6" y="26.4" width="27.15" height="47.2" rx="7.3" fill="none" stroke="url(#velo-pearl)" stroke-width="5.45" id="velo-right-display-frame-shape" />
+  </g>
+  <g id="velo-display-indicator" inkscape:groupmode="layer" inkscape:label="커서">
+    <rect x="25.75" y="34.05" width="5.55" height="10" rx="1.9" fill="url(#velo-pearl)" id="velo-display-indicator-shape" />
+  </g>
+</svg>
