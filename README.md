@@ -119,7 +119,7 @@ Velo's original code and assets are licensed under the [MIT License](LICENSE). T
 
 <img src="docs/brand/velo-hero.webp" width="420" alt="The large black Velo wordmark on the left; a rainbow-coloured baby velociraptor in black sunglasses leans in from the right, one hand at the sunglasses temple, a green terminal prompt glowing on the left lens.">
 
-I built Velo because I wanted to use Rex away from my desk. The name is the velociraptor, a small, fast dinosaur. Look for the velociraptor in sunglasses on your home screen.
+I built Velo because I wanted to use Rex away from my desk. The name is the velociraptor, a small, fast dinosaur. On your home screen, look for the two panes on a blue background.
 
 Velo exists because of [Rex](https://www.superlogical.com/) and
 [Ghostty](https://ghostty.org/). Thank you to Mitchell Hashimoto and the
