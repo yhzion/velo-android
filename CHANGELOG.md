@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.60.0 - 2026-12-28
+
 ### Changed
 
 - Velo's home screen icon now shows the two panes from the startup screen on a blue background instead of a dinosaur.
