@@ -1,6 +1,6 @@
 ---
 name: velo-android-jni-pr-prepush-traps
-description: "Run before committing or pushing a velo-android change that touches the JNI boundary, adds a *Native object, or calls an external fun with same-typed parameters, or before running instrumentation on a measurement copy of the LG Velvet: full local unit suite, RuleWrapperOrderTest rules, formatter restyles, debug-copy provider and targetPackage traps, gh token fallback"
+description: "Run before committing or pushing a velo-android change that touches the JNI boundary, adds a *Native object, or calls an external fun with same-typed parameters, or before running instrumentation on a measurement copy of the LG Velvet: source-reading test classes, RuleWrapperOrderTest rules, formatter restyles, debug-copy provider and targetPackage traps, gh token fallback"
 x-omp-provenance:
   generator: learn
   created: 2026-12-21T01:06:50.214Z
@@ -15,12 +15,13 @@ x-omp-provenance:
 
 Check this before committing or pushing a velo-android change that touches the JNI boundary or adds a `*Native` object. These are the things that made the first CI `unit-test` fail in PR #1254 on 2026-12-21.
 
-## 1. Run the full unit test suite locally
+## 1. Run the classes that read the whole source
 
-Running only the target class misses things. There are several checks that read the entire source, such as `RuleWrapperOrderTest`.
+Running only the target class misses things. `RuleWrapperOrderTest` and `NativeSignaturesTest` read the entire source. Run them with the affected classes and the `*NativeSignatureTest` of the changed object. The full suite runs once, on the pushed head (**One full run per suite and head** in `velo-android-local-gates-and-pr`).
 
 ```bash
-bash ~/yhzion/velo-campaign-629/gate.sh "$PWD" kotlin
+bash ~/yhzion/velo-campaign-629/gate.sh "$PWD" classes \
+  io.github.yhzion.velo.RuleWrapperOrderTest io.github.yhzion.velo.NativeSignaturesTest <affected classes>
 ```
 
 Use the gate scheduler and immutable XML from the run ID per `velo-android-local-gates-and-pr`. Wait for completion without polling; inspect the exit, tests, failures, errors and skips. Keep evidence outside the tree under review.
