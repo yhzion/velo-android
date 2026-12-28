@@ -135,7 +135,7 @@ VELO_REVIEWED_SHA="${REVIEWED:?}" VELO_BASE_SHA="${BASE:?}" VELO_SHIP_RECORD="${
 
 10. **Prove the fast-forward**: `gh pr view "$PR" --repo yhzion/velo-android --json state,mergeCommit` must show `MERGED` and `mergeCommit.oid == REVIEWED`, and `git rev-parse "$REVIEWED^{tree}"` must equal the recorded `TREE`. On timeout inspect PR and refs before any retry. Any mismatch is a stop, not permission to adopt a different merge.
 11. **Gate** per §2 with `CHANNEL=stable`, `TAG=v$V`, `SHA=$REVIEWED` and `TREE` for C (use §3 for A).
-12. **Cleanup** only when separately authorized: first check **Registration and occupancy (read-only)** in `velo-wt-merged-residue-cleanup`, then move evidence including untracked reviews and screenshots to `$S`. The tool waits for an hour after such a move, so do it before step 9 where you can. Require a clean worktree, no other user and both branch tips unchanged at the merged reviewed SHA. From outside `W` use `bash "$O/cleanup-wt.sh" "$W" "$B" "${REVIEWED:?full SHA}"`. Check the result; investigate any refusal, never force removal.
+12. **Cleanup** only when separately authorized: first check **Registration and occupancy (read-only)** in `velo-wt-merged-residue-cleanup`, then move evidence including untracked reviews and screenshots to `$S`. The tool refuses for an hour after such a move, so do it before step 9 where you can. Require a clean worktree, no other user and both branch tips unchanged at the merged reviewed SHA. From outside `W` use `bash "$O/cleanup-wt.sh" "$W" "$B" "${REVIEWED:?full SHA}"`. Check the result; investigate any refusal, never force removal.
 
 ### Emulator smoke
 
