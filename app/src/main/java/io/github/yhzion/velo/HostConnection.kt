@@ -37,6 +37,7 @@ import io.github.yhzion.velo.ui.searchColorsSetting
 import io.github.yhzion.velo.ui.SearchFindGate
 import io.github.yhzion.velo.ui.theme.VeloPalettes
 import io.github.yhzion.velo.ui.BlockActionsAnswer
+import io.github.yhzion.velo.ui.RowMenuAnswer
 import io.github.yhzion.velo.ui.ComposerAttachment
 import io.github.yhzion.velo.ui.ForwardAnswer
 import io.github.yhzion.velo.ui.PortsAnswer
@@ -1159,6 +1160,36 @@ open class HostConnection(
         if (destroyed) return done(BlockActionsAnswer())
         forwardWork("block-actions", BlockActionsAnswer(), { BlockActionsAnswer.parse(VeloCore.blockActions(core, block)) }, done = done)
     }
+
+    /**
+     * The pane [block] takes the menu of a file row at its pixel (x, y) (#1394): the core's ticket for it, 0 when the
+     * pane takes none there. Nothing is sent and nothing opens: the view asks [rowMenu] for what to show.
+     */
+    internal fun rowMenuAt(block: String, x: Float, y: Float): Long = if (destroyed) 0L else VeloCore.rowMenuAt(core, block, x, y)
+
+    /**
+     * Asks the pane's program for the menu of [ticket] on a worker; [done] on main with its rows. `none` when the remote
+     * did not return a readable answer. The view only falls back while the ticket is current. A replaced menu or a
+     * closed connection gives `stale` instead.
+     */
+    internal fun rowMenu(ticket: Long, done: (RowMenuAnswer) -> Unit) {
+        if (destroyed) return done(RowMenuAnswer())
+        forwardWork("row-menu", RowMenuAnswer(status = "none"), {
+            val reply = VeloCore.rowMenu(core, ticket)
+            if (reply == null && VeloCore.rowMenuCurrent(core, ticket)) RowMenuAnswer(status = "none") else RowMenuAnswer.parse(reply)
+        }) { answer -> done(if (destroyed) RowMenuAnswer() else answer) }
+    }
+
+    /** Sends the [item]th row's action of the menu [ticket] once (#1394): false, with nothing sent, for a menu that is gone or a row that is none to run. */
+    internal fun rowMenuRun(ticket: Long, item: Int): Boolean = !destroyed && VeloCore.rowMenuRun(core, ticket, item)
+
+    /** Forgets the menu [ticket] (#1394): the view dismissed it, or fell back to its tools. */
+    internal fun rowMenuClose(ticket: Long) {
+        if (!destroyed) VeloCore.rowMenuClose(core, ticket)
+    }
+
+    /** Whether the menu [ticket] is still its pane's (#1394), also after a `none` answer, which the view closes itself. */
+    internal fun rowMenuCurrent(ticket: Long): Boolean = !destroyed && VeloCore.rowMenuCurrent(core, ticket)
 
     /**
      * Receives each link a Rex user asked this phone to open (#546), decoded, on the main thread

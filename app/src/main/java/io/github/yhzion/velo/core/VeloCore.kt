@@ -194,6 +194,23 @@ object VeloCore {
     @JvmStatic external fun panePorts(core: Long, block: String): String?
     /** Blocking: asks what a person can do now with the pane [block] of another creator (`Core.blockActions`, #1388); answers JSON. */
     @JvmStatic external fun blockActions(core: Long, block: String): String?
+    /**
+     * The ticket of the menu the core keeps for the row of a file browser's pane [block] at its pixel (x, y)
+     * (`Core.rowMenuAt`, #1394); 0 when the pane takes none there. Nothing is sent and nothing opens.
+     */
+    @JvmStatic external fun rowMenuAt(core: Long, block: String, x: Float, y: Float): Long
+    /**
+     * Blocking: asks the pane's program for the menu of [ticket] (`Core.rowMenu`, #1394); `{"status":"ok","path":…,
+     * "rows":[{title,separator,disabledReason?,copyPath?}]}`, `{"status":"none"}` or `{"status":"stale"}`, or null
+     * when the core could not answer.
+     */
+    @JvmStatic external fun rowMenu(core: Long, ticket: Long): String?
+    /** Sends the [item]th row's action of the menu [ticket] once (`Core.rowMenuRun`, #1394); false, with nothing sent, for a row below 0, a separator, a disabled row or a menu that is gone. */
+    @JvmStatic external fun rowMenuRun(core: Long, ticket: Long, item: Int): Boolean
+    /** Forgets the menu [ticket] (`Core.rowMenuClose`, #1394): the view dismissed it, or fell back to its tools. */
+    @JvmStatic external fun rowMenuClose(core: Long, ticket: Long)
+    /** Whether the menu [ticket] is still its pane's (`Core.rowMenuCurrent`, #1394): its pane, cell and session are the same, also after a `none` answer. */
+    @JvmStatic external fun rowMenuCurrent(core: Long, ticket: Long): Boolean
     @JvmStatic external fun paneLink(core: Long, block: String, x: Float, y: Float): String?
     @JvmStatic external fun paneMarkLink(core: Long, block: String, x: Float, y: Float): Boolean
     @JvmStatic external fun paneUnmarkLink(core: Long, block: String)

@@ -141,6 +141,30 @@ class ShadowVeloCore {
         }
 
         /**
+         * The core's file row menu (#1394), as `VeloCore`'s calls answer it. Each hook null, the default, is a pane that
+         * takes no menu (0), a remote that did not answer, a menu that is not current, a row that does not run and nothing
+         * to close. A test that sets one puts it back.
+         */
+        @JvmStatic var rowAt: ((String, Float, Float) -> Long)? = null
+        @JvmStatic var rowFetch: ((Long) -> String?)? = null
+        @JvmStatic var rowCurrent: ((Long) -> Boolean)? = null
+        @JvmStatic var rowRun: ((Long, Int) -> Boolean)? = null
+        @JvmStatic var rowClose: ((Long) -> Unit)? = null
+
+        @JvmStatic @Implementation fun rowMenuAt(core: Long, block: String, x: Float, y: Float): Long = rowAt?.invoke(block, x, y) ?: 0L
+
+        @JvmStatic @Implementation fun rowMenu(core: Long, ticket: Long): String? =
+            rowFetch?.invoke(ticket)?.takeIf { android.os.Looper.myLooper() != android.os.Looper.getMainLooper() }
+
+        @JvmStatic @Implementation fun rowMenuRun(core: Long, ticket: Long, item: Int): Boolean = item >= 0 && (rowRun?.invoke(ticket, item) ?: false)
+
+        @JvmStatic @Implementation fun rowMenuClose(core: Long, ticket: Long) {
+            rowClose?.invoke(ticket)
+        }
+
+        @JvmStatic @Implementation fun rowMenuCurrent(core: Long, ticket: Long): Boolean = rowCurrent?.invoke(ticket) ?: false
+
+        /**
          * Each forward asked of a core since a test last cleared it (#1330): the pane it goes through, the machine the
          * request names (null for `forwardOpen`, which takes the pane's own; "" for the server's) and the port. No
          * answer is a forward that failed.

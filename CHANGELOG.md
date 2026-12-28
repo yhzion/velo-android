@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- On supported Rex servers, long-press or right-click a file or folder in the file browser to see Open, Rename and Copy Path. Opening the menu leaves the current selection in place.
+
 ## 2.60.0 - 2026-12-28
 
 ### Changed

@@ -34,9 +34,10 @@ pub const HiddenBlock = struct {
     shell: bool = true,
     unavailable: ?[]const u8 = null,
     host: ?Id = null,
+    browser: bool = false,
 
     pub fn asBlock(self: HiddenBlock) Block {
-        return .{ .id = self.id, .label = self.label, .terminal = self.terminal, .title = self.title, .owner = self.owner, .shell = self.shell, .unavailable = self.unavailable, .host = self.host };
+        return .{ .id = self.id, .label = self.label, .terminal = self.terminal, .title = self.title, .owner = self.owner, .shell = self.shell, .unavailable = self.unavailable, .host = self.host, .browser = self.browser };
     }
 
     pub fn shellApi(self: HiddenBlock) bool {
@@ -50,8 +51,9 @@ pub const HiddenBlock = struct {
 /// the server judges what is asked of it. `unavailable`: what the server says keeps the block
 /// from taking calls or input now, in words for people; null while it is available
 /// (`availabilityText`). `host`: the other host of the server the block runs on, by the server's
-/// record of it (`hosts.list`); null on the server's own machine. It alone says where a block runs
-/// (#1330): a `host_id` names a machine too, but no create takes one.
+/// (#1330): a `host_id` names a machine too, but no create takes one. `browser`: the file
+/// browser that lists a folder (#1394), the one block whose rows have a menu (`isBrowserBlock`);
+/// it is drawn as a terminal and takes no terminal method.
 pub const Block = struct {
     id: Id,
     label: []const u8,
@@ -61,6 +63,7 @@ pub const Block = struct {
     shell: bool = true,
     unavailable: ?[]const u8 = null,
     host: ?Id = null,
+    browser: bool = false,
 
     /// A terminal Velo draws whose creator is Rex's own terminal creator: what the
     /// `com.superlogical.terminal` methods, and everything the core asks them for, are for.
@@ -90,6 +93,9 @@ pub const View = struct { session: Id, label: []const u8, revision: i64, active_
 pub const Session = struct { id: Id, label: []const u8, view: ?*const View = null };
 
 pub const terminal_creator = "com.superlogical.terminal";
+/// The creator of the file browser, and the flavor of its block that lists a folder (#1394).
+const browser_creator = "com.superlogical.fs";
+const browser_flavor = "com.superlogical.fs.browser";
 
 /// Layout trees deeper than this are rejected instead of recursing without bound.
 const max_layout_depth = 64;
@@ -213,6 +219,7 @@ fn parseWindow(arena: Allocator, id: []const u8, w: json.Value) ParseError!Windo
                     .terminal = presentsTerminal(b),
                     .shell = !foreignCreator(b),
                     .unavailable = try availabilityText(arena, b),
+                    .browser = isBrowserBlock(b),
                     .layer = try arena.dupe(u8, str(get(layer, "layer_id")) orelse ""),
                     .label = try arena.dupe(u8, str(get(b, "label")) orelse ""),
                     .title = try arena.dupe(u8, str(get(b, "title")) orelse ""),
@@ -253,6 +260,7 @@ fn parseWindow(arena: Allocator, id: []const u8, w: json.Value) ParseError!Windo
                 .terminal = presentsTerminal(b),
                 .shell = !foreignCreator(b),
                 .unavailable = try availabilityText(arena, b),
+                .browser = isBrowserBlock(b),
                 .owner = try dupeOpt(arena, str(get(b, "owner"))),
                 .host = try hostRecord(arena, b),
             });
@@ -285,6 +293,15 @@ fn isTerminalCreator(b: json.Value) bool {
 fn foreignCreator(b: json.Value) bool {
     const creator = str(get(b, "creator_name")) orelse return false;
     return !std.mem.eql(u8, creator, terminal_creator);
+}
+
+/// Whether block `b` of a view is the file browser that lists a folder (#1394): Rex's file
+/// creator under its browser flavor, drawn as a terminal. Only such a block is asked for its
+/// row menu (`com.superlogical.fs.menu`): a block of that creator under another flavor, that
+/// flavor of another creator, or one that presents no terminal is not, whatever its label says.
+fn isBrowserBlock(b: json.Value) bool {
+    return std.mem.eql(u8, str(get(b, "creator_name")) orelse "", browser_creator) and
+        std.mem.eql(u8, str(get(b, "flavor")) orelse "", browser_flavor) and presentsTerminal(b);
 }
 
 /// Whether block `b` of a view is drawn as a terminal (#1220). Its `ui` lists the kinds of

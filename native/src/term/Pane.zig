@@ -3084,7 +3084,31 @@ pub const Pane = struct {
         return c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_MODE, &query) == c.GHOSTTY_SUCCESS and query.value;
     }
 
-    /// The cell under the surface point (x, y), when the program in the terminal takes the mouse:
+    /// A cell of the live screen under a surface point, with the size of the grid it is in
+    /// (#1394): a file browser's row menu is asked about the cell, and the size tells whether
+    /// the grid is still the one the gesture met.
+    pub const LiveCell = struct {
+        x: u16,
+        y: u16,
+        cols: u16,
+        rows: u16,
+
+        pub fn eql(a: LiveCell, b: LiveCell) bool {
+            return a.x == b.x and a.y == b.y and a.cols == b.cols and a.rows == b.rows;
+        }
+    };
+
+    /// The cell under the surface point (x, y) with its grid's size, whatever takes the mouse
+    /// (#1394): where a long press on a file browser's row is. Null for a point that is not
+    /// finite, in the margin or past the grid, and while the surface shows history instead of
+    /// the live bottom.
+    pub fn liveCell(self: *Pane, x: f32, y: f32) ?LiveCell {
+        self.lock.lock();
+        defer self.lock.unlock();
+        return self.liveCellLocked(x, y);
+    }
+
+    /// The cell under the surface point (x, y) when the program in the terminal takes the mouse:
     /// a tap there is its click. Null in the margin, when the program does not take the mouse,
     /// and while the surface shows history instead of the live bottom.
     pub fn mouseCell(self: *Pane, x: f32, y: f32) ?struct { x: u16, y: u16 } {
@@ -3092,9 +3116,18 @@ pub const Pane = struct {
         defer self.lock.unlock();
         var mouse = false;
         _ = c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING, &mouse);
-        if (!mouse or !std.math.isFinite(x) or !std.math.isFinite(y)) return null;
-        // The program counts rows from the live bottom of the screen. Scrolled back, the rows on
-        // the surface are older ones, and a click would land on the wrong row.
+        if (!mouse) return null;
+        const cell = self.liveCellLocked(x, y) orelse return null;
+        return .{ .x = cell.x, .y = cell.y };
+    }
+
+    /// The cell under the surface point (x, y), with the grid's size, while the surface shows
+    /// the live bottom of the screen. Null for a point that is not finite, in the margin or past
+    /// the grid, and scrolled back: the program counts rows from the live bottom of the screen,
+    /// so the rows on the surface are older ones then, and a click would land on the wrong row.
+    /// Caller holds the lock.
+    fn liveCellLocked(self: *Pane, x: f32, y: f32) ?LiveCell {
+        if (!std.math.isFinite(x) or !std.math.isFinite(y)) return null;
         var scroll: c.GhosttyTerminalScrollbar = .{};
         if (c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &scroll) == c.GHOSTTY_SUCCESS and
             scroll.offset + scroll.len < scroll.total) return null;
@@ -3105,7 +3138,7 @@ pub const Pane = struct {
         const cols: f32 = @floatFromInt(self.termU16(c.GHOSTTY_TERMINAL_DATA_COLS));
         const rows: f32 = @floatFromInt(self.termU16(c.GHOSTTY_TERMINAL_DATA_ROWS));
         if (col < 0 or col >= cols or row < 0 or row >= rows) return null;
-        return .{ .x = @intFromFloat(col), .y = @intFromFloat(row) };
+        return .{ .x = @intFromFloat(col), .y = @intFromFloat(row), .cols = @intFromFloat(cols), .rows = @intFromFloat(rows) };
     }
 
     /// Called by the renderer with the lock held, for an image the frame draws over the cells at

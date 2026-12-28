@@ -656,6 +656,8 @@ private fun PaneCard(
     // terminal, its scroll and its keys stay as they were.
     var viewer by remember(conn, block) { mutableStateOf<TerminalImage?>(null) }
     viewer?.let { image -> TerminalImageViewer(conn, block, image) { viewer = null } }
+    // The menu of a row in a file browser the pane shows (#1394); null while none does.
+    var rowMenu by remember(conn, block) { mutableStateOf<RowMenuShown?>(null) }
     // The Pane board names a tab's panes pane-1, pane-2, … in layout order; a preview in the overview is no pane of the screen.
     val number = tabBlocks(window).indexOf(block) + 1
     // A preview of the overview is a still while the row moves ([PaneStill]); a pane of the workspace never is.
@@ -710,6 +712,9 @@ private fun PaneCard(
                     if (unavailable == null) input.focusAfterPaneTap(focused, tapOpensKeyboard)
                 }
                 v.onShortTap = fullScreenTap.takeUnless { preview || unavailable != null }
+                // The menu of a row in a file browser the pane shows (#1394). A preview or a pane the server says takes no
+                // input opens none.
+                v.onRowMenu = if (preview || unavailable != null) null else { menu -> rowMenu = menu }
                 // An image the program drew, tapped or chosen from the text tools (#1274). A preview or a pane the server says
                 // takes no input now opens none.
                 v.onImage = if (preview || unavailable != null) null else { image -> viewer = image }
@@ -767,6 +772,7 @@ private fun PaneCard(
         if (!preview && paneSearch != null) {
             PaneSearchOverlay(paneSearch, conn, block, paneLabel(tabBlocks(window), block) ?: "Pane", Modifier.align(Alignment.TopCenter))
         }
+        RowMenuOverlay(rowMenu)
     }
 }
 

@@ -32474,3 +32474,478 @@ test "Core: a split asked for while a new tab is on its way takes what is typed 
     try testing.expectEqualStrings("two", try typedInto(core, a, "block:n"));
     try testing.expectEqualStrings("", try typedInto(core, a, "block:x"));
 }
+
+// ------------------------------------------- file browser row menu (#1394)
+
+const fs_block = "block:fs";
+const fs_creator = "com.superlogical.fs";
+const fs_flavor = "com.superlogical.fs.browser";
+/// The file browser's own menu method; a server without it refuses with `method_not_found`.
+const menu_method = "com.superlogical.fs.menu";
+const client_action = "client.action";
+const menu_path = "/work/home/work/zeta.txt";
+const menu_rename_row = "{\"title\":\"Rename\",\"action\":\"rename\",\"args\":{\"path\":\"" ++ menu_path ++ "\"}}";
+const menu_copy_row = "{\"title\":\"Copy Path\",\"action\":\"copy_path\",\"args\":{\"path\":\"" ++ menu_path ++ "\"}}";
+/// The answer of the menu method on a file: Open, Rename, a separator, then Copy Path.
+const menu_reply = "{\"items\":[{\"title\":\"Open\",\"action\":\"open_entry\",\"args\":{\"path\":\"" ++ menu_path ++ "\"}}," ++ menu_rename_row ++ ",{\"separator\":true}," ++ menu_copy_row ++ "]}";
+/// [menu_reply] whose Open row the server marks disabled, by an empty reason.
+const menu_reply_disabled = "{\"items\":[{\"title\":\"Open\",\"action\":\"open_entry\",\"args\":{\"path\":\"" ++ menu_path ++ "\"},\"disabled_reason\":\"\"}," ++ menu_rename_row ++ ",{\"separator\":true}," ++ menu_copy_row ++ "]}";
+/// A menu whose only action is named as the client sends it, not as the server lists it.
+const menu_reply_qualified = "{\"items\":[{\"title\":\"Delete\",\"action\":\"com.superlogical.fs.delete\",\"args\":{\"path\":\"/x\"}}]}";
+
+/// The file browser block `block:fs` of a view: creator `com.superlogical.fs`, flavor
+/// `com.superlogical.fs.browser`, a terminal ui, owned by `owner`, then the members `extra`.
+fn fsBlockJson(buf: []u8, owner: []const u8, extra: []const u8) ![]const u8 {
+    return std.fmt.bufPrint(buf, "{{\"block_id\":\"" ++ fs_block ++ "\",\"creator_name\":\"" ++ fs_creator ++ "\",\"flavor\":\"" ++ fs_flavor ++ "\",\"ui\":[\"terminal\"],\"owner\":\"{s}\"{s}}}", .{ owner, extra });
+}
+
+/// A `session.view` of `session:a` whose active window is `active`, where `window:w` holds the one
+/// block `block` of `blocks`, its member list, beside a window of the terminal `block:o`.
+fn browserView(buf: []u8, revision: u32, active: []const u8, block: []const u8, blocks: []const u8) ![]const u8 {
+    return std.fmt.bufPrint(buf,
+        \\{{"session_id":"session:a","label":"a","revision":{d},"active_window_id":"{s}","windows":[
+        \\{{"window_id":"window:w","label":"w","focused_block_id":"{s}","layers":[{{"layer_id":"layer:l",
+        \\"kind":"tiled","bounds":[0,0,1,1],"layout":{{"rect":[0,0,1,1],"block_id":"{s}"}},
+        \\"blocks":[{s}]}}]}},
+        \\{{"window_id":"window:o","label":"o","focused_block_id":"block:o","layers":[{{"layer_id":"layer:o",
+        \\"kind":"tiled","bounds":[0,0,1,1],"layout":{{"rect":[0,0,1,1],"block_id":"block:o"}},
+        \\"blocks":[{{"block_id":"block:o","creator_name":"com.superlogical.terminal"}}]}}]}}]}}
+    , .{ revision, active, block, block, blocks });
+}
+
+/// A bootstrapped core that is `client:me` at revision 18, attached to `session:a`, whose view
+/// holds the file browser `block:fs` owned by `owner` with the members `extra`. Its font is
+/// 13 px, with a cell of 8 x 16 px.
+fn withBrowserView(recorder: *Recorder, owner: []const u8, extra: []const u8) !*Core {
+    const core = try bootstrapped(recorder);
+    errdefer core.destroy();
+    try receiveFmt(core, "{{\"type\":\"welcome\",\"protocol\":\"rex.control.v1\",\"client\":{{\"id\":\"" ++ me ++ "\",\"reconnect_token\":\"\"}},\"api_revision\":18}}", .{});
+    const id = try shownAttachId(core);
+    var block: [512]u8 = undefined;
+    var buf: [2048]u8 = undefined;
+    const view = try browserView(&buf, 1, "window:w", fs_block, try fsBlockJson(&block, owner, extra));
+    try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{{\"client_id\":\"" ++ me ++ "\",\"view\":{s}}}}}", .{ id, view });
+    return core;
+}
+
+/// The browser pane 24 rows high with a live stream, drawn as the shown pane: `size.shown`,
+/// the one thing a fresh entry lacks. Who owns it stays as the view said.
+fn liveBrowser(core: *Core) void {
+    const entry = core.entries.get(fs_block).?;
+    core.lock.lock();
+    entry.pane.surface_h = 24 * 16;
+    entry.size.shown = true;
+    core.lock.unlock();
+    if (entry.stream) |stream| stream.live_snapshot.store(true, .release);
+}
+
+/// `Core.rowMenuAt` at the middle of cell (col, row) of `block`'s pane.
+fn menuAtCell(core: *Core, block: []const u8, col: f32, row: f32) u64 {
+    const entry = core.entries.get(block) orelse return 0;
+    core.lock.lock();
+    const cs = entry.pane.cellSizeLocked();
+    const origin = entry.pane.originLocked();
+    core.lock.unlock();
+    return core.rowMenuAt(block, origin.x + (col + 0.5) * @as(f32, @floatFromInt(cs.w)), origin.y + (row + 0.5) * @as(f32, @floatFromInt(cs.h)));
+}
+
+/// Calls `Core.rowMenu` for `ticket` on its thread, keeping the answer or the error.
+const MenuWorker = struct {
+    ticket: u64,
+    answer: ?[]u8 = null,
+    err: ?anyerror = null,
+    fn ask(w: *MenuWorker, core: *Core) void {
+        if (core.rowMenu(testing.allocator, w.ticket)) |got| w.answer = got else |err| w.err = err;
+    }
+};
+
+/// Runs `Core.rowMenu` for `ticket` on another thread and answers the one request it waits for
+/// with `reply`, or refuses it with `method_not_found` for null. The core's answer, which the
+/// caller frees.
+fn askMenu(core: *Core, ticket: u64, reply: ?[]const u8) ![]u8 {
+    var worker: MenuWorker = .{ .ticket = ticket };
+    {
+        const t = try std.Thread.spawn(.{}, MenuWorker.ask, .{ &worker, core });
+        defer t.join();
+        const asked = try waitAsk(core, menu_method);
+        if (reply) |payload| try answer(core, asked, payload) else try answerError(core, asked, "method_not_found");
+    }
+    try testing.expectEqual(@as(?anyerror, null), worker.err);
+    try testing.expect((try pendingId(core, .ask)) == null);
+    return worker.answer orelse error.NoAnswer;
+}
+
+/// Captures a row menu at cell (1, 7) of the browser pane, which sends nothing, and answers its
+/// one request with `reply` as [askMenu] does: the ticket and the core's answer, which the caller
+/// frees.
+fn openMenu(core: *Core, reply: ?[]const u8) !struct { ticket: u64, answer: []u8 } {
+    const ticket = menuAtCell(core, fs_block, 1, 7);
+    try testing.expect(ticket != 0);
+    try testing.expect(core.rowMenuCurrent(ticket));
+    const before = queued(core, menu_method);
+    const text = try askMenu(core, ticket, reply);
+    errdefer testing.allocator.free(text);
+    // Exactly one menu was asked for, over what earlier menus of this core left.
+    try testing.expectEqual(before + 1, queued(core, menu_method));
+    return .{ .ticket = ticket, .answer = text };
+}
+
+/// The core's row menu answer `text` as JSON in `arena`, its `status` checked to be `status`.
+fn menuAnswer(arena: std.mem.Allocator, text: []const u8, status: []const u8) !std.json.Value {
+    const value = try std.json.parseFromSliceLeaky(std.json.Value, arena, text, .{ .allocate = .alloc_always });
+    try testing.expectEqualStrings(status, model.str(model.get(value, "status")) orelse return error.NoStatus);
+    return value;
+}
+
+/// The string member `name` of `value`: null when it is absent or null.
+fn memberText(value: std.json.Value, name: []const u8) ?[]const u8 {
+    const member = model.get(value, name) orelse return null;
+    return if (member == .null) null else model.str(member);
+}
+
+/// Whether the boolean member `name` of `value` is true.
+fn memberTrue(value: std.json.Value, name: []const u8) bool {
+    const member = model.get(value, name) orelse return false;
+    return member == .bool and member.bool;
+}
+
+test "Core: a row menu of a file browser pane is asked for once at the tapped cell, and its answer carries display rows alone (#1394)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withBrowserView(&recorder, me, "");
+    defer core.destroy();
+    liveBrowser(core);
+    const events = queued(core, protocol.methods.blockEvent);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+
+    // The gesture captures a ticket and sends nothing: no menu is asked for, nothing runs.
+    const ticket = menuAtCell(core, fs_block, 1, 7);
+    try testing.expect(ticket != 0);
+    try testing.expect(core.rowMenuCurrent(ticket));
+    try testing.expectEqual(@as(usize, 0), queued(core, menu_method));
+    try testing.expectEqual(@as(usize, 0), queued(core, client_action));
+
+    // The one request names the session, the block and the nested cell, and nothing at the top.
+    const text = try askMenu(core, ticket, menu_reply);
+    defer testing.allocator.free(text);
+    const request = try lastQueued(core, menu_method);
+    defer testing.allocator.free(request);
+    try testing.expect(std.mem.find(u8, request, "\"payload\":{\"session_id\":\"session:a\",\"block_id\":\"" ++ fs_block ++ "\",\"args\":{\"at\":{\"x\":1,\"y\":7}}}") != null);
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, request, "\"at\":"));
+    try testing.expectEqual(@as(usize, 1), queued(core, menu_method));
+
+    // The answer is display data: the target's path, four rows in the server's order, the
+    // separator third and Copy Path last; no action name or argument crosses with them.
+    const value = try menuAnswer(arena.allocator(), text, "ok");
+    try testing.expectEqualStrings(menu_path, model.str(model.get(value, "path")) orelse "");
+    const rows = (model.get(value, "rows") orelse return error.NoRows).array.items;
+    try testing.expectEqual(@as(usize, 4), rows.len);
+    for (rows, [_][]const u8{ "Open", "Rename", "", "Copy Path" }) |row, title| {
+        try testing.expectEqualStrings(title, model.str(model.get(row, "title")) orelse "");
+        try testing.expect(model.get(row, "action") == null);
+        try testing.expect(model.get(row, "args") == null);
+        try testing.expect(memberText(row, "disabledReason") == null);
+    }
+    try testing.expect(memberTrue(rows[2], "separator"));
+    try testing.expect(!memberTrue(rows[0], "separator"));
+    try testing.expect(memberTrue(rows[3], "copyPath"));
+    try testing.expect(!memberTrue(rows[1], "copyPath"));
+    try testing.expect(core.rowMenuCurrent(ticket));
+
+    // A shown menu is read no more: its ticket again is stale, with nothing sent, and the answer
+    // alone ran nothing.
+    const again = try core.rowMenu(testing.allocator, ticket);
+    defer testing.allocator.free(again);
+    _ = try menuAnswer(arena.allocator(), again, "stale");
+    try testing.expectEqual(@as(usize, 1), queued(core, menu_method));
+    try testing.expectEqual(@as(usize, 0), queued(core, client_action));
+    try testing.expectEqual(events, queued(core, protocol.methods.blockEvent));
+    core.rowMenuClose(ticket);
+}
+
+test "Core: a row menu runs the chosen action once by name and path, and a disabled, separator or missing row runs nothing (#1394)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withBrowserView(&recorder, me, "");
+    defer core.destroy();
+    liveBrowser(core);
+    const events = queued(core, protocol.methods.blockEvent);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const shown = try openMenu(core, menu_reply);
+    defer testing.allocator.free(shown.answer);
+    _ = try menuAnswer(arena.allocator(), shown.answer, "ok");
+
+    // Rename, the second row: one client.action for the captured session, block and path, with
+    // no key, click or size step beside it. The run spends the ticket: a second run is false.
+    try testing.expect(core.rowMenuRun(shown.ticket, 1));
+    try testing.expectEqual(@as(usize, 1), queued(core, client_action));
+    const action_request = try lastQueued(core, client_action);
+    defer testing.allocator.free(action_request);
+    for ([_][]const u8{
+        "\"session_id\":\"session:a\"",
+        "\"block_id\":\"" ++ fs_block ++ "\"",
+        "\"action\":\"com.superlogical.fs.rename\"",
+        "\"args\":{\"path\":\"" ++ menu_path ++ "\"}",
+    }) |part| try testing.expect(std.mem.find(u8, action_request, part) != null);
+    try testing.expect(!core.rowMenuRun(shown.ticket, 1));
+    try testing.expect(!core.rowMenuCurrent(shown.ticket));
+    try testing.expectEqual(@as(usize, 1), queued(core, client_action));
+    try testing.expectEqual(events, queued(core, protocol.methods.blockEvent));
+    try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.terminalWrite));
+    try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.terminalResize));
+
+    // A row the server disables is shown disabled, and it, the separator and rows that are not
+    // shown run nothing and keep the menu; a row that is shown still runs, once.
+    const disabled = try openMenu(core, menu_reply_disabled);
+    defer testing.allocator.free(disabled.answer);
+    const value = try menuAnswer(arena.allocator(), disabled.answer, "ok");
+    const rows = (model.get(value, "rows") orelse return error.NoRows).array.items;
+    try testing.expectEqual(@as(usize, 4), rows.len);
+    try testing.expect(memberText(rows[0], "disabledReason") != null);
+    try testing.expect(memberText(rows[1], "disabledReason") == null);
+    for ([_]u32{ 0, 2, 4, std.math.maxInt(u32) }) |item| try testing.expect(!core.rowMenuRun(disabled.ticket, item));
+    try testing.expect(core.rowMenuCurrent(disabled.ticket));
+    try testing.expectEqual(@as(usize, 1), queued(core, client_action));
+    try testing.expect(core.rowMenuRun(disabled.ticket, 1));
+    try testing.expectEqual(@as(usize, 2), queued(core, client_action));
+}
+
+test "Core: a row menu is captured only on a live owned file browser cell of the active window, and asking for nothing captures nothing (#1394)" {
+    // A browser another device sized, or whose take is on its way, gets no menu until owned.
+    {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try withBrowserView(&recorder, "client:other", "");
+        defer core.destroy();
+        liveBrowser(core);
+        try testing.expectEqual(@as(u64, 0), menuAtCell(core, fs_block, 1, 7));
+        core.lock.lock();
+        core.entries.get(fs_block).?.size.owned = true;
+        core.entries.get(fs_block).?.size.take_inflight = true;
+        core.lock.unlock();
+        try testing.expectEqual(@as(u64, 0), menuAtCell(core, fs_block, 1, 7));
+        core.lock.lock();
+        core.entries.get(fs_block).?.size.take_inflight = false;
+        core.lock.unlock();
+        try testing.expect(menuAtCell(core, fs_block, 1, 7) != 0);
+        try testing.expectEqual(@as(usize, 0), queued(core, menu_method));
+    }
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withBrowserView(&recorder, me, "");
+    defer core.destroy();
+    liveBrowser(core);
+    const events = queued(core, protocol.methods.blockEvent);
+    const entry = core.entries.get(fs_block).?;
+
+    // A held picture, a watched pane and a minimized preview take no menu; each alone.
+    entry.stream.?.live_snapshot.store(false, .release);
+    try testing.expectEqual(@as(u64, 0), menuAtCell(core, fs_block, 1, 7));
+    entry.stream.?.live_snapshot.store(true, .release);
+    try testing.expect(menuAtCell(core, fs_block, 1, 7) != 0);
+    core.lock.lock();
+    entry.watched = true;
+    core.lock.unlock();
+    try testing.expectEqual(@as(u64, 0), menuAtCell(core, fs_block, 1, 7));
+    core.lock.lock();
+    entry.watched = false;
+    entry.minimized_preview = true;
+    core.lock.unlock();
+    try testing.expectEqual(@as(u64, 0), menuAtCell(core, fs_block, 1, 7));
+    core.lock.lock();
+    entry.minimized_preview = false;
+    core.lock.unlock();
+
+    // Another creator's terminal, an unknown block, the margin and a row beyond the grid.
+    try testing.expectEqual(@as(u64, 0), menuAtCell(core, "block:o", 1, 7));
+    try testing.expectEqual(@as(u64, 0), core.rowMenuAt("block:none", 12, 120));
+    try testing.expectEqual(@as(u64, 0), menuAtCell(core, fs_block, -50, 7));
+    try testing.expectEqual(@as(u64, 0), menuAtCell(core, fs_block, 1, 30));
+    try testing.expect(menuAtCell(core, fs_block, 1, 7) != 0);
+    try testing.expectEqual(@as(usize, 0), queued(core, menu_method));
+    try testing.expectEqual(@as(usize, 0), queued(core, client_action));
+    try testing.expectEqual(events, queued(core, protocol.methods.blockEvent));
+
+    // A block the server says takes no input now.
+    const down = try withBrowserView(&recorder, me, ",\"availability\":{\"state\":\"starting\"}");
+    defer down.destroy();
+    liveBrowser(down);
+    try testing.expectEqual(@as(u64, 0), menuAtCell(down, fs_block, 1, 7));
+    try testing.expectEqual(@as(usize, 0), queued(down, menu_method));
+}
+
+/// The server announces revision `revision` of `session:a` and answers the view request it
+/// causes with `view`.
+fn viewBecomes(core: *Core, revision: u32, view: []const u8) !void {
+    var buf: [64]u8 = undefined;
+    try sessionEvent(core, "session:a", "session_view_changed", try std.fmt.bufPrint(&buf, "{{\"revision\":{d}}}", .{revision}));
+    try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{s}}}", .{ (try pendingId(core, .view)) orelse return error.NoViewRequest, view });
+}
+
+test "Core: a row menu ticket goes stale with a newer gesture, a close, a resize, its owner, its window, its pane's serial or the link (#1394)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withBrowserView(&recorder, me, "");
+    defer core.destroy();
+    liveBrowser(core);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const entry = core.entries.get(fs_block).?;
+
+    // A newer gesture while the first menu asks: the first ticket reads stale at once, the
+    // request is not made twice, and the first's late answer is stale, never the second's menu.
+    const first = menuAtCell(core, fs_block, 1, 7);
+    var second: u64 = 0;
+    var worker: MenuWorker = .{ .ticket = first };
+    {
+        const t = try std.Thread.spawn(.{}, MenuWorker.ask, .{ &worker, core });
+        defer t.join();
+        const asked = try waitAsk(core, menu_method);
+        const again = try core.rowMenu(testing.allocator, first);
+        defer testing.allocator.free(again);
+        _ = try menuAnswer(arena.allocator(), again, "stale");
+        second = menuAtCell(core, fs_block, 1, 7);
+        try testing.expect(second != 0 and second != first);
+        try testing.expectEqual(@as(usize, 1), queued(core, menu_method));
+        try answer(core, asked, menu_reply);
+    }
+    try testing.expectEqual(@as(?anyerror, null), worker.err);
+    const late = worker.answer orelse return error.NoAnswer;
+    defer testing.allocator.free(late);
+    _ = try menuAnswer(arena.allocator(), late, "stale");
+    try testing.expect(!core.rowMenuCurrent(first));
+    try testing.expect(!core.rowMenuRun(first, 1));
+    try testing.expect(core.rowMenuCurrent(second));
+    try testing.expectEqual(@as(usize, 0), queued(core, client_action));
+
+    // A close while the second asks: its late answer is stale too, and nothing stays pending.
+    var closing: MenuWorker = .{ .ticket = second };
+    {
+        const t = try std.Thread.spawn(.{}, MenuWorker.ask, .{ &closing, core });
+        defer t.join();
+        const asked = try waitAsk(core, menu_method);
+        core.rowMenuClose(second);
+        try answer(core, asked, menu_reply);
+    }
+    try testing.expectEqual(@as(?anyerror, null), closing.err);
+    const closed = closing.answer orelse return error.NoAnswer;
+    defer testing.allocator.free(closed);
+    _ = try menuAnswer(arena.allocator(), closed, "stale");
+    try testing.expect(!core.rowMenuCurrent(second));
+    try testing.expect((try pendingId(core, .ask)) == null);
+    try testing.expectEqual(@as(usize, 2), queued(core, menu_method));
+
+    // Each change alone makes a live ticket stale, whose click then runs nothing.
+    const resized = menuAtCell(core, fs_block, 1, 7);
+    try testing.expect(resized != 0 and core.rowMenuCurrent(resized));
+    core.lock.lock();
+    entry.pane.setFontSizePx(10);
+    core.lock.unlock();
+    try testing.expect(!core.rowMenuCurrent(resized));
+    try testing.expect(!core.rowMenuRun(resized, 1));
+    core.lock.lock();
+    entry.pane.setFontSizePx(13);
+    core.lock.unlock();
+    try testing.expect(menuAtCell(core, fs_block, 1, 7) != 0);
+
+    // A menu shown, then the ownership lost: its ticket is stale, so a click dispatches
+    // nothing and a new gesture captures nothing, until the pane is owned again.
+    const lost = try openMenu(core, menu_reply);
+    defer testing.allocator.free(lost.answer);
+    _ = try menuAnswer(arena.allocator(), lost.answer, "ok");
+    try testing.expect(core.rowMenuCurrent(lost.ticket));
+    core.lock.lock();
+    entry.size.owned = false;
+    core.lock.unlock();
+    try testing.expect(!core.rowMenuCurrent(lost.ticket));
+    try testing.expect(!core.rowMenuRun(lost.ticket, 1));
+    try testing.expectEqual(@as(usize, 0), queued(core, client_action));
+    try testing.expectEqual(@as(u64, 0), menuAtCell(core, fs_block, 1, 7));
+    core.lock.lock();
+    entry.size.owned = true;
+    core.lock.unlock();
+    core.rowMenuClose(lost.ticket);
+
+    // A close keeps a menu whose ticket is not the one closed; its own close frees it.
+    const kept = menuAtCell(core, fs_block, 1, 7);
+    try testing.expect(kept != 0);
+    core.rowMenuClose(kept + 1);
+    try testing.expect(core.rowMenuCurrent(kept));
+    core.rowMenuClose(kept);
+    try testing.expect(!core.rowMenuCurrent(kept));
+    try testing.expect(!core.rowMenuRun(kept, 1));
+
+    // Another window of the session active.
+    const elsewhere = menuAtCell(core, fs_block, 1, 7);
+    try testing.expect(elsewhere != 0);
+    var block: [512]u8 = undefined;
+    var buf: [2048]u8 = undefined;
+    try viewBecomes(core, 2, try browserView(&buf, 2, "window:o", fs_block, try fsBlockJson(&block, me, "")));
+    try testing.expect(!core.rowMenuCurrent(elsewhere));
+    try testing.expectEqual(@as(u64, 0), menuAtCell(core, fs_block, 1, 7));
+    try viewBecomes(core, 3, try browserView(&buf, 3, "window:w", fs_block, try fsBlockJson(&block, me, "")));
+    liveBrowser(core);
+    try testing.expect(menuAtCell(core, fs_block, 1, 7) != 0);
+
+    // The same block id once its pane was made again: the browser goes, and comes back.
+    const replaced = menuAtCell(core, fs_block, 1, 7);
+    try testing.expect(replaced != 0);
+    try viewBecomes(core, 4, try browserView(&buf, 4, "window:w", "block:t2", "{\"block_id\":\"block:t2\",\"creator_name\":\"com.superlogical.terminal\"}"));
+    try viewBecomes(core, 5, try browserView(&buf, 5, "window:w", fs_block, try fsBlockJson(&block, me, "")));
+    liveBrowser(core);
+    try testing.expect(!core.rowMenuCurrent(replaced));
+    try testing.expect(menuAtCell(core, fs_block, 1, 7) != 0);
+
+    // A new link.
+    const linked = menuAtCell(core, fs_block, 1, 7);
+    try testing.expect(linked != 0);
+    core.lock.lock();
+    core.epoch += 1;
+    core.lock.unlock();
+    try testing.expect(!core.rowMenuCurrent(linked));
+    try testing.expect(!core.rowMenuRun(linked, 1));
+    try testing.expectEqual(@as(usize, 3), queued(core, menu_method));
+    try testing.expectEqual(@as(usize, 0), queued(core, client_action));
+
+    // No ticket is current, runs nothing, and reads stale without a request.
+    try testing.expect(!core.rowMenuCurrent(0));
+    try testing.expect(!core.rowMenuRun(0, 0));
+    core.rowMenuClose(0);
+    const no_ticket = try core.rowMenu(testing.allocator, 0);
+    defer testing.allocator.free(no_ticket);
+    _ = try menuAnswer(arena.allocator(), no_ticket, "stale");
+    try testing.expectEqual(@as(usize, 3), queued(core, menu_method));
+}
+
+test "Core: a file browser whose server refuses the menu method, or whose menu has no allowed action, answers none, and the ticket stays current until closed (#1394)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withBrowserView(&recorder, me, "");
+    defer core.destroy();
+    liveBrowser(core);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+
+    // A server before the method: method_not_found, 404. The answer is none, not stale, so the
+    // caller keeps its ordinary tools for the cell; the ticket stays current until closed.
+    const refused = try openMenu(core, null);
+    defer testing.allocator.free(refused.answer);
+    _ = try menuAnswer(arena.allocator(), refused.answer, "none");
+    try testing.expect(core.rowMenuCurrent(refused.ticket));
+    try testing.expect(!core.rowMenuRun(refused.ticket, 0));
+    try testing.expectEqual(@as(usize, 0), queued(core, client_action));
+    core.rowMenuClose(refused.ticket);
+    try testing.expect(!core.rowMenuCurrent(refused.ticket));
+
+    // A menu whose every action is dropped shows none, and nothing runs.
+    const qualified = try openMenu(core, menu_reply_qualified);
+    defer testing.allocator.free(qualified.answer);
+    _ = try menuAnswer(arena.allocator(), qualified.answer, "none");
+    try testing.expect(core.rowMenuCurrent(qualified.ticket));
+    for ([_]u32{ 0, 1 }) |item| try testing.expect(!core.rowMenuRun(qualified.ticket, item));
+    try testing.expectEqual(@as(usize, 2), queued(core, menu_method));
+    try testing.expectEqual(@as(usize, 0), queued(core, client_action));
+    core.rowMenuClose(qualified.ticket);
+}

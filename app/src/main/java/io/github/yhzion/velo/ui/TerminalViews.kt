@@ -35,6 +35,8 @@ import kotlin.math.roundToInt
  * Its selection and adjustable grips belong to this view, never the pane menu.
  * A tap on an image the program drew opens the viewer ([TerminalImageViewer]) over the pane, and a long press on one
  * offers to view it; a link under the same cells wins.
+ * A long press or a secondary click on a row of a file browser the pane shows asks for that row's own menu (#1394,
+ * [PaneRowMenu]) in place of the word and the text tools; the answer is the server's, and a stale one does nothing.
  * Bound for its whole life to the core it was made for ([conn]): its blocks belong to that
  * core, so its surface teardown goes there even after another host is shown.
  * A [floating] pane's surface is stacked above the docked panes' surfaces. Surfaces of one window
@@ -98,6 +100,8 @@ class PaneSurfaceView(
     var haptics: Boolean = true
     var onTap: () -> Unit = {}
     internal var onShortTap: (() -> Unit)? = null
+    /** The menu of a row in a file browser the pane shows is shown (#1394, [PaneRowMenu]), or goes with null; null where none opens: a preview, a pane that takes no input. */
+    internal var onRowMenu: ((RowMenuShown?) -> Unit)? = null
     internal var onSelectionChanged: ((Boolean) -> Unit)? = null
     private var pendingShortTap = false
     /** Where a run of tap gestures is counted ([TapGestureInput]); null for a view that makes none. */
@@ -208,6 +212,7 @@ class PaneSurfaceView(
     /** The surface went away with the app (screen off, another app in front), not with the pane. */
     private var away = false
     private val selection = PaneSelection(this, conn)
+    private val rowMenu = PaneRowMenu(this, conn, { x, y -> selection.open(x, y) }, { x, y -> selection.menu(x, y) })
     private enum class FingerMode { Normal, Word, Grip, Pointer, Ignored }
     private var fingerMode = FingerMode.Ignored
     private var surfaceW = 0
@@ -472,6 +477,7 @@ class PaneSurfaceView(
         fingerMode = FingerMode.Ignored
         cancelDetector()
         stopEdgeScroll()
+        rowMenu.drop()
         selection.close()
     }
 
@@ -622,9 +628,12 @@ class PaneSurfaceView(
             useFinger()
             fingerMode = FingerMode.Word
             if (haptics) performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-            // A long press on an image offers to view it, not the word under it; anywhere else it selects that word.
+            // A long press on an image offers to view it, not the word under it. A row of a file browser gets its own menu
+            // (#1394) where no word is chosen: it comes with the server's answer, or the word is selected then.
             val onAnImage = onImage != null && !selection.active && conn.imageAt(block, e.x, e.y) != null
-            if (onAnImage) selection.menu(e.x, e.y) else selection.open(e.x, e.y)
+            val text = selection.active || conn.hasSelection(block)
+            if (onAnImage) selection.menu(e.x, e.y)
+            else if (text || !rowMenu.ask(e.x, e.y, RowMenuFallback.Word)) selection.open(e.x, e.y)
         }
     }
     /** Its touch slop is in px at the density it was made with: a new display size makes it again. */
@@ -646,7 +655,7 @@ class PaneSurfaceView(
         gestures = GestureDetector(context, gestureListener)
     }
 
-    /** A secondary click: the text tools at the pointer, over the selection as it is. The program gets nothing. */
+    /** A secondary click: the text tools at the pointer, over the selection as it is, or the menu of a file browser's row (#1394). The program gets nothing. */
     private fun pointerMenu(event: MotionEvent): Boolean {
         onFinger()
         stopFling()
@@ -654,7 +663,9 @@ class PaneSurfaceView(
         releaseLink()
         clicks.reset()
         fingerMode = FingerMode.Ignored
-        selection.menu(event.x, event.y)
+        // Over a selection, or where the row has no menu of its own (#1394), the text tools stand here as before.
+        if (selection.active || conn.hasSelection(block) || (onImage != null && conn.imageAt(block, event.x, event.y) != null) ||
+            !rowMenu.ask(event.x, event.y, RowMenuFallback.Tools)) selection.menu(event.x, event.y)
         return true
     }
 
@@ -743,6 +754,15 @@ class PaneSurfaceView(
             return true
         }
         if (fingerMode == FingerMode.Ignored && event.actionMasked != MotionEvent.ACTION_DOWN) return true
+        // A press while the pane's row menu is up only closes it (#1394): no tap, click, selection or menu comes of it.
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && rowMenu.open) {
+            clicks.reset()
+            rowMenu.drop()
+            dropFinger()
+            return true
+        }
+        // A press drops an ask still awaited, whatever button made it.
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && !isTwoFingerSwipe(event)) rowMenu.drop()
         if (event.actionMasked == MotionEvent.ACTION_DOWN && !isTwoFingerSwipe(event)) when (pointerButton(event)) {
             PointerButton.Secondary -> return pointerMenu(event)
             // A press on a grip moves it, as a finger's does.
@@ -830,6 +850,8 @@ class PaneSurfaceView(
         val dx = if (turned == 0f) 0f else -turned
         if (dx == 0f && dy == 0f) return false
         if (fingerMode == FingerMode.Word || fingerMode == FingerMode.Grip || fingerMode == FingerMode.Pointer) return true
+        // A row menu waiting or up belongs to where the pointer was (#1394): the scroll ends it.
+        rowMenu.drop()
         stopFling()
         selection.close()
         taps?.cancel()

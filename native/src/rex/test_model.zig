@@ -2592,6 +2592,56 @@ test "parseView: a block is drawn as a terminal when its ui names one, and takes
     try testing.expect(muted.unavailable == null);
 }
 
+/// A view whose drawn layer holds the one block a row menu is asked of, and those it is not
+/// (#1394): the file creator's browser `block:b`, under its browser flavor, `ui` naming a kind
+/// Velo does not know before `terminal`; `block:o`, that creator's block under its other flavor;
+/// `block:s`, the short form of the flavor; `block:f`, no flavor at all; `block:u`, the browser
+/// flavor with no `ui`; `block:n`, the browser flavor whose `ui` is empty; `block:c`, the browser
+/// flavor of a creator one letter off; `block:l`, a terminal of Rex's own creator that is only
+/// labeled a browser; and Rex's own `block:t`. In a minimized layer, the browser `block:h` and
+/// the browser flavor `block:m`, whose `ui` names no terminal.
+const view_with_browsers =
+    \\{"session_id":"session:a","label":"a","revision":3,"active_window_id":"window:w","windows":[
+    \\{"window_id":"window:w","label":"w","focused_block_id":"block:b","layers":[
+    \\{"layer_id":"layer:l","kind":"tiled","bounds":[0,0,1,1],"layout":{"rect":[0,0,1,1],"block_id":"block:b"},"blocks":[
+    \\{"block_id":"block:b","creator_name":"com.superlogical.fs","flavor":"com.superlogical.fs.browser","label":"browser","ui":["map","terminal"]},
+    \\{"block_id":"block:o","creator_name":"com.superlogical.fs","flavor":"com.superlogical.fs.fs","label":"browser","ui":["terminal"]},
+    \\{"block_id":"block:s","creator_name":"com.superlogical.fs","flavor":"fs.browser","label":"browser","ui":["terminal"]},
+    \\{"block_id":"block:f","creator_name":"com.superlogical.fs","label":"browser","ui":["terminal"]},
+    \\{"block_id":"block:u","creator_name":"com.superlogical.fs","flavor":"com.superlogical.fs.browser","label":"browser"},
+    \\{"block_id":"block:n","creator_name":"com.superlogical.fs","flavor":"com.superlogical.fs.browser","label":"browser","ui":[]},
+    \\{"block_id":"block:c","creator_name":"com.superlogical.fsx","flavor":"com.superlogical.fs.browser","label":"browser","ui":["terminal"]},
+    \\{"block_id":"block:l","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell","label":"browser","ui":["terminal"]},
+    \\{"block_id":"block:t","creator_name":"com.superlogical.terminal","label":"shell","ui":["terminal"]}]},
+    \\{"layer_id":"layer:min","state":"minimized","kind":"floating","bounds":[0.1,0.1,0.5,0.5],"blocks":[
+    \\{"block_id":"block:h","creator_name":"com.superlogical.fs","flavor":"com.superlogical.fs.browser","label":"browser","ui":["terminal"]},
+    \\{"block_id":"block:m","creator_name":"com.superlogical.fs","flavor":"com.superlogical.fs.browser","label":"browser","ui":["map"]}]}]}]}
+;
+
+test "parseView: a block has a row menu only as the file creator's browser flavor drawn as a terminal, minimized or not (#1394)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const view = try model.parseView(a, try parseValue(a, view_with_browsers));
+
+    const browser = try drawnBlock(view, "block:b");
+    try testing.expect(browser.browser);
+    try testing.expect(browser.terminal);
+    try testing.expect(!browser.shellApi());
+    // Another flavor of that creator, the short flavor, no flavor, no terminal `ui`, another
+    // creator, or a label that says browser: none has a row menu.
+    for ([_][]const u8{ "block:o", "block:s", "block:f", "block:u", "block:n", "block:c", "block:l", "block:t" }) |id| {
+        const b = try drawnBlock(view, id);
+        try testing.expect(!b.browser);
+    }
+    // A minimized browser is read the same way, and keeps it as the block the app names; the
+    // minimized browser flavor without a terminal `ui` never has it.
+    const hidden = try hiddenBlock(view, "block:h");
+    try testing.expect(hidden.browser);
+    try testing.expect(hidden.asBlock().browser);
+    try testing.expect(!(try hiddenBlock(view, "block:m")).browser);
+}
+
 test "parseView: an unavailable block is told by its message, else its reason, else in plain words (#1220)" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();

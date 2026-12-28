@@ -824,6 +824,58 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_blockActions(env: Env, _: c.j
     return jni.newString(gpa, env, answer);
 }
 
+/// rowMenuAt(core: Long, block: String, x: Float, y: Float): Long
+/// The ticket of the menu the core keeps for the row of a file browser's pane `block` at its pixel (x, y)
+/// (`Core.rowMenuAt`, #1394): 0 when the pane takes none there. Nothing is sent and nothing opens.
+export fn Java_io_github_yhzion_velo_core_VeloCore_rowMenuAt(
+    env: Env,
+    _: c.jclass,
+    core: c.jlong,
+    block: c.jstring,
+    x: c.jfloat,
+    y: c.jfloat,
+) callconv(.c) c.jlong {
+    const self = handleFrom(core) orelse return 0;
+    const id = Text.init(env, block) orelse return 0;
+    defer id.deinit();
+    return @bitCast(self.core.rowMenuAt(id.bytes, x, y));
+}
+
+/// rowMenu(core: Long, ticket: Long): String?
+/// Blocking: asks the pane's program for the menu of `ticket` (`Core.rowMenu`, #1394). `{"status":"ok","path":…,
+/// "rows":[{title,separator,disabledReason?,copyPath?}]}`, `{"status":"none"}` or `{"status":"stale"}`; null when
+/// the core could not answer.
+export fn Java_io_github_yhzion_velo_core_VeloCore_rowMenu(env: Env, _: c.jclass, core: c.jlong, ticket: c.jlong) callconv(.c) c.jstring {
+    const self = handleFrom(core) orelse return null;
+    const answer = self.core.rowMenu(gpa, @bitCast(ticket)) catch return null;
+    defer gpa.free(answer);
+    return jni.newString(gpa, env, answer);
+}
+
+/// rowMenuRun(core: Long, ticket: Long, item: Int): Boolean
+/// Sends the `item`th row's action of the menu `ticket` once (`Core.rowMenuRun`, #1394); false, with nothing sent,
+/// for a row below 0, a separator, a disabled row or a menu that is gone.
+export fn Java_io_github_yhzion_velo_core_VeloCore_rowMenuRun(_: Env, _: c.jclass, core: c.jlong, ticket: c.jlong, item: c.jint) callconv(.c) c.jboolean {
+    const self = handleFrom(core) orelse return 0;
+    if (item < 0) return 0;
+    return @intFromBool(self.core.rowMenuRun(@bitCast(ticket), @intCast(item)));
+}
+
+/// rowMenuClose(core: Long, ticket: Long): Unit
+/// Forgets the menu `ticket` (`Core.rowMenuClose`, #1394): the view dismissed it, or fell back to its tools.
+export fn Java_io_github_yhzion_velo_core_VeloCore_rowMenuClose(_: Env, _: c.jclass, core: c.jlong, ticket: c.jlong) callconv(.c) void {
+    const self = handleFrom(core) orelse return;
+    self.core.rowMenuClose(@bitCast(ticket));
+}
+
+/// rowMenuCurrent(core: Long, ticket: Long): Boolean
+/// Whether the menu `ticket` is still its pane's (`Core.rowMenuCurrent`, #1394): its pane, cell and session are the
+/// same, also after a `none` answer.
+export fn Java_io_github_yhzion_velo_core_VeloCore_rowMenuCurrent(_: Env, _: c.jclass, core: c.jlong, ticket: c.jlong) callconv(.c) c.jboolean {
+    const self = handleFrom(core) orelse return 0;
+    return @intFromBool(self.core.rowMenuCurrent(@bitCast(ticket)));
+}
+
 /// key(core: Long, block: String, keyCode: Int, metaState: Int, unicode: Int, action: Int, plain: Int)
 export fn Java_io_github_yhzion_velo_core_VeloCore_key(
     env: Env,

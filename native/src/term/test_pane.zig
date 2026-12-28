@@ -4709,6 +4709,77 @@ test "a pane scrolled back into history has no cell for a click" {
     try std.testing.expect(p.mouseCell(tapCell(1, 1)[0], tapCell(1, 1)[1]) == null);
 }
 
+test "liveCell: the cell under a point and its grid need no program taking the mouse (#1394)" {
+    const p = try linkPane();
+    defer p.destroy();
+    p.write("alpha one\r\nbeta two\r\ngamma");
+    const tap = tapCell(1, 1);
+    // Nothing takes the mouse: a click's requirement, not a long press's.
+    try std.testing.expect(p.mouseCell(tap[0], tap[1]) == null);
+    const cell = p.liveCell(tap[0], tap[1]) orelse return error.NoCell;
+    try std.testing.expectEqual(Pane.LiveCell{ .x = 1, .y = 1, .cols = 20, .rows = 3 }, cell);
+    // The grid's size is part of the cell: the same place in a resized grid is another cell.
+    try std.testing.expect(!cell.eql(.{ .x = cell.x, .y = cell.y, .cols = 21, .rows = cell.rows }));
+    try std.testing.expect(!cell.eql(.{ .x = cell.x, .y = cell.y, .cols = cell.cols, .rows = 4 }));
+    // The far corner of the last cell is in it; past the grid, and a point that is no place,
+    // are not.
+    try std.testing.expectEqual(Pane.LiveCell{ .x = 19, .y = 2, .cols = 20, .rows = 3 }, p.liveCell(119.99, 35.99).?);
+    try std.testing.expect(p.liveCell(120, 6) == null);
+    try std.testing.expect(p.liveCell(6, 36) == null);
+    try std.testing.expect(p.liveCell(-0.5, 6) == null);
+    try std.testing.expect(p.liveCell(6, -1) == null);
+    try std.testing.expect(p.liveCell(std.math.nan(f32), 6) == null);
+    try std.testing.expect(p.liveCell(6, std.math.inf(f32)) == null);
+}
+
+test "liveCell: scrolled back into history is no cell, and the live bottom is again (#1394)" {
+    const p = try linkPane();
+    defer p.destroy();
+    p.write("1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8");
+    const tap = tapCell(1, 1);
+    try std.testing.expect(p.liveCell(tap[0], tap[1]) != null);
+    _ = p.pan(0, 24, 0, 0); // two rows back into history
+    // The rows on screen are older ones, not rows of the live list.
+    try std.testing.expect(p.liveCell(tap[0], tap[1]) == null);
+    _ = p.pan(0, -24, 0, 0);
+    try std.testing.expect(p.liveCell(tap[0], tap[1]) != null);
+}
+
+test "liveCell: the margin is no cell, and a panned grid moves its cells with it (#1394)" {
+    const p = try newPane();
+    defer p.destroy();
+    p.setFontSizePx(10); // 6 x 12 px
+    p.resize(6, 3, 1, 1);
+    p.setPaddingPx(4);
+    p.surface_w = 38;
+    p.surface_h = 40;
+    // Grid origin (4, 4): the margin before it is no cell.
+    try std.testing.expectEqual(Pane.LiveCell{ .x = 0, .y = 0, .cols = 6, .rows = 3 }, p.liveCell(4, 4).?);
+    try std.testing.expectEqual(Pane.LiveCell{ .x = 1, .y = 1, .cols = 6, .rows = 3 }, p.liveCell(13, 22).?);
+    try std.testing.expect(p.liveCell(3.99, 10) == null);
+    try std.testing.expect(p.liveCell(10, 3.99) == null);
+    _ = p.pan(-2, -2, 0, 0); // grid origin (2, 2)
+    try std.testing.expectEqual(Pane.LiveCell{ .x = 0, .y = 0, .cols = 6, .rows = 3 }, p.liveCell(4, 4).?);
+    try std.testing.expectEqual(Pane.LiveCell{ .x = 1, .y = 1, .cols = 6, .rows = 3 }, p.liveCell(11, 20).?);
+    try std.testing.expect(p.liveCell(1.99, 10) == null);
+    try std.testing.expect(p.liveCell(10, 1.99) == null);
+}
+
+test "liveCell: a resized grid reports its new size, and a point past its edge is no cell (#1394)" {
+    const p = try newPane();
+    defer p.destroy();
+    p.setFontSizePx(10); // 6 x 12 px
+    p.resize(20, 3, 6, 12);
+    p.surface_w = 120;
+    p.surface_h = 36;
+    try std.testing.expectEqual(Pane.LiveCell{ .x = 19, .y = 2, .cols = 20, .rows = 3 }, p.liveCell(119, 35).?);
+    p.resize(12, 2, 6, 12);
+    try std.testing.expectEqual(Pane.LiveCell{ .x = 11, .y = 1, .cols = 12, .rows = 2 }, p.liveCell(71, 23).?);
+    // The last column and the last row of the grid before are past the grid now.
+    try std.testing.expect(p.liveCell(72, 23) == null);
+    try std.testing.expect(p.liveCell(71, 24) == null);
+}
+
 /// A pane of `cols` × `rows` cells of 6 × 12 px, its surface just the grid, showing `text`.
 fn pointerPane(cols: u16, rows: u16, text: []const u8) !*Pane {
     const p = try newPane();

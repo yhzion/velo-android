@@ -34,6 +34,7 @@ const url_open = @import("UrlOpen.zig");
 const HeldInput = @import("HeldInput.zig");
 const client_actions = @import("Actions.zig");
 const script_prompt = @import("Prompt.zig");
+const row_menu = @import("RowMenu.zig");
 const log = std.log.scoped(.forward);
 const action_log = std.log.scoped(.action);
 
@@ -2028,6 +2029,59 @@ const ControlGreet = struct {
     }
 };
 
+/// The method the one dispatch of a row's action goes as (#1394): the action's name and its
+/// arguments are its payload (`row_menu.action`).
+const client_action_method = "client.action";
+
+/// How long a file browser's answer to a row's menu is waited for (#1394): a block without the
+/// method refuses at once; one that does not answer in time has no menu.
+const row_menu_wait_ms: i64 = 2_000;
+
+/// What `Core.rowMenu` answers the app (#1394), as `ui/RowMenu.kt` reads it: `ok` with the rows
+/// as the app shows them and the path they are on (Copy Path's), `none` when the block has no
+/// menu for the cell, and `stale` when the ask no longer stands. The actions stay in the core.
+const RowMenuAnswer = struct {
+    status: []const u8 = "stale",
+    path: []const u8 = "",
+    rows: []const row_menu.Row = &.{},
+};
+
+/// The one row menu a gesture on a file browser's pane asked for (#1394), from `Core.rowMenuAt`
+/// until it is run, closed, replaced by a newer gesture, or dropped with the link or the model.
+/// What `Core.rowMenuStands` compares the pane with, and the rows of the answer once read. Under
+/// `lock`; no pointer to it is kept across the ask's wait, which finds it by `ticket` after.
+const RowMenuSlot = struct {
+    /// What the app names the menu by; never 0.
+    ticket: u64,
+    /// `Core.epoch` when asked: another link ends it.
+    link_epoch: u64,
+    /// `Entry.serial` of its pane: a pane made anew under the same id is another.
+    serial: u64,
+    /// The session, block and window it was asked in and of (owned): the menu stands only there.
+    session: []u8,
+    block: []u8,
+    window: []u8,
+    /// The surface point of the gesture, and the cell of the live grid it met: until the menu
+    /// is done that point must be that cell of that grid, or its rows are not the ones seen.
+    x: f32,
+    y: f32,
+    cell: pane.Pane.LiveCell,
+    /// `asking` while `rowMenu` waits; `shown` once it read the answer; `none` when there is no
+    /// menu (refused, unsupported, unanswered): the app closes that too, a stale one it never sees.
+    state: enum { captured, asking, shown, none },
+    /// Owns the answer's rows (`menu`) and the words they were read from.
+    arena: std.heap.ArenaAllocator,
+    menu: ?row_menu.Menu = null,
+
+    fn destroy(self: *RowMenuSlot, gpa: Allocator) void {
+        self.arena.deinit();
+        gpa.free(self.session);
+        gpa.free(self.block);
+        gpa.free(self.window);
+        gpa.destroy(self);
+    }
+};
+
 pub const Core = struct {
     gpa: Allocator,
     host: Host,
@@ -2387,6 +2441,11 @@ pub const Core = struct {
     /// The block of another creator in the selected session last told it has focus (#1220).
     /// Owned; cleared when its entry is gone, unavailable, another session is shown or the link ends.
     focus_told: ?[]u8 = null,
+    /// The row menu a gesture asked a file browser's pane for last (#1394), if any (`RowMenuSlot`):
+    /// one at a time, the newest gesture's. Under `lock`.
+    row_menu: ?*RowMenuSlot = null,
+    /// The ticket of `row_menu`, what the app names it by. Counts up; never 0.
+    row_menu_ticket: u64 = 0,
     /// Operating system account the server runs as; "" until `server.whoami` answers.
     account: []u8 = &.{},
     /// The account's home directory, from the last `process` answer; "" before the first.
@@ -5875,6 +5934,202 @@ pub const Core = struct {
         try self.ask(a, method, try protocol.blockCall(self.gpa, session, entry.id), null, ticket_wait_ms);
     }
 
+    // ------------------------------------------------- the menu of a file browser's row (#1394)
+    //
+    // A pane of Rex's file browser (`model.Block.browser`) has a menu for the row a finger rests
+    // on or a secondary click lands on. The core asks the block what can be done with the cell
+    // (`row_menu.menu_method`) and keeps the answer as its one menu (`RowMenuSlot`); the person's
+    // choice goes as one `client.action` (`row_menu.action`). Asking runs nothing. A menu stands
+    // only while its pane is the one asked of: the same entry under the same id, in its session
+    // and the active window, shown and owned, with the same cell of the same grid under the
+    // point. One that does not stand is stale, and stale is neither shown nor run.
+
+    /// A gesture at the surface point (x, y) of `block`, a pane of Rex's file browser, may be for
+    /// a row's menu (#1394): `rowMenu` asks with the ticket this gives, once. A newer gesture
+    /// replaces the menu asked before. 0, with nothing to ask, when the pane can have no menu
+    /// now (`rowMenuEligible`) or the point is not a cell of its live grid: the gesture keeps its
+    /// ordinary behavior. Sends nothing.
+    pub fn rowMenuAt(self: *Core, block: []const u8, x: f32, y: f32) u64 {
+        self.lock.lock();
+        defer self.release();
+        const entry = self.shownEntry(block) orelse return 0;
+        const window = self.rowMenuWindow(entry) orelse return 0;
+        if (!self.rowMenuEligible(entry)) return 0;
+        const cell = entry.pane.liveCell(x, y) orelse return 0;
+        const session = self.blockInputSession(entry) orelse return 0;
+        // The newer gesture ends the menu before it, whatever became of it.
+        self.rowMenuDrop();
+        const slot = self.rowMenuCapture(entry, session, window, x, y, cell) catch return 0;
+        self.row_menu_ticket = if (self.row_menu_ticket == std.math.maxInt(u64)) 1 else self.row_menu_ticket + 1;
+        slot.ticket = self.row_menu_ticket;
+        self.row_menu = slot;
+        return slot.ticket;
+    }
+
+    /// The menu `rowMenuAt` asks with: an empty slot holding its own copies of the session, block
+    /// and window ids, so it stands on its own once the lock goes. Whatever failed is freed.
+    fn rowMenuCapture(self: *Core, entry: *const Entry, session: []const u8, window: []const u8, x: f32, y: f32, cell: pane.Pane.LiveCell) !*RowMenuSlot {
+        const gpa = self.gpa;
+        const kept_session = try gpa.dupe(u8, session);
+        errdefer gpa.free(kept_session);
+        const kept_block = try gpa.dupe(u8, entry.id);
+        errdefer gpa.free(kept_block);
+        const kept_window = try gpa.dupe(u8, window);
+        errdefer gpa.free(kept_window);
+        const slot = try gpa.create(RowMenuSlot);
+        slot.* = .{
+            .ticket = 0,
+            .link_epoch = self.epoch,
+            .serial = entry.serial,
+            .session = kept_session,
+            .block = kept_block,
+            .window = kept_window,
+            .x = x,
+            .y = y,
+            .cell = cell,
+            .state = .captured,
+            .arena = .init(gpa),
+        };
+        return slot;
+    }
+
+    /// Blocking, on an app thread: the menu of the row the gesture of `ticket` met, as
+    /// `{"status":"ok","path":…,"rows":[{title,separator,disabledReason,copyPath}]}` (`RowMenuAnswer`,
+    /// the rows as `row_menu.read` makes them). `{"status":"none"}` when the block has no menu for
+    /// the cell, refuses (a server without the method too) or does not answer in time, and
+    /// `{"status":"stale"}` when the ask no longer stands: the menu was replaced or closed, or
+    /// the pane is not the one asked of (`rowMenuCurrent`). The menu and the pane are looked up
+    /// again after the wait, which lets the lock go. Asked once per ticket; the lock is held for
+    /// the lookups alone. Caller frees.
+    pub fn rowMenu(self: *Core, gpa: Allocator, ticket: u64) ![]u8 {
+        var asked: Ask = .{};
+        defer asked.deinit(self.gpa);
+        self.lock.lock();
+        defer self.release();
+        const slot = self.rowMenuSlot(ticket) orelse return rowMenuJson(gpa, .{});
+        if (slot.state != .captured or !self.rowMenuStands(slot)) return rowMenuJson(gpa, .{});
+        const payload = row_menu.request(self.gpa, slot.session, slot.block, slot.cell.x, slot.cell.y) catch |err| return err;
+        slot.state = .asking;
+        self.ask(&asked, row_menu.menu_method, payload, null, row_menu_wait_ms) catch {};
+        // The wait released the lock: the menu may have been replaced, closed or dropped, and
+        // the pane gone or changed. Nothing of either was kept; both are looked up again.
+        const now = self.rowMenuSlot(ticket) orelse return rowMenuJson(gpa, .{});
+        if (!self.rowMenuStands(now)) return rowMenuJson(gpa, .{});
+        var answer: RowMenuAnswer = .{ .status = "none" };
+        if (asked.code == null) if (asked.payload) |text| {
+            // The rows are read into the menu's own arena, the answer's words with them: `read`
+            // copies what it keeps there.
+            if (row_menu.read(now.arena.allocator(), text) catch null) |menu| {
+                now.menu = menu;
+                now.state = .shown;
+                answer = .{ .status = "ok", .path = menu.path, .rows = menu.rows };
+            }
+        };
+        if (now.state == .asking) now.state = .none;
+        return rowMenuJson(gpa, answer);
+    }
+
+    /// Runs row `item` of the menu of `ticket`, counted as the app shows the rows, separators
+    /// included: the one `client.action` of the block for it (`row_menu.action`), and the menu
+    /// ends with it, so one choice is one dispatch. False, the menu kept, for a separator, a row
+    /// that cannot run now or one the menu does not have; false for a menu that is not shown or
+    /// no longer stands (`rowMenuCurrent`): a stale click does nothing. Nothing is keyed,
+    /// clicked or resized.
+    pub fn rowMenuRun(self: *Core, ticket: u64, item: u32) bool {
+        self.lock.lock();
+        defer self.release();
+        const slot = self.rowMenuSlot(ticket) orelse return false;
+        if (slot.state != .shown or !self.rowMenuStands(slot)) return false;
+        const menu = slot.menu orelse return false;
+        const payload = (row_menu.action(self.gpa, menu, item, slot.session, slot.block) catch return false) orelse return false;
+        // Used up before anything goes, whatever becomes of the send.
+        const serial = slot.serial;
+        self.rowMenuDrop();
+        return self.sendRequest(client_action_method, payload, .{ .block_input = serial });
+    }
+
+    /// Ends the menu of `ticket`: the app dismissed it, or the gesture took its ordinary behavior
+    /// after `none`. Another ticket's stays. Nothing is sent.
+    pub fn rowMenuClose(self: *Core, ticket: u64) void {
+        self.lock.lock();
+        defer self.release();
+        if (self.rowMenuSlot(ticket) != null) self.rowMenuDrop();
+    }
+
+    /// Whether the menu of `ticket` is the one held and still stands (`rowMenuStands`), shown or
+    /// answered `none`: the app shows and runs what is for it only while this is so.
+    pub fn rowMenuCurrent(self: *Core, ticket: u64) bool {
+        self.lock.lock();
+        defer self.release();
+        const slot = self.rowMenuSlot(ticket) orelse return false;
+        return self.rowMenuStands(slot);
+    }
+
+    /// The window of the held view that draws `entry`'s block as Rex's file browser, the one
+    /// block whose rows have a menu (#1394), when that window is the active one: the window the
+    /// view names, else its first, as the app draws it. Its id, the view's words. Null for any
+    /// other block, a hidden one, one of another window, or a view naming an active window it
+    /// does not list.
+    fn rowMenuWindow(self: *const Core, entry: *const Entry) ?[]const u8 {
+        const v = self.view orelse return null;
+        if (v.windows.len == 0) return null;
+        const w = if (v.active_window) |active| blk: {
+            const named = for (v.windows) |win| {
+                if (std.mem.eql(u8, active, win.id)) break win;
+            } else return null;
+            break :blk named;
+        } else v.windows[0];
+        for (w.blocks) |b| if (std.mem.eql(u8, b.id, entry.id)) return if (b.browser) w.id else null;
+        return null;
+    }
+
+    /// Whether `entry`'s pane can be asked for a row menu now: as a click on a block of another
+    /// creator takes it (`paneClick`) — available, owned and not being taken, a live picture of
+    /// the screen, input allowed now (`blockInputSession`) — on a surface of its own that is no
+    /// preview. Its active window is the caller's (`rowMenuWindow`).
+    fn rowMenuEligible(self: *const Core, entry: *const Entry) bool {
+        if (entry.unavailable or !entry.size.shown) return false;
+        if (!entry.size.owned or entry.size.take_inflight) return false;
+        const stream = entry.stream orelse return false;
+        if (!stream.live_snapshot.load(.acquire)) return false;
+        return self.blockInputSession(entry) != null;
+    }
+
+    /// Whether `slot`'s menu still stands, whatever its state: asked on this link, of the pane
+    /// that is still the shown entry of its block (the same one, under the same id), in its
+    /// session and its active window, eligible now, with the cell of its point the one the
+    /// gesture met. A pane resized, moved, scrolled back, replaced, closed or shown in another
+    /// tab fails. Caller holds the lock.
+    fn rowMenuStands(self: *Core, slot: *const RowMenuSlot) bool {
+        if (self.quit or slot.link_epoch != self.epoch) return false;
+        const entry = self.shownEntry(slot.block) orelse return false;
+        if (entry.serial != slot.serial) return false;
+        if (!std.mem.eql(u8, entry.session, slot.session)) return false;
+        const window = self.rowMenuWindow(entry) orelse return false;
+        if (!std.mem.eql(u8, window, slot.window)) return false;
+        if (!self.rowMenuEligible(entry)) return false;
+        const cell = entry.pane.liveCell(slot.x, slot.y) orelse return false;
+        return cell.eql(slot.cell);
+    }
+
+    /// The menu the app names by `ticket`, when it is the one held: a newer gesture replaced another.
+    fn rowMenuSlot(self: *Core, ticket: u64) ?*RowMenuSlot {
+        const slot = self.row_menu orelse return null;
+        return if (slot.ticket == ticket) slot else null;
+    }
+
+    /// Ends the menu asked for last, whatever its state and wherever its answer is (#1394): a
+    /// newer gesture, `rowMenuClose`, the link's end, another model, `destroy`. Nothing is sent;
+    /// an ask that waited for it finds no menu after its wait and answers `stale`.
+    fn rowMenuDrop(self: *Core) void {
+        if (self.row_menu) |slot| slot.destroy(self.gpa);
+        self.row_menu = null;
+    }
+
+    fn rowMenuJson(gpa: Allocator, answer: RowMenuAnswer) ![]u8 {
+        return json.Stringify.valueAlloc(gpa, answer, .{});
+    }
+
     /// A `ports_changed` of `block`: when it is the pane the app follows, its list is read
     /// again (#799). The event carries the list too, but a reply is never cut, and the app
     /// reads replies the one way (`protocol.portsAnswer`). An event of another pane changes
@@ -7835,6 +8090,8 @@ pub const Core = struct {
     fn clearLink(self: *Core) void {
         const gpa = self.gpa;
         self.forgetFocusTold();
+        // No menu stands on a link that ended (#1394): one a thread waits for answers stale.
+        self.rowMenuDrop();
         if (self.shell_path_write) |held| gpa.free(held.block);
         self.shell_path_write = null;
         // Before their entries go, and before the creates are set apart: a request that may
@@ -10946,6 +11203,7 @@ pub const Core = struct {
         self.services.invalidate(false);
         self.lock.signal();
         self.leaveFocusTold(false);
+        self.rowMenuDrop();
         if (self.selected) |old| self.gpa.free(old);
         self.selected = null;
         self.select_gen += 1;

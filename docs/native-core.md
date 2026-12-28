@@ -698,6 +698,16 @@ Any other item goes back as the op `blockAction{block,method,args?}`, which call
 refused with `conflict` and reported.
 Measured on 1.1.0-preview.4 and 1.1.0-snapshot.3811 at revision 48; `shortcuts` gave the same items on both.
 
+**File browser row menu (#1394).** On a server that offers it, a long press or secondary click asks
+`com.superlogical.fs.menu` about the cell under the pointer, not the browser's selection. The core keeps
+the returned path with the original pane and connection. Choosing Open, Rename or Copy Path sends one
+`client.action` for that path, even if the selection has since moved. A menu with no file actions leaves
+the gesture to the text tools. Block Actions still lists the browser's other commands.
+
+Measured on 1.1.0-snapshot.3930 at revision 48: Rename can ask only the app that chose it, without
+`session_id` or `block_id` on the question. The usual permission and busy rules apply. A refusal can open
+the browser's inline field, so the app must not retry with a key. Preview.4 has no `menu` method.
+
 Answers measured the same at every revision from 22 to 37: `server.version`, `session.create`, `session.attach`,
 `session.view`, `session.new_window`, `block.close`, `session.destroy`, `session.list`, `session.bootstrap` (shape).
 Between the API 31 and API 37 servers the other documented changes are additive (`tailscale.outbound`, `layer_id` on
