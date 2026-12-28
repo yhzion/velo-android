@@ -78,7 +78,8 @@ jobs:
     # A run takes 3 to 4 minutes. gradle-retry.sh may run the tests five times and wait 12
     # minutes between them, up to 15 when a server asks for longer with Retry-After (#221).
     # stall-retry.sh may then run the classes of a stall once more, which takes a few minutes (#852).
-    timeout-minutes: 65
+    # Keep the 65-minute job budget plus 30 minutes to acquire the lock behind a release (12–20 minutes).
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -178,25 +179,26 @@ jobs:
           [[ -O $state && ! -L $state && ! -L $state/gradle.lock ]]
           (( (8#$(stat -c %a "$state") & 0022) == 0 ))
           [[ ! -e $state/gradle.lock || ( -f $state/gradle.lock && -O $state/gradle.lock ) ]]
-      - name: Run Android unit tests
-        run: >-
-          flock -w 900 --close "$HOME/.local/state/velo-family/gradle.lock"
-          bash .github/scripts/stall-retry.sh
-          bash .github/scripts/gradle-retry.sh
-          gradle --no-daemon --no-scan
-          '-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8'
-          -Pvelo.testForks=6
-          :app:testDebugUnitTest -x zigCore -x tailscale
-
       # The instrumentation tests live in app/src/androidTest and no other job compiles them:
       # a Kotlin error there stayed hidden on main until the APKs were built by hand (#839).
       # Compiling them needs no zig, Go or NDK, since the native tasks are skipped as above.
-      - name: Compile the instrumentation tests
-        run: >-
-          flock -s -w 300 --close "$HOME/.local/state/velo-family/gradle.lock"
-          gradle --no-daemon --no-scan
-          '-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8'
-          :app:compileDebugAndroidTestKotlin -x zigCore -x tailscale
+      # Hold one exclusive lock across both commands so a release cannot start between them.
+      # Only flock holds the descriptor; Gradle and its children must not inherit it.
+      - name: Run Android unit tests and compile the instrumentation tests
+        run: |
+          flock -x -w 1800 --close "$HOME/.local/state/velo-family/gradle.lock" bash -c '
+            set -euo pipefail
+            bash .github/scripts/stall-retry.sh \
+              bash .github/scripts/gradle-retry.sh \
+              gradle --no-daemon --no-scan \
+              "-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
+              -Pvelo.testForks=6 \
+              :app:testDebugUnitTest -x zigCore -x tailscale
+
+            gradle --no-daemon --no-scan \
+              "-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
+              :app:compileDebugAndroidTestKotlin -x zigCore -x tailscale
+          '
 
       - name: Show the size of the dependency cache
         if: steps.restore.outputs.cache-hit != 'true'

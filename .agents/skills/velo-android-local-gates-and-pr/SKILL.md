@@ -63,12 +63,21 @@ For optional reuse set `VELO_GATE_INPUTS` to the trusted absolute path of `measu
 
 ## Unit tests (Kotlin)
 
-For a scoped run (repeat `--tests` per class), with `RUN` a new absolute evidence directory:
+Even scoped tests must hold `$HOME/.local/state/velo-family/gradle.lock` for the entire run. Scoped runs take a shared lock; full suites and releases take it exclusively. The lock does not replace admission. Prefer `gate.sh ... classes` above. If the path checks fail or the lock is busy, defer and repeat admission before retrying. Never fall back to unlocked Gradle.
+
+For an explicitly authorized direct scoped run after admission, use a new absolute evidence directory `RUN` and repeat `--tests` per class:
 
 ```bash
-ANDROID_HOME="$HOME/Android/Sdk" JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 \
-  gradle --offline --console=plain :app:testDebugUnitTest --tests 'io.github.yhzion.velo.updates.*' \
-  > "$RUN/kotlin.log" 2>&1; rc=$?
+rc=0
+(
+  state="$HOME/.local/state/velo-family"
+  [[ -d $state && -O $state && ! -L $state && ! -L $state/gradle.lock ]] || exit 1
+  [[ $(stat -c %a "$state") == 700 ]] || exit 1
+  [[ ! -e $state/gradle.lock || ( -f $state/gradle.lock && -O $state/gradle.lock ) ]] || exit 1
+  ANDROID_HOME="$HOME/Android/Sdk" JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 \
+    flock -s -n --close "$state/gradle.lock" \
+    gradle --offline --console=plain :app:testDebugUnitTest --tests 'io.github.yhzion.velo.updates.*'
+) > "$RUN/kotlin.log" 2>&1 || rc=$?
 printf 'exit=%s\n' "$rc"
 ```
 
