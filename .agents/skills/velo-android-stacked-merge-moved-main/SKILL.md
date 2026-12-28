@@ -11,7 +11,7 @@ x-omp-provenance:
     - ~/yhzion/velo-android
 ---
 
-# Rebase a stacked leaf chain onto a moved main (velo-android)
+# Rebuild a stacked leaf chain on a moved main (velo-android)
 
 ## When to use
 
@@ -21,24 +21,15 @@ For plain multi-PR merges and cleanup, see `velo-android-sequential-pr-merge`; f
 
 ## Procedure
 
-1. In the integration worktree, `git checkout --detach origin/main` and merge the chain branches. Resolve conflicts using the rules below.
-2. Commit, move the chain branch to that merge commit, and run the full gates (all Kotlin tests, `zig build test`, `.github/scripts/changelog.sh pr-check origin/main HEAD`).
-3. In a separate worktree, re-merge the leaves in epic order onto `origin/main` to create the PR step commits. git rerere replays recorded resolutions. If a file is unresolved without conflict markers, rerere resolved it; inspect the content and `git add`.
-4. **Proof:** the final reconstructed commit's tree must equal the gate-passing tree from step 2 (`git rev-parse HEAD^{tree}`). Stop if they differ.
-5. Move each leaf branch to its step commit and push (must be fast-forward). After the four PR checks (`pr-check-android`, `pr-check-changelog`, `pr-check-native`, `pr-check-scripts`) pass, fast-forward merge in epic order. The campaign helper does the same checks when `~/yhzion/velo-campaign-629` exists:
-   ```bash
-   bash ~/yhzion/velo-campaign-629/p2-prompts/ff-merge-wt.sh <worktree-dir> feat/<slug> <expected-short-sha>
-   ```
-   It requires fast-forward from `origin/main`, checks every new commit has `yhzion <15242292+yhzion@users.noreply.github.com>` as author and committer, then pushes to `main`. Manual equivalent (with the same ancestry and author checks):
-   ```bash
-   cd <worktree-dir>
-   git fetch origin
-   head=$(git rev-parse refs/remotes/origin/feat/<slug>)
-   git merge-base --is-ancestor refs/remotes/origin/main "$head"
-   git log --format='%h %an <%ae> / %cn <%ce>' "refs/remotes/origin/main..$head"
-   git push origin "${head}:refs/heads/main"
-   ```
-6. After confirming PR `MERGED` and issue `CLOSED`, clean up with `cleanup-merged.sh <slug...>` when available or the manual `git worktree remove` / `git branch -d` / `git push origin --delete` flow from `velo-android-sequential-pr-merge`. Caveat: `~/yhzion/velo-campaign-629/p2-prompts/cleanup-merged.sh` starts with `cd ~/yhzion/velo-wt/p2-wave56-dry 2>/dev/null || cd ~/yhzion/velo-wt/655-fling-rate`; both directories no longer exist, so run it from a valid repository directory (or use the manual commands). Archive any branch not merged into `main` as a commit first with `git bundle create <file> <named-ref>` and record `sha256sum`.
+1. Record `mode`, `allowed_actions` and `stop_after` separately for controller and workers. Assign one writer per changed path and use dedicated clean integration and reconstruction worktrees. Never switch or edit shared main, overwrite a peer's work or rewrite a published tip. Only the controller may perform explicitly authorized merges.
+2. Fetch and pin the full current main commit. In the integration tree merge the chain onto that commit, resolve as below and test the combined candidate under **Gate scheduling and evidence** in `velo-android-local-gates-and-pr`. Commit and run **Change gate** on the resulting Git objects. Retain full Kotlin and Zig evidence for this tree.
+3. Reconstruct in epic order in the other worktree on the same base. `git rerere` may replay even a wrong resolution; inspect content before staging each assigned file, including unmerged files with no markers. Record the full ID and tree for every step. Stop unless `git rev-parse HEAD^{tree}` at the end equals the passing integration tree. That equality proves reconstruction, **not** each leaf's gates, review or authorization.
+4. Prepare one leaf at a time against the actual main after its predecessor. Require that expected base and the leaf's published tip are ancestors of its step. Check every incoming author and committer against the handbook. If authorized, fast-forward the branch to that step and push normally after its own committed change gate. On any unexpected movement stop and rebuild affected steps **before** review.
+5. Freeze that full base and PR head. Apply **Remote checks** in the local gate skill to the changed paths, PR event and draft state, not a fixed list. Require each applicable job's latest run and attempt to succeed. Require this step's local gates, independent review, owner `issue_action` and explicit approval. Apply **Merge guard** in `velo-android-sequential-pr-merge` on every step, not just the last. No late main integration, prefix checks or unguarded pushes.
+6. For authorized campaign shipping use `velo-epic-rally-campaign-infra` with `VELO_REVIEWED_SHA`, `VELO_BASE_SHA` (both full IDs) and the controller's `VELO_SHIP_RECORD`. `close` requires `ship.sh`. Never use an issue-closing path for `keep`. Only for a merge-only `keep` or unlinked PR **already carrying a nonempty live `## Reviews` section** may the controller instead use `bash p2-prompts/ff-merge-wt.sh <absolute-worktree> <branch> <full-reviewed-head-SHA> <full-base-SHA>` from the campaign root with the same receipt.
+7. Before advancing, verify PR `MERGED`, main's exact update to the reviewed head, tree, Unreleased entries, applicable push checks and issue state (`close` or `keep`). Follow **Post-merge verification and cleanup** in the sequential skill; if cleanup is separately authorized, `cleanup-wt.sh` requires the reviewed full head as its third argument. Preserve unmerged or occupied branches.
+
+HISTORICAL: `p2-prompts/cleanup-merged.sh` assumed two worktrees that disappeared (`p2-wave56-dry`, `655-fling-rate`). A backup bundle and checksum preserve a named commit, not uncommitted work or permission to delete it.
 
 ## Conflict resolution rules
 
@@ -52,7 +43,7 @@ For plain multi-PR merges and cleanup, see `velo-android-sequential-pr-merge`; f
 
 ## Verification
 
-- Before full tests, run `:app:compileDebugKotlin :app:compileDebugUnitTestKotlin` (about 45 s).
+- Subject to **Gate scheduling and evidence**, run `:app:compileDebugKotlin :app:compileDebugUnitTestKotlin` before full tests (about 45 s).
 - `zig build test --summary all` counts only steps run this time; `run test ... cached` steps are omitted, so compare with the declaration count from `git grep -c '^test "' -- native/src` (1,777 on 2026-12-19) to detect missing tests.
 - Do not run two Gradle builds in the same worktree concurrently.
 

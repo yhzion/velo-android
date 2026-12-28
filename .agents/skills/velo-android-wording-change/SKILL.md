@@ -16,6 +16,8 @@ x-omp-provenance:
 
 Guide and verification for changing or exhaustively reviewing user-visible strings: settings row titles, button labels, descriptions, error sentences, and copy toasts.
 
+Record `mode`, `allowed_actions` and `stop_after` separately for the request and each role. An audit is read-only. For a change follow `velo-android-local-gates-and-pr`: one recorded writer per path in a dedicated worktree, never edit or switch shared main or disturb peer work. A small-wave worker stops after edits and scoped tests; a campaign builder follows the assigned handbook brief, not the controller's permissions.
+
 ## Structure (check first)
 
 - Labels and saved values are separate. For example, `LastTabClose` has `KeepSession("keep", "Keep")` and `CloseSession("close", "Close")` in `ui/SidebarModel.kt`. Changing only the label has no migration or wire effect.
@@ -28,7 +30,7 @@ Guide and verification for changing or exhaustively reviewing user-visible strin
 3. Enum labels: `label` fields in `SidebarModel.kt`, `RailPositionSetting.kt`, `PaneStash.kt`, `TypingFeel.kt`, and similar files.
 4. KDoc references: old titles in `AppController`, `Sidebar`, `Workspace`, and model comments. Do not touch path notation such as "Appearance › Interface ›" (a file-wide convention); change only the title.
 5. The matching row in `docs/settings-design.md`.
-6. Add a user-facing sentence under `## Unreleased` in `CHANGELOG.md` (skip this in a wave where the controller handles the release together with the changelog).
+6. Supply a user-facing sentence under `## Unreleased` in `CHANGELOG.md`. If the controller owns that path, hand off the sentence for inclusion before the gate; a wave is not a waiver.
 
 ## Error sentences, copy toasts, duplicate speech (2026-12-13, #979 measurements)
 
@@ -48,15 +50,15 @@ Guide and verification for changing or exhaustively reviewing user-visible strin
 
 Verified procedure for "wording review" requests (HISTORICAL measurement, 2026-12-13: 77 findings → P1 6, P2 33):
 
-1. Machine-extract an inventory into `/tmp/<topic>/inventory.md`: first arguments of `SettingRow` / `WorkspaceChoice` / `SwitchRow` / `GroupHeader`, caption constants, enums `(saved, label)`, `VeloDialog` / questions / toasts, `SettingsCatalog` (title + Korean aliases + words), and contentDescription. Record the style baseline (settled convention facts) and the output contract (P1/P2/P3, mandatory `file:line`, `[INFERENCE]`, and a "no defect" section). Exclude files that peers are editing.
-2. Dispatch three read-only reviewer lenses in parallel using an active pinned reviewer kind (for example `velo-bf-reviewer` or `bunker-fast-scout`): G = grammar and sentence quality, T = terminology and consistency, A = accessibility, documentation, and search synchronization. Each reads the same inventory and attacks independently. Name the other lenses' axes in each brief to reduce overlap.
-3. The controller re-checks every claim directly in the code (mark ✅/◐). Measured: lens claims were almost always true; only line offsets drifted (`:131` → `:122`).
-4. Consolidate: deduplicate → confirmed P1/P2, policy decisions (things documented as intentional or just decided by the user), and record-only items (past CHANGELOG entries, dated specs). Write the report to `/tmp/<topic>/report.md`.
+1. Have the controller extract an inventory: first arguments of `SettingRow` / `WorkspaceChoice` / `SwitchRow` / `GroupHeader`, caption constants, enums `(saved, label)`, `VeloDialog` / questions / toasts, `SettingsCatalog` (title + Korean aliases + words), and contentDescription. Record the style baseline, source head and exclusions for files peers are editing. In read-only mode keep the inventory and report in memory.
+2. Use three independent lenses on that snapshot: grammar and sentence quality; terminology and consistency; accessibility, documentation and search. If dispatch is authorized, select available independent reviewers at runtime. Each brief permits reading only the named inputs and stops with a final message (P1/P2/P3, `file:line`, `[INFERENCE]`, and a no-defect section). For formal campaign reviews follow `reviews/REVIEW-WORKPOOL.md` instead: one item at a time, controller saves the unchanged final review.
+3. The controller re-checks every claim directly in the code. HISTORICAL: lens claims were almost always true; line offsets drifted (`:131` → `:122`).
+4. Consolidate into confirmed P1/P2, policy decisions, and record-only items (past CHANGELOG entries, dated specs). Return the report; write it outside the repo only if assigned.
 5. Known recurrence path: `SettingsSearch.kt` holds literal copies of screen captions (four groups). When changing a caption, consolidate the sources into a shared constant.
 
 ## Verification
 
 - The `rg "old wording"` sweep covers `app/src/main` and all of `app/src/test`, not main only. Screen-string assertions live outside screen files (measured 2026-12-13: three `TailnetControlPathTest` assertions were missed by a main-only sweep and caught by the test sweep). Allowed remainders are only `SegmentCellTest` dummy labels, past CHANGELOG entries, and dated specs under `docs/superpowers/specs/`.
-- Run only the test classes affected by wording serially: `JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ANDROID_HOME="$HOME/Android/Sdk" gradle :app:testDebugUnitTest --tests '...'`. The shell `JAVA_HOME` on this workstation points to JDK 17, so always set JDK 25 explicitly; see `velo-android-local-gates-and-pr` for shared-checkout conflicts.
-- Full suite: `JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ANDROID_HOME="$HOME/Android/Sdk" gradle :app:testDebugUnitTest -x zigCore -x tailscale --no-daemon --console=plain`. HISTORICAL measurement (2026-12-13): 4,158 tests, 0 failures, about 12 minutes.
+- For implementation only, run affected classes serially under **Gate scheduling and evidence** in `velo-android-local-gates-and-pr` (JDK 25, not the shell's 17). Preserve the XML for each run before the next. The assigned full gate still applies; it is not a reviewer task.
+- HISTORICAL measurement (2026-12-13): 4,158 tests, 0 failures, about 12 minutes for the full suite.
 - HISTORICAL examples (2026-12-13): "Closing last tab" → "Session on last tab closed", buttons Keep/Close; 7 classes, 41 tests passed. That afternoon's P1-six plus search-copy constant round: 6 classes, 93 tests passed.

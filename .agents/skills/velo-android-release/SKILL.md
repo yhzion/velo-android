@@ -18,6 +18,10 @@ Follow `docs/releasing.md` and `.github/workflows/release.yml` in `yhzion/velo-a
 
 A question is never approval, and neither is a request to prepare: only an explicit publish request for a channel tags anything. Never switch flows on your own: when B's preconditions fail, report what differs and wait; C starts only when the owner asks for that scope.
 
+Record **separate fields**: `FLOW=A|B|C`, `CHANNEL=edge|stable|preview`, exact `TAG`, and `TEST_DEVICE=emulator|fold8|none` (record the actual prior device for B). An Edge with its own notes PR or a Fold8 smoke is still A. B promotes only the owner-confirmed production Edge commit. C prepares a new stable. Preview needs explicit agreement, not an inferred flow. Phone access, installation, approval to promote that specific tested build and permission to publish another candidate are distinct. Do not infer any of them from a device test, preparation request, merge or earlier approval.
+
+For each smoke store the full SHA and tree, APK SHA-256, installed package, versionName and versionCode, lease generation, **display ID**, capture IDs and checks/results together. Never transfer evidence to another build or display. `TEST_DEVICE=fold8` uses `velo-android-release-smoke-on-fold8`, including its isolated debug package and nonzero virtual display, not the emulator commands. If the required device is unavailable, stop, do not substitute. A debug smoke cannot establish B.
+
 Run this preflight from your own Velo worktree. A tag can exist without a successful release. Compare `main` to the last publication across channels, not the nearest tag or just Latest. Stop on missing evidence.
 
 ```bash
@@ -62,62 +66,32 @@ Version rules. Tags are `vX.Y.Z`, `vX.Y.Z-edge.N` and `vX.Y.Z-preview.N`: lowerc
 - **Reconcile after every merge**, even a clean one. Check all incoming changes against the approved scope. Account for each item once in its own subsection under the target version, leave `## Unreleased` empty and keep older stable sections intact. Repeat review and checks on a changed head.
 - **One tag, by SHA, alone.** An annotated tag on the exact reviewed commit, pushed as `refs/tags/TAG` and nothing else. Never force, move or delete a tag; never publish a local build (its code would collide with the run sequence).
 
-**Pre-tag gate.** Only for an authorized publication, after A, B or C. Supply `CHANNEL`, `TAG`, the full candidate commit `SHA` and the reviewed and tested `TREE` from that flow. This procedure deliberately requires the fresh `main` tip, stricter than the workflow's ancestry check. On drift stop and follow §9. Use Bash in your own worktree.
+**Pre-tag gate.** A, B and C all use the [shared guard](../../../.github/scripts/release-guard.py) from a clean detached worktree at the approved destination `SHA`. `TREE` is the reviewed and tested tree. Read the final notes and `VERSION` there. Show the owner the full SHA, tree, exact tag and channel (and §4's tested build for B). Require explicit approval to publish that tuple. Keep the owner's trusted private JSON record `APPROVAL` outside the checkout per `docs/releasing.md` §Authorize one candidate. It contains `action=publish`, `repository=yhzion/velo-android`, `sha`, `tree`, `tag`, `channel`. Never populate approval from a ref, infer it from ship evidence, or amend it to match a changed candidate. A changed SHA, tree, tag or channel requires stopping and obtaining new approval.
+
+1. Check §9 for **every channel**, including retries. For prereleases record nonempty `LATEST_BEFORE` from `gh api repos/yhzion/velo-android/releases/latest --jq .tag_name`. Repeat §1's numeric check for A and every §4 precondition for B. Require the release maintainer's Git identity. Stop on any error or ambiguous evidence.
+2. **Only to publish**, run once, supplying the independent candidate values and absolute path to the owner's approval:
 
 ```bash
-(
-set -euo pipefail; unset CHANGELOG    # the scripts must read the tagged commit's own file
-: "${CHANNEL:?edge, stable or preview}" "${TAG:?}" "${SHA:?full commit}" "${TREE:?tested tree}"
-[[ $SHA =~ ^[0-9a-f]{40}$ && $TREE =~ ^[0-9a-f]{40}$ ]] || { echo "STOP: SHA and TREE must be full ids"; exit 1; }
-case $CHANNEL in edge|preview) [[ $TAG == v*-"$CHANNEL".* ]] ;; stable) [[ $TAG != *-* ]] ;; *) false ;; esac || { echo "STOP: $TAG is not a $CHANNEL tag"; exit 1; }
-remote='^(https://github\.com/|git@github\.com:)yhzion/velo-android(\.git)?$'
-[[ $(git remote get-url origin) =~ $remote && $(git remote get-url --push --all origin) =~ $remote ]] || { echo 'STOP: unexpected origin'; exit 1; }
-git fetch --quiet origin main
-[ "$(git rev-parse origin/main)" = "$SHA" ] || { echo "STOP: origin/main is not $SHA"; exit 1; }
-[ "$(git rev-parse "$SHA^{tree}")" = "$TREE" ] || { echo "STOP: $SHA does not hold the tested tree"; exit 1; }
-wt=$(mktemp -d "${TMPDIR:-/tmp}/velo-gate.XXXXXX")
-git worktree add --quiet --detach "$wt" "$SHA" || { rmdir "$wt"; exit 1; }
-trap 'git worktree remove "$wt" || echo "Inspect retained worktree: $wt" >&2' EXIT
-dirty=$(git -C "$wt" status --porcelain --untracked-files=all)
-[ -z "$dirty" ] || { echo "STOP: the worktree is not clean"; exit 1; }
-v=$(cat "$wt/VERSION")
-bash "$wt/.github/scripts/release-version.sh" "$TAG" "$v" 1 yhzion/velo-android >/dev/null    # run 1 checks only the tag's form and base
-bash "$wt/.github/scripts/changelog.sh" order
-bash "$wt/.github/scripts/changelog.sh" section "$v"
-mapfile -t h < <(awk '/^## /{print; if (++n == 2) exit}' "$wt/CHANGELOG.md")
-[ "${h[0]-}" = "## Unreleased" ] && [[ ${h[1]-} =~ ^"## $v - "[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "STOP: ## $v - DATE is not directly below ## Unreleased"; exit 1; }
-awk '/^## /{u = ($0 == "## Unreleased"); next} u && NF {print "STOP: ## Unreleased holds: " $0; bad = 1} END {exit bad}' "$wt/CHANGELOG.md"
-echo "GATE OK $TAG -> $SHA"
-)
+python3 .github/scripts/release-guard.py tag --approval "${APPROVAL:?}" \
+  --sha "${SHA:?}" --tree "${TREE:?}" --channel "${CHANNEL:?}" --tag "${TAG:?}"
 ```
 
-Only after `GATE OK` and a final reading of the notes, perform these steps in order. **Stop on any error or unexpected output**; an unavailable remote does not prove absence.
-
-1. For a prerelease, record the nonempty `LATEST_BEFORE=$(gh api repos/yhzion/velo-android/releases/latest --jq .tag_name)` before pushing. Confirm no other release or rerun is in flight (§9).
-2. Fetch `origin main` again. Require `git rev-parse origin/main` to equal `SHA`. Require both `git tag -l "$TAG"` and `git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/v$V"` to succeed with no output. For Edge, repeat the numeric next-tag check in §1. For B, repeat §4 using the confirmed Edge.
-3. Create only `git -c user.name=yhzion -c user.email=15242292+yhzion@users.noreply.github.com tag -a "$TAG" -m "$TAG" "$SHA"`. Require `git cat-file -t "refs/tags/$TAG"` to print `tag` and `git rev-parse "refs/tags/$TAG^{}"` to print `SHA`.
-4. `git push --no-follow-tags origin "refs/tags/$TAG"`. Compare `git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}"` to the local tag object ID and `SHA` respectively. On mismatch stop and investigate, never re-push. Otherwise continue at §6.
+3. The guard checks the approval, origin, checkout, version, changelog, tags, releases and runs. It compares the **live remote main head** with the approved full SHA immediately before creating the annotated tag and again before pushing just its object. It checks the remote object and peeled SHA. Keep the printed object as `TAG_OBJECT` for §§6–7. On drift, uncertainty or failure stop (§9); never retry a push or tag whatever `main` now names. There is no atomic compare of two remote refs here. Keep tag protection enabled. The workflow allows `main` to advance **after** tagging, not replacement of the tag.
 
 ## 3. Flow A: Edge prerelease `vX.Y.Z-edge.N`
 
 For changes merged to `main` that the owner wants as an Edge build. One pull request per prerelease: branch `release/$V-edge-notes`, worktree `W=~/yhzion/velo-wt/$V-edge-notes`, made from your own worktree with `git fetch --quiet origin && git worktree add "$W" -b "release/$V-edge-notes" origin/main`.
 
 1. **Notes** per §2. For a new base set `VERSION` to `X.Y.Z` (no `v`, one trailing newline). Check `git -C "$W" diff --check`, `bash "$W/.github/scripts/changelog.sh" order` and `bash "$W/.github/scripts/changelog.sh" section "$V"`.
-2. **Pull request**: commit `chore(release): prepare Velo X.Y.Z for the Edge release`, push `git -C "$W" push -u origin "release/$V-edge-notes"` and open a PR to `main` titled `Prepare Velo X.Y.Z for the Edge release`. List the notes and record its number as `PR`.
-3. **Review and checks** of the latest head (§6). Record that reviewed, CI-passing head as `HEAD_SHA` (`gh pr view "$PR" --repo yhzion/velo-android --json headRefOid --jq .headRefOid`). Any later push needs a new review, new checks and a new `HEAD_SHA`.
-4. **Merge** from outside any checkout; it refuses when the head moved: `gh pr merge "$PR" --repo yhzion/velo-android --squash --delete-branch --match-head-commit "$HEAD_SHA" --subject "Prepare Velo $V for the Edge release (#$PR)"`.
-5. **Prove what landed**, in your worktree; any command error or mismatch is STOP. A squash makes ancestry useless, so the tree is the proof:
-   - `gh pr view "$PR" --repo yhzion/velo-android --json state,mergeCommit` shows `MERGED`; take `m` from `mergeCommit.oid`.
-   - `git fetch --quiet origin main`, then `git merge-base --is-ancestor "$m" origin/main`.
-   - Record `TREE=$(git rev-parse "$HEAD_SHA^{tree}")`. Require `git rev-parse "$m^{tree}"` to equal `TREE`; then `SHA=$m`. Never accept additional changes just because the merge succeeded.
-6. **Gate** (§2) with `CHANNEL=edge`, `TAG=v$V-edge.$N` (the approved number `N` from §1), `SHA` and `TREE`, then the tag steps.
-7. **Cleanup** only after proving `MERGED`, equal trees and an unchanged local branch tip `HEAD_SHA`. Move your untracked evidence outside `W`, require a clean worktree and run `git worktree remove "$W"` from outside it. Only then use `git branch -D "release/$V-edge-notes"` (squash does not preserve ancestry). Leave unmerged or uncertain work intact.
+2. **Pull request**: commit `chore(release): prepare Velo X.Y.Z for the Edge release`, push the preparation branch and open a PR to `main` titled `Prepare Velo X.Y.Z for the Edge release`. Include the notes and an empty `## Reviews` heading. Record its number as `PR`.
+3. **Integrate, review, ship and prove** as in §5 steps 3–10. Set `B=release/$V-edge-notes` and use §5's `O` and a private scratch directory `S` outside `W`. Use the approved smoke device when smoke is required. If squash is required, stop rather than changing merge methods or bypassing the guard.
+4. **Gate** (§2) with `CHANNEL=edge`, `TAG=v$V-edge.$N` (approved numeric `N` from §1), `SHA=$REVIEWED` and the exact tested `TREE`. Use §5 step 12 for separately authorized cleanup.
 
 ## 4. Flow B: stable from the tested Edge commit
 
 Every precondition, or it is not B:
 
-- Set `EDGE_TAG` to the exact owner-confirmed installed and tested build. Never assume which Edge the owner tested. `gh release view "$EDGE_TAG" --repo yhzion/velo-android --json isDraft,isPrerelease` must show a published prerelease, and its Edge workflow must have succeeded.
+- Set `EDGE_TAG` to the exact owner-confirmed installed and tested production build. Match §7 evidence including the installed version code, APK digest, tag object, run and full commit to the owner's test record and the specific promotion request. Never infer the build from the phone, base version, Latest or newest tag. `gh release view "$EDGE_TAG" --repo yhzion/velo-android --json isDraft,isPrerelease` must show a published prerelease, and its Edge workflow must have succeeded.
 - `git fetch --quiet origin main`; set `V=$(git show origin/main:VERSION)`. List `git ls-remote --tags --refs origin "refs/tags/v$V-edge.*" | sort -V -k2` with `pipefail`. Require the highest numeric Edge tag on this base to be `refs/tags/$EDGE_TAG`.
 - `git ls-remote origin "refs/tags/$EDGE_TAG^{}"` must return one peeled commit equal to `git rev-parse origin/main`. Set `SHA` to that commit and `TREE=$(git rev-parse "$SHA^{tree}")`. Check the dated section for `V` has items and `## Unreleased` is empty.
 - No stable tag `v$V` locally or on origin, no corresponding stable release, and no open PR (`gh pr list --repo yhzion/velo-android --state open`).
@@ -148,36 +122,42 @@ diff <(printf '%s\n' "$before") <(printf '%s\n' "$after")
 
    Treat differences as a stop for review. For a permitted §2 correction, explicitly map the exact old and new lines and obtain independent approval of that exception. Resolve every other difference and repeat. Check ordering separately; sorting compares membership, not placement.
 4. **Scope**: use `git -C "$W" log --oneline "$since..HEAD"`, with `since` the last published commit printed in §1. Check all intended leaves are included and no other product changes slipped in. Stop on changed scope.
-5. **Scoped tests** (the full suite is CI's): `bash ~/yhzion/velo-campaign-629/gate.sh "$W" classes io.github.yhzion.velo.updates.ChangeNotesTest io.github.yhzion.velo.updates.ReleaseFeedTest io.github.yhzion.velo.updates.UpdateStatusTest io.github.yhzion.velo.updates.UpdateManifestTest io.github.yhzion.velo.ui.WhatsNewCollapseTest io.github.yhzion.velo.ui.UpdatesCardOrderTest` (HISTORICAL v2.51.0, #1218: 51 tests).
+5. **Tests**: `bash ~/yhzion/velo-campaign-629/gate.sh "$W" classes io.github.yhzion.velo.updates.ChangeNotesTest io.github.yhzion.velo.updates.ReleaseFeedTest io.github.yhzion.velo.updates.UpdateStatusTest io.github.yhzion.velo.updates.UpdateManifestTest io.github.yhzion.velo.ui.WhatsNewCollapseTest io.github.yhzion.velo.ui.UpdatesCardOrderTest`. Require success with zero failures/errors and more tests than skips. This is scoped evidence only. For shipping, also run `bash ~/yhzion/velo-campaign-629/gate.sh "$W" all` and keep its passing Kotlin and Zig summaries on this head for the ship guard.
 6. **Independent review in parallel with CI** (§6 for the checks): a read-only reviewer on the exact head, scoped to `VERSION`, heading position, item mapping and date; high effort; resolve the model at runtime with `omp models find` and `ocx models live`; see `rex-minimized-pane-subagent-dispatch`. Its lines go to `$S/reviews-lines.md`.
-7. **Emulator smoke** (below) on the same head.
-8. **Record `REVIEWED=$(git -C "$W" rev-parse HEAD)` before shipping**. It must equal the pull request's `headRefOid` and the head that steps 3 to 7 checked. If the head changed at any point (a fix, another `bring-main.sh`), repeat steps 3 to 7 on the new head first.
-9. **Ship** only with passing checks, review and smoke. Allow at least 300 s for `bash "$O/ship.sh" "$PR" "$W" "$B" - "$S/reviews-lines.md" "$S/close.md"`. Keep `-`: no issue is closed and the last file is unused. Handle any authorized epic closure separately after checking all leaves. On timeout inspect the PR and remote refs before retrying; the fast-forward may already have landed.
-10. **Check the merge**: `ship.sh` writes the review, runs `bring-main.sh` again, waits for CI and fast-forwards `main`. Require `gh pr view "$PR" --repo yhzion/velo-android --json state,mergeCommit` to show `MERGED` and `mergeCommit.oid == REVIEWED`. If it integrated another commit after review, **stop even if merged**. After renewed approval, compare the actual merge against the incoming main parent and preparation, account for every note, repeat scope, tests, review, CI and smoke on that exact merge, then set `REVIEWED` to its full SHA. Fixes need another PR. HISTORICAL: #1218 integrated `dbaa5863` as `bed9acdb` for v2.51.0.
-11. **Gate** with `CHANNEL=stable`, `TAG=v$V`, `SHA=$REVIEWED` and `TREE=$(git rev-parse "$REVIEWED^{tree}")`, then the tag steps.
-12. **Cleanup**: `-` leaves cleanup to you. Move your evidence, including untracked `reviews/` and screenshots, to `$S` before removal. Require a clean worktree, no other user, and both branch tips merged. Run `bash "$O/cleanup-wt.sh" "$W" "$B"` from outside `W`; check that local and remote branches are gone. On refusal, investigate rather than forcing removal.
+7. **Smoke** on the same head per §1. For C require the selected device; for A follow the agreed scope. Store the exact tested tree before shipping.
+8. **Freeze inputs**: record `REVIEWED` (full PR head) and `BASE` (full `origin/main` integrated in step 3) from the start of review. Require both to be 40 lowercase hex IDs. Check local HEAD, branch, remote branch, PR `headRefOid`, latest checks, review, smoke and gate receipts all match `REVIEWED` and live `main` still equals `BASE`. Drift: stop, integrate separately, repeat steps 3–8 and obtain fresh approval. Never recapture values just to pass the guard.
+9. **Ship** only with explicit merge authorization and the controller's private `SHIP_RECORD` (absolute path outside the checkout). Follow the `ship.sh` guard schema: scope PR, branch, base and head, authorization reference and pinned review and gate receipts; merge-only unlinked here. `-` means no issue closure or automatic cleanup. No late merge or `bring-main.sh` inside shipping.
+
+```bash
+VELO_REVIEWED_SHA="${REVIEWED:?}" VELO_BASE_SHA="${BASE:?}" VELO_SHIP_RECORD="${SHIP_RECORD:?}" \
+  bash "$O/ship.sh" "$PR" "$W" "$B" - "$S/reviews-lines.md" -
+```
+
+10. **Prove the fast-forward**: `gh pr view "$PR" --repo yhzion/velo-android --json state,mergeCommit` must show `MERGED` and `mergeCommit.oid == REVIEWED`, and `git rev-parse "$REVIEWED^{tree}"` must equal the recorded `TREE`. On timeout inspect PR and refs before any retry. Any mismatch is a stop, not permission to adopt a different merge.
+11. **Gate** per §2 with `CHANNEL=stable`, `TAG=v$V`, `SHA=$REVIEWED` and `TREE` for C (use §3 for A).
+12. **Cleanup** only when separately authorized: move evidence including untracked reviews and screenshots to `$S`. Require a clean worktree, no other user and both branch tips unchanged at the merged reviewed SHA. From outside `W` use `bash "$O/cleanup-wt.sh" "$W" "$B" "${REVIEWED:?full SHA}"`. Check the result; investigate any refusal, never force removal.
 
 ### Emulator smoke
 
-Flow C, on a **debug** build of the head you will ship. It shows that the head works; it is not the production APK, which only §7 checks.
+Only with `TEST_DEVICE=emulator`, on a **debug** build of the reviewed head. It is not the production APK, which only §7 checks.
 
-- **Lock**: `bash ~/yhzion/velo-android-status-378/lock.sh take emulator LABEL` with a unique label. Check `lock.sh mine emulator LABEL` before device operations. If refused, inspect `lock.sh who emulator`; never break someone else's lock. On every exit release only your own label with `lock.sh release emulator LABEL`.
+- **Device lease** (also for §8): `velo-family device take DEVICE LABEL` with unique label and `DEVICE=emulator` or `fold8`. Retain owner and generation. Before each install, launch, tap, input or settings operation require exit 0 **and allow** from `velo-family device guard DEVICE OWNER GENERATION ACTION < evidence.json`; record `velo-family device record DEVICE OWNER GENERATION ACTION < outcome.json` per `velo-family device --help`. Never bypass a refusal. On every exit release only your own with `velo-family device release DEVICE OWNER GENERATION`.
 - **Launch as a bash service** (`name:`; `nohup` dies with the session job): `$HOME/Android/Sdk/emulator/emulator -avd velo-fold -no-window -no-snapshot-save -no-audio -no-boot-anim -gpu swiftshader_indirect`, ready on the log line `Boot completed` (keep waiting past the first timeout). Record the serial your launch added to `adb devices` (compare with the list before) as `EMU`, and pass `-s "$EMU"` to every adb call.
-- **Build** in the worktree: `ANDROID_HOME=$HOME/Android/Sdk JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 gradle --offline --console=plain --no-daemon :app:testDebugUnitTest --tests io.github.yhzion.velo.updates.UpdateManifestTest :app:assembleDebug -x tailscale` (x86_64 core included; copying `native/.zig-cache` and `native/zig-pkg` from the shared checkout warms `zigCore`), then `adb -s "$EMU" install -r` the APK in `app/build/outputs/apk/debug/`.
+- **Build** in the worktree, with the shared host Gradle interlock. After the §5 gates assemble `:app:assembleDebug -x tailscale` offline with `--no-daemon` (x86_64 core included). Guard `adb -s "$EMU" install -r` of the verified debug APK under `app/build/outputs/apk/debug/`.
 - **Dynamic port**: confirm the test Rex server and its host port (often `127.0.0.1:47301`). Extract only the saved remote port from `adb -s "$EMU" shell run-as io.github.yhzion.velo cat shared_prefs/velo.xml`; never log the preferences. Reverse that port with `adb -s "$EMU" reverse --no-rebind tcp:PORT tcp:47301` for that host port. Never replace a peer's rule.
 - **Checks**: `adb -s "$EMU" shell dumpsys package io.github.yhzion.velo | grep -E 'versionName|versionCode'` (a debug code is major×1e6 + minor×1e3 + patch); Reconnect shows `No sessions on …`; New Session opens a pane with prompt and key bar; then what the release's own items describe, on a phone when they need real scrollback.
 - **Evidence**: `adb -s "$EMU" shell screencap -p /sdcard/x.png`, then `adb -s "$EMU" pull /sdcard/x.png` (`exec-out screencap` writes corrupt files). A terminal round trip is `input text` (ASCII only) and `keyevent 66`, read from screenshots: the terminal body is not in the accessibility tree. `uiautomator dump /data/local/tmp/ui.xml`, then `adb -s "$EMU" shell cat` of that file; tap the centre of bounds.
-- **End**: remove your reverse rule with `adb -s "$EMU" reverse --remove tcp:PORT`, then `adb -s "$EMU" emu kill` only for the emulator you launched. Release the lock.
+- **End**: remove your reverse rule with `adb -s "$EMU" reverse --remove tcp:PORT`, then `adb -s "$EMU" emu kill` only for the emulator you launched. Release the lease.
 
 ## 6. Watch the release run
 
-One `release.yml` run per tag push. Find it by tag **and** commit, never by the newest run or by title:
+One `release.yml` run per tag push. Check `TAG_OBJECT` still matches the remote and the tag still peels to `SHA`. Find the run by tag **and** commit, never by newest run or title. Use all pages:
 
 ```bash
+set -euo pipefail
 : "${TAG:?}" "${SHA:?full tagged commit}"
-gh run list --repo yhzion/velo-android --workflow release.yml --event push --limit 20 \
-  --json databaseId,number,headBranch,headSha,status,conclusion,attempt \
-  --jq "map(select(.headBranch == \"$TAG\" and .headSha == \"$SHA\"))"
+gh api --paginate --slurp 'repos/yhzion/velo-android/actions/workflows/release.yml/runs?per_page=100' |
+  jq -e --arg tag "$TAG" --arg sha "$SHA" '[.[].workflow_runs[] | select(.event == "push" and .head_branch == $tag and .head_sha == $sha)] | if length == 1 then .[0] | {databaseId:.id, number:.run_number, attempt:.run_attempt, status, conclusion} else error("ambiguous or missing release run") end'
 ```
 
 - Exactly one run, or stop. `databaseId` is `RUN_ID` for `gh run watch`, `view` and `rerun`; `number` is `RUN_NUMBER`, which makes the code `3,000,035 + number`. A rerun is a new `attempt` of the same run and keeps its number.
@@ -193,7 +173,7 @@ From a trusted Velo worktree, use `TAG`, `RUN_NUMBER` and the reviewed `SHA` fro
 ```bash
 (
 set -euo pipefail; unset CHANGELOG
-: "${TAG:?}" "${RUN_NUMBER:?run number from section 6}" "${SHA:?full reviewed commit}" "${ANDROID_HOME:?}" "${JAVA_HOME:?a JDK for apksigner}"
+: "${TAG:?}" "${TAG_OBJECT:?initial tag object}" "${RUN_NUMBER:?run number from section 6}" "${SHA:?full reviewed commit}" "${ANDROID_HOME:?}" "${JAVA_HOME:?a JDK for apksigner}"
 [[ $SHA =~ ^[0-9a-f]{40}$ && $RUN_NUMBER =~ ^[1-9][0-9]*$ ]] || { echo "STOP: SHA or RUN_NUMBER"; exit 1; }
 R=yhzion/velo-android; apk="velo-$TAG-arm64-v8a.apk"; ver=${TAG#v}; ver=${ver%%-*}
 case $TAG in *-*) pre=true; : "${LATEST_BEFORE:?Latest tag recorded before the push}" ;; *) pre=false ;; esac
@@ -201,6 +181,7 @@ top=$(git rev-parse --show-toplevel)
 [[ $(git remote get-url origin) =~ ^(https://github\.com/|git@github\.com:)yhzion/velo-android(\.git)?$ ]] || { echo "STOP: not a Velo clone"; exit 1; }
 git -C "$top" diff --quiet "$SHA" -- .github/scripts || { echo "STOP: use the tagged release scripts"; exit 1; }
 # 1. The tag on origin peels to the expected commit; code and notes come from that commit's files.
+[[ $TAG_OBJECT =~ ^[0-9a-f]{40}$ && $(git ls-remote --refs origin "refs/tags/$TAG") == "$TAG_OBJECT"$'\t'"refs/tags/$TAG" ]] || { echo 'STOP: changed tag object'; exit 1; }
 peeled=$(git ls-remote origin "refs/tags/$TAG^{}" | cut -f1)
 [ "$peeled" = "$SHA" ] || { echo "STOP: $TAG peels to '${peeled:-nothing}', not $SHA"; exit 1; }
 git fetch --quiet origin main; git cat-file -e "$SHA^{commit}"
@@ -248,7 +229,7 @@ printf 'OK %s commit=%s run=%s code=%s digest=%s\nD=%s CODE=%s\n' "$TAG" "$SHA" 
 - **Report**: the release link `https://github.com/yhzion/velo-android/releases/tag/TAG` and APK link `https://github.com/yhzion/velo-android/releases/download/TAG/velo-TAG-arm64-v8a.apk`, tag and commit, run ID, number and attempt, version code, what §7 verified, every skipped step with its reason, each device's state (installed and verified, or unverified; production or debug build), and what was cleaned up or kept.
 - **Each further action needs its own request**: an install on each device, a Telegram receipt, a voice briefing, closing a tab. None follows from another, a send included.
 - **Clean up your own resources only**: emulator and lock (§5), worktrees and branches per flow, the §7 directory removed unless the owner wants it kept. Never another session's worktree or the shared checkout.
-- **Fold8**, only on request: the Tailscale wireless debugging port changes. Use `adb devices -l`, never a fixed port. If missing, report it as unverified. Do not scan or reconnect without permission (`finding-adb-port-over-tailscale`). With the verified APK in `D`, select exactly one authorized online device:
+- **Fold8 production install**, only on specific request and with §5's Fold8 lease, device guard, outcome and release. The wireless debugging port changes. Use `adb devices -l`, never a fixed port. If missing, report it as unverified. Do not scan or reconnect without permission (`finding-adb-port-over-tailscale`). With the verified APK in `D`, select exactly one authorized online device:
 
 ```bash
 A() { env -u ADB_SERVER_SOCKET -u ANDROID_ADB_SERVER_ADDRESS adb -P 5037 "$@"; }
@@ -263,7 +244,9 @@ SERIAL=$(
 
 ## 9. Recovery
 
-Diagnose with `gh run view "$RUN_ID" --repo yhzion/velo-android --log-failed`. Before a new tag or any retry, coordinate a single release at a time. Concurrency in `release.yml` is per tag, not across channels. Inspect `gh run list --repo yhzion/velo-android --workflow release.yml` and the published version-code markers across all channels, paging back to the candidate. If another run is queued, waiting or active, let it settle and check again. Never rerun if the original `3,000,035 + RUN_NUMBER` is at or below any distributed code or evidence is incomplete. A retry keeps its number. Only after the checks below and resolution of a transient cause use `gh run rerun "$RUN_ID" --failed --repo yhzion/velo-android`.
+Diagnose with `gh run view "$RUN_ID" --repo yhzion/velo-android --log-failed`. Coordinate one release at a time. `release.yml` now serializes **the whole app**, including Stable, Preview, Edge and reruns, with no preemption and `queue: max` (up to 100 pending runs). Neither the queue nor the runner guarantees increasing codes. Before any push or retry inspect **all pages** of `release.yml` runs and releases, including drafts. Wait for other active, waiting or queued releases. Never retry older workflow revisions lacking the guard. Require the unchanged approval, tag object, commit and channel, matching push run and attempt, original tag evidence, and proof that **every** prior attempt skipped release creation. Missing evidence stops publication.
+
+The guard checks each channel's distributed codes, the archive floor `3000035` and public bootstrap `v2.9.18` (`3000036`). A retry keeps the original `3,000,035 + RUN_NUMBER`. It must be **strictly above the maximum across all channels**; never compare only Latest, the nearest tag or the most recent page. A stale run needs a new approved candidate/tag, not a rerun. Only after these checks, explicit retry authorization and resolution of a transient cause use `gh run rerun "$RUN_ID" --failed --repo yhzion/velo-android`.
 
 - **Stall or defect** (`velo-android-ci-ui-test-stall-attribution`): `stall-retry.sh` (#849, #852) runs once more a class whose test failed after 60 s or more; its `::warning::` gives a count, not the class, so read the JUnit report (the first run's stays in `app/build/test-results/testDebugUnitTest-first-run`). A test that failed sooner ended the run and is a defect until its report says otherwise; no automatic retry for a defect. HISTORICAL: runs 101 (2026-12-15) and 109 (2026-12-17) failed short and passed on a plain rerun, which proves nothing about a stall.
 - **Offline lint cache loss** (#1164): if signing cannot find `lint-gradle` offline, investigate concurrent cache restores before retrying on a quiet host. The fix restores only into an empty host cache. HISTORICAL (2026-12-19): run 115 took four attempts.
@@ -274,7 +257,7 @@ Diagnose with `gh run view "$RUN_ID" --repo yhzion/velo-android --log-failed`. B
 
 ## 10. Host dependencies and traps
 
-- **Tools**: Bash, `gh`, `git`, `jq`, `curl`, `sha256sum`, `cmp`, Python 3, `unzip`, `ANDROID_HOME=$HOME/Android/Sdk` with build-tools 36.0.0, and `JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64` on this host. Export both paths. Use `gradle --no-daemon` in worktrees: a JDK 17 daemon can fail with `List.getFirst()` `NoSuchMethodError`. Flow C also needs the `velo-fold` AVD and `adb`.
-- **Campaign scripts**, outside the repository: `~/yhzion/velo-campaign-629/gate.sh` (scoped tests; sets `ANDROID_HOME` and `JAVA_HOME`), `~/yhzion/velo-campaign-629/open-issues/bin/` (`bring-main.sh`, `wait-ci.sh`, `ship.sh`, `reviews-section.sh`, `cleanup-wt.sh`) and the emulator lock `~/yhzion/velo-android-status-378/lock.sh`. Pass absolute paths; do not assume any helper's working directory.
+- **Tools**: Bash, `gh` with `api --paginate --slurp`, `git`, `jq`, `curl`, `sha256sum`, `cmp`, Python 3, `unzip`, `ANDROID_HOME=$HOME/Android/Sdk` with build-tools 36.0.0, and JDK 25. Export both SDK and JDK paths. Use `gradle --no-daemon` in worktrees. Device smoke needs `velo-family device`, `adb` and the selected device (the `velo-fold` AVD only for emulator).
+- **Campaign scripts**, outside the repository: `~/yhzion/velo-campaign-629/gate.sh` and `~/yhzion/velo-campaign-629/open-issues/bin/` (`bring-main.sh`, `wait-ci.sh`, `ship.sh`, `reviews-section.sh`, `cleanup-wt.sh`). Pass absolute paths; do not assume any helper's working directory.
 - **Dated facts**: every number marked HISTORICAL was measured on an earlier release. Measure again before relying on one.
 - Deleting the worktree that is the session's cwd makes the bash tool reject every call (`Working directory does not exist`): work through eval `subprocess.run([...], cwd=absolute_path)`. `commit.draft(repo=…)` works on a linked worktree.

@@ -5,7 +5,11 @@ on:
     tags: ['v*']
 
 permissions: {}
-concurrency: release-${{ github.ref }}
+# One Android versionCode sequence, including reruns and prereleases. Never preempt a run
+# or replace the pending build on the next push. Queue order alone cannot fence a stale retry.
+concurrency:
+  group: velo-android-release
+  queue: max
 defaults:
   run:
     shell: bash
@@ -16,15 +20,18 @@ jobs:
     # (1462789754) has neither the signing key nor the update feed users follow.
     if: github.repository_id == '1470994129' && github.event.created && !github.event.deleted
     # Runs on the yhzion workstation's release runner (velo-ws-release, labels self-hosted and release),
-    # never on velo-ws, which runs the pull request checks: a release does not queue behind them.
+    # never on a pull request runner. The host test lock still gates the Gradle step.
     # Its service unit sets ANDROID_HOME (its own SDK copy) and JAVA_HOME_25_X64, the names the
     # ubuntu-24.04 image used to export. See docs/releasing.md#release-runner.
     runs-on: [self-hosted, release]
+    # Includes the host Gradle lock wait (up to 30 min), dependency retries and signing.
+    timeout-minutes: 360
     permissions:
       contents: read
     outputs:
       commit: ${{ steps.source.outputs.commit }}
       tag-object: ${{ steps.source.outputs.tag-object }}
+      channel: ${{ steps.source.outputs.channel }}
       artifact: ${{ steps.upload.outputs.artifact-id }}
       version-code: ${{ steps.payload.outputs.version-code }}
     steps:
@@ -32,19 +39,44 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # A full rerun checks out the ref again. Even a replacement annotation on the
+      # same commit must not become the new baseline for this run.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: github.run_attempt > 1
+        with:
+          name: initial-release-tag
+          path: ${{ runner.temp }}/initial-ref
 
       - name: Check tag, VERSION and main ancestry
         id: source
+        env:
+          PUSH_AFTER: ${{ github.event.after }}
         run: |
           set -eu
           commit=$(git rev-parse HEAD)
           [[ $(git rev-parse "$GITHUB_REF^{commit}") == "$commit" ]]
           [[ $(git rev-parse "$GITHUB_SHA^{commit}") == "$commit" ]]
           git merge-base --is-ancestor "$commit" refs/remotes/origin/main
+          object=$(git rev-parse "$GITHUB_REF")
+          channel=$(python3 .github/scripts/release-guard.py source "$GITHUB_REF_NAME" "$commit" "$object" "$PUSH_AFTER")
+          if [[ $GITHUB_RUN_ATTEMPT == 1 ]]; then
+            printf '%s\n' "$object" > "$RUNNER_TEMP/release-tag"
+          else
+            [[ $(cat "$RUNNER_TEMP/initial-ref/release-tag") == "$object" ]] || { echo 'Tag changed since the first attempt'; exit 1; }
+          fi
           # The public code sequence, after the archive's 3000035: run 1 was the v2.9.18 tag, built by hand as 3000036.
           bash .github/scripts/release-version.sh "$GITHUB_REF_NAME" "$(cat VERSION)" "$GITHUB_RUN_NUMBER" yhzion/velo-android >> "$GITHUB_ENV"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          echo "tag-object=$(git rev-parse "$GITHUB_REF")" >> "$GITHUB_OUTPUT"
+          echo "tag-object=$object" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.run_attempt == 1
+        with:
+          name: initial-release-tag
+          path: ${{ runner.temp }}/release-tag
+          if-no-files-found: error
+          retention-days: 30
 
       # Velo shows this section before updating; a preview or edge tag uses its base version's.
       - name: Check CHANGELOG.md has this release
@@ -157,11 +189,18 @@ jobs:
       # Six test forks (#1171), as pr-check-android.yml passes them (#1168): the v2.49.3 build job
       # spent 15m 33s in this step with Gradle's default of one fork.
       - name: Run Android unit tests and resolve release dependencies before signing
-        run: >-
-          bash .github/scripts/stall-retry.sh
-          bash .github/scripts/gradle-retry.sh gradle --no-daemon --no-scan
-          -Pvelo.testForks=6
-          --init-script .github/gradle/release-repositories.gradle :app:testDebugUnitTest :app:assembleRelease
+        run: |
+          set -euo pipefail
+          state="${HOME:?}/.local/state/velo-family"
+          (umask 077; mkdir -p -- "$state")
+          [[ -O $state && ! -L $state && ! -L $state/gradle.lock ]]
+          (( (8#$(stat -c %a "$state") & 0022) == 0 ))
+          [[ ! -e $state/gradle.lock || ( -f $state/gradle.lock && -O $state/gradle.lock ) ]]
+          flock -w 1800 --exclusive --close "$state/gradle.lock" \
+            bash .github/scripts/stall-retry.sh \
+            bash .github/scripts/gradle-retry.sh gradle --no-daemon --no-scan \
+            -Pvelo.testForks=6 \
+            --init-script .github/gradle/release-repositories.gradle :app:testDebugUnitTest :app:assembleRelease
 
       - name: Sign offline and verify the APK signer
         env:
@@ -228,6 +267,7 @@ jobs:
     runs-on: [self-hosted, release]
     permissions:
       contents: write
+      actions: read
     steps:
       # The commit the build job checked and built, whole. No sparse checkout (#617): the non-cone mode writes
       # core.sparseCheckout=true to .git/config, and the next job's `git sparse-checkout disable` writes false only to
@@ -241,6 +281,17 @@ jobs:
           artifact-ids: ${{ needs.build.outputs.artifact }}
           path: assets
           merge-multiple: true
+      - name: Check tag target, channel, all release codes and previous runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+          TAG_OBJECT: ${{ needs.build.outputs.tag-object }}
+          CHANNEL: ${{ needs.build.outputs.channel }}
+          APK_VERSION_CODE: ${{ needs.build.outputs.version-code }}
+        run: python3 .github/scripts/release-guard.py publish
+
+      # The guard checks this step's outcome on earlier attempts. A possibly partial
+      # creation requires human reconciliation, never a second automatic create.
       - name: Publish the APK, its checksum and the update manifest to the existing tag
         working-directory: assets
         env:
@@ -248,13 +299,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
           COMMIT: ${{ needs.build.outputs.commit }}
           TAG_OBJECT: ${{ needs.build.outputs.tag-object }}
+          CHANNEL: ${{ needs.build.outputs.channel }}
           APK_VERSION_CODE: ${{ needs.build.outputs.version-code }}
         run: |
           set -eu
           name="velo-$GITHUB_REF_NAME-arm64-v8a.apk"
           sha256sum --strict --check "$name.sha256"
-          # A build or a rerun can outlive the tag or a rewrite of main.
-          [[ $(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha) == "$TAG_OBJECT" ]]
+          # A build or a rerun can outlive a rewrite of main.
           status=$(gh api "repos/$GH_REPO/compare/$COMMIT...main" --jq .status)
           [[ $status == identical || $status == ahead ]]
           # The version-code marker, then the change block the app reads; generated notes follow.
@@ -265,8 +316,18 @@ jobs:
           # 60-an-hour limit. Its digest is the .sha256 asset's, which the app checks too.
           manifest=velo-update.json
           bash "$GITHUB_WORKSPACE/.github/scripts/update-manifest.sh" "$GITHUB_REF_NAME" "$APK_VERSION_CODE" "$name" "$notes" > "$manifest"
-          flags=(--latest)
-          if [[ $GITHUB_REF_NAME == *-* ]]; then flags=(--prerelease --latest=false); fi
+          case $CHANNEL in
+            stable) flags=(--latest) ;;
+            edge|preview) flags=(--prerelease --latest=false) ;;
+            *) exit 1 ;;
+          esac
+          check_ref() {
+            local live
+            live=$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)
+            [[ $live == "$TAG_OBJECT" ]] || { echo 'Release tag changed; stop and reconcile'; exit 1; }
+          }
+          check_ref
           gh release create "$GITHUB_REF_NAME" "$name" "$name.sha256" "$manifest" \
             --verify-tag --title "$GITHUB_REF_NAME" "${flags[@]}" --generate-notes \
             --notes "$notes"
+          check_ref

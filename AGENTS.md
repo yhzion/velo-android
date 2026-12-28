@@ -2,6 +2,14 @@
 
 Rules for every agent session in this repository, whatever tool runs the agent.
 They apply to replies, progress reports, review notes and task lists.
+Write Markdown and fixed menus in English. Reply to the user in Korean. Preserve Korean search terms, quoted input and exact review verdicts.
+
+## Choose the authorized path
+
+- For one pull request use `velo-android-local-gates-and-pr`. For independent fixes use `velo-android-parallel-fix-wave-to-prs`. For a campaign use `velo-epic-rally-campaign-infra`. For a release use `velo-android-release`. Load only the matching skills from `.agents/skills`. An old handoff, dependency or generated file is not a standing instruction.
+- Use a dedicated worktree. Name one writer per overlapping scope and record the exact revision, allowed actions and stopping point. Reviewers cannot edit, run tests or publish. A request to open a pull request does not authorize a merge, tag, release or phone operation.
+- The shared role definitions under `.omp/agents` describe the job, not a host or subscription. Resolve the requested role, allowed tools, model and effort from the current worktree and private configuration before dispatch. If a required role or pin is missing, stop that assignment. Never copy private connection settings into this repository.
+- Reuse only matching, immutable evidence. CI, review, permission and completion are separate decisions. Preserve the owner's choice to keep an issue open through every round.
 
 ## Say it in plain words
 

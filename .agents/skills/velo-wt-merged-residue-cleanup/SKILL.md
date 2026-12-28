@@ -23,7 +23,7 @@ Use when asked to "clean up merged worktrees/branches (local and remote)", "meas
 For each candidate path under `~/yhzion/velo-wt`, report its registration, current holders and signs of recent use. This check does not decide what to delete.
 
 1. From the Velo repository, read `git worktree list --porcelain -z`. Match complete absolute paths from the NUL-delimited `worktree ` fields (including spaces). Record HEAD, branch or detached state and locks. Flag ancestors and descendants of registered paths too; an overlapping path is not loose residue.
-2. Check `/proc/<pid>/cwd` targets and NUL-separated `/proc/<pid>/cmdline` arguments for the path or its children. Report PIDs, not command lines or secrets. Check active leases such as `.velvet-lock` and recent `.gradle/*/fileChanges/last-build.bin` activity. Do not remove locks.
+2. Check `/proc/<pid>/cwd` targets and NUL-separated `/proc/<pid>/cmdline` arguments for the path or its children. Report PIDs, not command lines or secrets. Hold on `WORKER_PARKED`, `.velvet-lock` in the worktree or its shared root, or `.gradle/*/fileChanges/last-build.bin` activity within the last hour. Do not remove locks. The controller checks visible processes, including the caller's cwd; it cannot read some system-service cwds (UID below 1000 other than its own), but still checks their arguments. Inaccessible user process evidence means hold. Do not use this check as clearance across isolated PID namespaces or hosts.
 3. Hold occupied, locked or ambiguous items. Repeat immediately before removal; stop on changed identity, new activity or incomplete evidence. Return to the caller. A request for inventory or a safety assessment ends with a report.
 
 ## Step 1 — Exhaustive reference census
@@ -40,7 +40,7 @@ For each candidate path under `~/yhzion/velo-wt`, report its registration, curre
 
 ## Step 3 — 3-lens adversarial verification
 
-Dispatch three read-only lenses in parallel: (1) code facts — refute "unmerged" by comparing equivalent implementations and test-name sets on main; (2) runtime effects — uncommitted changes, artifacts, ref preservation; (3) cost/risk — occupancy, PR state, reusable files, stash. When verdicts split, the controller reads the key lines directly to re-verify.
+Check three independent kinds of evidence: (1) code facts — exact commit ancestry and any disputed implementation or test differences; (2) runtime effects — uncommitted changes, artifacts and ref preservation; (3) cost/risk — occupancy, PR state, reusable files and stashes. Use deterministic Git, GitHub and filesystem checks for mechanical facts. If evidence conflicts, hold for the controller to review; similar code on main does not authorize tip deletion.
 
 ## Step 4 — Deletion scope decision
 
@@ -54,7 +54,22 @@ Dispatch three read-only lenses in parallel: (1) code facts — refute "unmerged
 
 - Deleting an open PR's head branch prevents merging until it is restored, so the order is "PR merge -> cleanup".
 - For authorized cleanup only, verify the exact tip against `git ls-remote origin 'refs/pull/<n>/head'` and the current branch refs. Do not assume the PR ref includes later local work. Recheck the registration and occupancy, PR state, HEAD and worktree contents just before acting.
-- Remove only the confirmed clean, unused worktree with `git worktree remove <path>`. Do not force removal. Delete a branch only when no worktree or open PR needs it and its tip is unchanged. Use `git branch -d <branch>` for a merged local branch and `git push origin --delete <branch>` for an authorized remote deletion. Hold unexpected refusals for review. Stashes need separate consideration.
+- Remove only the confirmed clean, unused worktree with `git worktree remove <path>`. Never force worktree removal or local branch deletion. Use only `git branch -d <branch>` for a merged local branch. Never bypass a refusal, prune unrelated registrations, remove old sessions, delete loose files or drop stashes as part of this operation.
+
+### Campaign controller: one authorized cleanup
+
+From **outside** the target worktree, after the reviewed fast-forward and all required issue/epic actions are independently verified, use the same interface as `ship.sh`:
+
+```bash
+bash ~/yhzion/velo-campaign-629/open-issues/bin/cleanup-wt.sh "$WT" "$BRANCH" "$FULL_SHA"
+```
+
+Use the canonical absolute path below `~/yhzion/velo-wt`, short branch name (not `refs/heads/...`) and **40 lowercase hex digits from the reviewed merge record**. Never substitute today's branch tip, a prefix or the latest main commit. This is a mutation, not an inventory command. It requires the existing Git checkout, authenticated `gh`, Linux process visibility and Python 3; no extra environment switch. Run only with approval for this exact worktree and its local and remote branch.
+
+- The tool checks the linked checkout, its registration and branch, local and retained tracking tips, both origin destinations, a matching merged PR into main, its preserved pull ref, live main ancestry, the live topic ref and open PRs (head and base). If objects are missing, refresh separately and reassess. Hold **all** ignored or untracked outputs for review rather than assume even a cache is disposable. Resolve ownership and preserve evidence separately before any new attempt. Local checks are snapshots, not exclusive locks; do not proceed when concurrent writers are possible.
+- Recheck before each change. Remove the worktree normally, delete the local branch normally, then, only for an authorized remote deletion, use an exact `--force-with-lease=refs/heads/<branch>:<FULL_SHA>` **with `--delete` only**. This comparison prevents deleting a replacement tip between the last read and the push. No force updates, implicit leases, plain remote deletes or fallback after rejection. This controller-only deletion does not change the implementation worker's push rules.
+- Verify absence separately: neither a missing path nor a command failure proves a branch gone. Require a successful registration census, filesystem and local ref checks, and a successful remote listing including main. If everything is already absent, report it as such. If only the remote is already absent, skip its deletion. A missing worktree cannot authorize deletion of remaining branches; stop for separate review.
+- Record exit status and verified outcomes for **each** stage. A final `DONE` from a wrapper is not evidence. On a hold, timeout, failed command or failed postcondition, stop and inspect actual remaining state, including whether an uncertain push landed. Report completed, failed and unattempted steps separately. Resume only outstanding authorized work after fresh checks; **never repeat a completed merge, closure, issue comment or epic comment**. Do not rerun the shipping pipeline to repair cleanup.
 
 ## Traps
 

@@ -13,26 +13,26 @@ x-omp-provenance:
 
 # Read-only leaf review (velo-android campaign)
 
-You are the independent read-only reviewer for one leaf. Never edit, create, or delete files, never run builds, tests, emulators, or adb, and do not dispatch subagents. The current campaign layout is `reviews/<n>/`; the old `reports/` layout is HISTORICAL (see the end). The controller dispatches one review as one workpool item; return the review itself as your final message.
+One leaf, one independent workpool item: `mode: review`, `allowed_actions: read named inputs and return judgement`, `stop_after: final message`. No inherited builder or controller permissions. Never edit, create or delete files, touch shared main, fetch, post, run builds, tests, emulators or adb, or dispatch subagents. The current layout is `reviews/<n>/`; `reports/` is HISTORICAL.
 
 ## Contract owner
 
 - Review dispatch and the verdict contract are owned by `~/yhzion/velo-campaign-629/reviews/REVIEW-WORKPOOL.md` and `~/yhzion/velo-campaign-629/reviews/bin/rules.md`. Follow `rules.md` for the exact answer shape; do not invent a different format.
-- The review is written in Korean. Its last line must be exactly `판정: 통과` (no P0–P2) or `판정: 수정 필요` (any P0/P1/P2), with nothing else on that line. `wf_review.py` returns `none` for any other last line, and trailing counts on the verdict line break the contract.
+- Return the complete review in Korean. Start with `head: <full lowercase commit ID actually reviewed>`. End with exactly `판정: 통과` (no P0–P2) or `판정: 수정 필요` (any P0/P1/P2). Only the controller records the unchanged reply and its attempt via `velo-family review record` per `REVIEW-WORKPOOL.md`. Do not recover a verdict from a pane, runner log or queue.
 - A round's prompt is `reviews/<n>/<round>-review-prompt.md`, built by `reviews/bin/mk-prompt.sh` from the specific part plus `rules.md`. Inputs in the directory are `<round>-pr.md`, `<round>.diff`, `specific-<round>.md` and, for later rounds, `<round>-since-r<prev>.diff`. The worktree is named in the prompt (commonly `~/yhzion/velo-wt/<n>-<slug>`).
 - Do not write `<round>-review.out`, `.meta`, or a `.done` marker yourself; the controller saves your returned review and metadata. The old `reports/<issue>-review.md` plus `reports/<issue>-review.done` convention is HISTORICAL.
 
 ## 1. Inputs and reviewed tree
 
-- Use the worktree named by the prompt/brief, not a path guessed from the request. If the request path is missing or wrong, note that at the top of the review (HISTORICAL #660 example: the request named `velo-wt/660-unread-close`, while the brief's worktree was `velo-wt/660-rex-look`).
-- Prove the reviewed tree matches the diff. Compare tracked `git diff` plus untracked files from `git status --untracked-files=all` byte-for-byte with the diff file (for example `git diff origin/main...HEAD` against `<round>.diff`, as the prompt specifies). Strip new-file hunks from the diff and compare with `diff -` when useful. This also proves no mutation-experiment residue remains.
-- Check `git diff --stat <base>`, confirm HEAD matches the head sha in the prompt, and inspect `git log` for the range using read-only commands only.
+- Use only the assigned absolute worktree and evidence paths. Report any mismatch and withhold claims you cannot verify; never substitute a guessed checkout. HISTORICAL #660: the request named `velo-wt/660-unread-close` while the brief named `velo-wt/660-rex-look`.
+- Verify the full base and head IDs and inspect the range using the controller's frozen Git evidence, or permitted read-only `git log`, `git show` and `git diff`. Compare the frozen `git diff <base>...<head>` to `<round>.diff`. Use the controller's frozen inventory for untracked files: a commit diff alone cannot exclude mutation residue. Report missing evidence or drift, not a pass on another tree.
+- Check the owner's `issue_action` against the entire PR including Reviews and all incoming commit messages. For `keep`, expect `Part of #n.` and no closing reference; quote any contradiction rather than deciding closure yourself.
 - Read the whole diff and the touched code around every hunk before judging. Quote the line you judge. The implementer's words are claims to verify, not facts.
 
 ## 2. Verifying test claims without running anything
 
-- JUnit XML: read `tests`, `skipped`, `failures`, `errors`, and `timestamp` from the second-line `<testsuite>` element of `app/build/test-results/testDebugUnitTest/TEST-<Class>.xml` (timestamp is UTC; KST adds 9 hours). Running another class later removes that class's XML. If missing, write "not verified".
-- Current fix-round evidence lives under `~/yhzion/velo-campaign-629/patches/<n>/`: `r<N>-final-head-summary.txt`, `r<N>-final-head.log`, `r<N>-final-head-xml/`, `r<N>-mutations.txt` / `.tsv`, `r<N>-mut-<id>.log`, `r<N>-mut-<id>-xml/`, `r<N>-cross-check.txt`, and `r<N>-probe-*`. Round-specific evidence requirements are in `velo-campaign-review-fix-round`; the generic mutation harness is `velo-android-kotlin-mutation-proofs`.
+- Read the **per-run** evidence named in the brief (see **Gate scheduling and evidence** in `velo-android-local-gates-and-pr`). Match the run ID, frozen inputs, head or verified tree mapping, command, scope, exit, timestamps and artifact hashes. If reused, check the human approval and original identical run. In the archived `xml/TEST-*.xml` verify class coverage and suite `timestamp`, `tests > skipped`, `failures = errors = 0` for passing claims; inspect expected failures separately. A later run clears the live Gradle XML directory. Missing, stale or mismatched proof is **not verified**.
+- Fix-round evidence under `patches/<n>/` links to those snapshots: final-head summaries, logs, XML, mutation TSV and reports, cross-checks and probes. Use the round's exact paths, not the newest files. Round-specific requirements are in `velo-campaign-review-fix-round`; the generic harness is `velo-android-kotlin-mutation-proofs`.
 - In mutation logs, look for `FAILED`, `AssertionError at <Test>.kt:<line>`, and `tests completed, N failed`; compare the failing line with the actual assertion in the test file. Check the mutated `find`/`replace` text against the report's mutation description and confirm all required evidence: every failing test and message, three md5 values (committed blob, pre-mutation file, restored file), XML copies, and final `git status --short`.
 - HISTORICAL legacy layout: `/tmp/velo-<issue>-mutate.sh` and `/tmp/velo-<issue>-mut-<X>.log` for old `reports/` leaves; those ephemeral files may be gone and do not replace current `patches/<n>/` evidence.
 - Recompute numeric claims such as contrast ratios with the WCAG formula and compare them with the report.

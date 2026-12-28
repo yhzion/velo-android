@@ -17,9 +17,19 @@ x-omp-provenance:
 # Local gates and issue-driven PRs for Velo
 
 
-Target: `~/yhzion/velo-android` (public repository `yhzion/velo-android`, default branch `main`).
+Target: `yhzion/velo-android`, default branch `main`. The shared checkout is read-only. Work and run commands in a dedicated worktree, using absolute paths.
 
 This skill is the general local-gates and issue/PR reference. Canonical owners elsewhere: Velo releases → `velo-android-release`; merged-branch/worktree cleanup → `velo-wt-merged-residue-cleanup`; ad-hoc Robolectric renders → `velo-android-robolectric-ui-render`; mutation harness → `velo-android-kotlin-mutation-proofs`; campaign review dispatch → `~/yhzion/velo-campaign-629/reviews/REVIEW-WORKPOOL.md` and `reviews/bin/rules.md`.
+
+## Request and worker scope
+
+Record `mode` (kind of work), `allowed_actions` (explicit grants) and `stop_after` (last permitted result) for the request **and separately for each role**. Record the absolute tree, branch, one writer per changed path including shared files, and who receives the handoff. Serialize overlaps; transfer ownership only after the writer and its tests stop. Never inherit the team's final permission. Missing or contradictory authority means stop and ask, not a broader default.
+
+On the family workstation register each writer with `velo-family tasks intake` and use `ready` to find candidates. Only a successful atomic `claim` reserves the scope. Supply stable repository identifiers, literal repository-relative paths and the absolute worktree as a resource. Keep the generation from the claim for `return` or `finish` after processes exit. Only the controller may mark verified dependencies finished. The queue is not an approval store. Use `velo-family tasks --help` for the JSON fields.
+
+- **Small wave:** worker edits assigned paths and tests assigned classes; stop at diff and evidence. No commit, push or PR. Only the authorized controller proceeds.
+- **Campaign PR:** the assigned builder may test, commit, push its branch and open or update its PR; stop at clean handover per `open-issues/HANDBOOK.md`. A local-only brief stops earlier.
+- **Review:** read only the named inputs; stop with the final message. The controller handles review records and any separately authorized merge, comments, issue actions or cleanup. Device access and publication are separate grants.
 
 ## Environment (re-measured 2026-12-19; first measured 2026-11-29)
 
@@ -31,37 +41,85 @@ This skill is the general local-gates and issue/PR reference. Canonical owners e
 | Native | Zig 0.17.1 (`~/.local/bin/zig`), Go `/usr/local/go/bin/go` (go1.24.0). |
 | Git hooks | none |
 | Language server | none configured (`lsp status`). |
-| CPU | `nproc` is 1 in the bash tool; builds run serially. |
+| CPU | Measure affinity, cgroup quotas and `nproc --all`; a shell reporting `nproc = 1` is not evidence that builds run serially. |
+
+## Gate scheduling and evidence
+
+Apply to **every** local build, including direct commands, mutations and retries. Admission is in this order:
+
+1. Confirm current host capacity and release occupancy using `velo-android-ci-ui-test-stall-attribution` and active jobs. No local Gradle during release tests. At most **one full suite on the host**, counting other sessions and runner work. Never start a full run below 25 GiB available; use the stall skill's calm criteria after pressure. If capacity or release activity is unknown, defer heavy work. Continue independent static investigation and review.
+2. Reserve one Gradle execution per worktree, including the worker's own tests, through evidence capture. No concurrent input writer. The three Kotlin slots in `gate.sh` are an upper bound, not three full suites: only scoped tests may take remaining capacity on other trees. Never bypass admission with raw Gradle or stop another session's daemon.
+3. Freeze each ready tree as its writer and tests finish. Check shared-checkout status against the baseline, path ownership and conflicts, then admit it independently. Wait for a group only for a shared result. Test a combined tree as well for coupled changes.
+
+From the campaign root use `bash gate.sh <worktree> all`, `kotlin` or `zig` in place of `all`, or `bash gate.sh <worktree> classes <Class> [<Class> ...]`. Retain the unique `GATE evidence:` directory for **each** attempt, even failures. Record its run ID, `metadata.json`, logs and applicable `xml/TEST-*.xml`. `bash open-issues/bin/verify-pr.sh <pr> <worktree-name> <gate-run-id>` inspects a historical `all` run against the clean head; it does **not** authorize reuse.
+
+For other harnesses use a new private directory outside the worktree per run. Before releasing the tree extract only fresh XML, command, scope, times, exit and input/output hashes, then seal the directory against changes. Never overwrite an attempt. The live `app/build/test-results/testDebugUnitTest/` is cleared on rerun; neither that path nor a shared temporary log is proof.
+
+**Fresh by default.** Record full base/head, source tree and file contents (including staged, unstaged, untracked and relevant ignored/generated inputs), resolved dependencies, toolchains and configuration, exact command/flags/classes and effective environment without exposing secrets. Freeze inputs throughout execution and verify before and after; unexplained writes, incomplete capture or differing snapshots invalidate equivalence. Match the final commit to the tested candidate; a matching SHA, tree alone, clean status or cache hit is not enough.
+
+Only reuse a successful, policy-eligible **identical local unit gate** with explicit recorded human approval for that run and verified immutable evidence. The same command and scope must pass the helper's input and integrity checks; if uncertain or refused, run fresh when admitted. A pre-commit run does not automatically count after push. Never substitute a subset for a full suite, or local results for the committed change gate, required remote CI, independent review or required real-device checks.
+
+For optional reuse set `VELO_GATE_INPUTS` to the trusted absolute path of `measure-inputs.py` beside `gate.sh`. `VELO_GATE_INVENTORY` must point to a private controller-owned JSON file outside the checkout. Its `scope` is the exact argument list after the worktree, `tools` and `dependencies` are nonempty arrays of canonical absolute input paths, and `complete` must be true. Only attest completeness for a fully enumerated, stable environment including generated inputs and user configuration. Otherwise omit both variables and run fresh. `VELO_GATE_REUSE` names the authorized run, never an automatic latest match.
 
 ## Unit tests (Kotlin)
 
+Even scoped tests must hold `$HOME/.local/state/velo-family/gradle.lock` for the entire run. Scoped runs take a shared lock; full suites and releases take it exclusively. The lock does not replace admission. Prefer `gate.sh ... classes` above. If the path checks fail or the lock is busy, defer and repeat admission before retrying. Never fall back to unlocked Gradle.
+
+For an explicitly authorized direct scoped run after admission, use a new absolute evidence directory `RUN` and repeat `--tests` per class:
+
 ```bash
-ANDROID_HOME="$HOME/Android/Sdk" JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 \
-  gradle --offline --console=plain :app:testDebugUnitTest --tests 'io.github.yhzion.velo.updates.*' \
-  > /tmp/velo-tests.log 2>&1; echo "exit=$?"
-grep -E 'BUILD (SUCCESSFUL|FAILED)|FAILED' /tmp/velo-tests.log
+rc=0
+(
+  state="$HOME/.local/state/velo-family"
+  [[ -d $state && -O $state && ! -L $state && ! -L $state/gradle.lock ]] || exit 1
+  [[ $(stat -c %a "$state") == 700 ]] || exit 1
+  [[ ! -e $state/gradle.lock || ( -f $state/gradle.lock && -O $state/gradle.lock ) ]] || exit 1
+  ANDROID_HOME="$HOME/Android/Sdk" JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 \
+    flock -s -n --close "$state/gradle.lock" \
+    gradle --offline --console=plain :app:testDebugUnitTest --tests 'io.github.yhzion.velo.updates.*'
+) > "$RUN/kotlin.log" 2>&1 || rc=$?
+printf 'exit=%s\n' "$rc"
 ```
 
 - Dependencies and the Robolectric SDK 34 jar are cached, so `--offline` works. HISTORICAL (2026-11-29): a warm cache ran in 5–6 seconds.
-- The bash tool may fold gradle output; redirect to a file and grep it. Count tests by summing `tests`, `failures`, and `errors` in `app/build/test-results/testDebugUnitTest/*.xml`.
+- Preserve the actual Gradle exit and extract only this run's XML. Require exit 0, all requested classes accounted for, `tests > skipped` and zero failures and errors. `BUILD SUCCESSFUL` alone is insufficient.
 - New Robolectric tests use `@RunWith(RobolectricTestRunner::class)` and `@Config(sdk = [34], application = VeloApplication::class)`. `app/build.gradle.kts` supplies only `robolectricSdk` 34, so another SDK fails with "Unable to locate dependency".
 - Compose test `assertExists` and `assertDoesNotExist` are members of `SemanticsNodeInteractionsProvider`, so no import is needed; adding `androidx.compose.ui.test.assertExists` causes "Unresolved reference". `getBoundsInRoot()` returns `DpRect` (compare Dp values; use `.value` for delta comparisons). Copy test imports from existing tests in the same package.
 
 ## Unit tests (Zig core)
 
 ```bash
-cd native && ~/.local/bin/zig build test --summary all > /tmp/velo-zig.log 2>&1; echo "exit=$?"
-grep -E 'Build Summary|run test test-|failed|does not end with' /tmp/velo-zig.log
+(cd native && ~/.local/bin/zig build test --summary all) > "$RUN/zig.log" 2>&1; rc=$?
+printf 'exit=%s\n' "$rc"
 ```
 
-- A worktree's `native/.zig-cache` is empty, so the first build is slow. HISTORICAL (2026-11-30): first build over 15 minutes, later builds 50–80 seconds. Run it as a background job while doing other work. `zig-pkg` and `zig-out` are gitignored and appear in the worktree automatically.
+- Use a new `RUN` as above. Require exit 0 and a successful build summary. Record cached steps as cached, never as a fresh test count. HISTORICAL (2026-11-30): first build over 15 minutes, later builds 50–80 seconds.
 - When `expectRequest` fails, it prints the request and expected value. If glyphs look identical, suspect a missing quote in the test constant first.
 
 ## Change gate
 
 - For a user-visible change under `app/` or `native/`, add or update a `- ` item under `## Unreleased` in `CHANGELOG.md` using a standard subsection. Keep each item within 200 UTF-16 code units after `- ` (`docs/releasing.md`).
-- **After committing, before pushing**, run `bash .github/scripts/changelog.sh pr-check origin/main HEAD` in the change's worktree. It reads Git objects, not working files. Fix failures and repeat on the new commit. Record the checked SHA and rerun if the base or head changes.
-- Only for a change with no user-visible effect and a PR that will carry `skip-changelog`, use `bash .github/scripts/changelog.sh pr-check --skip-entry origin/main HEAD` and pass `--label skip-changelog` at PR creation. This waives only the entry requirement. Never bypass a missing required entry.
+- **After committing, before pushing**, pin full base and head IDs and run `bash .github/scripts/changelog.sh pr-check "$base" "$head"` in the change's worktree. It reads Git objects, not working files. Save the result separately. Fix failures and repeat on a new base, head or label decision; a pre-commit unit gate cannot cover it.
+- Only when there is no user-visible effect and the PR will carry `skip-changelog`, use `bash .github/scripts/changelog.sh pr-check --skip-entry "$base" "$head"` and pass `--label skip-changelog` at creation. This waives only the entry requirement, not the check.
+
+## Remote checks
+
+Derive required jobs from the applicable `.github/workflows/*.yml` and repository requirements, not a fixed count or the visible rollup. Record the event/action, target ref, draft state, labels, full base and head, and all changed paths (PR merge-base to head; push before to after). Apply `on`, path filters and job `if` conditions. Recompute after synchronization, ready-for-review, label or base changes. A label-only event does not erase requirements from the PR's earlier applicable events.
+
+| Current workflow | PR to main: opened, synchronize, reopened, ready_for_review | Push to main |
+|---|---|---|
+| `pr-check-android.yml` / `unit-test` | Matching paths, non-draft | Matching paths only |
+| `pr-check-native.yml` / `zig-test` | Matching paths, non-draft | Not applicable |
+| `pr-check-scripts.yml` / `scripts` | Matching paths, including drafts | Not applicable |
+| `pr-check-changelog.yml` / `changelog` | All paths, including drafts; also labeled/unlabeled | Not applicable |
+
+Use the actual filters: some native paths also trigger Android and some app paths trigger scripts. `release.yml` is for release tags, not ordinary main pushes. `unit-absent.py` is conservative for PR Android paths: `absent` requires **both** no matching path and no workflow run for that head. Any doubt, error, unsupported pattern or observed run means `runs`, not a waiver. Never force absence.
+
+Match repository, workflow, event, PR/ref, full head/base and tested merge ref where applicable. Record actual workflow run ID, latest `run_attempt`, job/check ID, status and conclusion; use the newest applicable run, not an earlier green attempt. `gh pr checks --watch` is a hint; inspect Actions runs and jobs, not names alone.
+
+From the campaign root, `bash open-issues/bin/wait-ci.sh <pr> <full-head-SHA>` checks the PR. For the actual main push use `python3 -I open-issues/bin/ci_scope.py --event push --base <before-SHA> --head <after-SHA>` to derive `required`, then match the push runs. A computed list is not execution evidence.
+
+Record **not applicable** only with a proved exclusion; **missing** if required but unseen; **pending** if queued or running; **failed** for a required non-success (including cancelled, timed out, neutral or skipped); **success** only for a matched completed success. Missing, pending, failure, stale or ambiguous evidence blocks progress. A draft cannot ship. Mergeability is neither CI success nor authorization.
 
 ## Commit and PR conventions
 
@@ -71,36 +129,20 @@ grep -E 'Build Summary|run test test-|failed|does not end with' /tmp/velo-zig.lo
 
 ## Issue-driven flow
 
-Use for one issue-driven PR or once per issue in an independent wave. Stop at the requested stage. Opening a PR does not authorize merging it.
+Use for one issue-driven PR or once per issue in an independent wave. Apply the role limits above. Opening a PR does not authorize merging it.
 
 1. **Intake:** reuse the issue or, when requested, create one with an English title and `## What`, `## Measured`, `## Cause`, `## To do`. Use `gh issue create --repo yhzion/velo-android --title "..." --label bug --body-file <file>` for a bug, or `enhancement` for an improvement.
-2. **Isolation:** create a dedicated worktree, e.g. `git fetch origin main && git worktree add -b feat/<N>-<slug> ~/yhzion/velo-wt/<N>-<slug> origin/main`. Implement and test there. For a parallel wave, return to the coordinator for dispatch and validation before committing.
-3. **Commit:** follow **Commit and PR conventions**. From the main checkout, use Python eval `d = await commit.draft(repo="../velo-wt/<N>-<slug>")`, select only this change, inspect `await d.diff()` and run `await d.commit(title, body, fixes=N)` for a complete fix. Omit `fixes` if the issue must stay open.
-4. **Check:** apply **Change gate** to the committed head. Stop on failure or if worktree changes are missing from that commit.
-5. **Submit:** push the checked branch with `git push -u origin <branch>` from its worktree. Use `gh pr create --repo yhzion/velo-android --base main --head <branch> --title "..." --body-file <absolute-path>` with the label chosen above. Start the body with `Fixes #N.` only for a complete fix; otherwise use `Part of #N.` without closing keywords. Verify the PR head and labels match the gate.
+2. **Decision:** record the issue owner's `issue_action: close` (resolved) or `issue_action: keep` (stays open) and carry it through every brief, fix round and handoff. Never infer closure from a green check. Stop on ambiguity or a proposed change of decision.
+3. **Isolation:** fetch and pin main and create a dedicated worktree, e.g. `git worktree add -b feat/<N>-<slug> <absolute-worktree> origin/main`. Implement and test there. Integrate common changes before final review. For a wave return the frozen diff and evidence to the controller before committing.
+4. **Commit:** only as authorized, inspect a fresh `commit.draft(repo="<absolute-worktree>")` and `await d.diff()`; select only owned changes. Use `fixes=N` only for `close`. Include intentional blank lines in `CHANGELOG.md`. Match the committed tree to the tested inputs.
+5. **Check:** run **Change gate**. For `keep`, scan every incoming commit subject/body including the final or proposed merge message and the **entire** PR text, including Reviews, for closing references (`fix`, `close`, `resolve` and variants, including qualified issue references). Reject these and any issue-closing ship path. Repeat after edits and immediately before merge.
+6. **Submit:** push the checked branch from its worktree (`git push -u origin <branch>`). Use `gh pr create --repo yhzion/velo-android --base main --head <branch> --title "..." --body-file <absolute-path>` with the selected label. Start with `Fixes #N.` for `close`, `Part of #N.` for `keep`. Verify live body, head, base and labels; record **Remote checks**. For an authorized merge use **Merge guard** in `velo-android-sequential-pr-merge`.
 
-## Shipping from the shared main checkout
+## Shared-checkout recovery
 
-The main checkout is shared by several sessions. With uncommitted changes there, follow this order:
+This is **not** a shipping route. If work appears in shared main, stop writes, record status and diffs read-only, identify the owners and report the conflict. Preserve other people's changes exactly, including staging and untracked files. With separate recovery approval, move only verified own edits into an isolated worktree by copying the agreed patch there. Leave the shared checkout untouched for its owners; no branch switch, cleanup, stash, reset, restore or conflict resolution there.
 
-1. `git status --short --branch` to confirm only your files are present.
-2. `git switch -c feat/<name>` in place; the changes follow.
-3. Check the summary with eval `commit.draft()`, then `d.commit(title, ["- body"])`. Blank lines in `CHANGELOG.md` remain unrecorded; include them with `d.take("CHANGELOG.md")`.
-4. Run the change gate and tests.
-5. `git push -u origin feat/<name>` and `gh pr create --repo yhzion/velo-android --base main --head feat/<name> --title "..." --body-file <file>`.
-6. `git switch main` to restore the main checkout.
-
-Never use `git add`, `git commit`, `git stash`, `git reset`, or `git restore` in this flow.
-
-### When returning to main conflicts (HISTORICAL measurement 2026-12-13, PR #975)
-
-When your committed file and a peer's uncommitted WIP touch the same file (such as `CHANGELOG.md`), `git switch main` aborts with "Aborting". Workaround:
-
-1. Try `git switch -m main` (three-way merge switch); most files resolve.
-2. Only `CHANGELOG.md` may remain `UU`. Resolve through the editor's `conflict://<N>` with this principle: your committed part leaves the working tree and only the peer's uncommitted items remain. Your block lives on the branch, so write theirs minus your block; do not use `@theirs` verbatim because it restores your block too.
-3. `git add CHANGELOG.md` to clear unmerged state, then immediately `git restore --staged CHANGELOG.md` (peer WIP must stay unstaged).
-4. Verify `git status` is synchronized with main with only peer files modified, and that your symbol is gone from the working tree (grep).
-5. Note: if a peer commits in the shared checkout while you edit, your read snapshot can go stale (edit recovers with "Recovered from a stale file hash"). After committing, check `git log -1 -- <file>` and the diff to ensure your edit and the peer commit did not mix.
+HISTORICAL (2026-12-13, PR #975): branching in place and switching back across a peer's `CHANGELOG.md` edits aborted; a three-way switch left an unmerged file. A peer commit also made edit snapshots stale. The old in-place switch and index repair are retired.
 
 ## Screenshot evidence without an emulator
 
@@ -129,7 +171,7 @@ Method without a phone, first measured 2026-11-30:
 
 ## Worktree and tool traps
 
-- Relative paths passed to `edit` and to eval `commit.draft()`'s `only()`/`take()` resolve against the session cwd (the shared main checkout). Always pass absolute paths for worktree files.
+- Relative paths passed to `edit` and `commit.draft()`'s `only()`/`take()` resolve against the session cwd, which may be another checkout. Always pass absolute paths for worktree files.
 - `uiautomator dump /dev/tty` appends junk after the XML; slice from `<?xml` to `</hierarchy>` before parsing, or dump to `/data/local/tmp/ui.xml` and `cat` it.
 - To measure heap: `adb shell kill -10 <pid>` forces GC; wait 1 second and read the `Java Heap:` line of `dumpsys meminfo io.github.yhzion.velo`. HISTORICAL (2026-12-03, 2.21.1 build 0846896): switching fonts four times in Settings grew it by 29 MB each time.
 - When attaching comparison images, compute the row count from the tile count; overflow tiles disappear silently on a fixed-row canvas.
