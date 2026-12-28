@@ -1192,6 +1192,23 @@ open class HostConnection(
     internal fun rowMenuCurrent(ticket: Long): Boolean = !destroyed && VeloCore.rowMenuCurrent(core, ticket)
 
     /**
+     * The ask for a row menu that a pane of this connection still awaits the answer to (#1394): how its view ends it. On
+     * main only, and null while no pane awaits one. A gesture in any pane sharing the connection ends it first
+     * ([rowMenuCancel]), so no delayed answer acts on a gesture made after the one that asked.
+     */
+    internal var rowMenuPending: (() -> Unit)? = null
+
+    /**
+     * A gesture starts in a pane of this connection (#1394): an ask for a row menu that a pane awaits goes first,
+     * before the gesture is handled.
+     */
+    internal fun rowMenuCancel() {
+        val pending = rowMenuPending ?: return
+        rowMenuPending = null
+        pending()
+    }
+
+    /**
      * Receives each link a Rex user asked this phone to open (#546), decoded, on the main thread
      * ([onUrlOpen]). Its owner sets it; until then no screen takes the link.
      */

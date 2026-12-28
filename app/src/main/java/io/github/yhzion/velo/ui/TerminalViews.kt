@@ -108,8 +108,11 @@ class PaneSurfaceView(
     var taps: TapGestureInput<Pair<HostConnection, String>>? = null
     var inputTarget: Boolean = false
         set(value) {
-            // Other panes share the tap counter: losing focus must not cancel the new pane's run.
-            if (field && !value && selection.active) dropFinger()
+            // Other panes share the tap counter: losing focus must not cancel the new pane's run. The pane's row menu
+            // goes with its keys (#1394).
+            if (field && !value) {
+                if (selection.active) dropFinger() else rowMenu.drop()
+            }
             field = value
         }
     var onRead: () -> Unit = {}
@@ -212,7 +215,8 @@ class PaneSurfaceView(
     /** The surface went away with the app (screen off, another app in front), not with the pane. */
     private var away = false
     private val selection = PaneSelection(this, conn)
-    private val rowMenu = PaneRowMenu(this, conn, { x, y -> selection.open(x, y) }, { x, y -> selection.menu(x, y) })
+    private val rowMenu = PaneRowMenu(this, conn, { x, y -> selection.open(x, y) }, { x, y -> selection.menu(x, y) },
+        { x, y -> selection.extend(x, y) }, { selection.release() })
     private enum class FingerMode { Normal, Word, Grip, Pointer, Ignored }
     private var fingerMode = FingerMode.Ignored
     private var surfaceW = 0
@@ -754,15 +758,15 @@ class PaneSurfaceView(
             return true
         }
         if (fingerMode == FingerMode.Ignored && event.actionMasked != MotionEvent.ACTION_DOWN) return true
+        // A press ends an ask for a row menu still awaited, in this pane or in another of the connection (#1394): its
+        // delayed answer does not act on the gesture that follows.
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) conn.rowMenuCancel()
         // A press while the pane's row menu is up only closes it (#1394): no tap, click, selection or menu comes of it.
         if (event.actionMasked == MotionEvent.ACTION_DOWN && rowMenu.open) {
             clicks.reset()
-            rowMenu.drop()
             dropFinger()
             return true
         }
-        // A press drops an ask still awaited, whatever button made it.
-        if (event.actionMasked == MotionEvent.ACTION_DOWN && !isTwoFingerSwipe(event)) rowMenu.drop()
         if (event.actionMasked == MotionEvent.ACTION_DOWN && !isTwoFingerSwipe(event)) when (pointerButton(event)) {
             PointerButton.Secondary -> return pointerMenu(event)
             // A press on a grip moves it, as a finger's does.
@@ -809,7 +813,11 @@ class PaneSurfaceView(
         if (fingerMode == FingerMode.Word || fingerMode == FingerMode.Grip) {
             if (event.actionMasked == MotionEvent.ACTION_MOVE || event.actionMasked == MotionEvent.ACTION_UP) {
                 if (fingerMode == FingerMode.Grip) selection.move(event.x, event.y)
-                else if (movedOff || offTap(event.x, event.y)) selection.extend(event.x, event.y)
+                else if (movedOff || offTap(event.x, event.y)) {
+                    selection.extend(event.x, event.y)
+                    // Kept as well while the word's menu is still asked for: the answer takes the drag (#1394).
+                    rowMenu.drag(event.x, event.y, event.actionMasked == MotionEvent.ACTION_UP)
+                }
             }
             if (event.actionMasked == MotionEvent.ACTION_UP) {
                 selection.release()
@@ -850,7 +858,9 @@ class PaneSurfaceView(
         val dx = if (turned == 0f) 0f else -turned
         if (dx == 0f && dy == 0f) return false
         if (fingerMode == FingerMode.Word || fingerMode == FingerMode.Grip || fingerMode == FingerMode.Pointer) return true
-        // A row menu waiting or up belongs to where the pointer was (#1394): the scroll ends it.
+        // A row menu waiting or up belongs to where the pointer was (#1394): the scroll ends it, an ask awaited in
+        // another pane of the connection too.
+        conn.rowMenuCancel()
         rowMenu.drop()
         stopFling()
         selection.close()

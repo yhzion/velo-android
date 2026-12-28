@@ -87,11 +87,13 @@ internal fun rowMenuName(path: String): String {
  * While the ask stands (its ticket is the one awaited, the pane is as it was, and the core says the ticket is
  * current) an answer with a row to choose shows the menu, and any other answer, `none`, takes the gesture's ordinary
  * behavior; an ask that no longer stands does nothing at all, never the ordinary behavior, for it was made for a pane
- * that is gone. [drop] forgets a waiting answer and closes a shown menu. On main only.
+ * that is gone. [drop] forgets a waiting answer and closes a shown menu; a gesture in any pane of the connection ends
+ * an ask awaited too. On main only.
  */
 internal class PaneRowMenu(
     private val view: PaneSurfaceView, private val conn: HostConnection,
-    private val word: (Float, Float) -> Unit, private val tools: (Float, Float) -> Unit,
+    private val word: (Float, Float) -> Boolean, private val tools: (Float, Float) -> Unit,
+    private val extend: (Float, Float) -> Unit, private val release: () -> Unit,
 ) {
     /** The ticket whose answer is awaited; 0 while none is. */
     private var waiting = 0L
@@ -100,6 +102,22 @@ internal class PaneRowMenu(
     private var waitingY = 0f
     private var waitingFallback = RowMenuFallback.Word
     private var shown: RowMenuShown? = null
+
+    /**
+     * What the connection holds while the answer is awaited ([HostConnection.rowMenuPending]): a gesture in any pane of
+     * the connection ends the ask.
+     */
+    private val cancel: () -> Unit = { drop() }
+    /**
+     * The first and the latest point beyond a tap the finger reached while a word's answer is awaited ([drag]), and
+     * whether it left: a `none` answer gives the word the drag's range.
+     */
+    private var dragFirstX = 0f
+    private var dragFirstY = 0f
+    private var dragLastX = 0f
+    private var dragLastY = 0f
+    private var dragged = false
+    private var lifted = false
 
     val open: Boolean get() = shown != null
 
@@ -123,17 +141,46 @@ internal class PaneRowMenu(
         waitingX = x
         waitingY = y
         waitingFallback = otherwise
+        dragged = false
+        lifted = false
+        conn.rowMenuPending = cancel
         conn.rowMenu(ticket) { answer -> answered(ticket, answer) }
         return true
     }
 
     /** Forgets a waiting answer and closes a shown menu: a new gesture, a scroll, the pane's change, the view's going. */
     fun drop() {
+        unheld()
         val ticket = waiting
         waiting = 0L
         // The ticket read is the one closed, never one asked since.
         if (ticket != 0L) conn.rowMenuClose(ticket)
         shown?.dismiss()
+    }
+
+    /**
+     * The connection holds this ask no longer ([HostConnection.rowMenuPending]): its answer came, or it went; never
+     * the one another pane asks.
+     */
+    private fun unheld() {
+        if (conn.rowMenuPending === cancel) conn.rowMenuPending = null
+    }
+
+    /**
+     * While a word's answer is awaited, the finger that asked went beyond a tap to the view's pixel ([x], [y]): the
+     * first such point and the latest are kept, and [up] says it left there. A `none` answer then takes the word with
+     * the drag's range, as a long press whose word is known at once does. Nothing for another fallback.
+     */
+    fun drag(x: Float, y: Float, up: Boolean) {
+        if (waiting == 0L || waitingFallback != RowMenuFallback.Word) return
+        if (!dragged) {
+            dragged = true
+            dragFirstX = x
+            dragFirstY = y
+        }
+        dragLastX = x
+        dragLastY = y
+        lifted = up
     }
 
     /** [block] is shown by the view as it was asked for: on the window, no preview, not unavailable. */
@@ -142,6 +189,7 @@ internal class PaneRowMenu(
     private fun answered(ticket: Long, answer: RowMenuAnswer) {
         // An ask that was dropped or superseded does nothing: no menu, no word, no tools.
         if (waiting != ticket) return
+        unheld()
         waiting = 0L
         val block = waitingBlock
         // So one whose pane went, or that the core says went stale.
@@ -158,7 +206,13 @@ internal class PaneRowMenu(
         // None: the core forgets the ask, and the gesture takes what it always took.
         conn.rowMenuClose(ticket)
         when (fallback) {
-            RowMenuFallback.Word -> word(x, y)
+            // The drag kept while the answer was awaited is the word's: from its first point, which chose the end, to
+            // its last, and ended where the finger left.
+            RowMenuFallback.Word -> if (word(x, y) && dragged) {
+                extend(dragFirstX, dragFirstY)
+                if (dragLastX != dragFirstX || dragLastY != dragFirstY) extend(dragLastX, dragLastY)
+                if (lifted) release()
+            }
             RowMenuFallback.Tools -> tools(x, y)
         }
     }

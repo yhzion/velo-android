@@ -47,7 +47,9 @@ import io.github.yhzion.velo.ui.theme.VeloTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -70,9 +72,11 @@ import java.util.concurrent.TimeUnit
  * for that row's menu at the pressed pixel, once a gesture; the answer shows the entry's name and its rows, and a row
  * chosen sends its action once, Copy Path copying the row's path here as well. A row that takes no menu, a `none`
  * answer and a reply that did not come keep the word and the text tools, closing the ask; an ask that went (its
- * gesture was taken away, a scroll, another finger, a new size, a second ask, or the core says it is no longer
- * current) shows nothing and is closed. The core is [ShadowRowMenuCore]: the row menu is [ShadowVeloCore]'s five hooks, which
- * each test sets over a real [io.github.yhzion.velo.HostConnection] that is connected.
+ * gesture was taken away, a scroll, another finger, a new size, a second ask, any gesture of another pane of the same
+ * connection, or the core says it is no longer current) shows nothing and is closed, and takes the keys from no pane.
+ * A `none` that comes once its long press was dragged keeps the word and the range the drag made. The core is
+ * [ShadowRowMenuCore]: the row menu is [ShadowVeloCore]'s five hooks, which each test sets over a real
+ * [io.github.yhzion.velo.HostConnection] that is connected.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -82,6 +86,8 @@ class PaneRowMenuTest {
     @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
 
     private val window = WindowInfo("w", label = "files", layout = LayoutNode(block = "a"))
+    /** The same tab split in two: the file browser `a` on the left, a shell `b` that takes no row menu on the right. */
+    private val splitWindow = WindowInfo("w", label = "files", layout = LayoutNode(dir = "row", first = LayoutNode(block = "a"), second = LayoutNode(block = "b")))
     private var focused by mutableStateOf("a")
     private lateinit var input: TerminalInputView
     /** The gates a test holds a worker on; each is let go when a test ends, so none outlives it. */
@@ -104,26 +110,35 @@ class PaneRowMenuTest {
         sessions = listOf(SessionInfo("s", "build", listOf(TabInfo(window.id, label = "files", block = "a", panes = 1, terminalBlocks = listOf("a"))))),
         blocks = mapOf("a" to BlockInfo(title = "Files")))
 
+    /** The same remote, its tab [splitWindow]: the file browser `a` and a shell `b`, side by side. */
+    private fun split() = UiState(status = "connected", server = "velo", session = "s", window = window.id, focused = "a",
+        windows = listOf(splitWindow),
+        sessions = listOf(SessionInfo("s", "build", listOf(TabInfo(window.id, label = "files", block = "a", panes = 2, terminalBlocks = listOf("a", "b"))))),
+        blocks = mapOf("a" to BlockInfo(title = "Files"), "b" to BlockInfo(title = "shell")))
+
     /** The workspace with the file browser's pane; the pane's view. */
-    private fun pane(): PaneSurfaceView {
+    private fun pane(): PaneSurfaceView = show(state(), window).getValue("a")
+
+    /** The workspace over the panes of [state] in [shown]; each pane's view by its block, Robolectric's missing surface callback delivered. */
+    private fun show(state: UiState, shown: WindowInfo): Map<String, PaneSurfaceView> {
         compose.setContent {
-            val conn = rememberFakeConnection(state())
+            val conn = rememberFakeConnection(state)
             val context = LocalContext.current
             input = remember { TerminalInputView(context).apply { workspaceAcceptsInput = true } }
             VeloTheme {
                 Box {
                     AndroidView({ input }, Modifier.size(1.dp))
-                    WindowPanes(conn, window, focused, 4.dp, 4.dp, input, preview = false, controls = true,
+                    WindowPanes(conn, shown, focused, 4.dp, 4.dp, input, preview = false, controls = true,
                         haptics = false, handles = null, returning = emptySet(), focusMark = { 1f },
                         onFinger = {}, onFocus = { focused = it })
                 }
             }
         }
         return compose.runOnIdle {
-            val view = (input.rootView as ViewGroup).descendants.filterIsInstance<PaneSurfaceView>().single()
-            // Robolectric lays out the SurfaceView without delivering the native surface callback.
-            view.surfaceChanged(view.holder, android.graphics.PixelFormat.OPAQUE, view.width, view.height)
-            view
+            (input.rootView as ViewGroup).descendants.filterIsInstance<PaneSurfaceView>().associateBy { it.block }.onEach { (_, view) ->
+                // Robolectric lays out the SurfaceView without delivering the native surface callback.
+                view.surfaceChanged(view.holder, android.graphics.PixelFormat.OPAQUE, view.width, view.height)
+            }
         }
     }
 
@@ -131,14 +146,15 @@ class PaneRowMenuTest {
     private fun gate() = CountDownLatch(1).also { gates += it }
 
     /**
-     * The core's row menu: the row under any pixel of the pane has the next ticket ([row]), `rowMenu` answers [fetch]
-     * for it on the worker (which may wait on a gate), the ticket is [current] while a test says so, and a run [runs].
-     * What was asked, fetched, run and closed is kept by [ShadowRowMenuCore].
+     * The core's row menu: the row under any pixel of a pane has the next ticket where [row] says so (0, a pane that
+     * takes none, elsewhere), `rowMenu` answers [fetch] for it on the worker (which may wait on a gate), the ticket is
+     * [current] while a test says so, and a run [runs]. What was asked, fetched, run and closed is kept by
+     * [ShadowRowMenuCore].
      */
     private fun core(
-        fetch: (Long) -> String?, current: (Long) -> Boolean = { true }, runs: Boolean = true, row: () -> Long = { ShadowRowMenuCore.next() },
+        fetch: (Long) -> String?, current: (Long) -> Boolean = { true }, runs: Boolean = true, row: (String) -> Long = { ShadowRowMenuCore.next() },
     ) {
-        ShadowVeloCore.rowAt = { block, x, y -> ShadowRowMenuCore.asked += "$block $x $y"; row() }
+        ShadowVeloCore.rowAt = { block, x, y -> ShadowRowMenuCore.asked += "$block $x $y"; row(block) }
         ShadowVeloCore.rowFetch = { ShadowRowMenuCore.fetched += it; fetch(it) }
         ShadowVeloCore.rowCurrent = { ShadowRowMenuCore.currents += it; current(it) }
         ShadowVeloCore.rowRun = { ticket, item -> ShadowRowMenuCore.ran += (ticket to item); runs }
@@ -185,6 +201,23 @@ class PaneRowMenuTest {
         idleFor(held)
         view.dispatchTouchEvent(finger(MotionEvent.ACTION_UP, x, y, at, held))
     }
+
+    /** The uptime the finger [press]ed went down at: the [step]s that follow are of that gesture. */
+    private var pressedAt = 0L
+
+    /** A finger goes down at ([x], [y]) and is held past the long press: its gesture is still under way. */
+    private fun press(view: PaneSurfaceView, x: Float, y: Float) {
+        pressedAt = SystemClock.uptimeMillis()
+        view.dispatchTouchEvent(finger(MotionEvent.ACTION_DOWN, x, y, pressedAt, 0))
+        idleFor(ViewConfiguration.getLongPressTimeout() + 100L)
+    }
+
+    /** The finger [press]ed moves to ([x], [y]), or is let go there ([MotionEvent.ACTION_UP]), [later] ms after the long press. */
+    private fun step(view: PaneSurfaceView, action: Int, x: Float, y: Float, later: Long) =
+        view.dispatchTouchEvent(finger(action, x, y, pressedAt, ViewConfiguration.getLongPressTimeout() + 100L + later))
+
+    /** What `b` does while `a` waits for its answer, and what ends it once the answer came: null when nothing is left down. */
+    private class OnB(val name: String, val make: (PaneSurfaceView) -> (() -> Unit)?)
 
     /** The gesture under way is taken away: the window lost focus, another pointer came. */
     private fun cancel(view: PaneSurfaceView, x: Float, y: Float) {
@@ -484,6 +517,119 @@ class PaneRowMenuTest {
         compose.runOnIdle { click(view, 50f, 30f, MotionEvent.BUTTON_SECONDARY) }
         menuIsTheRows()
     }
+
+    @Test fun anAnswerHeldPastAGestureOfAnotherPaneOfTheConnectionOpensNothingSelectsNothingAndTakesTheKeysFromNoPane() {
+        val none = """{"status":"none"}"""
+        // Each ask of `a` waits for its own gate, and the core says each of its tickets is current whenever asked.
+        val answers = CopyOnWriteArrayList<String>()
+        val gates = (1L..12L).associateWith { gate() }
+        core({ gates.getValue(it).await(10, TimeUnit.SECONDS); answers[it.toInt() - 1] }, current = { true },
+            row = { block -> if (block == "a") ShadowRowMenuCore.next() else 0L })
+        val views = show(split(), splitWindow)
+        val a = views.getValue("a")
+        val b = views.getValue("b")
+        val asks = listOf<Pair<String, (PaneSurfaceView) -> Unit>>(
+            "a secondary click" to { click(it, 50f, 30f, MotionEvent.BUTTON_SECONDARY) },
+            "a long press" to { longPress(it, 20f, 45f) },
+        )
+        val onB = listOf(
+            // The press is left down: `b` takes the keys only once its click is made, so they stay with `a` meanwhile.
+            OnB("a primary press", { view ->
+                val at = SystemClock.uptimeMillis()
+                view.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 30f, 40f, at, 0))
+                val up: () -> Unit = { view.dispatchTouchEvent(event(MotionEvent.ACTION_UP, 30f, 40f, at, 20)) }
+                up
+            }),
+            OnB("a primary click", { view -> click(view, 30f, 40f); null }),
+            OnB("a right click its row takes no menu for, so its text tools", { view -> click(view, 30f, 40f, MotionEvent.BUTTON_SECONDARY); null }),
+        )
+        for ((answerName, answer) in listOf("a menu" to menu(ZETA), "none" to none))
+            for ((askName, ask) in asks) for (gesture in onB) {
+                answers += answer
+                val ticket = answers.size.toLong()
+                val because = "$answerName for $askName on a, held past ${gesture.name} on b"
+                compose.runOnIdle { ask(a) }
+                until { ShadowRowMenuCore.fetched.size == ticket.toInt() }
+                var end: (() -> Unit)? = null
+                compose.runOnIdle { end = gesture.make(b) }
+                compose.waitForIdle()
+                val keysWith = focused
+                val toolsBefore = tools()
+                gates.getValue(ticket).countDown()
+                delivered()
+                compose.waitForIdle()
+                assertFalse("$because: no menu on a", says("zeta.txt") || says("Copy Path"))
+                assertSame("$because: no text tools of a's; b's own stand as they were", toolsBefore, tools())
+                assertEquals("$because: the answer takes the keys from no pane", keysWith, focused)
+                assertEquals("$because: a's ask is closed once", (1L..ticket).toList(), ShadowRowMenuCore.closed.toList())
+                assertTrue("$because: nothing runs and no word is chosen", ShadowRowMenuCore.ran.isEmpty() && ShadowRowMenuCore.words.isEmpty())
+                compose.runOnIdle { end?.invoke() }
+                compose.waitForIdle()
+                assertFalse("$because, b's gesture ended: no menu on a", says("zeta.txt") || says("Copy Path"))
+                assertEquals("$because, b's gesture ended: a's ask is closed once", (1L..ticket).toList(), ShadowRowMenuCore.closed.toList())
+            }
+        assertEquals("each of a's twelve asks was made once, at its pixel", 12, ShadowRowMenuCore.asked.count { it.startsWith("a ") })
+        assertEquals("b's four right clicks asked the core, each for no ticket", List(4) { "b 30.0 40.0" }, ShadowRowMenuCore.asked.filter { it.startsWith("b ") }.toList())
+        assertTrue("only b clicked, by its own gestures", ShadowRowMenuCore.clicks.all { it.startsWith("b ") })
+        assertTrue("a chose no word, moved no grip, panned nothing and ran nothing",
+            ShadowRowMenuCore.words.isEmpty() && ShadowRowMenuCore.moves.isEmpty() && ShadowRowMenuCore.pans.isEmpty() && ShadowRowMenuCore.ran.isEmpty())
+        assertEquals("every ask of a closed once", (1L..12L).toList(), ShadowRowMenuCore.closed.toList())
+    }
+
+    @Test fun aNoneAnswerHeldPastALongPressDraggedAndLetGoKeepsTheWordAndTheRangeTheDragMade() {
+        val held = gate()
+        core({ held.await(10, TimeUnit.SECONDS); """{"status":"none"}""" })
+        ShadowRowMenuCore.wordSelects = true
+        val view = pane()
+        compose.runOnIdle { press(view, 50f, 50f) }
+        until { ShadowRowMenuCore.fetched.size == 1 }
+        // The finger drags past a tap's reach and is let go before the answer comes: nothing is chosen meanwhile.
+        compose.runOnIdle { step(view, MotionEvent.ACTION_MOVE, 130f, 75f, 10); step(view, MotionEvent.ACTION_UP, 130f, 75f, 20) }
+        compose.waitForIdle()
+        assertTrue("nothing is chosen while the answer is awaited", ShadowRowMenuCore.words.isEmpty() && ShadowRowMenuCore.moves.isEmpty() && tools() == null)
+        held.countDown()
+        delivered()
+        compose.waitForIdle()
+        // The word the press was on, and the range the drag made of it: its end where the finger was let go.
+        assertEquals(listOf("a 50.0 50.0"), ShadowRowMenuCore.words.toList())
+        assertEquals(listOf("a false 130.0 75.0"), ShadowRowMenuCore.moves.toList())
+        assertNotNull("the word's tools over the range", tools())
+        assertTrue("the range stands", ShadowRowMenuCore.selected)
+        assertEquals("the ask is closed once", listOf(1L), ShadowRowMenuCore.closed.toList())
+        assertFalse(says("zeta.txt") || says("Copy Path"))
+        assertTrue(ShadowRowMenuCore.ran.isEmpty())
+        assertEquals("no click, no pan", emptyList<String>(), ShadowRowMenuCore.clicks + ShadowRowMenuCore.pans)
+        assertTrue("no key or text", ShadowRowMenuCore.keys.isEmpty() && ShadowRowMenuCore.texts.isEmpty())
+    }
+
+    @Test fun aNoneAnswerHeldPastALongPressStillDraggedKeepsTheRangeAndTheDragGoesOn() {
+        val held = gate()
+        core({ held.await(10, TimeUnit.SECONDS); """{"status":"none"}""" })
+        ShadowRowMenuCore.wordSelects = true
+        val view = pane()
+        compose.runOnIdle { press(view, 50f, 50f) }
+        until { ShadowRowMenuCore.fetched.size == 1 }
+        compose.runOnIdle { step(view, MotionEvent.ACTION_MOVE, 130f, 75f, 10) }
+        compose.waitForIdle()
+        // The answer comes with the finger still down: the word and the range so far, and the drag is not lost.
+        held.countDown()
+        delivered()
+        compose.waitForIdle()
+        assertEquals(listOf("a 50.0 50.0"), ShadowRowMenuCore.words.toList())
+        assertEquals(listOf("a false 130.0 75.0"), ShadowRowMenuCore.moves.toList())
+        assertNotNull("the word's tools over the range", tools())
+        compose.runOnIdle { step(view, MotionEvent.ACTION_MOVE, 150f, 80f, 20); step(view, MotionEvent.ACTION_UP, 165f, 90f, 30) }
+        compose.waitForIdle()
+        assertEquals("the drag went on to where the finger was let go", listOf("a false 130.0 75.0", "a false 150.0 80.0", "a false 165.0 90.0"), ShadowRowMenuCore.moves.toList())
+        assertEquals("one word, the one the press was on", listOf("a 50.0 50.0"), ShadowRowMenuCore.words.toList())
+        assertNotNull("the tools stay over the range", tools())
+        assertTrue(ShadowRowMenuCore.selected)
+        assertEquals(listOf(1L), ShadowRowMenuCore.closed.toList())
+        assertFalse(says("zeta.txt") || says("Copy Path"))
+        assertTrue(ShadowRowMenuCore.ran.isEmpty())
+        assertEquals(emptyList<String>(), ShadowRowMenuCore.clicks + ShadowRowMenuCore.pans)
+        assertTrue(ShadowRowMenuCore.keys.isEmpty() && ShadowRowMenuCore.texts.isEmpty())
+    }
 }
 
 /**
@@ -491,13 +637,15 @@ class PaneRowMenuTest {
  * which [ShadowVeloCore]'s five hooks answer (`rowAt`, `rowFetch`, `rowCurrent`, `rowRun` and `rowClose` there). A hook
  * left null is a row that takes no menu, a remote that did not answer, a ticket that is not current, a run refused and
  * nothing to close. The pane holds a text selection while [selected] and an image over (20, 20) to (120, 80) while
- * [image]. Each command, key and text the pane was sent, each word a long press selected, and each click and pan are
- * kept; a test clears them.
+ * [image]. Each command, key and text the pane was sent, each word a long press selected, each grip it moved, and each
+ * click and pan are kept; a test clears them.
  */
 @Implements(VeloCore::class)
 class ShadowRowMenuCore {
     companion object {
         private const val IMAGE = """{"id":7,"generation":2}"""
+        /** The range of a word the pane is said to hold, in the shape of `paneSelectionBounds`: start left/bottom, end right/bottom. */
+        private val WORD_RANGE = intArrayOf(0, 30, 100, 60)
 
         /** Each `rowMenuAt` as `block x y`, and each `rowMenu` and `rowMenuCurrent` by ticket. A worker writes too, so the lists take that. */
         val asked = CopyOnWriteArrayList<String>()
@@ -514,9 +662,14 @@ class ShadowRowMenuCore {
         val words = mutableListOf<String>()
         val clicks = mutableListOf<String>()
         val pans = mutableListOf<String>()
-        /** The pane holds a text selection; an image lies over (20, 20) to (120, 80). */
+        /** Each move of a selection's grip, as `block start x y`. */
+        val moves = mutableListOf<String>()
+        /** The pane holds a text selection, over [range] once a grip moved it; an image lies over (20, 20) to (120, 80). */
         @Volatile var selected = false
         @Volatile var image = false
+        /** A long press's word selects, as the core's does, so its grips can be dragged; off, a word is only recorded. */
+        @Volatile var wordSelects = false
+        private var range: IntArray? = null
         private var tickets = 0L
 
         fun reset() {
@@ -531,8 +684,11 @@ class ShadowRowMenuCore {
             words.clear()
             clicks.clear()
             pans.clear()
+            moves.clear()
             selected = false
             image = false
+            wordSelects = false
+            range = null
             tickets = 0L
         }
 
@@ -576,10 +732,20 @@ class ShadowRowMenuCore {
         // A pointer's step selects nothing here: the selection is the pane's own while `selected`.
         @JvmStatic @Implementation fun panePointerSelect(core: Long, block: String, step: Int, x: Float, y: Float, clicks: Int, extend: Boolean): Int = 0
         @JvmStatic @Implementation fun paneHasSelection(core: Long, block: String): Boolean = selected
-        @JvmStatic @Implementation fun paneSelectionBounds(core: Long, block: String): IntArray? = if (selected) intArrayOf(0, 30, 100, 60) else null
+        @JvmStatic @Implementation fun paneSelectionBounds(core: Long, block: String): IntArray? = if (selected) range ?: WORD_RANGE else null
         @JvmStatic @Implementation fun paneSelectedText(core: Long, block: String): String = if (selected) "alpha one" else ""
-        @JvmStatic @Implementation fun paneClearSelection(core: Long, block: String) { selected = false }
-        @JvmStatic @Implementation fun paneSelectWord(core: Long, block: String, x: Float, y: Float) { words += "$block $x $y" }
+        @JvmStatic @Implementation fun paneClearSelection(core: Long, block: String) { selected = false; range = null }
+        @JvmStatic @Implementation fun paneSelectWord(core: Long, block: String, x: Float, y: Float) {
+            words += "$block $x $y"
+            if (wordSelects) { selected = true; range = WORD_RANGE.copyOf() }
+        }
+        /** The range with the moved grip at the point, as the core's `Pane.moveSelectionHandle` answers; none while the pane holds no selection. */
+        @JvmStatic @Implementation fun paneMoveSelectionHandle(core: Long, block: String, start: Boolean, x: Float, y: Float): IntArray? {
+            moves += "$block $start $x $y"
+            if (!selected) return null
+            val moved = range ?: WORD_RANGE
+            return (if (start) intArrayOf(x.toInt(), y.toInt(), moved[2], moved[3]) else intArrayOf(moved[0], moved[1], x.toInt(), y.toInt())).also { range = it }
+        }
         @JvmStatic @Implementation fun paneClick(core: Long, block: String, x: Float, y: Float): Boolean {
             clicks += "$block $x $y"
             return true
