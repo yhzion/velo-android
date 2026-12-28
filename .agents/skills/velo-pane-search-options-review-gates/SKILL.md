@@ -47,7 +47,7 @@ Apply to `yhzion/velo-android` changes that extend `paneFind` (Case=1, Regex=2, 
 
 ## Checks
 
-- The full Zig suite: the pull request's own check runs it once on the pushed head. Before that run the focused tests.
+- The full Zig suite once on the pushed head, the focused tests before that. The pull request's own check runs the suite only for a change under `native/`; otherwise use `gate.sh <worktree> zig` (**One full run per suite and head** in `velo-android-local-gates-and-pr`).
 - Scoped Gradle classes: `PaneSearchBarTest`, `NativeSignaturesTest`, `RuleWrapperOrderTest`, `OpenSourceLicensesTest`.
 - Both Android ABI builds (`arm64-v8a`, `x86_64`) and `llvm-nm -D` on the built library. Static source expectation: 208 `export fn` total — 207 `Java_io_github_yhzion_velo_*` plus `JNI_OnLoad`; 198 live in `native/src/jni.zig` (197 Java exports + `JNI_OnLoad`) and 10 in `native/src/jni_rail.zig` — including `paneFind`, with no pcre2 or ghostty symbol leaks (the version script hides `*` except the JNI prefixes). `llvm-nm` is at `$HOME/Android/Sdk/ndk/30.0.16248370/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm`.
 - There is no separate bench script; the idle/streaming/adversarial coverage lives in `native/src/term/test_pane.zig:3842-4002`: a 20k-line scan takes 2..6 ticks, idle refresh does zero scans/rows/compiles, streaming never restarts the 20k scan, and a resource-limit refusal returns `SearchUnavailable` repeatedly without rescanning until the query changes.
