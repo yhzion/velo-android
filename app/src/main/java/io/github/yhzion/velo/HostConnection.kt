@@ -767,7 +767,8 @@ open class HostConnection(
     // the row went away: a destroyed core takes nothing.
     open fun key(block: String, keyCode: Int, meta: Int, unicode: Int, action: Int, plain: Int = 0) {
         if (destroyed) return
-        rowMenuCancel()
+        // A key let go was pressed before the gesture: only a press, or its repeat, is typing after it.
+        if (action != android.view.KeyEvent.ACTION_UP) rowMenuCancel()
         VeloCore.key(core, block, keyCode, meta, unicode, action, plain)
     }
     private val shownPaneSizes = mutableStateMapOf<String, IntSize>()
@@ -1199,14 +1200,14 @@ open class HostConnection(
 
     /**
      * The ask for a row menu that a pane of this connection still awaits the answer to (#1394): how its view ends it. On
-     * main only, and null while no pane awaits one. A gesture in any pane sharing the connection, the pane's window
-     * losing focus, or typing (a key or text) ends it first ([rowMenuCancel]), so a delayed answer does nothing.
+     * main only, and null while no pane awaits one. It ends first ([rowMenuCancel]), and its delayed answer does nothing,
+     * at a gesture in any pane sharing the connection, at a key pressed or text typed or pasted into one, and when the
+     * keys go elsewhere: the pane's window or the terminal input loses the focus.
      */
     internal var rowMenuPending: (() -> Unit)? = null
 
     /**
-     * Ends only the ask a pane still awaits (#1394), before handling a pane gesture or typing, or when the pane's
-     * window loses focus. On main only.
+     * Ends only the ask a pane still awaits (#1394), before what ends it is handled ([rowMenuPending]). On main only.
      */
     internal fun rowMenuCancel() {
         val pending = rowMenuPending ?: return
@@ -1320,7 +1321,11 @@ open class HostConnection(
      * and reports `paste_needs_confirm` otherwise: the terminal may have left bracketed paste
      * since [bracketedPaste] was asked.
      */
-    fun paste(block: String, text: String, confirmed: Boolean) = !destroyed && VeloCore.paste(core, block, text, confirmed)
+    fun paste(block: String, text: String, confirmed: Boolean): Boolean {
+        if (destroyed) return false
+        rowMenuCancel()
+        return VeloCore.paste(core, block, text, confirmed)
+    }
     /** The pane's size or text size has settled: the core fits the terminal to it. */
     fun fit(block: String) = op("fit", "block" to block)
     /** A finger went down on the pane: this device is the one in use. */

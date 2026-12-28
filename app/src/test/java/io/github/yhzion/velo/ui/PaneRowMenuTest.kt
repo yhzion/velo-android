@@ -11,6 +11,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.widget.EditText
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
@@ -21,14 +22,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -78,7 +77,7 @@ import java.util.concurrent.TimeUnit
  * chosen sends its action once, Copy Path copying the row's path here as well. A row that takes no menu, a `none`
  * answer and a reply that did not come keep the word and the text tools, closing the ask; an ask that went (its
  * gesture was taken away, a scroll, another finger, a new size, a second ask, a gesture in any pane of the same
- * connection, loss of window focus, typing, or the core says it is no longer current) shows nothing and closes once.
+ * connection, loss of focus, typing, or the core says it is no longer current) shows nothing and closes once.
  * A `none` that comes once its long press was dragged keeps the word and the range the drag made. The core is
  * [ShadowRowMenuCore]: the row menu is [ShadowVeloCore]'s five hooks, which each test sets over a real
  * [io.github.yhzion.velo.HostConnection] that is connected.
@@ -631,13 +630,42 @@ class PaneRowMenuTest {
         )
     }
 
-    @Test fun anAnswerHeldPastATypedKeyOrTextOpensNothingAndSelectsNothing() {
+    @Test fun anAnswerHeldPastAnotherFieldTakingTheKeysOpensNothingAndSelectsNothing() {
+        var field: EditText? = null
+        heldAnswersAreDropped(listOf("another field taking the keys" to { view ->
+            // In the same window, as the docked sidebar's filter and a pane's find field are: the window keeps its focus.
+            val other = field ?: EditText(view.context).also { field = it; (view.rootView as ViewGroup).addView(it, 100, 40) }
+            input.connection = conn // As the workspace sets it.
+            assertTrue("the terminal input has the keys", input.requestFocus() && input.isFocused)
+            assertTrue("the ask stands until they go", ShadowRowMenuCore.closed.size == ShadowRowMenuCore.fetched.size - 1)
+            assertTrue("the other field takes them", other.requestFocus() && !input.isFocused)
+        }))
+    }
+
+    @Test fun anAnswerHeldPastATypedKeyOrTextOrAPasteOpensNothingAndSelectsNothing() {
         heldAnswersAreDropped(listOf(
             "a typed key" to { view -> conn.key(view.block, KeyEvent.KEYCODE_A, 0, 'a'.code, KeyEvent.ACTION_DOWN) },
             "typed text" to { view -> assertTrue(conn.sendText(view.block, "typed")) },
+            "a paste" to { view -> assertTrue(conn.paste(view.block, "pasted", confirmed = false)) },
         ))
         assertEquals(List(4) { Triple("a", KeyEvent.KEYCODE_A, KeyEvent.ACTION_DOWN) }, ShadowRowMenuCore.keys.toList())
-        assertEquals(List(4) { "a" to "typed" }, ShadowRowMenuCore.texts.toList())
+        assertEquals(List(4) { listOf("a" to "typed", "a" to "pasted") }.flatten(), ShadowRowMenuCore.texts.toList())
+    }
+
+    @Test fun aKeyPressedBeforeTheGestureAndLetGoAfterItKeepsTheAsk() {
+        val held = gate()
+        core({ held.await(10, TimeUnit.SECONDS); menu(ZETA) })
+        val view = pane()
+        compose.runOnIdle {
+            conn.key(view.block, KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.META_SHIFT_ON, 0, KeyEvent.ACTION_DOWN)
+            click(view, 50f, 30f, MotionEvent.BUTTON_SECONDARY)
+        }
+        until { ShadowRowMenuCore.fetched.size == 1 }
+        compose.runOnIdle { conn.key(view.block, KeyEvent.KEYCODE_SHIFT_LEFT, 0, 0, KeyEvent.ACTION_UP) }
+        assertTrue("the ask still stands", ShadowRowMenuCore.closed.isEmpty())
+        held.countDown()
+        menuIsTheRows()
+        assertEquals("the pane got the press and the release", listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP), ShadowRowMenuCore.keys.map { it.third })
     }
 
     @Test fun aShownMenuStaysOpenWhenItsPanesWindowLosesFocus() {
@@ -652,20 +680,23 @@ class PaneRowMenuTest {
         assertTrue("the shown ticket is not closed in the core", ShadowRowMenuCore.closed.isEmpty())
     }
 
-    @Test fun aShownMenuTakesNoActionWhenTheConnectionIsLost() {
+    @Test fun aShownMenuGoesWithItsConnectionAndANewLinkDoesNotBringItBack() {
         core({ menu(ZETA) })
         val view = pane()
         keep(view, "kept")
         compose.runOnIdle { click(view, 50f, 30f, MotionEvent.BUTTON_SECONDARY) }
         menuIsTheRows()
         compose.runOnIdle { conn.publish(state().copy(status = "reconnecting")) }
-        until { !conn.connected }
-        compose.onNodeWithText("Open").assertIsNotEnabled().performTouchInput { click() }
-        compose.onNodeWithText("Copy Path").assertIsNotEnabled().performTouchInput { click() }
+        until { !says("Copy Path") }
+        assertEquals("the menu closes once", listOf(1L), ShadowRowMenuCore.closed.toList())
+        compose.runOnIdle { conn.publish(state()) }
+        until { conn.connected }
         compose.waitForIdle()
-        assertTrue("a disabled tap neither runs nor closes the menu", ShadowRowMenuCore.ran.isEmpty() && ShadowRowMenuCore.closed.isEmpty())
-        assertTrue(says("Copy Path"))
+        assertFalse("the menu of the link that went stays gone", says("Copy Path"))
+        assertTrue("nothing ran", ShadowRowMenuCore.ran.isEmpty())
         assertEquals("kept", clipboardText(view.context))
+        compose.runOnIdle { click(view, 50f, 30f, MotionEvent.BUTTON_SECONDARY) }
+        menuIsTheRows()
     }
 
     @Test fun aNoneAnswerHeldPastALongPressDraggedAndLetGoKeepsTheWordAndTheRangeTheDragMade() {
@@ -814,6 +845,10 @@ class ShadowRowMenuCore {
             keys += Triple(block, keyCode, action)
         }
         @JvmStatic @Implementation fun sendText(core: Long, block: String, text: String): Boolean {
+            texts += block to text
+            return true
+        }
+        @JvmStatic @Implementation fun paste(core: Long, block: String, text: String, confirmed: Boolean): Boolean {
             texts += block to text
             return true
         }

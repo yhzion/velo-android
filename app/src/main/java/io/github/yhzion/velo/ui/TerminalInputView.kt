@@ -196,6 +196,8 @@ class TerminalInputView(context: Context) : View(context) {
             forgetImeContext()
             cancelImeInterruption()
             endKeyboardRequest()
+            // Another field of this window has the keys now: a row menu still awaited would take them from it (#1394).
+            connection?.rowMenuCancel()
         }
         accessibleEditor.updateVisibility()
     }
