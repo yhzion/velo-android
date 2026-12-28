@@ -5999,8 +5999,9 @@ pub const Core = struct {
     /// the cell, refuses (a server without the method too) or does not answer in time, and
     /// `{"status":"stale"}` when the ask no longer stands: the menu was replaced or closed, or
     /// the pane is not the one asked of (`rowMenuCurrent`). The menu and the pane are looked up
-    /// again after the wait, which lets the lock go. Asked once per ticket; the lock is held for
-    /// the lookups alone. Caller frees.
+    /// again after the wait, which lets the lock go. Asked once per ticket; the lock stays held
+    /// outside the wait, including for the lookups and while reading the answer into the menu's
+    /// arena. Caller frees.
     pub fn rowMenu(self: *Core, gpa: Allocator, ticket: u64) ![]u8 {
         var asked: Ask = .{};
         defer asked.deinit(self.gpa);

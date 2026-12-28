@@ -51,6 +51,7 @@ pub const HiddenBlock = struct {
 /// the server judges what is asked of it. `unavailable`: what the server says keeps the block
 /// from taking calls or input now, in words for people; null while it is available
 /// (`availabilityText`). `host`: the other host of the server the block runs on, by the server's
+/// record of it (`hosts.list`); null on the server's own machine. It alone says where a block runs
 /// (#1330): a `host_id` names a machine too, but no create takes one. `browser`: the file
 /// browser that lists a folder (#1394), the one block whose rows have a menu (`isBrowserBlock`);
 /// it is drawn as a terminal and takes no terminal method.

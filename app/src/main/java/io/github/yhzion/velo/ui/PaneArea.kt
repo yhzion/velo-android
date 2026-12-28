@@ -772,7 +772,7 @@ private fun PaneCard(
         if (!preview && paneSearch != null) {
             PaneSearchOverlay(paneSearch, conn, block, paneLabel(tabBlocks(window), block) ?: "Pane", Modifier.align(Alignment.TopCenter))
         }
-        RowMenuOverlay(rowMenu)
+        RowMenuOverlay(rowMenu, conn.connected)
     }
 }
 

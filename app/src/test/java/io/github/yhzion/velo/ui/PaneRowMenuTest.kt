@@ -7,6 +7,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.ActionMode
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -20,16 +21,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.descendants
+import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.R
 import io.github.yhzion.velo.core.BlockInfo
 import io.github.yhzion.velo.core.CoreListener
@@ -42,6 +46,7 @@ import io.github.yhzion.velo.core.WindowInfo
 import io.github.yhzion.velo.fidelity.CorePackage
 import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
+import io.github.yhzion.velo.fidelity.publish
 import io.github.yhzion.velo.fidelity.rememberFakeConnection
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import org.junit.After
@@ -72,8 +77,8 @@ import java.util.concurrent.TimeUnit
  * for that row's menu at the pressed pixel, once a gesture; the answer shows the entry's name and its rows, and a row
  * chosen sends its action once, Copy Path copying the row's path here as well. A row that takes no menu, a `none`
  * answer and a reply that did not come keep the word and the text tools, closing the ask; an ask that went (its
- * gesture was taken away, a scroll, another finger, a new size, a second ask, any gesture of another pane of the same
- * connection, or the core says it is no longer current) shows nothing and is closed, and takes the keys from no pane.
+ * gesture was taken away, a scroll, another finger, a new size, a second ask, a gesture in any pane of the same
+ * connection, loss of window focus, typing, or the core says it is no longer current) shows nothing and closes once.
  * A `none` that comes once its long press was dragged keeps the word and the range the drag made. The core is
  * [ShadowRowMenuCore]: the row menu is [ShadowVeloCore]'s five hooks, which each test sets over a real
  * [io.github.yhzion.velo.HostConnection] that is connected.
@@ -90,6 +95,7 @@ class PaneRowMenuTest {
     private val splitWindow = WindowInfo("w", label = "files", layout = LayoutNode(dir = "row", first = LayoutNode(block = "a"), second = LayoutNode(block = "b")))
     private var focused by mutableStateOf("a")
     private lateinit var input: TerminalInputView
+    private lateinit var conn: HostConnection
     /** The gates a test holds a worker on; each is let go when a test ends, so none outlives it. */
     private val gates = mutableListOf<CountDownLatch>()
 
@@ -123,6 +129,7 @@ class PaneRowMenuTest {
     private fun show(state: UiState, shown: WindowInfo): Map<String, PaneSurfaceView> {
         compose.setContent {
             val conn = rememberFakeConnection(state)
+            this.conn = conn
             val context = LocalContext.current
             input = remember { TerminalInputView(context).apply { workspaceAcceptsInput = true } }
             VeloTheme {
@@ -576,6 +583,91 @@ class PaneRowMenuTest {
         assertEquals("every ask of a closed once", (1L..12L).toList(), ShadowRowMenuCore.closed.toList())
     }
 
+    /** Each interruption is the only event between a fetched ask and its answer; the core still says the ticket is current. */
+    private fun heldAnswersAreDropped(
+        interruptions: List<Pair<String, (PaneSurfaceView) -> Unit>>, restore: (PaneSurfaceView) -> Unit = {},
+    ) {
+        val answers = listOf("a menu" to menu(ZETA), "none" to """{"status":"none"}""")
+        val asks = listOf<Pair<String, (PaneSurfaceView) -> Unit>>(
+            "a secondary click" to { click(it, 50f, 30f, MotionEvent.BUTTON_SECONDARY) },
+            "a long press" to { longPress(it, 20f, 45f) },
+        )
+        val casesPerAnswer = asks.size * interruptions.size
+        val held = List(answers.size * casesPerAnswer) { gate() }
+        core({ ticket ->
+            val index = (ticket - 1).toInt()
+            if (index in held.indices) {
+                held[index].await(10, TimeUnit.SECONDS)
+                answers[index / casesPerAnswer].second
+            } else menu(ZETA)
+        })
+        val view = pane()
+        var ticket = 0L
+        for ((answerName, _) in answers) for ((askName, ask) in asks) for ((interruption, interrupt) in interruptions) {
+            ticket++
+            val because = "$answerName for $askName held past $interruption"
+            compose.runOnIdle { ask(view) }
+            until { ShadowRowMenuCore.fetched.size == ticket.toInt() }
+            compose.runOnIdle { interrupt(view) }
+            val closed = (1L..ticket).toList()
+            assertEquals("$because: the interruption closes the ask before the answer", closed, ShadowRowMenuCore.closed.toList())
+            held[ticket.toInt() - 1].countDown()
+            delivered()
+            compose.waitForIdle()
+            assertFalse("$because: no menu", says("zeta.txt") || says("Copy Path"))
+            assertNull("$because: no text tools", tools())
+            assertTrue("$because: no word is selected and nothing runs", ShadowRowMenuCore.words.isEmpty() && ShadowRowMenuCore.ran.isEmpty())
+            assertEquals("$because: the ask closes only once", closed, ShadowRowMenuCore.closed.toList())
+            compose.runOnIdle { restore(view) }
+        }
+        compose.runOnIdle { click(view, 50f, 30f, MotionEvent.BUTTON_SECONDARY) }
+        menuIsTheRows()
+    }
+
+    @Test fun anAnswerHeldPastWindowFocusLossOpensNothingAndSelectsNothing() {
+        heldAnswersAreDropped(
+            interruptions = listOf("window focus loss" to { it.rootView.dispatchWindowFocusChanged(false) }),
+            restore = { it.rootView.dispatchWindowFocusChanged(true) },
+        )
+    }
+
+    @Test fun anAnswerHeldPastATypedKeyOrTextOpensNothingAndSelectsNothing() {
+        heldAnswersAreDropped(listOf(
+            "a typed key" to { view -> conn.key(view.block, KeyEvent.KEYCODE_A, 0, 'a'.code, KeyEvent.ACTION_DOWN) },
+            "typed text" to { view -> assertTrue(conn.sendText(view.block, "typed")) },
+        ))
+        assertEquals(List(4) { Triple("a", KeyEvent.KEYCODE_A, KeyEvent.ACTION_DOWN) }, ShadowRowMenuCore.keys.toList())
+        assertEquals(List(4) { "a" to "typed" }, ShadowRowMenuCore.texts.toList())
+    }
+
+    @Test fun aShownMenuStaysOpenWhenItsPanesWindowLosesFocus() {
+        core({ menu(ZETA) })
+        val view = pane()
+        compose.runOnIdle { click(view, 50f, 30f, MotionEvent.BUTTON_SECONDARY) }
+        menuIsTheRows()
+        // The menu's own Dialog takes the pane window's focus.
+        compose.runOnIdle { view.rootView.dispatchWindowFocusChanged(false) }
+        compose.waitForIdle()
+        assertTrue("the menu is still shown", says("Copy Path"))
+        assertTrue("the shown ticket is not closed in the core", ShadowRowMenuCore.closed.isEmpty())
+    }
+
+    @Test fun aShownMenuTakesNoActionWhenTheConnectionIsLost() {
+        core({ menu(ZETA) })
+        val view = pane()
+        keep(view, "kept")
+        compose.runOnIdle { click(view, 50f, 30f, MotionEvent.BUTTON_SECONDARY) }
+        menuIsTheRows()
+        compose.runOnIdle { conn.publish(state().copy(status = "reconnecting")) }
+        until { !conn.connected }
+        compose.onNodeWithText("Open").assertIsNotEnabled().performTouchInput { click() }
+        compose.onNodeWithText("Copy Path").assertIsNotEnabled().performTouchInput { click() }
+        compose.waitForIdle()
+        assertTrue("a disabled tap neither runs nor closes the menu", ShadowRowMenuCore.ran.isEmpty() && ShadowRowMenuCore.closed.isEmpty())
+        assertTrue(says("Copy Path"))
+        assertEquals("kept", clipboardText(view.context))
+    }
+
     @Test fun aNoneAnswerHeldPastALongPressDraggedAndLetGoKeepsTheWordAndTheRangeTheDragMade() {
         val held = gate()
         core({ held.await(10, TimeUnit.SECONDS); """{"status":"none"}""" })
@@ -584,7 +676,11 @@ class PaneRowMenuTest {
         compose.runOnIdle { press(view, 50f, 50f) }
         until { ShadowRowMenuCore.fetched.size == 1 }
         // The finger drags past a tap's reach and is let go before the answer comes: nothing is chosen meanwhile.
-        compose.runOnIdle { step(view, MotionEvent.ACTION_MOVE, 130f, 75f, 10); step(view, MotionEvent.ACTION_UP, 130f, 75f, 20) }
+        compose.runOnIdle {
+            step(view, MotionEvent.ACTION_MOVE, 130f, 75f, 10)
+            step(view, MotionEvent.ACTION_MOVE, 150f, 80f, 20)
+            step(view, MotionEvent.ACTION_UP, 165f, 90f, 30)
+        }
         compose.waitForIdle()
         assertTrue("nothing is chosen while the answer is awaited", ShadowRowMenuCore.words.isEmpty() && ShadowRowMenuCore.moves.isEmpty() && tools() == null)
         held.countDown()
@@ -592,7 +688,7 @@ class PaneRowMenuTest {
         compose.waitForIdle()
         // The word the press was on, and the range the drag made of it: its end where the finger was let go.
         assertEquals(listOf("a 50.0 50.0"), ShadowRowMenuCore.words.toList())
-        assertEquals(listOf("a false 130.0 75.0"), ShadowRowMenuCore.moves.toList())
+        assertEquals(listOf("a false 130.0 75.0", "a false 165.0 90.0"), ShadowRowMenuCore.moves.toList())
         assertNotNull("the word's tools over the range", tools())
         assertTrue("the range stands", ShadowRowMenuCore.selected)
         assertEquals("the ask is closed once", listOf(1L), ShadowRowMenuCore.closed.toList())

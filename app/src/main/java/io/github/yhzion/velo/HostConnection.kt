@@ -766,7 +766,9 @@ open class HostConnection(
     // Pane views keep the connection they were made with, so their teardown may arrive after
     // the row went away: a destroyed core takes nothing.
     open fun key(block: String, keyCode: Int, meta: Int, unicode: Int, action: Int, plain: Int = 0) {
-        if (!destroyed) VeloCore.key(core, block, keyCode, meta, unicode, action, plain)
+        if (destroyed) return
+        rowMenuCancel()
+        VeloCore.key(core, block, keyCode, meta, unicode, action, plain)
     }
     private val shownPaneSizes = mutableStateMapOf<String, IntSize>()
     internal fun shownPaneSize(block: String) = shownPaneSizes[block]
@@ -949,7 +951,11 @@ open class HostConnection(
      */
     internal var finishTyping: (() -> Unit)? = null
     /** Text typed into the pane's terminal, as from a keyboard: sent as it is, with no command built for it. */
-    open fun sendText(block: String, text: String) = !destroyed && VeloCore.sendText(core, block, text)
+    open fun sendText(block: String, text: String): Boolean {
+        if (destroyed) return false
+        rowMenuCancel()
+        return VeloCore.sendText(core, block, text)
+    }
     /** True when the pane's terminal has bracketed paste on: its program takes a paste as one text and runs nothing by itself. */
     fun bracketedPaste(block: String): Boolean = !destroyed && VeloCore.paneBracketedPaste(core, block)
     /** A tap at ([x], [y]) that the pane's program takes as a left click at that cell; false, with nothing sent, when it does not take the mouse. */
@@ -1193,14 +1199,14 @@ open class HostConnection(
 
     /**
      * The ask for a row menu that a pane of this connection still awaits the answer to (#1394): how its view ends it. On
-     * main only, and null while no pane awaits one. A gesture in any pane sharing the connection ends it first
-     * ([rowMenuCancel]), so no delayed answer acts on a gesture made after the one that asked.
+     * main only, and null while no pane awaits one. A gesture in any pane sharing the connection, the pane's window
+     * losing focus, or typing (a key or text) ends it first ([rowMenuCancel]), so a delayed answer does nothing.
      */
     internal var rowMenuPending: (() -> Unit)? = null
 
     /**
-     * A gesture starts in a pane of this connection (#1394): an ask for a row menu that a pane awaits goes first,
-     * before the gesture is handled.
+     * Ends only the ask a pane still awaits (#1394), before handling a pane gesture or typing, or when the pane's
+     * window loses focus. On main only.
      */
     internal fun rowMenuCancel() {
         val pending = rowMenuPending ?: return

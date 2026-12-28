@@ -87,8 +87,8 @@ internal fun rowMenuName(path: String): String {
  * While the ask stands (its ticket is the one awaited, the pane is as it was, and the core says the ticket is
  * current) an answer with a row to choose shows the menu, and any other answer, `none`, takes the gesture's ordinary
  * behavior; an ask that no longer stands does nothing at all, never the ordinary behavior, for it was made for a pane
- * that is gone. [drop] forgets a waiting answer and closes a shown menu; a gesture in any pane of the connection ends
- * an ask awaited too. On main only.
+ * that is gone or superseded. [drop] forgets a waiting answer and closes a shown menu. A gesture in any pane of the
+ * connection, the pane's window losing focus, or typing a key or text ends only an awaited ask. On main only.
  */
 internal class PaneRowMenu(
     private val view: PaneSurfaceView, private val conn: HostConnection,
@@ -104,8 +104,7 @@ internal class PaneRowMenu(
     private var shown: RowMenuShown? = null
 
     /**
-     * What the connection holds while the answer is awaited ([HostConnection.rowMenuPending]): a gesture in any pane of
-     * the connection ends the ask.
+     * How the connection ends this ask while its answer is awaited ([HostConnection.rowMenuPending]).
      */
     private val cancel: () -> Unit = { drop() }
     /**
@@ -249,7 +248,7 @@ internal fun PaneSurfaceView.screenPixel(x: Float, y: Float): IntRect {
  * is, then its rows in the server's order. Nothing is done by opening it; a row is sent when it is tapped.
  */
 @Composable
-internal fun RowMenuOverlay(shown: RowMenuShown?) {
+internal fun RowMenuOverlay(shown: RowMenuShown?, connected: Boolean) {
     if (shown == null) return
     VeloMenu(true, onDismissRequest = shown::dismiss, anchor = { shown.anchor }, keepImeTarget = true, modifier = Modifier.dismissWithEscape(shown::dismiss)) {
         val words = Modifier.padding(horizontal = VeloTheme.sizes.rowPadding, vertical = VeloTheme.sizes.menuPadding)
@@ -257,7 +256,7 @@ internal fun RowMenuOverlay(shown: RowMenuShown?) {
         if (shown.name.isNotEmpty()) Text(shown.name, words, color = VeloTheme.surface.secondary, style = VeloTheme.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
         MenuDivider()
         for ((index, row) in shown.rows.withIndex()) {
-            if (row.separator) MenuDivider() else MenuItem(row.title, { shown.run(index) }, enabled = row.disabledReason == null,
+            if (row.separator) MenuDivider() else MenuItem(row.title, { shown.run(index) }, enabled = connected && row.disabledReason == null,
                 note = row.disabledReason?.takeIf { it.isNotEmpty() }, lines = 1)
         }
     }

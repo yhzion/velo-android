@@ -32493,10 +32493,10 @@ const menu_reply_disabled = "{\"items\":[{\"title\":\"Open\",\"action\":\"open_e
 /// A menu whose only action is named as the client sends it, not as the server lists it.
 const menu_reply_qualified = "{\"items\":[{\"title\":\"Delete\",\"action\":\"com.superlogical.fs.delete\",\"args\":{\"path\":\"/x\"}}]}";
 
-/// The file browser block `block:fs` of a view: creator `com.superlogical.fs`, flavor
-/// `com.superlogical.fs.browser`, a terminal ui, owned by `owner`, then the members `extra`.
-fn fsBlockJson(buf: []u8, owner: []const u8, extra: []const u8) ![]const u8 {
-    return std.fmt.bufPrint(buf, "{{\"block_id\":\"" ++ fs_block ++ "\",\"creator_name\":\"" ++ fs_creator ++ "\",\"flavor\":\"" ++ fs_flavor ++ "\",\"ui\":[\"terminal\"],\"owner\":\"{s}\"{s}}}", .{ owner, extra });
+/// The `block:fs` of a view: creator `com.superlogical.fs`, the given flavor, a terminal ui,
+/// owned by `owner`, then the members `extra`.
+fn fsBlockJson(buf: []u8, flavor: []const u8, owner: []const u8, extra: []const u8) ![]const u8 {
+    return std.fmt.bufPrint(buf, "{{\"block_id\":\"" ++ fs_block ++ "\",\"creator_name\":\"" ++ fs_creator ++ "\",\"flavor\":\"{s}\",\"ui\":[\"terminal\"],\"owner\":\"{s}\"{s}}}", .{ flavor, owner, extra });
 }
 
 /// A `session.view` of `session:a` whose active window is `active`, where `window:w` holds the one
@@ -32514,21 +32514,21 @@ fn browserView(buf: []u8, revision: u32, active: []const u8, block: []const u8, 
 }
 
 /// A bootstrapped core that is `client:me` at revision 18, attached to `session:a`, whose view
-/// holds the file browser `block:fs` owned by `owner` with the members `extra`. Its font is
+/// holds `block:fs` of `flavor` owned by `owner` with the members `extra`. Its font is
 /// 13 px, with a cell of 8 x 16 px.
-fn withBrowserView(recorder: *Recorder, owner: []const u8, extra: []const u8) !*Core {
+fn withBrowserView(recorder: *Recorder, flavor: []const u8, owner: []const u8, extra: []const u8) !*Core {
     const core = try bootstrapped(recorder);
     errdefer core.destroy();
     try receiveFmt(core, "{{\"type\":\"welcome\",\"protocol\":\"rex.control.v1\",\"client\":{{\"id\":\"" ++ me ++ "\",\"reconnect_token\":\"\"}},\"api_revision\":18}}", .{});
     const id = try shownAttachId(core);
     var block: [512]u8 = undefined;
     var buf: [2048]u8 = undefined;
-    const view = try browserView(&buf, 1, "window:w", fs_block, try fsBlockJson(&block, owner, extra));
+    const view = try browserView(&buf, 1, "window:w", fs_block, try fsBlockJson(&block, flavor, owner, extra));
     try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{{\"client_id\":\"" ++ me ++ "\",\"view\":{s}}}}}", .{ id, view });
     return core;
 }
 
-/// The browser pane 24 rows high with a live stream, drawn as the shown pane: `size.shown`,
+/// The pane of `block:fs` 24 rows high with a live stream, drawn as the shown pane: `size.shown`,
 /// the one thing a fresh entry lacks. Who owns it stays as the view said.
 fn liveBrowser(core: *Core) void {
     const entry = core.entries.get(fs_block).?;
@@ -32612,7 +32612,7 @@ fn memberTrue(value: std.json.Value, name: []const u8) bool {
 test "Core: a row menu of a file browser pane is asked for once at the tapped cell, and its answer carries display rows alone (#1394)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
-    const core = try withBrowserView(&recorder, me, "");
+    const core = try withBrowserView(&recorder, fs_flavor, me, "");
     defer core.destroy();
     liveBrowser(core);
     const events = queued(core, protocol.methods.blockEvent);
@@ -32667,7 +32667,7 @@ test "Core: a row menu of a file browser pane is asked for once at the tapped ce
 test "Core: a row menu runs the chosen action once by name and path, and a disabled, separator or missing row runs nothing (#1394)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
-    const core = try withBrowserView(&recorder, me, "");
+    const core = try withBrowserView(&recorder, fs_flavor, me, "");
     defer core.destroy();
     liveBrowser(core);
     const events = queued(core, protocol.methods.blockEvent);
@@ -32717,7 +32717,7 @@ test "Core: a row menu is captured only on a live owned file browser cell of the
     {
         var recorder: Recorder = .{};
         defer recorder.deinit();
-        const core = try withBrowserView(&recorder, "client:other", "");
+        const core = try withBrowserView(&recorder, fs_flavor, "client:other", "");
         defer core.destroy();
         liveBrowser(core);
         try testing.expectEqual(@as(u64, 0), menuAtCell(core, fs_block, 1, 7));
@@ -32734,7 +32734,7 @@ test "Core: a row menu is captured only on a live owned file browser cell of the
     }
     var recorder: Recorder = .{};
     defer recorder.deinit();
-    const core = try withBrowserView(&recorder, me, "");
+    const core = try withBrowserView(&recorder, fs_flavor, me, "");
     defer core.destroy();
     liveBrowser(core);
     const events = queued(core, protocol.methods.blockEvent);
@@ -32758,7 +32758,7 @@ test "Core: a row menu is captured only on a live owned file browser cell of the
     entry.minimized_preview = false;
     core.lock.unlock();
 
-    // Another creator's terminal, an unknown block, the margin and a row beyond the grid.
+    // A pane of another window, an unknown block, the margin and a row beyond the grid.
     try testing.expectEqual(@as(u64, 0), menuAtCell(core, "block:o", 1, 7));
     try testing.expectEqual(@as(u64, 0), core.rowMenuAt("block:none", 12, 120));
     try testing.expectEqual(@as(u64, 0), menuAtCell(core, fs_block, -50, 7));
@@ -32768,8 +32768,14 @@ test "Core: a row menu is captured only on a live owned file browser cell of the
     try testing.expectEqual(@as(usize, 0), queued(core, client_action));
     try testing.expectEqual(events, queued(core, protocol.methods.blockEvent));
 
+    // The same live, owned pane in the active window takes block input, but is not a browser.
+    const viewer = try withBrowserView(&recorder, "com.superlogical.fs.viewer", me, "");
+    defer viewer.destroy();
+    liveBrowser(viewer);
+    try testing.expectEqual(@as(u64, 0), menuAtCell(viewer, fs_block, 1, 7));
+
     // A block the server says takes no input now.
-    const down = try withBrowserView(&recorder, me, ",\"availability\":{\"state\":\"starting\"}");
+    const down = try withBrowserView(&recorder, fs_flavor, me, ",\"availability\":{\"state\":\"starting\"}");
     defer down.destroy();
     liveBrowser(down);
     try testing.expectEqual(@as(u64, 0), menuAtCell(down, fs_block, 1, 7));
@@ -32787,7 +32793,7 @@ fn viewBecomes(core: *Core, revision: u32, view: []const u8) !void {
 test "Core: a row menu ticket goes stale with a newer gesture, a close, a resize, its owner, its window, its pane's serial or the link (#1394)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
-    const core = try withBrowserView(&recorder, me, "");
+    const core = try withBrowserView(&recorder, fs_flavor, me, "");
     defer core.destroy();
     liveBrowser(core);
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -32882,10 +32888,10 @@ test "Core: a row menu ticket goes stale with a newer gesture, a close, a resize
     try testing.expect(elsewhere != 0);
     var block: [512]u8 = undefined;
     var buf: [2048]u8 = undefined;
-    try viewBecomes(core, 2, try browserView(&buf, 2, "window:o", fs_block, try fsBlockJson(&block, me, "")));
+    try viewBecomes(core, 2, try browserView(&buf, 2, "window:o", fs_block, try fsBlockJson(&block, fs_flavor, me, "")));
     try testing.expect(!core.rowMenuCurrent(elsewhere));
     try testing.expectEqual(@as(u64, 0), menuAtCell(core, fs_block, 1, 7));
-    try viewBecomes(core, 3, try browserView(&buf, 3, "window:w", fs_block, try fsBlockJson(&block, me, "")));
+    try viewBecomes(core, 3, try browserView(&buf, 3, "window:w", fs_block, try fsBlockJson(&block, fs_flavor, me, "")));
     liveBrowser(core);
     try testing.expect(menuAtCell(core, fs_block, 1, 7) != 0);
 
@@ -32893,7 +32899,7 @@ test "Core: a row menu ticket goes stale with a newer gesture, a close, a resize
     const replaced = menuAtCell(core, fs_block, 1, 7);
     try testing.expect(replaced != 0);
     try viewBecomes(core, 4, try browserView(&buf, 4, "window:w", "block:t2", "{\"block_id\":\"block:t2\",\"creator_name\":\"com.superlogical.terminal\"}"));
-    try viewBecomes(core, 5, try browserView(&buf, 5, "window:w", fs_block, try fsBlockJson(&block, me, "")));
+    try viewBecomes(core, 5, try browserView(&buf, 5, "window:w", fs_block, try fsBlockJson(&block, fs_flavor, me, "")));
     liveBrowser(core);
     try testing.expect(!core.rowMenuCurrent(replaced));
     try testing.expect(menuAtCell(core, fs_block, 1, 7) != 0);
@@ -32922,7 +32928,7 @@ test "Core: a row menu ticket goes stale with a newer gesture, a close, a resize
 test "Core: a file browser whose server refuses the menu method, or whose menu has no allowed action, answers none, and the ticket stays current until closed (#1394)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
-    const core = try withBrowserView(&recorder, me, "");
+    const core = try withBrowserView(&recorder, fs_flavor, me, "");
     defer core.destroy();
     liveBrowser(core);
     var arena = std.heap.ArenaAllocator.init(testing.allocator);

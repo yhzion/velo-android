@@ -342,6 +342,13 @@ class PaneSurfaceView(
         super.onWindowVisibilityChanged(visibility)
     }
 
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        // Only an awaited ask can be canceled. Once shown, rowMenuPending is null, so the row menu's own Dialog
+        // can take focus without closing the menu.
+        if (!hasWindowFocus) conn.rowMenuCancel()
+    }
+
     override fun onDetachedFromWindow() {
         dropFinger()
         super.onDetachedFromWindow()
