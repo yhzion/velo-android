@@ -18,7 +18,8 @@ Use this in the `~/yhzion/velo-campaign-629` campaign after a leaf's review ends
 ## 1. Starting the round
 
 - Read `~/yhzion/velo-campaign-629/open-issues/HANDBOOK.md` first. The review output `reviews/<n>/<r>-review.out` has lines that `read` truncates at 768 characters; re-read cut lines with `sed -n 'Np' <file> | fold -w 300` (measured lines of 774 and 812 characters in #921 round 3).
-- If `WORKER_PARKED` exists at the worktree root, stop. Run `git fetch`, then `git merge-base --is-ancestor origin/main HEAD` to check whether the controller's main merge is already included.
+- Require a new brief with `mode`, `allowed_actions`, `stop_after`, the owner's unchanged `issue_action` (`close` or `keep`), absolute worktree, branch, sole writer per path and full base and prior head IDs. A campaign fix builder may edit, test, commit, push and update the assigned PR only as granted; stop at handoff, never merge, close or dispatch review. No shared-main edits or switches; leave other work intact.
+- Stop on `WORKER_PARKED`, another writer or unexpected changes. Before editing, verify the controller integrated current main (`git merge-base --is-ancestor origin/main HEAD`) and supplied the resulting starting SHA. Return any drift for integration **before** review; never add main during shipping.
 - Check for evidence-name collisions first. A round-1 builder may have left `patches/<n>/r3-summary.txt`, `r3-xml/`, `r3.log`, and `mutations-r3.txt`; such files belong to another run. Name this round's files without collisions, such as `r<N>-run-K-*`, `r<N>-final-head-*`, `r<N>-mut-*`, and `r<N>-mutations.*`, and never overwrite old files.
 
 ## 2. Measure before changing
@@ -28,12 +29,12 @@ Measure width first when a string must stay on one line or a new link is added. 
 ## 3. Fixing and tests
 
 - Kotlin backtick test names cannot contain `:` `.` `;` `[` `]` `/` `<` `>` `\`.
-- Commit with eval's `commit.draft()`. Split with `d.only(…)` so each commit is one statement that is true on its own. Final tests and mutations target the committed blob, so commit first.
-- At the final head, run the same class group as previous rounds (`patches/<n>/run-tests.sh <label> <class>…`). Also run `.github/scripts/changelog.sh pr-check origin/main HEAD` and save its output to a file.
+- Follow `HANDBOOK.md` §4 and **Gate scheduling and evidence** in `velo-android-local-gates-and-pr`: finish scoped tests, freeze the candidate and pass `bash gate.sh <worktree> all` from the campaign root **before committing**. No concurrent tests or writers in that tree. Keep immutable per-run evidence, including failures. A class subset is not the full gate.
+- Commit with eval's `commit.draft()` in the assigned tree. Split with `d.only(…)` only when each commit is true alone. Match the final committed tree to the tested inputs. On the clean committed head run the previous rounds' class group (`patches/<n>/run-tests.sh <unique-label> <class>…`) and mutations; preserve every run before another starts. Run the separate Git-object **Change gate** after committing and before pushing; save the output with full base/head IDs. Repeat on changed inputs.
 
 ## 4. Mutations
 
-Add 2–4 mutations for new fixes only; do not repeat previous rounds' mutations.
+For #921 the new fixes needed 2–4 new mutations. Cover every new or changed test; retain previous proofs and rerun any affected or required set on the final head. Use only the clean, exclusively owned worktree before handover.
 
 - Write the list as TSV `(id, file, find, replace, tests)`, encoding multiline values as `\n`. First verify the `find` string occurs exactly once in the file.
 - Evidence format rejected by review: only four failing test names, or only `restored=yes`. The script must record for every mutation:
@@ -46,18 +47,18 @@ Add 2–4 mutations for new fixes only; do not repeat previous rounds' mutations
 
 ## 5. Deliverables
 
-- `reviews/<n>/<r>.diff` is `git diff origin/main...HEAD`.
-- `reviews/<n>/<r>-since-r<prev>.diff` is `git diff <controller's main merge commit>..HEAD`. Measuring from the previous round's head would mix in other people's changes merged to main. Exception: if main has not moved, so `git merge-base --is-ancestor origin/main <previous round head>` is true, measuring from the previous head is exactly this round.
-- The PR body follows `HANDBOOK.md`: first line `Fixes #<n>.` and a final empty `## Reviews` section. Carry over the previous round's What and Tests, then add an explicit Corrections section for each item in the review's claims-vs-evidence table and mutation notes, with an evidence file attached to each correction. Put assertions without a corresponding mutation under Not verified. After `gh pr edit <pr> --body-file`, compare the live body with `gh pr view --json body`.
+- Before pushing, inspect all incoming messages (including the final commit) for accidental issue closure. Push only the checked branch normally if authorized. Verify clean local HEAD = remote branch = PR head; record full base, head and tree IDs with the gate evidence. Leave the controller to verify post-push gates, review and CI.
+- `reviews/<n>/<r>.diff` is `git diff <recorded-base>...<head>`. For `<r>-since-r<prev>.diff` use `git diff <round-start>..<head>` from the controller's main integration commit, or the previous head if main has not moved. Otherwise the delta includes peers' changes.
+- Inherit `issue_action`; never change it in a fix round. Start with `Fixes #<n>.` only for `close`, `Part of #<n>.` for `keep`. Leave `## Reviews` last and empty for the controller. Carry forward What and Tests; add Corrections addressing each claims-vs-evidence item and mutation note with an evidence path. Put unsupported assertions under Not verified. Check the entire proposed and live body (`gh pr view --json body` after an authorized edit). For `keep` reject any closing reference, even inside Reviews or a commit message, and any issue-closing ship path. If unclear, stop for the owner.
 - Keep the opening paragraph of `specific-<r>.md` in the handbook format. Re-check quoted line numbers with `sed -n` after the last edit.
-- Write the report JSON and `.done` marker named by the task (paths under `/tmp/velo-<epic>/spawns/` are ephemeral; do not rely on them persisting), and leave the worktree clean.
+- Include `issue_action` and per-run evidence pointers in the assigned builder report JSON. Write a builder `.done` marker only if requested (paths under `/tmp/velo-<epic>/spawns/` are ephemeral). Leave the worktree clean and frozen. The controller alone saves review final messages and metadata per `reviews/REVIEW-WORKPOOL.md`.
 
 ## 6. Edit-tool traps
 
 - `edit` `PUT N.=M:` must cover only the lines being changed. If the body repeats the immediately following line (for example a closing brace), include that line in the range or the edit is rejected.
 - In the same patch, line numbers remain snapshot-based even if an earlier hunk changes line counts. After partially editing a file, re-read and write again with the new numbers; rewriting a temporary file whole is faster.
 - An eval `commit.draft()` result goes stale after the round changes ("Nothing to commit"). Create a fresh `d = await commit.draft()` for every commit.
-- To split commits after making all edits, copy the final version to `/tmp`, first commit an intermediate version with later-commit hunks reverted to the previous-round wording, then overwrite with the final version and commit again.
+- If splitting commits, keep the final version in a private, unique file outside the worktree. Never overwrite a peer's change. Gate the complete restored candidate before its final commit and verify its tree again.
 
 ## 7. Facts measured in #921 (2026-12-13, HISTORICAL timing; still relevant to current Robolectric 4.18.1 tests)
 

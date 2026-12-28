@@ -20,11 +20,10 @@ Check this before committing or pushing a velo-android change that touches the J
 Running only the target class misses things. There are several checks that read the entire source, such as `RuleWrapperOrderTest`.
 
 ```bash
-ANDROID_HOME=$HOME/Android/Sdk JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 \
-  gradle --offline --console=plain :app:testDebugUnitTest -x zigCore -x tailscale > /tmp/unit.log 2>&1
+bash ~/yhzion/velo-campaign-629/gate.sh "$PWD" kotlin
 ```
 
-With a single fork it takes about 15 minutes. Run it in the background and wait with `wait`. For the results, sum `tests·failures·errors` in `app/build/test-results/testDebugUnitTest/*.xml`.
+Use the gate scheduler and immutable XML from the run ID per `velo-android-local-gates-and-pr`. Wait for completion without polling; inspect the exit, tests, failures, errors and skips. Keep evidence outside the tree under review.
 
 ## 2. `RuleWrapperOrderTest` rules
 

@@ -66,19 +66,34 @@ Use the original v2.9.17 keystore for package `io.github.yhzion.velo`. The new r
 | Preview | `v2.5.4-preview.1` | Prerelease, not Latest |
 | Edge | `v2.5.4-edge.2` | Prerelease, not Latest |
 
-Use ASCII decimals without leading zeros. Minor and patch range from 0 to 999; the prerelease number ranges from 1 to 999,999,999. Suffixes are lowercase; other suffixes and `+build` metadata are not accepted. The following commands stop unless `main` is checked out clean, check the changelog on it, then tag it and start the release workflow only when both checks pass; for a preview or edge tag, add its suffix to `tag`.
+Use ASCII decimals without leading zeros. Minor and patch range from 0 to 999; the prerelease number ranges from 1 to 999,999,999. Suffixes are lowercase; other suffixes and `+build` metadata are not accepted.
 
-```sh
-git switch main && git pull --ff-only && git diff --quiet HEAD -- \
-  && bash .github/scripts/changelog.sh order \
-  && bash .github/scripts/changelog.sh section "$(git show HEAD:VERSION)" \
-  && tag="v$(git show HEAD:VERSION)" \
-  && git tag -a "$tag" -m "$tag" && git push origin "refs/tags/$tag"
+### Authorize one candidate
+
+Choose the **publication flow** separately from the **test device**. A is Edge; B promotes the exact owner-confirmed tested Edge commit to stable (a new build and code, not a relabel); C prepares a new stable in its own PR. Preview needs its own explicit scope. Neither a preparation PR nor using a Fold8 instead of an emulator changes the flow. Tie smoke evidence to the tested commit, tree, APK digest, package/version/code and display ID. Device use, promotion of that specific tested build and publication of a new candidate are separate decisions.
+
+For a preparation using `ship.sh`, integrate before review. Supply full `VELO_REVIEWED_SHA` and `VELO_BASE_SHA` and the controller's private `VELO_SHIP_RECORD` outside the worktree (schema in the ship guard). The script fast-forwards only those reviewed inputs, never merges late. Drift requires a new integration, review, checks and approval. For separate cleanup pass the full reviewed branch tip as the **third** argument to `cleanup-wt.sh`. Merge approval is not release approval.
+
+After proving what landed, show the owner the exact destination commit, tested tree, tag, channel and final notes. For B, also identify the tested Edge tag, code and digest and confirm its commit is still the latest Edge on this base and the tip of `main`. Obtain explicit permission to publish this candidate. Keep the owner's approval as a private JSON file (mode `0600`, owned by the operator, outside the checkout): `action` = `publish`, `repository` = `yhzion/velo-android`, `channel` = `stable`, `edge` or `preview`, `tag` = the exact tag, `sha` and `tree` = full lowercase 40-hex commit and tree IDs. This is a trusted operator input, not something the workflow can infer from Git. Never derive approval from the current branch or edit it to fit another candidate.
+
+From a clean detached worktree at the approved commit, use the [shared guard](../.github/scripts/release-guard.py) **only to start the authorized release**. Set `APPROVAL` to the absolute approval file path and the other variables to the independently reviewed candidate values. Do not pull and tag a new tip.
+
+```bash
+python3 .github/scripts/release-guard.py tag --approval "${APPROVAL:?}" \
+  --sha "${SHA:?}" --tree "${TREE:?}" --channel "${CHANNEL:?}" --tag "${TAG:?}"
 ```
+
+The guard checks origin, approval, checkout, `VERSION`, changelog, existing tags, releases and runs. It reads the live remote `refs/heads/main` immediately before creating the annotated tag on the explicit SHA and again before pushing only that tag object. It checks the remote object and peeled commit afterwards. These reads are not a server-side transaction: keep the tag protections in place. On drift or uncertain push outcome stop, inspect the actual refs and run, and never move, delete or re-push the tag. A changed candidate, tree, tag or channel needs fresh review, testing as applicable and owner approval. After tagging, `main` may advance normally; the tagged commit must remain in its history.
 
 ## Android version codes
 
 The version script removes the leading `v` from the tag to produce `versionName`. The workflow uses `3,000,035 + GITHUB_RUN_NUMBER`, the public sequence; the archive used `3,000,000 + GITHUB_RUN_NUMBER`. Each repository has one increasing sequence across channels. A rerun keeps its run number and a new tag push takes the next one, so a failed release leaves a gap in the codes, never a reuse. The Android upper bound is 2,100,000,000.
+
+`release.yml` serializes the **whole run** in one app-wide Actions concurrency group for Stable, Preview and Edge. No run preempts another. `queue: max` retains up to 100 pending runs rather than replacing the previous pending build; do not count on arrival order or unlimited capacity. Coordinate one release at a time and confirm each push got a run. A queued run or rerun can still be too old to publish.
+
+Before `gh release create`, the guard rechecks the annotated tag object, its direct commit and declared channel, the verified APK code against the run number, and the exact push run and attempt. It reads **all pages**, including prereleases and drafts, not just Latest. Each published tag must have the right prerelease flag, one canonical code marker and complete uploaded assets (APK and checksum, plus the manifest from 2.16.1). The first public marker must agree with the bootstrap above. The candidate code must be **strictly greater than the maximum across all three channels**. A successful run without matching release evidence, unreadable or ambiguous history, a draft, an incomplete publication or any existing candidate release blocks creation. The workflow rechecks the live tag immediately before and after creation.
+
+Never retry a complete release; verify it. Reconcile a partial or uncertain one with the owner, including any draft, even if the run failed. Only retry a transient failure of a guarded run with unchanged approval and tag, after proving every prior attempt skipped creation, the initial tag evidence is available and the code is still higher than every distributed code. Otherwise stop; an older workflow revision does not gain these checks on rerun. A stale code needs a newly approved tag, not another attempt.
 
 The build job passes `RELEASE_VERSION_NAME` and `RELEASE_VERSION_CODE` together to both the initial build and the offline signed build. A local build without either variable uses `VERSION` and `major × 1,000,000 + minor × 1,000 + patch`.
 
@@ -92,7 +107,9 @@ Every release also carries `velo-update.json`: its tag, `versionCode`, APK name,
 
 Download the APK and `.sha256` file to the same directory, then run `sha256sum -c "velo-${tag}-arm64-v8a.apk.sha256"` with `tag` set to the downloaded tag. Use `apksigner verify --print-certs` to compare the APK certificate digest with the expected signing certificate. To check only the tag and version rules without a tag or signing key, run `bash .github/scripts/test-release-version.sh`. To test the changelog script, run `bash .github/scripts/test-changelog.sh`.
 
-Run `python3 .github/scripts/test-verify-apk-notices.py` to test the font and notice checks without Android tools or a signing key. The [scripts check](../.github/workflows/pr-check-scripts.yml) runs all three tests automatically on pull requests that touch `.github/scripts/`.
+Run `python3 -B .github/scripts/test-release-guard.py` for the offline approval, tag, distribution and rerun checks.
+
+Run `python3 .github/scripts/test-verify-apk-notices.py` to test the font and notice checks without Android tools or a signing key. The [scripts check](../.github/workflows/pr-check-scripts.yml) exercises the release tooling automatically on pull requests that touch `.github/scripts/`.
 
 If a debug build uses the same package name as the release, Android will not install the release over it because the signatures differ. Record any settings you need before uninstalling the debug build; uninstalling erases its data. Subsequent releases signed with the same release key can update the installation in place.
 
@@ -110,6 +127,7 @@ Both release jobs run on `velo-ws-release`, a self-hosted runner on the yhzion w
 `velo-ws-release` has no `linux` label, so no check lands on it, and the `velo-ws` runners have no `release` label, so no release lands there. Both units set the same variable names, and the runner's `.env` and `.path` are copies of `velo-ws`'s. `ANDROID_HOME` differs: `velo-ws-release` uses `~/Android/Sdk-release`, an SDK holding only what `release.yml` installs, because two `sdkmanager --install` runs must not write to one SDK at the same time.
 
 The workstation's runners share the user's home and its Gradle, Zig and Go caches. Do not give the release runner its own `HOME`.
+The release Android test step takes the same exclusive `flock` on `$HOME/.local/state/velo-family/gradle.lock` as the host and PR tests. The 30-minute lock wait is within the build timeout and includes no unlocked fallback. This protects host test resources; the Actions concurrency group controls publication.
 
 Gradle's dependency cache (`~/.gradle/caches/modules-2`) is shared the same way, so a job unpacks the cache saved on GitHub only when the host has none. Unpacked over a cache in use, the archive replaces Gradle's index files under every job running at the time. On 2026-12-19 pull request checks that started during the `v2.49.3-edge.1` run did that three times: the lint tool the run had resolved online was gone before its offline signing step, which failed with "No cached version of com.android.tools.lint:lint-gradle available for offline mode" (#1164).
 

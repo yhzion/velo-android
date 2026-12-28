@@ -22,12 +22,12 @@ HANDBOOK §4 (`~/yhzion/velo-campaign-629/open-issues/HANDBOOK.md`) states: "A t
 - Commit first. Restoration is checked against `git show HEAD:<file>`, so uncommitted changes have no baseline.
 - **Never run the harness while uncommitted edits exist.** The harness's `git checkout -- <file>` silently erases them (HISTORICAL 2026-12-12, #918: running only M16 reverted an escape simplification fix). Keep the order edit → commit → mutate.
 - Store scripts and logs in `~/yhzion/velo-campaign-629/patches/<n>/`. Complete examples are `patches/917/mutate-917.sh` (34 mutations) and `patches/918/mutate-918.sh` (23 mutations; HISTORICAL: about 3 minutes), with logs in `mutations.log`.
-- After pushing, run the full mutation set once more on the final head so the first line of `mutations.log` points at the head read by review and gates.
+- Bind results to the final head. Repeat if the head changes. An unchanged push alone does not invalidate immutable evidence for that commit. Run in a clean, exclusive probe tree, never in a tree being reviewed.
 
 ## Procedure (one mutation)
 
 1. Assert the original text occurs in exactly one place and replace only that occurrence (python replacement, `count == 1`). Pass multi-line replacements through bash `$'...\n...'`.
-2. Run only the test class expected to catch the mutation: `gradle --offline --console=plain :app:testDebugUnitTest -x zigCore -x tailscale --tests <class>`.
+2. Run the classes that could observe the change through `bash ~/yhzion/velo-campaign-629/gate.sh "$PWD" classes <Class> [<Class> ...]`. Preserve the printed evidence directory even on failure. A missing or incomplete run is not a caught mutation.
 3. Judge failure: a `... FAILED` line must exist. A `^e: file:` compile error in the log does not count as caught.
 4. Restore with `git checkout -- <file>`. Verify `md5sum <file>` equals `git show HEAD:<file> | md5sum`.
 5. Log one line (`RESULT <name>: CAUGHT; failed: <test>`) with the restored md5.

@@ -13,7 +13,13 @@ native/zig-out/
 native/zig-pkg/
 .worktrees/
 .superpowers/
-.omp/
+.omp/*
+!/.omp/agents/
+/.omp/agents/*
+!/.omp/agents/rally-reviewer.md
+!/.omp/agents/rally-scout-bunker.md
+!/.omp/agents/rally-opus-builder.md
+!/.omp/agents/velo-ds-builder.md
 .openchrome/
 .pstack/
 .zcode/

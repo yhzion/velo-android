@@ -78,7 +78,7 @@ jobs:
     # A run takes 3 to 4 minutes. gradle-retry.sh may run the tests five times and wait 12
     # minutes between them, up to 15 when a server asks for longer with Retry-After (#221).
     # stall-retry.sh may then run the classes of a stall once more, which takes a few minutes (#852).
-    timeout-minutes: 45
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -171,8 +171,16 @@ jobs:
       # to forks round-robin in name order, so four forks left one fork with 355 s of classes and
       # took 6 minutes; six bring the heaviest fork to about 211 s. Each fork can hold several GB of
       # memory, so keep the count modest on the two shared Linux runners.
+      - name: Prepare the shared test lock
+        run: |
+          state="$HOME/.local/state/velo-family"
+          (umask 077; mkdir -p -- "$state")
+          [[ -O $state && ! -L $state && ! -L $state/gradle.lock ]]
+          (( (8#$(stat -c %a "$state") & 0022) == 0 ))
+          [[ ! -e $state/gradle.lock || ( -f $state/gradle.lock && -O $state/gradle.lock ) ]]
       - name: Run Android unit tests
         run: >-
+          flock -w 900 --close "$HOME/.local/state/velo-family/gradle.lock"
           bash .github/scripts/stall-retry.sh
           bash .github/scripts/gradle-retry.sh
           gradle --no-daemon --no-scan
@@ -185,6 +193,7 @@ jobs:
       # Compiling them needs no zig, Go or NDK, since the native tasks are skipped as above.
       - name: Compile the instrumentation tests
         run: >-
+          flock -s -w 300 --close "$HOME/.local/state/velo-family/gradle.lock"
           gradle --no-daemon --no-scan
           '-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8'
           :app:compileDebugAndroidTestKotlin -x zigCore -x tailscale
