@@ -59,6 +59,6 @@ Verified procedure for "wording review" requests (HISTORICAL measurement, 2026-1
 ## Verification
 
 - The `rg "old wording"` sweep covers `app/src/main` and all of `app/src/test`, not main only. Screen-string assertions live outside screen files (measured 2026-12-13: three `TailnetControlPathTest` assertions were missed by a main-only sweep and caught by the test sweep). Allowed remainders are only `SegmentCellTest` dummy labels, past CHANGELOG entries, and dated specs under `docs/superpowers/specs/`.
-- For implementation only, run affected classes serially under **Gate scheduling and evidence** in `velo-android-local-gates-and-pr` (JDK 25, not the shell's 17). Preserve the XML for each run before the next. The assigned full gate still applies; it is not a reviewer task.
+- For implementation only, run affected classes serially under **Gate scheduling and evidence** in `velo-android-local-gates-and-pr` (JDK 25, not the shell's 17). Preserve the XML for each run before the next. The full suite still runs once on the pushed head; it is not a reviewer task.
 - HISTORICAL measurement (2026-12-13): 4,158 tests, 0 failures, about 12 minutes for the full suite.
 - HISTORICAL examples (2026-12-13): "Closing last tab" → "Session on last tab closed", buttons Keep/Close; 7 classes, 41 tests passed. That afternoon's P1-six plus search-copy constant round: 6 classes, 93 tests passed.
