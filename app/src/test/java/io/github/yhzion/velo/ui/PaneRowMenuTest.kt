@@ -652,20 +652,33 @@ class PaneRowMenuTest {
         assertEquals(List(4) { listOf("a" to "typed", "a" to "pasted") }.flatten(), ShadowRowMenuCore.texts.toList())
     }
 
-    @Test fun aKeyPressedBeforeTheGestureAndLetGoAfterItKeepsTheAsk() {
+    @Test fun keysPressedBeforeTheGestureKeepTheAskWhenAModifierRepeatsAndTheyAreLetGo() {
         val held = gate()
         core({ held.await(10, TimeUnit.SECONDS); menu(ZETA) })
         val view = pane()
+        val sent = mutableListOf<Triple<String, Int, Int>>()
+        // [action] as the terminal input sends it: 2 is a repeat.
+        fun key(code: Int, action: Int) {
+            conn.key(view.block, code, 0, 0, action)
+            sent += Triple("a", code, action)
+        }
         compose.runOnIdle {
-            conn.key(view.block, KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.META_SHIFT_ON, 0, KeyEvent.ACTION_DOWN)
+            key(KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.ACTION_DOWN)
+            key(KeyEvent.KEYCODE_A, KeyEvent.ACTION_DOWN)
             click(view, 50f, 30f, MotionEvent.BUTTON_SECONDARY)
         }
         until { ShadowRowMenuCore.fetched.size == 1 }
-        compose.runOnIdle { conn.key(view.block, KeyEvent.KEYCODE_SHIFT_LEFT, 0, 0, KeyEvent.ACTION_UP) }
-        assertTrue("the ask still stands", ShadowRowMenuCore.closed.isEmpty())
+        for ((because, code, action) in listOf(
+            Triple("a held modifier repeats", KeyEvent.KEYCODE_SHIFT_LEFT, 2),
+            Triple("the modifier is let go", KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.ACTION_UP),
+            Triple("the letter is let go", KeyEvent.KEYCODE_A, KeyEvent.ACTION_UP),
+        )) {
+            compose.runOnIdle { key(code, action) }
+            assertTrue("$because: the ask still stands", ShadowRowMenuCore.closed.isEmpty())
+        }
         held.countDown()
         menuIsTheRows()
-        assertEquals("the pane got the press and the release", listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP), ShadowRowMenuCore.keys.map { it.third })
+        assertEquals("the pane got each of them", sent, ShadowRowMenuCore.keys.toList())
     }
 
     @Test fun aShownMenuStaysOpenWhenItsPanesWindowLosesFocus() {

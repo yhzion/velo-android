@@ -767,8 +767,9 @@ open class HostConnection(
     // the row went away: a destroyed core takes nothing.
     open fun key(block: String, keyCode: Int, meta: Int, unicode: Int, action: Int, plain: Int = 0) {
         if (destroyed) return
-        // A key let go was pressed before the gesture: only a press, or its repeat, is typing after it.
-        if (action != android.view.KeyEvent.ACTION_UP) rowMenuCancel()
+        // Typing is a key pressed, or its repeat. A key let go was pressed before, and a modifier types nothing by itself:
+        // one held through the gesture repeats and is let go while its answer is awaited.
+        if (action != android.view.KeyEvent.ACTION_UP && !android.view.KeyEvent.isModifierKey(keyCode)) rowMenuCancel()
         VeloCore.key(core, block, keyCode, meta, unicode, action, plain)
     }
     private val shownPaneSizes = mutableStateMapOf<String, IntSize>()
@@ -1201,7 +1202,7 @@ open class HostConnection(
     /**
      * The ask for a row menu that a pane of this connection still awaits the answer to (#1394): how its view ends it. On
      * main only, and null while no pane awaits one. It ends first ([rowMenuCancel]), and its delayed answer does nothing,
-     * at a gesture in any pane sharing the connection, at a key pressed or text typed or pasted into one, and when the
+     * at a gesture in any pane sharing the connection, at a key ([key]) or text typed or pasted into one, and when the
      * keys go elsewhere: the pane's window or the terminal input loses the focus.
      */
     internal var rowMenuPending: (() -> Unit)? = null

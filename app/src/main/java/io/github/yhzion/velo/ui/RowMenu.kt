@@ -69,7 +69,7 @@ internal class RowMenuShown(
         onRun(this, index)
     }
 
-    /** The menu went with no choice: Back, Escape, a press outside, a new gesture, the pane's change. */
+    /** The menu went with no choice: Back, Escape, a press outside, a new gesture, the pane's change, the lost connection. */
     fun dismiss() {
         if (done) return
         done = true
