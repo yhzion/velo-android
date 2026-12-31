@@ -594,6 +594,8 @@ const Entry = struct {
     last_process_response: u64 = 0,
     last_status_response: u64 = 0,
     last_status_request: u64 = 0,
+    /// Whether `activity` is the server's word: false for a pane made now, until its status is answered.
+    status_known: bool = false,
     last_title_request: u64 = 0,
     last_process_request: u64 = 0,
     /// The server's chosen resume candidate and trust decision (#800).
@@ -694,6 +696,12 @@ const Lead = struct {
     status: Refresh = .{},
     title_refresh: Refresh = .{},
     resume_refresh: Refresh = .{},
+
+    /// Whether `activity` is the server's word: no read of it is due or on its way. A block beside
+    /// a lead never asks for it (`Core.beside`).
+    fn statusKnown(lead: *const Lead) bool {
+        return lead.reads != .due and !lead.status.inflight;
+    }
 
     fn resetReads(lead: *Lead) void {
         if (lead.reads == .asked) lead.reads = .due;
@@ -2353,6 +2361,9 @@ pub const Core = struct {
     /// naming it): the active one in the state until the server's view says which is.
     picked: ?Picked = null,
     picked_serial: u64 = 0,
+    /// The person switched to the shown session, and which of its tabs waits for them is still to
+    /// be looked for (`openWaitingTab`). It is looked for once per switch.
+    waiting_tab_due: bool = false,
     view_arena: ?std.heap.ArenaAllocator = null,
     view: ?model.View = null,
     /// Whether the held view is this connection's word (`Follow.view_current`).
@@ -2682,10 +2693,21 @@ pub const Core = struct {
         self.status = .connecting;
     }
 
-    /// Show `session` (a `session:<uuid>` id). The session shown until now stays attached:
-    /// its panes and their streams go, nothing is detached. The shown session selected
-    /// again asks for what it lacks (`askShownAgain`).
+    /// The person switches to `session` (a `session:<uuid>` id). The session shown until now stays
+    /// attached: its panes and their streams go, nothing is detached. A tab of it that waits for
+    /// the person is opened (`openWaitingTab`). The shown session selected again asks for what it
+    /// lacks (`askShownAgain`) and stays on its tab.
     pub fn selectSession(self: *Core, session: []const u8) void {
+        self.select(session, true);
+    }
+
+    /// `selectSession` that stays on the session's active tab: a restored session, or one whose
+    /// tab is named next.
+    pub fn selectSessionAsIs(self: *Core, session: []const u8) void {
+        self.select(session, false);
+    }
+
+    fn select(self: *Core, session: []const u8, open_waiting: bool) void {
         self.lock.lock();
         defer self.release();
         if (self.quit or session.len == 0) return;
@@ -2698,6 +2720,9 @@ pub const Core = struct {
         self.auto_pick = true;
         self.leaveHeldInput();
         self.showAsked(session);
+        // Not of a wish: the session a new connection shows is no switch.
+        self.waiting_tab_due = open_waiting and self.ready;
+        self.openWaitingTab();
     }
 
     /// The blocks of sessions the core does not show that the app draws now, as
@@ -2823,6 +2848,8 @@ pub const Core = struct {
             .focus, .select_window, .new_window, .new_floating, .new_session, .split, .close, .close_last_pane, .close_other_panes, .close_window, .close_other_windows, .close_session => {
                 self.invalidateComposerLocked();
                 self.leaveHeldInput();
+                // The person chose where to go, or works here already.
+                self.waiting_tab_due = false;
             },
             else => {},
         }
@@ -3024,20 +3051,8 @@ pub const Core = struct {
                     self.selectionAsked();
                     self.askShownAgain();
                 }
-                const call = protocol.focusWindow(gpa, session, s.window) catch return;
-                if (!pick) return self.sendCommand(protocol.methods.focusWindow, call);
-                self.picked_serial += 1;
-                if (!self.sendRequest(protocol.methods.focusWindow, call, .{ .focus_picked = self.picked_serial })) return;
-                const window = gpa.dupe(u8, s.window) catch return;
-                var next: Picked = .{ .window = window, .serial = self.picked_serial };
-                // The held view may carry the pick this one replaces.
-                if (self.picked) |last| {
-                    next.written = last.written;
-                    next.was = last.was;
-                    gpa.free(last.window);
-                }
-                self.picked = next;
-                self.keepPicked();
+                if (!pick) return self.sendCommand(protocol.methods.focusWindow, protocol.focusWindow(gpa, session, s.window));
+                self.pickWindow(session, s.window);
             },
             .close_window => |c| self.sendClose(c.session, protocol.methods.closeWindow, protocol.windowClose(gpa, c.session, c.window, self.closeHold()), .close, .{ .tab = c.window }),
             .close_other_windows => |c| self.closeOtherWindows(c.session, c.window),
@@ -8200,6 +8215,8 @@ pub const Core = struct {
         if (self.pane_watches) |watches| for (watches.items) |*w| w.reset(gpa);
         self.view_inflight = false;
         self.view_again = false;
+        // A new connection is no switch of the person's.
+        self.waiting_tab_due = false;
         // The views held are the connection's that ended: none is the next one's word (#872).
         self.view_current = false;
         var follows = self.follows.valueIterator();
@@ -9338,6 +9355,8 @@ pub const Core = struct {
             },
             .program_status => |serial| {
                 const entry = self.entryBySerial(serial) orelse return;
+                entry.status_known = true;
+                defer self.openWaitingTab();
                 if (err != null or request_id < entry.last_status_response) return;
                 entry.last_status_response = request_id;
                 const worst = worstActivity(payload orelse .null);
@@ -9425,6 +9444,7 @@ pub const Core = struct {
             },
             .lead_status => |serial| {
                 const lead = self.leadBySerial(serial) orelse return;
+                defer self.openWaitingTab();
                 lead.status.inflight = false;
                 if (lead.status.again) self.requestLeadStatus(lead);
                 if (err != null) return;
@@ -11223,6 +11243,7 @@ pub const Core = struct {
         self.view_again = false;
         self.view_floor = 0;
         self.dropPicked();
+        self.waiting_tab_due = false;
         // Nor a pane that waits for a view of its float: one whose request is on its way stays noted.
         self.settleFloating();
         // The last move was in this view: no Undo for another session.
@@ -11367,6 +11388,66 @@ pub const Core = struct {
         }.before);
         const payload = protocol.disownBlocks(gpa, session, blocks.items) catch return;
         _ = self.sendRequest(protocol.methods.disownBlock, payload, .silent);
+    }
+
+    /// Whether a pane of `w`, a minimized one too, waits for the person, as the mark of its tab
+    /// says. Null while none is known to and the report of one is still to come.
+    fn tabWaits(self: *const Core, w: *const model.Window) ?bool {
+        var known = true;
+        for (w.blocks) |b| {
+            const entry = self.entries.get(b.id) orelse continue;
+            if (entry.activity == .blocked) return true;
+            // Only an available terminal of Rex's own is asked.
+            if (entry.shell and !entry.unavailable and !entry.status_known) known = false;
+        }
+        for (w.hidden) |h| {
+            const lead = self.stashed.get(h.id) orelse continue;
+            if (lead.activity == .blocked) return true;
+            if (!lead.statusKnown()) known = false;
+        }
+        return if (known) false else null;
+    }
+
+    /// After the person's switch to the shown session: open its first tab, in tab order, that
+    /// waits for them, unless its active tab does. Called again as its view and the reports of its
+    /// panes arrive, until they decide; nothing that changes after that moves the person.
+    fn openWaitingTab(self: *Core) void {
+        if (!self.waiting_tab_due or !self.view_current) return;
+        const view = if (self.view) |*v| v else return;
+        const active = view.active_window orelse "";
+        for (view.windows) |*w| {
+            if (!std.mem.eql(u8, w.id, active)) continue;
+            if (self.tabWaits(w) orelse return) {
+                self.waiting_tab_due = false;
+                return;
+            }
+        }
+        const waiting: ?model.Id = for (view.windows) |*w| {
+            if (self.tabWaits(w) orelse return) break w.id;
+        } else null;
+        self.waiting_tab_due = false;
+        const window = waiting orelse return;
+        self.invalidateComposerLocked();
+        self.pickWindow(view.session, window);
+    }
+
+    /// Focus the tab `id` of the shown `session` on the server; the state names it the active one
+    /// at once (`keepPicked`).
+    fn pickWindow(self: *Core, session: []const u8, id: []const u8) void {
+        const gpa = self.gpa;
+        const call = protocol.focusWindow(gpa, session, id) catch return;
+        self.picked_serial += 1;
+        if (!self.sendRequest(protocol.methods.focusWindow, call, .{ .focus_picked = self.picked_serial })) return;
+        const window = gpa.dupe(u8, id) catch return;
+        var next: Picked = .{ .window = window, .serial = self.picked_serial };
+        // The held view may carry the pick this one replaces.
+        if (self.picked) |last| {
+            next.written = last.written;
+            next.was = last.was;
+            gpa.free(last.window);
+        }
+        self.picked = next;
+        self.keepPicked();
     }
 
     /// Name the picked tab the active one of the held view, or let the pick go: when the
@@ -11653,6 +11734,7 @@ pub const Core = struct {
             .lead_status => |serial| {
                 const lead = self.leadBySerial(serial) orelse return null;
                 if (lead.status.giveUp()) self.requestLeadStatus(lead);
+                self.openWaitingTab();
             },
             .resume_records => |serial| {
                 const entry = self.entryBySerial(serial) orelse return null;
@@ -11821,6 +11903,7 @@ pub const Core = struct {
         self.syncFocus();
         self.settleHeldInput();
         if (self.want_revision > view.revision or (reattached and self.view_again)) self.requestView();
+        self.openWaitingTab();
     }
 
     // ------------------------------------------------------- the other sessions
@@ -12802,6 +12885,8 @@ pub const Core = struct {
         _ = entry.tab_report.replace(self.gpa, lead.tab_report) catch false;
         entry.activity = lead.activity;
         entry.since = lead.since;
+        // What a block beside a lead reports was never asked.
+        entry.status_known = self.beside.get(entry.id) != lead and lead.statusKnown();
         self.syncBlockInfo(entry);
     }
 
@@ -13003,6 +13088,8 @@ pub const Core = struct {
     /// arrives before its take applies when this client becomes the owner. Called with
     /// `lock` held.
     fn sizeStep(self: *Core, entry: *Entry, event: size_rules.Event) void {
+        // The person works in a pane of the shown session: no tab is opened over it any more.
+        if (event == .used) self.waiting_tab_due = false;
         if (entry.minimized_preview) return;
         // Taking a block needs the attached session. A watched block is never taken or
         // sized: the rules hear of its surface and send nothing, as without a connection. Nor

@@ -404,17 +404,19 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_destroy(env: Env, _: c.jclass
     self.destroy(env);
 }
 
-/// selectSession(core: Long, sessionId: String)
+/// selectSession(core: Long, sessionId: String, openWaiting: Boolean)
+/// `openWaiting`: the person switches to the session, so a tab of it that waits for them is opened.
 export fn Java_io_github_yhzion_velo_core_VeloCore_selectSession(
     env: Env,
     _: c.jclass,
     core: c.jlong,
     session_id: c.jstring,
+    open_waiting: c.jboolean,
 ) callconv(.c) void {
     const self = handleFrom(core) orelse return;
     const session_text = Text.init(env, session_id) orelse return;
     defer session_text.deinit();
-    self.core.selectSession(session_text.bytes);
+    if (open_waiting != 0) self.core.selectSession(session_text.bytes) else self.core.selectSessionAsIs(session_text.bytes);
 }
 
 /// command(core: Long, json: String): Long (the undoable close queued, else zero)
@@ -1997,7 +1999,6 @@ export fn Java_io_github_yhzion_velo_DotsNative_stop(_: Env, _: c.jclass, handle
     const d = drawerFrom(handle) orelse return;
     dots.stop(d);
 }
-
 
 // ---- io.github.yhzion.velo.SidebarNative: the sidebar's remote row rules (sidebar/RemoteTap.zig) ----
 //

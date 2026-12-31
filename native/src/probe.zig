@@ -177,7 +177,7 @@ pub fn main(init: std.process.Init) !void {
         if (wanted_label != null) {
             const wanted = snap.wanted_session orelse continue;
             if (!std.mem.eql(u8, snap.session orelse "", wanted)) {
-                if (!selected_wanted) core.selectSession(wanted);
+                if (!selected_wanted) core.selectSessionAsIs(wanted);
                 selected_wanted = true;
                 continue;
             }

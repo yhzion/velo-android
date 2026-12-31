@@ -1014,7 +1014,8 @@ pub const Core = struct {
     pub fn connect(self: *Core, url: []const u8, tokens: ?[]const u8) void; // e.g. https://rex.example.ts.net, ssh://user@rex.example.ts.net, or /path/to/rex.sock; also reconnects after a stop. `tokens`: what the host kept, by the address that issued each (`rex/Tokens.zig`)
     pub fn disconnect(self: *Core) void;
     pub fn requestState(self: *Core) void;
-    pub fn selectSession(self: *Core, session: []const u8) void; // before the first connect: the session the bootstrap names
+    pub fn selectSession(self: *Core, session: []const u8) void; // the person's switch: a tab of it that waits for them is opened (`openWaitingTab`)
+    pub fn selectSessionAsIs(self: *Core, session: []const u8) void; // stays on its active tab; before the first connect: the session the bootstrap names
     pub fn command(self: *Core, json: []const u8) void;
     pub fn key(self: *Core, block: []const u8, key_code: i32, meta: i32, unicode: u32, action: u8) void;
     pub fn paneSurface(self: *Core, block: []const u8, window: ?*anyopaque, w: u32, h: u32) void;

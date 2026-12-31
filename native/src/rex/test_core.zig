@@ -8264,6 +8264,227 @@ test "Core: selectWindow in another session ends on that tab, whichever the serv
     }
 }
 
+// ------------------------------------------------- a switch opens the tab that waits (#1408)
+
+const status_blocked = "{\"records\":[{\"id\":\"\",\"state\":\"blocked\",\"kind\":\"question\"}]}";
+const status_none = "{\"records\":[]}";
+
+/// Answer the newest status request of `block`.
+fn answerStatus(core: *Core, comptime block: []const u8, payload: []const u8) !void {
+    try answer(core, try requestId(core, protocol.methods.terminalProgramStatus, "\"" ++ block ++ "\""), payload);
+}
+
+/// `session:b` with four tabs of one terminal each, `window:b2` active.
+fn fourTabs(a: std.mem.Allocator) ![]u8 {
+    return tabsView(a, "session:b", 7, "window:b2", &.{
+        .{ .window = "window:b1", .blocks = &.{"block:b1"} },
+        .{ .window = "window:b2", .blocks = &.{"block:b2"}, .focused = "block:b2" },
+        .{ .window = "window:b3", .blocks = &.{"block:b3"} },
+        .{ .window = "window:b4", .blocks = &.{"block:b4"} },
+    }, true);
+}
+
+/// `bootstrapped`, with `session:a` shown and `session:b` followed with `fourTabs`, whose status
+/// answers are `statuses`.
+fn followingFour(recorder: *Recorder, a: std.mem.Allocator, statuses: [4][]const u8) !*Core {
+    const core = try bootstrapped(recorder);
+    errdefer core.destroy();
+    try answerAttach(core, try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
+    try answerAttach(core, try fourTabs(a));
+    inline for (.{ "block:b1", "block:b2", "block:b3", "block:b4" }, 0..) |block, i| try answerStatus(core, block, statuses[i]);
+    return core;
+}
+
+test "Core: a switch to a session opens its first waiting tab in tab order, once (#1408)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try followingFour(&recorder, a, .{ status_none, status_none, status_blocked, status_blocked });
+    defer core.destroy();
+
+    core.selectSession("session:b");
+    try expectRequest(core, "session.focus_window", "{\"session_id\":\"session:b\",\"window_id\":\"window:b3\"}");
+    try testing.expectEqualStrings("session:b", try recorder.lastString(a, "session"));
+    try testing.expectEqualStrings("window:b3", try recorder.lastString(a, "window"));
+
+    // A tab before it that waits from now on takes the person nowhere.
+    try blockEvent(core, "session:b", "block:b1", "program_status_changed", "{\"id\":\"\"}");
+    try answerStatus(core, "block:b1", status_blocked);
+    try testing.expectEqual(@as(usize, 1), queued(core, "session.focus_window"));
+    try testing.expectEqualStrings("window:b3", try recorder.lastString(a, "window"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a switch to a session whose active tab waits stays on it (#1408)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try followingFour(&recorder, a, .{ status_blocked, status_blocked, status_none, status_none });
+    defer core.destroy();
+
+    core.selectSession("session:b");
+    try testing.expectEqualStrings("window:b2", try recorder.lastString(a, "window"));
+    // Answered, it waits no more; the other one is not opened for that.
+    try answerStatus(core, "block:b2", status_none);
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.focus_window"));
+    try testing.expectEqualStrings("window:b2", try recorder.lastString(a, "window"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a switch to a session where no tab waits keeps its active tab, also when one waits later (#1408)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try followingFour(&recorder, a, .{ status_none, status_none, status_none, status_none });
+    defer core.destroy();
+
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.focus_window"));
+    try blockEvent(core, "session:b", "block:b3", "program_status_changed", "{\"id\":\"\"}");
+    try answerStatus(core, "block:b3", status_blocked);
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.focus_window"));
+    try testing.expectEqualStrings("window:b2", try recorder.lastString(a, "window"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: tabs and reports that arrive after the switch open the waiting tab as soon as they decide (#1408)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+
+    core.selectSession("session:b");
+    try answerAttach(core, try fourTabs(a));
+    // A tab before the one that waits may still wait too.
+    try answerStatus(core, "block:b3", status_blocked);
+    try answerStatus(core, "block:b2", status_none);
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.focus_window"));
+    try testing.expectEqualStrings("window:b2", try recorder.lastString(a, "window"));
+    // One after it changes nothing: it is not waited for.
+    try answerStatus(core, "block:b1", status_none);
+    try expectRequest(core, "session.focus_window", "{\"session_id\":\"session:b\",\"window_id\":\"window:b3\"}");
+    try answerStatus(core, "block:b4", status_blocked);
+    try testing.expectEqual(@as(usize, 1), queued(core, "session.focus_window"));
+    try testing.expectEqualStrings("window:b3", try recorder.lastString(a, "window"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a switch waits for the report of a pane beside the active tab's lead (#1408)" {
+    for ([_]bool{ true, false }) |waits| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const core = try following(&recorder, a);
+        defer core.destroy();
+        try answerStatus(core, "block:b1", status_blocked);
+        try answerStatus(core, "block:b3", status_none);
+
+        // The active tab holds b2 beside its lead b3, and a followed session's tab asks only its lead.
+        core.selectSession("session:b");
+        try testing.expectEqual(@as(usize, 0), queued(core, "session.focus_window"));
+        try answerStatus(core, "block:b2", if (waits) status_blocked else status_none);
+        try testing.expectEqual(@as(usize, if (waits) 0 else 1), queued(core, "session.focus_window"));
+        try testing.expectEqualStrings(if (waits) "window:b2" else "window:b1", try recorder.lastString(a, "window"));
+        try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    }
+}
+
+test "Core: a tab the person names, or a pane they use, wins over a waiting tab (#1408)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    {
+        // A tab of another session.
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try followingFour(&recorder, a, .{ status_blocked, status_none, status_none, status_none });
+        defer core.destroy();
+        core.command("{\"op\":\"selectWindow\",\"session\":\"session:b\",\"window\":\"window:b4\"}");
+        try expectRequest(core, "session.focus_window", "{\"session_id\":\"session:b\",\"window_id\":\"window:b4\"}");
+        try answerStatus(core, "block:b1", status_blocked);
+        try testing.expectEqual(@as(usize, 1), queued(core, "session.focus_window"));
+        try testing.expectEqualStrings("window:b4", try recorder.lastString(a, "window"));
+        try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    }
+    // After the switch, before the reports are known.
+    for ([_]struct { []const u8, usize }{
+        .{ "{\"op\":\"selectWindow\",\"window\":\"window:b4\"}", 1 },
+        .{ "{\"op\":\"touch\",\"block\":\"block:b2\"}", 0 },
+    }) |case| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try bootstrapped(&recorder);
+        defer core.destroy();
+        core.selectSession("session:b");
+        try answerAttach(core, try fourTabs(a));
+        core.command(case[0]);
+        try answerStatus(core, "block:b2", status_none);
+        try answerStatus(core, "block:b1", status_blocked);
+        try testing.expectEqual(case[1], queued(core, "session.focus_window"));
+        try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    }
+}
+
+test "Core: a session shown by no switch of the person's keeps its active tab (#1408)" {
+    for ([_]enum { restored, resumed, neighbour_closed }{ .restored, .resumed, .neighbour_closed }) |way| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const core = try followingFour(&recorder, a, .{ status_blocked, status_none, status_none, status_none });
+        defer core.destroy();
+        switch (way) {
+            .restored => core.selectSessionAsIs("session:b"),
+            .resumed => {
+                core.command("{\"op\":\"park\"}");
+                core.command("{\"op\":\"resumeSession\",\"session\":\"session:b\"}");
+            },
+            .neighbour_closed => try sessionEvent(core, "session:a", "session_destroyed", "{\"session_id\":\"session:a\"}"),
+        }
+        try testing.expectEqualStrings("session:b", try recorder.lastString(a, "session"));
+        try testing.expectEqual(@as(usize, 0), queued(core, "session.focus_window"));
+        try testing.expectEqualStrings("window:b2", try recorder.lastString(a, "window"));
+        try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    }
+}
+
+test "Core: a switch still undecided when the link drops opens no waiting tab on the next one (#1408)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    core.selectSession("session:b");
+
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try receiveFmt(core,
+        \\{{"type":"response","id":"{d}","payload":{{"attach_all":{{"sessions":[
+        \\{{"session_id":"session:a","label":"a"}},{{"session_id":"session:b","label":"b"}}]}},
+        \\"attached_sessions":[{{"session":{{"session_id":"session:b","label":"b"}},"view":{s}}}],"data_tickets":[]}}}}
+    , .{ registerBootstrap(core), try fourTabs(a) });
+    try answerStatus(core, "block:b2", status_none);
+    try answerStatus(core, "block:b1", status_blocked);
+    try testing.expectEqualStrings("window:b2", try recorder.lastString(a, "window"));
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.focus_window"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
 test "Core: destroying the selected session selects the next one, else the previous, else none" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
