@@ -5692,6 +5692,170 @@ test "Core: a paste for a block the core does not mirror is held to the rule wit
     try expectRequest(core, terminal_write, "{\"session_id\":\"session:a\",\"block_id\":\"block:none\",\"args\":{\"data\":\"ls\"}}");
 }
 
+/// The most bytes the core puts in one terminal write.
+const write_part = 64 * 1024;
+
+/// The bytes of the newest queued terminal write.
+fn lastWritten(core: *Core, a: std.mem.Allocator) ![]const u8 {
+    const request = try lastQueued(core, terminal_write);
+    defer testing.allocator.free(request);
+    const root = try std.json.parseFromSliceLeaky(std.json.Value, a, try a.dupe(u8, request), .{});
+    const args = model.get(model.get(root, "payload").?, "args").?;
+    return model.str(model.get(args, "data")).?;
+}
+
+/// The server's answer to the one terminal write on its way.
+fn acceptWrite(core: *Core) !void {
+    try answer(core, (try pendingId(core, .write)) orelse return error.NoWriteRequest, "{}");
+}
+
+fn refuseWrite(core: *Core) !void {
+    try answerError(core, (try pendingId(core, .write)) orelse return error.NoWriteRequest, "conflict");
+}
+
+/// `n` times `byte`.
+fn filled(a: std.mem.Allocator, byte: u8, n: usize) ![]u8 {
+    const text = try a.alloc(u8, n);
+    @memset(text, byte);
+    return text;
+}
+
+test "Core: a refused middle part of a bracketed paste drops the rest of it, closes it and keeps what was typed after (#1407)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    bracketedPasteOn(core, term_block);
+    try testing.expect(core.paste(term_block, try filled(a, 'a', 3 * write_part), false));
+    try testing.expect(core.sendText(term_block, "typed"));
+    try acceptWrite(core);
+    try testing.expectEqual(@as(usize, 2), queued(core, terminal_write));
+    try refuseWrite(core);
+    try testing.expectEqual(@as(usize, 3), queued(core, terminal_write));
+    try testing.expectEqualStrings("\x1b[201~typed", try lastWritten(core, a));
+    try acceptWrite(core);
+    try testing.expectEqual(@as(usize, 3), queued(core, terminal_write));
+}
+
+test "Core: a paste whose first part is refused sends neither the rest nor a paste mark (#1407)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    bracketedPasteOn(core, term_block);
+    const text = try filled(a, 'a', 2 * write_part);
+    try testing.expect(core.paste(term_block, text, false));
+    try testing.expect(core.sendText(term_block, "one"));
+    try refuseWrite(core);
+    try testing.expectEqualStrings("one", try lastWritten(core, a));
+
+    // Behind typed text in the same part.
+    try testing.expect(core.sendText(term_block, "ls "));
+    try testing.expect(core.paste(term_block, text, false));
+    try testing.expect(core.sendText(term_block, "two"));
+    try acceptWrite(core);
+    try testing.expect(std.mem.startsWith(u8, try lastWritten(core, a), "ls \x1b[200~a"));
+    try refuseWrite(core);
+    try testing.expectEqualStrings("two", try lastWritten(core, a));
+}
+
+test "Core: a refused part of a paste without paste marks drops the rest of it alone (#1407)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    try testing.expect(core.paste(term_block, try filled(a, '\n', 3 * write_part), true));
+    try testing.expect(core.sendText(term_block, "typed"));
+    try acceptWrite(core);
+    try refuseWrite(core);
+    try testing.expectEqualStrings("typed", try lastWritten(core, a));
+}
+
+test "Core: a paste mark cut between two parts is completed, not repeated, when the second is refused (#1407)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    bracketedPasteOn(core, term_block);
+    // The first part ends after two bytes of the end mark.
+    try testing.expect(core.paste(term_block, try filled(a, 'a', write_part - 8), false));
+    try acceptWrite(core);
+    try testing.expectEqualStrings("201~", try lastWritten(core, a));
+    try testing.expect(core.sendText(term_block, "l"));
+    try refuseWrite(core);
+    try testing.expectEqualStrings("201~l", try lastWritten(core, a));
+
+    // The first part ends after two bytes of the start mark: the paste is closed empty.
+    try testing.expect(core.sendText(term_block, try filled(a, 'l', write_part - 2)));
+    try testing.expect(core.paste(term_block, "text", false));
+    try acceptWrite(core);
+    try acceptWrite(core);
+    try testing.expectEqualStrings("200~text\x1b[201~", try lastWritten(core, a));
+    try refuseWrite(core);
+    try testing.expectEqualStrings("200~\x1b[201~", try lastWritten(core, a));
+}
+
+test "Core: a refused part that holds several pastes closes the first, drops the rest of the last and leaves the next one whole (#1407)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    bracketedPasteOn(core, term_block);
+    try testing.expect(core.paste(term_block, try filled(a, 'a', write_part), false));
+    try testing.expect(core.paste(term_block, "b", false));
+    try testing.expect(core.paste(term_block, try filled(a, 'c', write_part), false));
+    try testing.expect(core.paste(term_block, try filled(a, 'd', write_part), false));
+    try acceptWrite(core);
+    // The end of the first paste, the second whole and the start of the third.
+    try testing.expect(std.mem.startsWith(u8, try lastWritten(core, a), "aaaaaa\x1b[201~\x1b[200~b\x1b[201~\x1b[200~c"));
+    try refuseWrite(core);
+    const next = try lastWritten(core, a);
+    try testing.expectEqual(@as(usize, write_part), next.len);
+    try testing.expect(std.mem.startsWith(u8, next, "\x1b[201~\x1b[200~d"));
+    // The fourth paste is still known where it now lies.
+    try acceptWrite(core);
+    try testing.expect(std.mem.endsWith(u8, try lastWritten(core, a), "d\x1b[201~"));
+    try testing.expect(core.sendText(term_block, "typed"));
+    try refuseWrite(core);
+    try testing.expectEqualStrings("\x1b[201~typed", try lastWritten(core, a));
+}
+
+test "Core: a part refused after its pane's queue was cleared cuts nothing typed since (#1407)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withPlugin(&recorder, "");
+    defer core.destroy();
+    try testing.expect(core.paste(term_block, try filled(a, 'a', 2 * write_part), false));
+    var buf: [2048]u8 = undefined;
+    // The block goes unavailable, which clears the queue, and comes back.
+    try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":2}");
+    try answer(core, (try pendingId(core, .view)).?, try pluginViewWithTerm(&buf, 2, term_block, "", plugin_crashed));
+    try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":3}");
+    try answer(core, (try pendingId(core, .view)).?, try pluginView(&buf, 3, term_block, ""));
+    try testing.expect(core.sendText(term_block, "typed"));
+    try testing.expect(core.paste(term_block, " pasted", false));
+    try refuseWrite(core);
+    try testing.expectEqualStrings("typed pasted", try lastWritten(core, a));
+}
+
 test "Core: the app is told a terminal has bracketed paste only while its snapshot is live" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
@@ -8097,6 +8261,247 @@ test "Core: selectWindow in another session ends on that tab, whichever the serv
         try testing.expectEqual(@as(usize, 0), queuedFor(core, view_method, "session:a"));
         try testing.expectEqual(@as(usize, 1), counts(core).follows);
         try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    }
+}
+
+// ------------------------------------------------- a switch opens the tab that waits (#1408)
+
+const status_blocked = "{\"records\":[{\"id\":\"\",\"state\":\"blocked\",\"kind\":\"question\"}]}";
+const status_none = "{\"records\":[]}";
+
+/// Answer the newest status request of `block`.
+fn answerStatus(core: *Core, comptime block: []const u8, payload: []const u8) !void {
+    try answer(core, try requestId(core, protocol.methods.terminalProgramStatus, "\"" ++ block ++ "\""), payload);
+}
+
+/// `session:b` with four tabs of one terminal each, `window:b2` active.
+fn fourTabs(a: std.mem.Allocator) ![]u8 {
+    return tabsView(a, "session:b", 7, "window:b2", &.{
+        .{ .window = "window:b1", .blocks = &.{"block:b1"} },
+        .{ .window = "window:b2", .blocks = &.{"block:b2"}, .focused = "block:b2" },
+        .{ .window = "window:b3", .blocks = &.{"block:b3"} },
+        .{ .window = "window:b4", .blocks = &.{"block:b4"} },
+    }, true);
+}
+
+/// `bootstrapped`, with `session:a` shown and `session:b` followed with `fourTabs`, whose status
+/// answers are `statuses`.
+fn followingFour(recorder: *Recorder, a: std.mem.Allocator, statuses: [4][]const u8) !*Core {
+    const core = try bootstrapped(recorder);
+    errdefer core.destroy();
+    try answerAttach(core, try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
+    try answerAttach(core, try fourTabs(a));
+    inline for (.{ "block:b1", "block:b2", "block:b3", "block:b4" }, 0..) |block, i| try answerStatus(core, block, statuses[i]);
+    return core;
+}
+
+test "Core: a switch to a session opens its first waiting tab in tab order, once (#1408)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try followingFour(&recorder, a, .{ status_none, status_none, status_blocked, status_blocked });
+    defer core.destroy();
+
+    core.selectSession("session:b");
+    try expectRequest(core, "session.focus_window", "{\"session_id\":\"session:b\",\"window_id\":\"window:b3\"}");
+    try testing.expectEqualStrings("session:b", try recorder.lastString(a, "session"));
+    try testing.expectEqualStrings("window:b3", try recorder.lastString(a, "window"));
+
+    // A tab before it that waits from now on takes the person nowhere.
+    try blockEvent(core, "session:b", "block:b1", "program_status_changed", "{\"id\":\"\"}");
+    try answerStatus(core, "block:b1", status_blocked);
+    try testing.expectEqual(@as(usize, 1), queued(core, "session.focus_window"));
+    try testing.expectEqualStrings("window:b3", try recorder.lastString(a, "window"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a switch to a session whose active tab waits stays on it (#1408)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try followingFour(&recorder, a, .{ status_blocked, status_blocked, status_none, status_none });
+    defer core.destroy();
+
+    core.selectSession("session:b");
+    try testing.expectEqualStrings("window:b2", try recorder.lastString(a, "window"));
+    // Answered, it waits no more; the other one is not opened for that.
+    try answerStatus(core, "block:b2", status_none);
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.focus_window"));
+    try testing.expectEqualStrings("window:b2", try recorder.lastString(a, "window"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a switch to a session where no tab waits keeps its active tab, also when one waits later (#1408)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try followingFour(&recorder, a, .{ status_none, status_none, status_none, status_none });
+    defer core.destroy();
+
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.focus_window"));
+    try blockEvent(core, "session:b", "block:b3", "program_status_changed", "{\"id\":\"\"}");
+    try answerStatus(core, "block:b3", status_blocked);
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.focus_window"));
+    try testing.expectEqualStrings("window:b2", try recorder.lastString(a, "window"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: tabs and reports that arrive after the switch open the waiting tab as soon as they decide (#1408)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+
+    core.selectSession("session:b");
+    try answerAttach(core, try fourTabs(a));
+    // A tab before the one that waits may still wait too.
+    try answerStatus(core, "block:b3", status_blocked);
+    try answerStatus(core, "block:b2", status_none);
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.focus_window"));
+    try testing.expectEqualStrings("window:b2", try recorder.lastString(a, "window"));
+    // One after it changes nothing: it is not waited for.
+    try answerStatus(core, "block:b1", status_none);
+    try expectRequest(core, "session.focus_window", "{\"session_id\":\"session:b\",\"window_id\":\"window:b3\"}");
+    try answerStatus(core, "block:b4", status_blocked);
+    try testing.expectEqual(@as(usize, 1), queued(core, "session.focus_window"));
+    try testing.expectEqualStrings("window:b3", try recorder.lastString(a, "window"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a switch waits for the report of a pane beside the active tab's lead (#1408)" {
+    for ([_]bool{ true, false }) |waits| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const core = try following(&recorder, a);
+        defer core.destroy();
+        try answerStatus(core, "block:b1", status_blocked);
+        try answerStatus(core, "block:b3", status_none);
+
+        // The active tab holds b2 beside its lead b3, and a followed session's tab asks only its lead.
+        core.selectSession("session:b");
+        try testing.expectEqual(@as(usize, 0), queued(core, "session.focus_window"));
+        try answerStatus(core, "block:b2", if (waits) status_blocked else status_none);
+        try testing.expectEqual(@as(usize, if (waits) 0 else 1), queued(core, "session.focus_window"));
+        try testing.expectEqualStrings(if (waits) "window:b2" else "window:b1", try recorder.lastString(a, "window"));
+        try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    }
+}
+
+test "Core: a tab the person names, or a pane they use, wins over a waiting tab (#1408)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    {
+        // A tab of another session.
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try followingFour(&recorder, a, .{ status_blocked, status_none, status_none, status_none });
+        defer core.destroy();
+        core.command("{\"op\":\"selectWindow\",\"session\":\"session:b\",\"window\":\"window:b4\"}");
+        try expectRequest(core, "session.focus_window", "{\"session_id\":\"session:b\",\"window_id\":\"window:b4\"}");
+        try answerStatus(core, "block:b1", status_blocked);
+        try testing.expectEqual(@as(usize, 1), queued(core, "session.focus_window"));
+        try testing.expectEqualStrings("window:b4", try recorder.lastString(a, "window"));
+        try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    }
+    // After the switch, before the reports are known.
+    for ([_]struct { []const u8, usize }{
+        .{ "{\"op\":\"selectWindow\",\"window\":\"window:b4\"}", 1 },
+        .{ "{\"op\":\"touch\",\"block\":\"block:b2\"}", 0 },
+    }) |case| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try bootstrapped(&recorder);
+        defer core.destroy();
+        core.selectSession("session:b");
+        try answerAttach(core, try fourTabs(a));
+        core.command(case[0]);
+        try answerStatus(core, "block:b2", status_none);
+        try answerStatus(core, "block:b1", status_blocked);
+        try testing.expectEqual(case[1], queued(core, "session.focus_window"));
+        try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    }
+}
+
+test "Core: a session shown by no switch of the person's keeps its active tab (#1408)" {
+    for ([_]enum { restored, resumed, neighbour_closed }{ .restored, .resumed, .neighbour_closed }) |way| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const core = try followingFour(&recorder, a, .{ status_blocked, status_none, status_none, status_none });
+        defer core.destroy();
+        switch (way) {
+            .restored => core.selectSessionAsIs("session:b"),
+            .resumed => {
+                core.command("{\"op\":\"park\"}");
+                core.command("{\"op\":\"resumeSession\",\"session\":\"session:b\"}");
+            },
+            .neighbour_closed => try sessionEvent(core, "session:a", "session_destroyed", "{\"session_id\":\"session:a\"}"),
+        }
+        try testing.expectEqualStrings("session:b", try recorder.lastString(a, "session"));
+        try testing.expectEqual(@as(usize, 0), queued(core, "session.focus_window"));
+        try testing.expectEqualStrings("window:b2", try recorder.lastString(a, "window"));
+        try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    }
+}
+
+test "Core: a switch still undecided when the link drops opens no waiting tab on the next one (#1408)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    core.selectSession("session:b");
+
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try receiveFmt(core,
+        \\{{"type":"response","id":"{d}","payload":{{"attach_all":{{"sessions":[
+        \\{{"session_id":"session:a","label":"a"}},{{"session_id":"session:b","label":"b"}}]}},
+        \\"attached_sessions":[{{"session":{{"session_id":"session:b","label":"b"}},"view":{s}}}],"data_tickets":[]}}}}
+    , .{ registerBootstrap(core), try fourTabs(a) });
+    try answerStatus(core, "block:b2", status_none);
+    try answerStatus(core, "block:b1", status_blocked);
+    try testing.expectEqualStrings("window:b2", try recorder.lastString(a, "window"));
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.focus_window"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: reports that come late, or after the shown session is tapped again, open no waiting tab (#1408)" {
+    for ([_]bool{ true, false }) |late| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const core = try bootstrapped(&recorder);
+        defer core.destroy();
+
+        core.selectSession("session:b");
+        try answerAttach(core, try fourTabs(a));
+        if (late) core.waiting_tab_until = 0 else core.selectSession("session:b");
+        try answerStatus(core, "block:b2", status_none);
+        try answerStatus(core, "block:b1", status_blocked);
+        try testing.expectEqual(@as(usize, 0), queued(core, "session.focus_window"));
+        try testing.expectEqualStrings("window:b2", try recorder.lastString(a, "window"));
     }
 }
 

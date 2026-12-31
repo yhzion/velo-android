@@ -417,9 +417,12 @@ class ShadowVeloCore {
 
         /** Each session a `selectSession` named, since a test last cleared it. */
         val selected = mutableListOf<String>()
+        /** Whether each of those asked for a waiting tab to be opened, since a test last cleared it. */
+        val openWaiting = mutableListOf<Boolean>()
 
-        @JvmStatic @Implementation fun selectSession(core: Long, sessionId: String) {
+        @JvmStatic @Implementation fun selectSession(core: Long, sessionId: String, openWaiting: Boolean) {
             selected += sessionId
+            this.openWaiting += openWaiting
         }
 
         /** The token an upload to a shell folder starts with: 0, none, unless a test sets it. */

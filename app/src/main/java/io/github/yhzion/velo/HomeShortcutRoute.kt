@@ -84,7 +84,8 @@ internal fun homeShortcutGate(
         val t = shown ?: return@LaunchedEffect
         val session = opening.session ?: t.session
         when (step) {
-            ShortcutStep.SelectSession -> session?.let { conn?.selectSession(it) }
+            // A tab's or a new tab's shortcut names where it goes: no waiting tab is opened on the way there.
+            ShortcutStep.SelectSession -> session?.let { conn?.selectSession(it, openWaiting = t.tab == null && !t.newTab) }
             ShortcutStep.SelectTab -> conn?.op("selectWindow", "session" to session, "window" to t.tab)
             ShortcutStep.NewTab, ShortcutStep.NewSession -> {
                 val c = conn ?: return@LaunchedEffect

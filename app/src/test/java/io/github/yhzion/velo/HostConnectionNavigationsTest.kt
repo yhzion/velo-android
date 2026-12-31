@@ -29,6 +29,7 @@ class HostConnectionNavigationsTest {
         conns.forEach { it.destroy() }
         ShadowVeloCore.commands.clear()
         ShadowVeloCore.selected.clear()
+        ShadowVeloCore.openWaiting.clear()
     }
 
     private fun connection(): HostConnection {
@@ -83,5 +84,14 @@ class HostConnectionNavigationsTest {
         // Once the opening's step is sent, a request of the person's moves the count again.
         conn.op("focus", "block" to "p1")
         assertEquals(made + 1, conn.navigations)
+    }
+
+    @Test fun onlyThePersonsSwitchOpensAWaitingTab() {
+        val conn = connection()
+        ShadowVeloCore.openWaiting.clear()
+        conn.selectSession("s2")
+        conn.openingStep { conn.selectSession("s3") }
+
+        assertEquals(listOf(true, false), ShadowVeloCore.openWaiting)
     }
 }
