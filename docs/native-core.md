@@ -1014,7 +1014,8 @@ pub const Core = struct {
     pub fn connect(self: *Core, url: []const u8, tokens: ?[]const u8) void; // e.g. https://rex.example.ts.net, ssh://user@rex.example.ts.net, or /path/to/rex.sock; also reconnects after a stop. `tokens`: what the host kept, by the address that issued each (`rex/Tokens.zig`)
     pub fn disconnect(self: *Core) void;
     pub fn requestState(self: *Core) void;
-    pub fn selectSession(self: *Core, session: []const u8) void; // before the first connect: the session the bootstrap names
+    pub fn selectSession(self: *Core, session: []const u8) void; // the person's switch: a tab of it that waits for them is opened (`openWaitingTab`)
+    pub fn selectSessionAsIs(self: *Core, session: []const u8) void; // stays on its active tab; before the first connect: the session the bootstrap names
     pub fn command(self: *Core, json: []const u8) void;
     pub fn key(self: *Core, block: []const u8, key_code: i32, meta: i32, unicode: u32, action: u8) void;
     pub fn paneSurface(self: *Core, block: []const u8, window: ?*anyopaque, w: u32, h: u32) void;
@@ -1098,6 +1099,8 @@ Behaviour:
   its record headers as they arrive. In format 1, READY ends the screen and FINISH ends
   the snapshot. If they arrive separately, `pane.restoreScreen` validates and shows the
   READY prefix. At FINISH, `pane.restoreSnapshot` installs the terminal with its history.
+  A pane that shows history keeps its old terminal at READY; at FINISH its first visible row
+  is found in the new history by its text and the rows around it, or the oldest row is shown.
   Neither decode is repeated for each chunk. An unknown envelope is tried until the
   decoder stops returning `error.NeedMoreData`; a record that would end past 256 MiB ends
   the stream as too large. A new stream (HELLO) frees what the last one collected; a RESUME
@@ -3784,6 +3787,11 @@ The tab, or session, that the `newWindow` or `newSession` intent made is told as
 `onCreated(session, window, tag)`: the id its answer named, no window for a session, and the number
 the intent was sent with (`tag`, -1 when it had none), before the state that shows it (#634). A
 tab made for a pane moved out to one is not told.
+`onPaneScrolled(block, back)` says when a pane with a surface starts or stops showing its history, once per change.
+`Pane` keeps the flag (`noteScrollLocked`) wherever the viewport or the live screen moves: a pan, a jump, copy mode, a
+search's match, a snapshot, a resize, output. It is told on the thread that moved the viewport, with the core's and the
+pane's locks held, so the app only notes it (`core/PaneScrolls.kt`). `paneSurface` and `paneResume` set the watcher and
+`detachSurface` drops it.
 
 `sys/glyphs.zig` implements `pane.GlyphSource` over `rasterizeGlyph`: the returned `byte[]`
 is a 4-byte little-endian header (`w: u16`, `offset_x: i16`) and then tightly packed pixels

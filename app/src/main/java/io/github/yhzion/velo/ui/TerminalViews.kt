@@ -18,6 +18,7 @@ import android.view.accessibility.AccessibilityEvent
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import io.github.yhzion.velo.HostConnection
+import io.github.yhzion.velo.core.PaneJump
 import io.github.yhzion.velo.core.PointerAnswer
 import io.github.yhzion.velo.core.PointerStep
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -475,6 +476,12 @@ class PaneSurfaceView(
         fling = null
         removeCallbacks(coast)
         frameRate.move(false)
+    }
+
+    /** The pane goes to its newest output, also while it coasts away from it. */
+    internal fun toBottom() {
+        stopFling()
+        conn.jump(block, PaneJump.Bottom)
     }
 
     /** The gesture is not this pane's (more fingers, the overview): nothing of it is left. */

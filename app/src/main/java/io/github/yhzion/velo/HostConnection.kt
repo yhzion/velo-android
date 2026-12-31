@@ -374,7 +374,7 @@ open class HostConnection(
         if (parked) {
             op("park")
         } else {
-            env.store.lastSession(url)?.let { VeloCore.selectSession(core, it) }
+            env.store.lastSession(url)?.let { VeloCore.selectSession(core, it, false) }
         }
         if (waiting) main.postDelayed({ dialIfWaiting() }, NODE_WAIT_MS) else dial()
     }
@@ -491,7 +491,11 @@ open class HostConnection(
         if (waiting) dial()
     }
 
-    fun selectSession(id: String) {
+    /**
+     * Shows the session [id]. With [openWaiting] a tab of it that waits for the person is opened in place of its active
+     * one: not for a link's or another opening's own step ([openingStep]), or for a place gone to.
+     */
+    fun selectSession(id: String, openWaiting: Boolean = !inOpeningStep) {
         if (destroyed) return
         // Told before the parked branch: nothing is asked of the remote there, yet the person chose another session,
         // which the row shows once it is parked no more.
@@ -505,7 +509,7 @@ open class HostConnection(
         placeVisits?.navigated(hostKey(url), steady, "selectSession", id, null)
         restoring = null
         waitingForSessions = false
-        VeloCore.selectSession(core, id)
+        VeloCore.selectSession(core, id, openWaiting)
     }
 
     /**
@@ -538,7 +542,7 @@ open class HostConnection(
 
     private fun restoreSession(id: String) {
         restoring = id
-        VeloCore.selectSession(core, id)
+        VeloCore.selectSession(core, id, false)
     }
 
     /**

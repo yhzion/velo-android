@@ -113,7 +113,8 @@ object VeloCore {
     @JvmStatic external fun wake(core: Long)
     @JvmStatic external fun retireCloses(core: Long): Long
     @JvmStatic external fun destroy(core: Long)
-    @JvmStatic external fun selectSession(core: Long, sessionId: String)
+    /** Shows the session. With [openWaiting], a switch of the person's, it opens a tab of it that waits for them. */
+    @JvmStatic external fun selectSession(core: Long, sessionId: String, openWaiting: Boolean)
     @JvmStatic external fun command(core: Long, json: String): Long
     @JvmStatic external fun composerTarget(core: Long, session: String, block: String, requirePaste: Boolean): Long
     @JvmStatic external fun invalidateComposer(core: Long)
@@ -270,6 +271,11 @@ interface CoreListener {
     fun onPaneWrite(tag: String, result: String, message: String)
     /** The last lines of a pane's text for the `paneScreen` intent [tag]; "" when they could not be read. */
     fun onPaneScreen(tag: String, text: String)
+    /**
+     * The shown pane [block] left its newest output for its history ([back]), or is at its newest output again or lost its
+     * surface. Told on the thread that moved the pane, main among them, with the core's locks held: it must not call the core.
+     */
+    fun onPaneScrolled(block: String, back: Boolean) = PaneScrolls.told(this, block, back)
     /**
      * The server made, for a `newWindow` or a `newSession` intent of this phone, the tab [window] of the session
      * [session], or the session itself ([window] is then ""). [tag] is the number the intent was sent with, or -1 when

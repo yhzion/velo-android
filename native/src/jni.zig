@@ -64,6 +64,7 @@ const Handle = struct {
     on_pane_report: c.jmethodID,
     on_pane_write: c.jmethodID,
     on_pane_screen: c.jmethodID,
+    on_pane_scrolled: c.jmethodID,
     on_created: c.jmethodID,
     on_url_open: c.jmethodID,
     on_action: c.jmethodID,
@@ -96,6 +97,7 @@ const Handle = struct {
             .on_pane_report = try jni.methodId(env, global, "onPaneReport", "(Ljava/lang/String;)V"),
             .on_pane_write = try jni.methodId(env, global, "onPaneWrite", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
             .on_pane_screen = try jni.methodId(env, global, "onPaneScreen", "(Ljava/lang/String;Ljava/lang/String;)V"),
+            .on_pane_scrolled = try jni.methodId(env, global, "onPaneScrolled", "(Ljava/lang/String;Z)V"),
             .on_created = try jni.methodId(env, global, "onCreated", "(Ljava/lang/String;Ljava/lang/String;J)V"),
             .on_url_open = try jni.methodId(env, global, "onUrlOpen", "(Ljava/lang/String;)Z"),
             .on_action = try jni.methodId(env, global, "onAction", "(Ljava/lang/String;)Z"),
@@ -146,6 +148,15 @@ const Handle = struct {
         }
         _ = jni.callVoid(env, self.listener, method, args[0..strings.len]);
     }
+
+    /// The app hears from now on, while the pane of `block` keeps a surface, whether the pane
+    /// shows its history (`CoreListener.onPaneScrolled`).
+    fn watchScroll(self: *Handle, block: []const u8) void {
+        self.core.lock.lock();
+        defer self.core.lock.unlock();
+        const entry = self.core.entries.get(block) orelse return;
+        entry.pane.watchScroll(.{ .ctx = self, .block = entry.id, .tell = onPaneScrolled });
+    }
 };
 
 fn onPaneReport(ctx: *anyopaque, json: []const u8) void {
@@ -161,6 +172,16 @@ fn onPaneWrite(ctx: *anyopaque, tag: []const u8, result: Core.PaneWriteResult, m
 fn onPaneScreen(ctx: *anyopaque, tag: []const u8, text: []const u8) void {
     const self: *Handle = @ptrCast(@alignCast(ctx));
     self.notify(self.on_pane_screen, &.{ tag, text });
+}
+
+/// `onPaneScrolled(block, back)`, on the thread that moved the viewport, with the pane's lock held.
+fn onPaneScrolled(ctx: *anyopaque, block: []const u8, back: bool) void {
+    const self: *Handle = @ptrCast(@alignCast(ctx));
+    const env = jni.attach() orelse return;
+    if (!jni.pushFrame(env, 1)) return;
+    defer jni.popFrame(env);
+    const id = jni.newString(gpa, env, block) orelse return;
+    _ = jni.callVoid(env, self.listener, self.on_pane_scrolled, &.{ .{ .l = id }, .{ .z = @intFromBool(back) } });
 }
 
 /// `onCreated(session, window, tag)`: a session, or a tab of one, made for a `newSession` or `newWindow` intent (#634),
@@ -404,17 +425,19 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_destroy(env: Env, _: c.jclass
     self.destroy(env);
 }
 
-/// selectSession(core: Long, sessionId: String)
+/// selectSession(core: Long, sessionId: String, openWaiting: Boolean)
+/// `openWaiting`: the person switches to the session, so a tab of it that waits for them is opened.
 export fn Java_io_github_yhzion_velo_core_VeloCore_selectSession(
     env: Env,
     _: c.jclass,
     core: c.jlong,
     session_id: c.jstring,
+    open_waiting: c.jboolean,
 ) callconv(.c) void {
     const self = handleFrom(core) orelse return;
     const session_text = Text.init(env, session_id) orelse return;
     defer session_text.deinit();
-    self.core.selectSession(session_text.bytes);
+    if (open_waiting != 0) self.core.selectSession(session_text.bytes) else self.core.selectSessionAsIs(session_text.bytes);
 }
 
 /// command(core: Long, json: String): Long (the undoable close queued, else zero)
@@ -917,6 +940,7 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneSurface(
     defer block_text.deinit();
     const window: ?*anyopaque = if (surface == null) null else ANativeWindow_fromSurface(env, surface);
     self.core.paneSurface(block_text.bytes, window, @intCast(@max(width_px, 0)), @intCast(@max(height_px, 0)));
+    if (window != null) self.watchScroll(block_text.bytes);
 }
 
 /// panePreview(core: Long, block: String, surface: Surface?, widthPx: Int, heightPx: Int)
@@ -956,6 +980,7 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneResume(
     defer block_text.deinit();
     const window: ?*anyopaque = if (surface == null) null else ANativeWindow_fromSurface(env, surface);
     self.core.paneResume(block_text.bytes, window, @intCast(@max(width_px, 0)), @intCast(@max(height_px, 0)));
+    if (window != null) self.watchScroll(block_text.bytes);
 }
 
 /// paneSuspend(core: Long, block: String)
@@ -1997,7 +2022,6 @@ export fn Java_io_github_yhzion_velo_DotsNative_stop(_: Env, _: c.jclass, handle
     const d = drawerFrom(handle) orelse return;
     dots.stop(d);
 }
-
 
 // ---- io.github.yhzion.velo.SidebarNative: the sidebar's remote row rules (sidebar/RemoteTap.zig) ----
 //
