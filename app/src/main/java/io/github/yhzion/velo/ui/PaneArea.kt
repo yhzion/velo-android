@@ -764,7 +764,7 @@ private fun PaneCard(
         // view, so its stream draws underneath all the while, and lifts without a view made anew.
         if (covered) Box(Modifier.matchParentSize().clip(rounded(radius)).background(VeloTheme.surface.glass).testTag("pane-cover-$block"))
         // Under the handle, the grip and the search bar, which keep their touches where a small pane has them meet.
-        if (!preview && unavailable == null) PaneScrollButton(conn, block, floating, { selecting }) { paneView?.toBottom() }
+        if (!preview && !covered && unavailable == null) PaneScrollButton(conn, block, floating, { selecting }) { paneView?.toBottom() }
         // Under the handle and the grip, which keep moving, resizing and opening the menu of the pane in its place (#1220).
         unavailable?.let { reason -> PaneUnavailableCover(reason, radius, preview) { onFocus(block) } }
         // After the terminal view, so that it lies above it and takes its touches. A preview draws none.

@@ -48,6 +48,7 @@
     public boolean onAction(java.lang.String);
     public void onReconnectToken(java.lang.String, java.lang.String);
     public byte[] rasterizeGlyph(byte[], boolean, boolean, int, int, int);
+    public void onPaneScrolled(java.lang.String, boolean);
 }
 -keep interface io.github.yhzion.velo.ui.RailShakeListener { <methods>; }
 -keepclassmembers class * implements io.github.yhzion.velo.ui.RailShakeListener {
