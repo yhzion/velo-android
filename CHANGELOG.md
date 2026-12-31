@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- A pane scrolled back to older output keeps its place when the connection returns after a longer break, instead of jumping to the newest output.
+
 ## 2.61.0 - 2026-12-28
 
 ### Added

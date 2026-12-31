@@ -1098,6 +1098,8 @@ Behaviour:
   its record headers as they arrive. In format 1, READY ends the screen and FINISH ends
   the snapshot. If they arrive separately, `pane.restoreScreen` validates and shows the
   READY prefix. At FINISH, `pane.restoreSnapshot` installs the terminal with its history.
+  A pane that shows history keeps its old terminal at READY; at FINISH its first visible row
+  is found in the new history by its text and the rows around it, or the oldest row is shown.
   Neither decode is repeated for each chunk. An unknown envelope is tried until the
   decoder stops returning `error.NeedMoreData`; a record that would end past 256 MiB ends
   the stream as too large. A new stream (HELLO) frees what the last one collected; a RESUME

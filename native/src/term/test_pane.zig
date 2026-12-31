@@ -144,6 +144,178 @@ test "a restored alternate screen left and entered again in one write shows the 
     try std.testing.expectEqual(@as(c.GhosttyCursorStyle, c.GHOSTTY_CURSOR_STYLE_BAR), try drawnCursorStyle(restored));
 }
 
+/// A pane with the server's side of a 20 x 4 terminal.
+fn serverPane() !*Pane {
+    const p = try newPane();
+    p.resize(20, 4, 6, 12);
+    return p;
+}
+
+/// A pane whose surface shows a 20 x 4 grid of 6 x 12 px cells.
+fn readerPane() !*Pane {
+    const p = try newPane();
+    p.setFontSizePx(10); // cell 6x12
+    p.surface_w = 120;
+    p.surface_h = 48;
+    return p;
+}
+
+fn writeRows(p: *Pane, from: usize, to: usize) !void {
+    var buf: [32]u8 = undefined;
+    for (from..to) |i| p.write(try std.fmt.bufPrint(&buf, "row {d}\r\n", .{i}));
+}
+
+/// What a new data stream of `server` starts with. The caller frees it.
+fn snapshotOf(server: *Pane) ![]u8 {
+    var bytes: [*c]u8 = null;
+    var len: usize = 0;
+    try std.testing.expectEqual(c.GHOSTTY_SUCCESS, c.ghostty_snapshot_encode_alloc(server.term, null, &bytes, &len));
+    defer c.ghostty_free(null, bytes, len);
+    return std.testing.allocator.dupe(u8, bytes[0..len]);
+}
+
+fn restoreFrom(server: *Pane, reader: *Pane) !void {
+    const bytes = try snapshotOf(server);
+    defer std.testing.allocator.free(bytes);
+    reader.beginSnapshot();
+    _ = try reader.restoreSnapshot(bytes);
+}
+
+fn expectViewport(p: *Pane, expected: []const u8) !void {
+    const text = try p.viewportText(std.testing.allocator);
+    defer std.testing.allocator.free(text);
+    try std.testing.expectEqualStrings(expected, text);
+}
+
+test "scroll place: a new snapshot keeps the lines being read, and later output does not move them" {
+    const server = try serverPane();
+    defer server.destroy();
+    const reader = try readerPane();
+    defer reader.destroy();
+    try writeRows(server, 0, 100);
+    try restoreFrom(server, reader);
+    _ = reader.pan(0, 57 * 12, 0, 0);
+    try expectViewport(reader, "row 40\nrow 41\nrow 42\nrow 43");
+    try restoreFrom(server, reader);
+    try expectViewport(reader, "row 40\nrow 41\nrow 42\nrow 43");
+    try writeRows(reader, 100, 110);
+    try expectViewport(reader, "row 40\nrow 41\nrow 42\nrow 43");
+}
+
+test "scroll place: a new snapshot with newer output keeps the lines being read, from READY on" {
+    const server = try serverPane();
+    defer server.destroy();
+    const reader = try readerPane();
+    defer reader.destroy();
+    try writeRows(server, 0, 100);
+    try restoreFrom(server, reader);
+    _ = reader.pan(0, 57 * 12, 0, 0);
+    try writeRows(server, 100, 130);
+    const bytes = try snapshotOf(server);
+    defer std.testing.allocator.free(bytes);
+    reader.beginSnapshot();
+    try reader.restoreScreen(bytes);
+    try expectViewport(reader, "row 40\nrow 41\nrow 42\nrow 43");
+    _ = try reader.restoreSnapshot(bytes);
+    try expectViewport(reader, "row 40\nrow 41\nrow 42\nrow 43");
+    // The newer output is there.
+    try std.testing.expect(reader.jump(.bottom));
+    try expectViewport(reader, "row 127\nrow 128\nrow 129");
+}
+
+test "scroll place: lines that repeat are told apart by the lines around them" {
+    const before = try serverPane();
+    defer before.destroy();
+    const reader = try readerPane();
+    defer reader.destroy();
+    try writeRows(before, 0, 30);
+    for (0..30) |_| before.write("same\r\n");
+    try writeRows(before, 30, 60);
+    try restoreFrom(before, reader);
+    _ = reader.pan(0, 47 * 12, 0, 0);
+    try std.testing.expectEqual(@as(u64, 40), scrollOffset(reader));
+    // The server let go of the ten oldest rows, and the same lines came once more.
+    const after = try serverPane();
+    defer after.destroy();
+    try writeRows(after, 10, 30);
+    for (0..30) |_| after.write("same\r\n");
+    try writeRows(after, 30, 60);
+    for (0..30) |_| after.write("same\r\n");
+    try writeRows(after, 60, 70);
+    try restoreFrom(after, reader);
+    try std.testing.expectEqual(@as(u64, 30), scrollOffset(reader));
+}
+
+test "scroll place: a pane at the bottom stays at the bottom and follows the output" {
+    const server = try serverPane();
+    defer server.destroy();
+    const reader = try readerPane();
+    defer reader.destroy();
+    try writeRows(server, 0, 100);
+    try restoreFrom(server, reader);
+    try writeRows(server, 100, 130);
+    try restoreFrom(server, reader);
+    try expectViewport(reader, "row 127\nrow 128\nrow 129");
+    try writeRows(reader, 130, 140);
+    try expectViewport(reader, "row 137\nrow 138\nrow 139");
+}
+
+test "scroll place: lines that are gone leave the oldest ones on screen" {
+    // The oldest row the server still has: two of the four rows on screen, then none of them.
+    for ([_]usize{ 42, 90, 150 }) |oldest| {
+        const before = try serverPane();
+        defer before.destroy();
+        const reader = try readerPane();
+        defer reader.destroy();
+        try writeRows(before, 0, 100);
+        try restoreFrom(before, reader);
+        _ = reader.pan(0, 57 * 12, 0, 0);
+        const after = try serverPane();
+        defer after.destroy();
+        try writeRows(after, oldest, 200);
+        try restoreFrom(after, reader);
+        var buf: [64]u8 = undefined;
+        try expectViewport(reader, try std.fmt.bufPrint(&buf, "row {d}\nrow {d}\nrow {d}\nrow {d}", .{ oldest, oldest + 1, oldest + 2, oldest + 3 }));
+    }
+}
+
+test "scroll place: a snapshot of another size keeps the line being read" {
+    // Ten columns divide every line into two rows; forty leave each one row.
+    for ([_][2]u16{ .{ 10, 6 }, .{ 40, 3 } }) |size| {
+        const server = try serverPane();
+        defer server.destroy();
+        const reader = try readerPane();
+        defer reader.destroy();
+        var buf: [32]u8 = undefined;
+        for (0..100) |i| server.write(try std.fmt.bufPrint(&buf, "line {d:0>3} abcdefgh\r\n", .{i}));
+        try restoreFrom(server, reader);
+        _ = reader.pan(0, 57 * 12, 0, 0);
+        server.resize(size[0], size[1], 6, 12);
+        for (100..110) |i| server.write(try std.fmt.bufPrint(&buf, "line {d:0>3} abcdefgh\r\n", .{i}));
+        try restoreFrom(server, reader);
+        reader.surface_w = @as(u32, size[0]) * 6;
+        reader.surface_h = @as(u32, size[1]) * 12;
+        try expectViewport(reader, "line 040 abcdefgh\nline 041 abcdefgh\nline 042 abcdefgh");
+    }
+}
+
+test "scroll place: the alternate screen has none to keep" {
+    const server = try serverPane();
+    defer server.destroy();
+    const reader = try readerPane();
+    defer reader.destroy();
+    try writeRows(server, 0, 100);
+    try restoreFrom(server, reader);
+    _ = reader.pan(0, 57 * 12, 0, 0);
+    server.write("\x1b[?1049h\x1b[Hfull screen");
+    try restoreFrom(server, reader);
+    try expectViewport(reader, "full screen");
+    // Back from it, the new terminal shows the live screen.
+    server.write("\x1b[?1049l");
+    try restoreFrom(server, reader);
+    try expectViewport(reader, "row 97\nrow 98\nrow 99");
+}
+
 test "write after restore, title, copyText" {
     const p = try newPane();
     defer p.destroy();
