@@ -54,8 +54,15 @@ internal class TailnetNotice(private val context: Context, private val prefs: Sh
             prefs.edit().putString(TOLD, value).apply()
         }
 
-    /** The node's state is [now]. Call it before [Settings.tailnetRan] takes the new state: it says whether the node ran until now. */
+    /** The node's state is [now]: tell of it, then keep in [Settings.tailnetRan] whether the node runs. */
     fun onState(now: TailnetState, settings: Settings, onScreen: Boolean) {
+        tell(now, settings, onScreen)
+        if (now is TailnetState.Running) settings.saveTailnetRan(true)
+        if (now is TailnetState.NeedsLogin || now == TailnetState.LoggedOut) settings.saveTailnetRan(false)
+    }
+
+    /** [Settings.tailnetRan] still says whether the node ran until [now]. */
+    private fun tell(now: TailnetState, settings: Settings, onScreen: Boolean) {
         // The kept login goes only when the person logs out; one that expired or was removed stays.
         if (now is TailnetState.Running || !settings.tailnet || !settings.tailnetControlLocked) return clear()
         if (!settings.tailnetRan) return

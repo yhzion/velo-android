@@ -197,6 +197,15 @@ class TailnetNoticeTest {
         controller()
     }
 
+    @Test fun aNodeThatLoggedInAgainAfterItsControllerIsToldWhenItStops() {
+        switchedOn()
+        node(running, needsLogin)
+        app.destroy()
+        node(running, stopped)
+        assertEquals(listOf("Velo's Tailscale node stopped"), titles())
+        controller()
+    }
+
     @Test fun aNodeThatCameBackWhileNothingListenedLeavesNoNotice() {
         switchedOn()
         node(running, stopped)

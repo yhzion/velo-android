@@ -547,8 +547,6 @@ class AppController(
 
     private val onTailnetState: (TailnetState, TailnetState) -> Unit = { was, now ->
         tailnetNotice.onState(now, settings, onScreen = resumedActivities > 0)
-        if (now is TailnetState.Running) settings.saveTailnetRan(true)
-        if (now is TailnetState.NeedsLogin || now == TailnetState.LoggedOut) settings.saveTailnetRan(false)
         remotes.all.forEach { it.refreshClientLabel() }
         val redial = redialOn(was, now)
         if (redial != Redial.None) Log.i("velo.tailnet", "redial $redial")
