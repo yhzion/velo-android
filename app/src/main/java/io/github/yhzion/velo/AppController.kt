@@ -565,6 +565,7 @@ class AppController(
     fun localNetworkAnswered() = remotes.all.forEach { it.localNetworkAllowed() }
 
     init {
+        TailnetNotice.stopWatching()
         Tailnet.addStateListener(onTailnetState)
         // The node outlives a controller: it may have come back while none listened.
         if (Tailnet.state is TailnetState.Running) tailnetNotice.clear()
@@ -1213,6 +1214,8 @@ class AppController(
         background.update(enabled = false, foreground = false, remotes = 0)
         rexServers.close()
         Tailnet.removeStateListener(onTailnetState)
+        // The node runs on: a trouble it meets from now on is still told.
+        tailnetNotice.watchWithoutController(settings)
         // Queued after their registrations, so they take back what was registered even when that still waited.
         SystemCalls.submit { resolver.unregisterContentObserver(deviceNameObserver) }
         SystemCalls.submit { resolver.unregisterContentObserver(animatorObserver) }

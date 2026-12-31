@@ -58,6 +58,7 @@ class TailnetNoticeTest {
 
     @After fun stop() {
         app.destroy()
+        TailnetNotice.stopWatching()
         Tailnet.stop()
         shadowOf(Looper.getMainLooper()).idle()
     }
@@ -185,10 +186,22 @@ class TailnetNoticeTest {
         assertEquals(1, posted().size)
     }
 
-    @Test fun aNodeThatCameBackWhileNoControllerListenedLeavesNoNotice() {
+    @Test fun aNodeThatOutlivesItsControllerIsStillToldAndTakenBack() {
+        switchedOn()
+        node(running)
+        app.destroy()
+        node(needsLogin)
+        assertEquals(1, posted().size)
+        node(running)
+        assertTrue(posted().isEmpty())
+        controller()
+    }
+
+    @Test fun aNodeThatCameBackWhileNothingListenedLeavesNoNotice() {
         switchedOn()
         node(running, stopped)
         app.destroy()
+        TailnetNotice.stopWatching()
         node(running)
         assertEquals(1, posted().size)
         controller()

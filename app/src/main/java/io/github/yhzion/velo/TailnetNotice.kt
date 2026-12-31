@@ -61,9 +61,20 @@ internal class TailnetNotice(private val context: Context, private val prefs: Sh
         if (!settings.tailnetRan) return
         val trouble = troubleOf(now) ?: return
         if (trouble.name == told) return
-        told = trouble.name
         // On screen Velo shows the state itself, and a notification of an earlier one is out of date.
-        if (onScreen) manager.cancel(ID) else post(trouble)
+        if (onScreen) manager.cancel(ID) else if (!post(trouble)) return
+        told = trouble.name
+    }
+
+    /**
+     * The node runs on after the controller is gone, with nothing of Velo on screen: go on telling of it, until the next
+     * controller calls [stopWatching].
+     */
+    fun watchWithoutController(settings: Settings) {
+        stopWatching()
+        val listener: (TailnetState, TailnetState) -> Unit = { _, now -> onState(now, settings, onScreen = false) }
+        watching = listener
+        Tailnet.addStateListener(listener)
     }
 
     /** The node runs, or the person wants it off: nothing is left to tell. */
@@ -73,7 +84,8 @@ internal class TailnetNotice(private val context: Context, private val prefs: Sh
         manager.cancel(ID)
     }
 
-    private fun post(trouble: TailnetTrouble) {
+    /** False when Android does not let Velo post it. */
+    private fun post(trouble: TailnetTrouble): Boolean {
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Tailscale", NotificationManager.IMPORTANCE_DEFAULT)
             .apply { description = "When Velo's own Tailscale node needs a login or approval, or stops." })
         val access = notificationAccess(
@@ -82,19 +94,28 @@ internal class TailnetNotice(private val context: Context, private val prefs: Sh
             appEnabled = manager.areNotificationsEnabled(),
             channelEnabled = manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE,
         )
-        if (access != NotificationAccess.Allowed) return
+        if (access != NotificationAccess.Allowed) return false
         val open = PendingIntent.getActivity(context, 0,
             Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(PAGE.toUri()), PendingIntent.FLAG_IMMUTABLE)
         manager.notify(ID, NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_status_blocked)
             .setContentTitle(trouble.title).setContentText(trouble.text).setContentIntent(open).setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_STATUS).build())
+        return true
     }
 
-    private companion object {
-        const val CHANNEL = "tailnet"
-        const val ID = 0x544E
-        const val TOLD = "tailnetNoticeTold"
+    companion object {
+        private const val CHANNEL = "tailnet"
+        private const val ID = 0x544E
+        private const val TOLD = "tailnetNoticeTold"
         /** Settings › Remote Hosts › Tailscale, as a link names it ([io.github.yhzion.velo.ui.rexSettingsRoute]). */
-        const val PAGE = "rex://settings/tailscale"
+        private const val PAGE = "rex://settings/tailscale"
+
+        /** The listener of the last [watchWithoutController]. */
+        private var watching: ((TailnetState, TailnetState) -> Unit)? = null
+
+        fun stopWatching() {
+            watching?.let(Tailnet::removeStateListener)
+            watching = null
+        }
     }
 }
