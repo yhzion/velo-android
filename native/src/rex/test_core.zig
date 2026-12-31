@@ -5692,6 +5692,170 @@ test "Core: a paste for a block the core does not mirror is held to the rule wit
     try expectRequest(core, terminal_write, "{\"session_id\":\"session:a\",\"block_id\":\"block:none\",\"args\":{\"data\":\"ls\"}}");
 }
 
+/// The most bytes the core puts in one terminal write.
+const write_part = 64 * 1024;
+
+/// The bytes of the newest queued terminal write.
+fn lastWritten(core: *Core, a: std.mem.Allocator) ![]const u8 {
+    const request = try lastQueued(core, terminal_write);
+    defer testing.allocator.free(request);
+    const root = try std.json.parseFromSliceLeaky(std.json.Value, a, try a.dupe(u8, request), .{});
+    const args = model.get(model.get(root, "payload").?, "args").?;
+    return model.str(model.get(args, "data")).?;
+}
+
+/// The server's answer to the one terminal write on its way.
+fn acceptWrite(core: *Core) !void {
+    try answer(core, (try pendingId(core, .write)) orelse return error.NoWriteRequest, "{}");
+}
+
+fn refuseWrite(core: *Core) !void {
+    try answerError(core, (try pendingId(core, .write)) orelse return error.NoWriteRequest, "conflict");
+}
+
+/// `n` times `byte`.
+fn filled(a: std.mem.Allocator, byte: u8, n: usize) ![]u8 {
+    const text = try a.alloc(u8, n);
+    @memset(text, byte);
+    return text;
+}
+
+test "Core: a refused middle part of a bracketed paste drops the rest of it, closes it and keeps what was typed after (#1407)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    bracketedPasteOn(core, term_block);
+    try testing.expect(core.paste(term_block, try filled(a, 'a', 3 * write_part), false));
+    try testing.expect(core.sendText(term_block, "typed"));
+    try acceptWrite(core);
+    try testing.expectEqual(@as(usize, 2), queued(core, terminal_write));
+    try refuseWrite(core);
+    try testing.expectEqual(@as(usize, 3), queued(core, terminal_write));
+    try testing.expectEqualStrings("\x1b[201~typed", try lastWritten(core, a));
+    try acceptWrite(core);
+    try testing.expectEqual(@as(usize, 3), queued(core, terminal_write));
+}
+
+test "Core: a paste whose first part is refused sends neither the rest nor a paste mark (#1407)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    bracketedPasteOn(core, term_block);
+    const text = try filled(a, 'a', 2 * write_part);
+    try testing.expect(core.paste(term_block, text, false));
+    try testing.expect(core.sendText(term_block, "one"));
+    try refuseWrite(core);
+    try testing.expectEqualStrings("one", try lastWritten(core, a));
+
+    // Behind typed text in the same part.
+    try testing.expect(core.sendText(term_block, "ls "));
+    try testing.expect(core.paste(term_block, text, false));
+    try testing.expect(core.sendText(term_block, "two"));
+    try acceptWrite(core);
+    try testing.expect(std.mem.startsWith(u8, try lastWritten(core, a), "ls \x1b[200~a"));
+    try refuseWrite(core);
+    try testing.expectEqualStrings("two", try lastWritten(core, a));
+}
+
+test "Core: a refused part of a paste without paste marks drops the rest of it alone (#1407)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    try testing.expect(core.paste(term_block, try filled(a, '\n', 3 * write_part), true));
+    try testing.expect(core.sendText(term_block, "typed"));
+    try acceptWrite(core);
+    try refuseWrite(core);
+    try testing.expectEqualStrings("typed", try lastWritten(core, a));
+}
+
+test "Core: a paste mark cut between two parts is completed, not repeated, when the second is refused (#1407)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    bracketedPasteOn(core, term_block);
+    // The first part ends after two bytes of the end mark.
+    try testing.expect(core.paste(term_block, try filled(a, 'a', write_part - 8), false));
+    try acceptWrite(core);
+    try testing.expectEqualStrings("201~", try lastWritten(core, a));
+    try testing.expect(core.sendText(term_block, "l"));
+    try refuseWrite(core);
+    try testing.expectEqualStrings("201~l", try lastWritten(core, a));
+
+    // The first part ends after two bytes of the start mark: the paste is closed empty.
+    try testing.expect(core.sendText(term_block, try filled(a, 'l', write_part - 2)));
+    try testing.expect(core.paste(term_block, "text", false));
+    try acceptWrite(core);
+    try acceptWrite(core);
+    try testing.expectEqualStrings("200~text\x1b[201~", try lastWritten(core, a));
+    try refuseWrite(core);
+    try testing.expectEqualStrings("200~\x1b[201~", try lastWritten(core, a));
+}
+
+test "Core: a refused part that holds several pastes closes the first, drops the rest of the last and leaves the next one whole (#1407)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    bracketedPasteOn(core, term_block);
+    try testing.expect(core.paste(term_block, try filled(a, 'a', write_part), false));
+    try testing.expect(core.paste(term_block, "b", false));
+    try testing.expect(core.paste(term_block, try filled(a, 'c', write_part), false));
+    try testing.expect(core.paste(term_block, try filled(a, 'd', write_part), false));
+    try acceptWrite(core);
+    // The end of the first paste, the second whole and the start of the third.
+    try testing.expect(std.mem.startsWith(u8, try lastWritten(core, a), "aaaaaa\x1b[201~\x1b[200~b\x1b[201~\x1b[200~c"));
+    try refuseWrite(core);
+    const next = try lastWritten(core, a);
+    try testing.expectEqual(@as(usize, write_part), next.len);
+    try testing.expect(std.mem.startsWith(u8, next, "\x1b[201~\x1b[200~d"));
+    // The fourth paste is still known where it now lies.
+    try acceptWrite(core);
+    try testing.expect(std.mem.endsWith(u8, try lastWritten(core, a), "d\x1b[201~"));
+    try testing.expect(core.sendText(term_block, "typed"));
+    try refuseWrite(core);
+    try testing.expectEqualStrings("\x1b[201~typed", try lastWritten(core, a));
+}
+
+test "Core: a part refused after its pane's queue was cleared cuts nothing typed since (#1407)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withPlugin(&recorder, "");
+    defer core.destroy();
+    try testing.expect(core.paste(term_block, try filled(a, 'a', 2 * write_part), false));
+    var buf: [2048]u8 = undefined;
+    // The block goes unavailable, which clears the queue, and comes back.
+    try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":2}");
+    try answer(core, (try pendingId(core, .view)).?, try pluginViewWithTerm(&buf, 2, term_block, "", plugin_crashed));
+    try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":3}");
+    try answer(core, (try pendingId(core, .view)).?, try pluginView(&buf, 3, term_block, ""));
+    try testing.expect(core.sendText(term_block, "typed"));
+    try testing.expect(core.paste(term_block, " pasted", false));
+    try refuseWrite(core);
+    try testing.expectEqualStrings("typed pasted", try lastWritten(core, a));
+}
+
 test "Core: the app is told a terminal has bracketed paste only while its snapshot is live" {
     var recorder: Recorder = .{};
     defer recorder.deinit();

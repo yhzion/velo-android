@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- When the server refuses part of a large paste, Velo stops sending the rest and ends the paste, so no text with a hole arrives. What you type afterwards still does.
+
 ## 2.61.0 - 2026-12-28
 
 ### Added

@@ -519,6 +519,25 @@ pub fn worstActivity(result: json.Value) Report {
 
 // ------------------------------------------------------------------------- Core
 
+/// Both paste marks, as `protocol.pasteInput` writes them around a text.
+const paste_marks = "\x1b[200~\x1b[201~";
+const paste_mark_len = paste_marks.len / 2;
+
+/// Where one paste lies in a pane's input, counted as `Entry.taken` is.
+const Paste = struct {
+    start: usize,
+    end: usize,
+    /// Between paste marks, which `start` and `end` include.
+    bracketed: bool,
+
+    /// The bytes that end this paste for a program that got its first `got` bytes: the rest
+    /// of the start mark, if that was cut, and what is missing of the end mark.
+    fn closing(p: Paste, got: usize) []const u8 {
+        const text_end = p.end - p.start - paste_mark_len;
+        return paste_marks[@min(got, paste_mark_len) + (got -| text_end) ..];
+    }
+};
+
 /// One block drawn as a terminal, with a pane and a data stream: a block of the selected session,
 /// or a block of another session that the app demands (`watched`). Most are Rex's own terminals
 /// (`shell`); a block of another creator that presents a terminal (#1220) is drawn the same way
@@ -597,6 +616,12 @@ const Entry = struct {
     /// only one write per block is in flight and later input waits for its response.
     input: std.ArrayList(u8) = .empty,
     write_inflight: bool = false,
+    /// Bytes ever taken out of the front of `input` for a write: the position of its first
+    /// byte. The last write took those from `write_start` on.
+    taken: usize = 0,
+    write_start: usize = 0,
+    /// The pastes not yet known to be written whole, in order.
+    pastes: std.ArrayList(Paste) = .empty,
 
     /// Size the app gave the pane's surface last, in px (0 before the first surface).
     surface_w: u32 = 0,
@@ -605,6 +630,12 @@ const Entry = struct {
     size: size_rules.State = .{},
     /// What this client told the server about the block's colors, and when again (#1158).
     theme: theme_rules.State = .{},
+
+    /// Drop what is not sent yet, and with it what is known of its pastes.
+    fn clearInput(entry: *Entry) void {
+        entry.input.clearRetainingCapacity();
+        entry.pastes.clearRetainingCapacity();
+    }
 };
 
 /// What the core knows of a session it does not show: its view, read again when a
@@ -4283,6 +4314,7 @@ pub const Core = struct {
             self.sizeStep(e, .used);
             return self.sendBlockInput(e, protocol.blockPaste(self.gpa, session, e.id, text));
         };
+        if (entry) |e| return self.queuePaste(e, input, bracketed);
         return self.writeText(block, input);
     }
 
@@ -6586,7 +6618,7 @@ pub const Core = struct {
             self.composer = null;
             op.issued.deinit(self.gpa);
             if (self.entries.get(block)) |remaining| {
-                if (generation == self.composerGeneration(session, block)) self.flushInput(remaining) else remaining.input.clearRetainingCapacity();
+                if (generation == self.composerGeneration(session, block)) self.flushInput(remaining) else remaining.clearInput();
             }
         }
 
@@ -8205,7 +8237,7 @@ pub const Core = struct {
             // The server may or may not have run a write that was in flight; typing
             // it again could run a command twice.
             entry.write_inflight = false;
-            entry.input.clearRetainingCapacity();
+            entry.clearInput();
             entry.size.linkLost();
             // What was told for the block may not have reached the server: it is told again.
             entry.theme.linkLost();
@@ -9343,6 +9375,7 @@ pub const Core = struct {
                 if (err) |e| self.noteResponseError(e);
                 const entry = self.entryBySerial(serial) orelse return;
                 entry.write_inflight = false;
+                if (err != null) self.dropRefusedPaste(entry);
                 self.flushInput(entry);
             },
             .take => |serial| {
@@ -12545,7 +12578,7 @@ pub const Core = struct {
         };
         self.unawait(.{ .take = entry.serial });
         _ = self.blocks.remove(entry.id);
-        entry.input.clearRetainingCapacity();
+        entry.clearInput();
         entry.preedit_ask = null;
         _ = entry.pane.hidePreedit();
         self.dirty = true;
@@ -12644,7 +12677,7 @@ pub const Core = struct {
             self.invalidateComposerLocked();
             self.dirty = true;
             self.setAtPrompt(entry, false);
-            if (!caps.shell or caps.unavailable) entry.input.clearRetainingCapacity();
+            if (!caps.shell or caps.unavailable) entry.clearInput();
         }
         // A restart can finish between views. The block id survived, but the program that
         // received focus did not. Let syncFocus tell only the new instance (#1234).
@@ -12814,6 +12847,7 @@ pub const Core = struct {
         const gpa = self.gpa;
         entry.pane.destroy();
         entry.input.deinit(gpa);
+        entry.pastes.deinit(gpa);
         entry.tab_report.deinit(gpa);
         entry.issued.deinit(gpa);
         if (entry.title) |title| gpa.free(title);
@@ -12844,6 +12878,43 @@ pub const Core = struct {
         return true;
     }
 
+    /// `queueInput` of a whole paste, marks included when it is `bracketed`.
+    fn queuePaste(self: *Core, entry: *Entry, bytes: []const u8, bracketed: bool) bool {
+        entry.pastes.ensureUnusedCapacity(self.gpa, 1) catch return false;
+        const start = entry.taken + entry.input.items.len;
+        if (!self.queueInput(entry, bytes)) return false;
+        entry.pastes.appendAssumeCapacity(.{ .start = start, .end = start + bytes.len, .bracketed = bracketed });
+        return true;
+    }
+
+    /// The server refused the last write: the unsent rest of a paste it held a part of is
+    /// dropped, so that the program gets no text with a hole. A bracketed paste the program
+    /// got an earlier part of is closed first. The closing bytes are plain input: refused
+    /// too, they are not sent again.
+    fn dropRefusedPaste(self: *Core, entry: *Entry) void {
+        const pastes = entry.pastes.items;
+        var n: usize = 0;
+        // Only the last paste of the write can have a rest, and only the first an earlier part.
+        var rest: usize = 0;
+        var closing: []const u8 = "";
+        while (n < pastes.len and pastes[n].start < entry.taken) : (n += 1) {
+            const p = pastes[n];
+            if (p.end <= entry.write_start) continue;
+            rest = p.end -| entry.taken;
+            if (p.bracketed and p.start < entry.write_start) closing = p.closing(entry.write_start - p.start);
+        }
+        if (n == 0) return;
+        entry.input.replaceRangeAssumeCapacity(0, rest, &.{});
+        entry.input.insertSlice(self.gpa, 0, closing) catch {
+            closing = "";
+        };
+        for (pastes[n..]) |*p| {
+            p.start = p.start - rest + closing.len;
+            p.end = p.end - rest + closing.len;
+        }
+        entry.pastes.replaceRangeAssumeCapacity(0, n, &.{});
+    }
+
     fn flushInput(self: *Core, entry: *Entry) void {
         if (!entry.shell or entry.unavailable or entry.removed) return;
         if (!self.ready or self.resume_pending or entry.watched) return;
@@ -12856,6 +12927,12 @@ pub const Core = struct {
         if (!self.sendAwaited(protocol.methods.terminalWrite, payload, .{ .write = entry.serial })) return;
         entry.write_inflight = true;
         entry.input.replaceRangeAssumeCapacity(0, n, &.{});
+        entry.write_start = entry.taken;
+        entry.taken += n;
+        // Everything before this write is answered for.
+        var done: usize = 0;
+        while (done < entry.pastes.items.len and entry.pastes.items[done].end <= entry.write_start) done += 1;
+        entry.pastes.replaceRangeAssumeCapacity(0, done, &.{});
     }
 
     // ----------------------------------------------------------- terminal size
