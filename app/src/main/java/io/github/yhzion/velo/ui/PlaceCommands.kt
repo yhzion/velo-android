@@ -136,7 +136,8 @@ internal fun goToPlace(app: AppController, notification: PaneNotificationGate?, 
     val steps = placeSteps(here = remote == app.activeRemote, conn.state, place, inFlight)
     if (steps.leavePane) notification?.leave?.invoke()
     if (steps.activate) app.activate(remote.url)
-    if (steps.selectSession) conn.selectSession(place.session)
+    // A place names where it goes, and a remote action or a step through history is no switch to a session.
+    if (steps.selectSession) conn.selectSession(place.session, openWaiting = false)
     if (steps.selectWindow) conn.op("selectWindow", "session" to place.session, "window" to place.tab)
     return true
 }

@@ -113,7 +113,8 @@ object VeloCore {
     @JvmStatic external fun wake(core: Long)
     @JvmStatic external fun retireCloses(core: Long): Long
     @JvmStatic external fun destroy(core: Long)
-    @JvmStatic external fun selectSession(core: Long, sessionId: String)
+    /** Shows the session. With [openWaiting], a switch of the person's, it opens a tab of it that waits for them. */
+    @JvmStatic external fun selectSession(core: Long, sessionId: String, openWaiting: Boolean)
     @JvmStatic external fun command(core: Long, json: String): Long
     @JvmStatic external fun composerTarget(core: Long, session: String, block: String, requirePaste: Boolean): Long
     @JvmStatic external fun invalidateComposer(core: Long)

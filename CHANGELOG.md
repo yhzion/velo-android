@@ -4,8 +4,13 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Switching to a session opens its first tab that waits for you, unless the tab it shows already does.
+
 ### Fixed
 
+- When the server refuses part of a large paste, Velo stops sending the rest and ends the paste, so no text with a hole arrives. What you type afterwards still does.
 - A pane scrolled back to older output keeps its place when the connection returns after a longer break, instead of jumping to the newest output.
 
 ## 2.61.0 - 2026-12-28
