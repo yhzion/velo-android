@@ -1609,6 +1609,7 @@ internal fun Workspace(
                             CompositionLocalProvider(LocalLinkTaps provides linkTaps, LocalCaptionSaid provides captionSaidNow,
                                 LocalPaneTapOpensKeyboard provides (!s.keyboardButtonOnly && terminalKeyboardAllowed), LocalPaneSearch provides paneSearch,
                                 LocalFullScreenPaneTap provides fullScreenTap,
+                                LocalCapsuleLift provides noticeLift(hasMinimized, corner, MinimizedCapsuleHeight, sizes.gap),
                                 LocalPaneSelectionChanged provides { block, active ->
                                     if (active) selectingText[block] = Unit else selectingText.remove(block)
                                 }) {

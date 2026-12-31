@@ -3786,6 +3786,11 @@ The tab, or session, that the `newWindow` or `newSession` intent made is told as
 `onCreated(session, window, tag)`: the id its answer named, no window for a session, and the number
 the intent was sent with (`tag`, -1 when it had none), before the state that shows it (#634). A
 tab made for a pane moved out to one is not told.
+`onPaneScrolled(block, back)` says when a pane with a surface starts or stops showing its history, once per change.
+`Pane` keeps the flag (`noteScrollLocked`) wherever the viewport or the live screen moves: a pan, a jump, copy mode, a
+search's match, a snapshot, a resize, output. It is told on the thread that moved the viewport, with the core's and the
+pane's locks held, so the app only notes it (`core/PaneScrolls.kt`). `paneSurface` and `paneResume` set the watcher and
+`detachSurface` drops it.
 
 `sys/glyphs.zig` implements `pane.GlyphSource` over `rasterizeGlyph`: the returned `byte[]`
 is a 4-byte little-endian header (`w: u16`, `offset_x: i16`) and then tightly packed pixels

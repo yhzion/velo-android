@@ -658,6 +658,8 @@ private fun PaneCard(
     viewer?.let { image -> TerminalImageViewer(conn, block, image) { viewer = null } }
     // The menu of a row in a file browser the pane shows (#1394); null while none does.
     var rowMenu by remember(conn, block) { mutableStateOf<RowMenuShown?>(null) }
+    // Text is being chosen in the pane: the selection's handles are over it.
+    var selecting by remember(conn, block) { mutableStateOf(false) }
     // The Pane board names a tab's panes pane-1, pane-2, … in layout order; a preview in the overview is no pane of the screen.
     val number = tabBlocks(window).indexOf(block) + 1
     // A preview of the overview is a still while the row moves ([PaneStill]); a pane of the workspace never is.
@@ -718,7 +720,10 @@ private fun PaneCard(
                 // An image the program drew, tapped or chosen from the text tools (#1274). A preview or a pane the server says
                 // takes no input now opens none.
                 v.onImage = if (preview || unavailable != null) null else { image -> viewer = image }
-                v.onSelectionChanged = if (preview || unavailable != null) null else selectionChanged?.let { changed -> { active -> changed(block, active) } }
+                v.onSelectionChanged = if (preview || unavailable != null) null else { active ->
+                    selecting = active
+                    selectionChanged?.invoke(block, active)
+                }
                 // The app's run of tap gestures: it counts only on the pane that takes keys.
                 v.taps = input.taps
                 v.onTextFocus = { if (unavailable == null) onFocus(block) }
@@ -758,6 +763,8 @@ private fun PaneCard(
         // what they drew, and this one shows its screen when its first frame has come. The cover lies over the pane's
         // view, so its stream draws underneath all the while, and lifts without a view made anew.
         if (covered) Box(Modifier.matchParentSize().clip(rounded(radius)).background(VeloTheme.surface.glass).testTag("pane-cover-$block"))
+        // Under the handle, the grip and the search bar, which keep their touches where a small pane has them meet.
+        if (!preview && unavailable == null) PaneScrollButton(conn, block, floating, { selecting }) { paneView?.toBottom() }
         // Under the handle and the grip, which keep moving, resizing and opening the menu of the pane in its place (#1220).
         unavailable?.let { reason -> PaneUnavailableCover(reason, radius, preview) { onFocus(block) } }
         // After the terminal view, so that it lies above it and takes its touches. A preview draws none.

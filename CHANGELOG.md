@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- A round down arrow in the corner of a pane that is scrolled back goes to the newest output.
+
 ### Fixed
 
 - A pane scrolled back to older output keeps its place when the connection returns after a longer break, instead of jumping to the newest output.

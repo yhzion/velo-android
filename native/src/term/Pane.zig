@@ -845,6 +845,10 @@ pub const Pane = struct {
     scroll_settle_start_ns: i128 = 0,
     /// Frames drawn for the offset's sake since the last pan.
     scroll_wakes: u16 = 0,
+    /// The viewport shows history above the live screen, as `noteScrollLocked` last found it.
+    scrolled_back: bool = false,
+    /// Who hears each change of `scrolled_back`; null while the pane has no surface.
+    scroll_watch: ?ScrollWatch = null,
     surface_w: u32 = 0,
     surface_h: u32 = 0,
     /// Set whenever the render thread should draw a new frame.
@@ -1038,6 +1042,7 @@ pub const Pane = struct {
             .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW,
             .value = .{ .row = row },
         });
+        self.noteScrollLocked(scrollbarOf(self.term));
         self.applyCursorStyleLocked();
         // FINISH neither cancels an unseen READY nor re-arms a reveal after a pan.
         if (part == .screen) self.reveal_ready_cursor = true;
@@ -1066,6 +1071,33 @@ pub const Pane = struct {
         self.lock.lock();
         defer self.lock.unlock();
         return inHistory(scrollbarOf(self.term));
+    }
+
+    /// Who hears that the viewport left the live screen for the history, and that it is back.
+    pub const ScrollWatch = struct {
+        ctx: *anyopaque,
+        /// Names the pane to the watcher. Borrowed until `detachSurface`.
+        block: []const u8,
+        /// Runs with the pane's lock held, on whichever thread moved the viewport: it calls no pane.
+        tell: *const fn (ctx: *anyopaque, block: []const u8, back: bool) void,
+    };
+
+    /// `watch` hears each change until the pane's surface goes, and at once that the viewport
+    /// shows history when it does now.
+    pub fn watchScroll(self: *Pane, watch: ScrollWatch) void {
+        self.lock.lock();
+        defer self.lock.unlock();
+        self.scroll_watch = watch;
+        if (self.scrolled_back) watch.tell(watch.ctx, watch.block, true);
+    }
+
+    /// Called with the lock held after anything that may have moved the viewport, or the live
+    /// screen under it. `bar` is the terminal's scrollbar now.
+    fn noteScrollLocked(self: *Pane, bar: c.GhosttyTerminalScrollbar) void {
+        const back = inHistory(bar);
+        if (back == self.scrolled_back) return;
+        self.scrolled_back = back;
+        if (self.scroll_watch) |w| w.tell(w.ctx, w.block, back);
     }
 
     /// The row of `term`, whose rows hash to `new_rows`, that the viewport's first row is:
@@ -1157,6 +1189,9 @@ pub const Pane = struct {
         const screen = self.activeScreenLocked();
         c.ghostty_terminal_vt_write(self.term, bytes.ptr, bytes.len);
         const screen_changed = self.activeScreenLocked() != screen;
+        // Also where the viewport was on the live screen: one left at the oldest row of a history
+        // that was cleared stays on that row as new output moves the live screen on.
+        self.noteScrollLocked(scrollbarOf(self.term));
         // Ghostty applies a default cursor shape to the active screen only, and a screen that
         // becomes active (`CSI ?1049 h`/`l`) keeps the shape it had. One write may switch the
         // screen and back, so apply it after every write: a shape the program chose stays,
@@ -1201,6 +1236,7 @@ pub const Pane = struct {
         self.server_cell_w = cell_w_px;
         self.server_cell_h = cell_h_px;
         _ = c.ghostty_terminal_resize(self.term, cols, rows, @max(cell_w_px, 1), @max(cell_h_px, 1));
+        self.noteScrollLocked(scrollbarOf(self.term));
         self.pointer_off = null; // the lines are divided anew: the rows are others now
         self.bump();
         // Reflow changes hit coordinates immediately: refresh both `search_hits` and `search_hit`.
@@ -1484,6 +1520,8 @@ pub const Pane = struct {
         // app left the screen with the fingers down), and the glyphs must not stay stretched.
         self.lock.lock();
         self.scale_live = false;
+        if (self.scroll_watch) |w| if (self.scrolled_back) w.tell(w.ctx, w.block, false);
+        self.scroll_watch = null;
         self.lock.unlock();
         self.setSurface(null, 0, 0) catch unreachable; // only starting a renderer fails
     }
@@ -1854,6 +1892,7 @@ pub const Pane = struct {
         // of the history has a row to uncover.
         var after: c.GhosttyTerminalScrollbar = .{};
         _ = c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &after);
+        self.noteScrollLocked(after);
         if (rows != 0 and @as(i128, after.offset) != @as(i128, before.offset) - rows) {
             self.scroll_off = 0;
         } else {
@@ -2148,6 +2187,7 @@ pub const Pane = struct {
         });
         var after: c.GhosttyTerminalScrollbar = .{};
         if (c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &after) != c.GHOSTTY_SUCCESS) return false;
+        self.noteScrollLocked(after);
         const row_moved = after.offset != before.offset;
         if (!row_moved and to != .top and to != .bottom) return false;
         const pan_y = self.pan_y;
@@ -2192,6 +2232,7 @@ pub const Pane = struct {
             self.scrollRestLocked();
             self.pointer_off = null;
             _ = c.ghostty_terminal_scroll_viewport(self.term, .{ .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM });
+            self.noteScrollLocked(scrollbarOf(self.term));
             self.syncSearchOnScrollLocked();
             self.reveal_ready_cursor = true;
             self.clampPanLocked();
@@ -2259,7 +2300,10 @@ pub const Pane = struct {
             .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW,
             .value = .{ .row = @intCast(top) },
         });
-        if (top != bar.offset) self.syncSearchOnScrollLocked();
+        if (top != bar.offset) {
+            self.noteScrollLocked(scrollbarOf(self.term));
+            self.syncSearchOnScrollLocked();
+        }
         self.scrollRestLocked();
         self.pointer_off = null;
         const cs = self.cellSizeLocked();
@@ -2402,6 +2446,7 @@ pub const Pane = struct {
                 _ = self.gestureStepLocked(c.GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_AUTOSCROLL_TICK, null, x, y, null, &at);
                 var after: c.GhosttyTerminalScrollbar = .{};
                 _ = c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &after);
+                self.noteScrollLocked(after);
                 if (after.offset != bar.offset) {
                     // The view is on other rows: nothing of an offset or a pointer's scroll is theirs.
                     self.scrollRestLocked();
@@ -2720,6 +2765,8 @@ pub const Pane = struct {
     pub fn find(self: *Pane, needle: []const u8, direction: i32, top_inset_px: f32, options: u32) !SearchResult {
         self.lock.lock();
         defer self.lock.unlock();
+        // Choosing a match may scroll to it, also in a call that fails after it.
+        defer self.noteScrollLocked(scrollbarOf(self.term));
         if (needle.len == 0) {
             self.closeSearchLocked();
             return .{};
