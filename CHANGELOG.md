@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- A notification when Velo's Tailscale node is logged out, stops or needs approval while Velo is off screen. Tap it to open the node's page.
+
 ## 2.61.0 - 2026-12-28
 
 ### Added

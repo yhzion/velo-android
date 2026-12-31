@@ -543,7 +543,10 @@ class AppController(
     val active: HostConnection? get() = remotes.active
     val activeRemote: Remote? get() = remotes.activeRemote
 
+    private val tailnetNotice = TailnetNotice(context.applicationContext, prefs)
+
     private val onTailnetState: (TailnetState, TailnetState) -> Unit = { was, now ->
+        tailnetNotice.onState(now, settings, onScreen = resumedActivities > 0)
         if (now is TailnetState.Running) settings.saveTailnetRan(true)
         if (now is TailnetState.NeedsLogin || now == TailnetState.LoggedOut) settings.saveTailnetRan(false)
         remotes.all.forEach { it.refreshClientLabel() }
@@ -563,11 +566,15 @@ class AppController(
 
     init {
         Tailnet.addStateListener(onTailnetState)
+        // The node outlives a controller: it may have come back while none listened.
+        if (Tailnet.state is TailnetState.Running) tailnetNotice.clear()
     }
 
     /** Run the app's own Tailscale node (or stop it); the choice persists. Retries a node that failed. */
     fun setTailnet(on: Boolean) {
         settings.saveTailnet(on)
+        // A node that closed by itself is Off already, and turning it off changes no state.
+        if (!on) tailnetNotice.clear()
         if (on) {
             // A logged-out node starts again too: only a new start gives it a login page.
             if (Tailnet.state == TailnetState.Off || Tailnet.state == TailnetState.LoggedOut || Tailnet.state is TailnetState.Error) startTailnet()
