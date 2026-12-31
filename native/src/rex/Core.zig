@@ -2364,6 +2364,8 @@ pub const Core = struct {
     /// The person switched to the shown session, and which of its tabs waits for them is still to
     /// be looked for (`openWaitingTab`). It is looked for once per switch.
     waiting_tab_due: bool = false,
+    /// When the looking ends (`ds.nowMs`): reports that come later move nobody.
+    waiting_tab_until: i64 = 0,
     view_arena: ?std.heap.ArenaAllocator = null,
     view: ?model.View = null,
     /// Whether the held view is this connection's word (`Follow.view_current`).
@@ -2712,6 +2714,8 @@ pub const Core = struct {
         defer self.release();
         if (self.quit or session.len == 0) return;
         if (self.isSelected(session)) {
+            // Tapping the shown session is a choice to stay.
+            if (open_waiting) self.waiting_tab_due = false;
             self.selectionAsked();
             return self.askShownAgain();
         }
@@ -2722,6 +2726,7 @@ pub const Core = struct {
         self.showAsked(session);
         // Not of a wish: the session a new connection shows is no switch.
         self.waiting_tab_due = open_waiting and self.ready;
+        self.waiting_tab_until = ds.nowMs(self.io) + waiting_tab_ms;
         self.openWaitingTab();
     }
 
@@ -11408,11 +11413,18 @@ pub const Core = struct {
         return if (known) false else null;
     }
 
+    /// How long after a switch a waiting tab may still be opened: later the person is at work in the tab shown.
+    const waiting_tab_ms = 5_000;
+
     /// After the person's switch to the shown session: open its first tab, in tab order, that
     /// waits for them, unless its active tab does. Called again as its view and the reports of its
     /// panes arrive, until they decide; nothing that changes after that moves the person.
     fn openWaitingTab(self: *Core) void {
         if (!self.waiting_tab_due or !self.view_current) return;
+        if (ds.nowMs(self.io) > self.waiting_tab_until) {
+            self.waiting_tab_due = false;
+            return;
+        }
         const view = if (self.view) |*v| v else return;
         const active = view.active_window orelse "";
         for (view.windows) |*w| {

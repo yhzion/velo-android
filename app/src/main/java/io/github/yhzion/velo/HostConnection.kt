@@ -493,7 +493,7 @@ open class HostConnection(
 
     /**
      * Shows the session [id]. With [openWaiting] a tab of it that waits for the person is opened in place of its active
-     * one: not for an opening's own step ([openingStep]), whose target is named already.
+     * one: not for a link's or another opening's own step ([openingStep]), or for a place gone to.
      */
     fun selectSession(id: String, openWaiting: Boolean = !inOpeningStep) {
         if (destroyed) return

@@ -8485,6 +8485,26 @@ test "Core: a switch still undecided when the link drops opens no waiting tab on
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
 
+test "Core: reports that come late, or after the shown session is tapped again, open no waiting tab (#1408)" {
+    for ([_]bool{ true, false }) |late| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const core = try bootstrapped(&recorder);
+        defer core.destroy();
+
+        core.selectSession("session:b");
+        try answerAttach(core, try fourTabs(a));
+        if (late) core.waiting_tab_until = 0 else core.selectSession("session:b");
+        try answerStatus(core, "block:b2", status_none);
+        try answerStatus(core, "block:b1", status_blocked);
+        try testing.expectEqual(@as(usize, 0), queued(core, "session.focus_window"));
+        try testing.expectEqualStrings("window:b2", try recorder.lastString(a, "window"));
+    }
+}
+
 test "Core: destroying the selected session selects the next one, else the previous, else none" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
