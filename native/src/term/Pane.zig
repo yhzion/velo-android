@@ -1117,7 +1117,8 @@ pub const Pane = struct {
         const end: usize = @min(top + place_rows, @as(usize, @intCast(bar.total - bar.len)));
         var buf: [2 * place_rows]u64 = undefined;
         const old_rows = buf[0 .. end - first];
-        try hashRows(self.term, first, old_rows);
+        // The old terminal has the new size by now: without its rows the snapshot still goes in.
+        hashRows(self.term, first, old_rows) catch return null;
         return findRow(old_rows, top - first, new_rows, top) orelse 0;
     }
 
