@@ -250,6 +250,13 @@ class PaneDividerOrderTest {
         }
     }
 
+    private fun railEnd(order: List<String>): Int {
+        val sidebar = order.indexOf("Sidebar")
+        assertTrue("the rail ends with Keyboard then Sidebar:\n${order.joinToString("\n")}",
+            sidebar > 0 && order[sidebar - 1] == "Keyboard")
+        return sidebar
+    }
+
     @Test fun leftRightDividerReadsBetweenItsPanesWithRailOnRight() {
         workspace(row(leaf("a"), leaf("b")), railOnLeft = false)
         val order = readingOrder()
@@ -259,7 +266,7 @@ class PaneDividerOrderTest {
         assertEquals("panes and divider lead the window:\n${order.joinToString("\n")}",
             expectedPanes, order.take(expectedPanes.size))
         assertEquals("rail reads after panes, caption and key bar:\n${order.joinToString("\n")}",
-            "Keyboard", order.last())
+            order.lastIndex, railEnd(order))
         assertAllDividersFocusable(1)
     }
 
@@ -268,8 +275,7 @@ class PaneDividerOrderTest {
         val order = readingOrder()
         assertTrue("first item is the rail's clock, not the divider (was '${order.first()}'):\n${order.joinToString("\n")}",
             order.first().matches(Regex("\\d{1,2}:\\d{2}")))
-        val railEndAt = order.indexOf("Keyboard")
-        assertTrue("rail ends at Keyboard before panes:\n${order.joinToString("\n")}", railEndAt > 0)
+        val railEndAt = railEnd(order)
         val expectedPanes = listOf("Pane 1, input target", "Pane 1 menu", LeftRight, "Pane 2", "Pane 2 menu")
         assertEquals("panes and divider follow the rail:\n${order.joinToString("\n")}",
             expectedPanes, order.subList(railEndAt + 1, railEndAt + 1 + expectedPanes.size))
@@ -287,7 +293,7 @@ class PaneDividerOrderTest {
     @Test fun topBottomDividerReadsBetweenItsPanesWithRailOnLeft() {
         workspace(column(leaf("a"), leaf("b")), railOnLeft = true)
         val order = readingOrder()
-        val railEndAt = order.indexOf("Keyboard")
+        val railEndAt = railEnd(order)
         val expected = listOf("Pane 1, input target", "Pane 1 menu", AboveBelow, "Pane 2", "Pane 2 menu")
         assertEquals("rail on left:\n${order.joinToString("\n")}",
             expected, order.subList(railEndAt + 1, railEndAt + 1 + expected.size))
@@ -393,8 +399,7 @@ class PaneDividerOrderTest {
     @Test fun leftRightDividerReadsBetweenItsPanesWithRailOnLeftInRtl() {
         workspace(row(leaf("a"), leaf("b")), railOnLeft = true, direction = LayoutDirection.Rtl)
         val order = readingOrder()
-        val railEndAt = order.indexOf("Keyboard")
-        assertTrue("rail precedes panes in RTL when rail is on left:\n${order.joinToString("\n")}", railEndAt > 0)
+        val railEndAt = railEnd(order)
         val expected = listOf("Pane 1, input target", "Pane 1 menu", LeftRight, "Pane 2", "Pane 2 menu")
         assertEquals("RTL rail on left:\n${order.joinToString("\n")}",
             expected, order.subList(railEndAt + 1, railEndAt + 1 + expected.size))
