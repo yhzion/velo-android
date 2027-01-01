@@ -11,6 +11,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Fixed
 
 - The sidebar remembers whether Activity is on, even after you restart Velo.
+- In Tab Full Screen, Tab Overview uses the space at the bottom where the tab title was.
+- In Tab Full Screen, tapping a pane's handle opens its menu. Before, the menu stayed invisible and blocked the four-finger pinch to exit.
 
 ## 2.62.0 - 2027-01-01
 

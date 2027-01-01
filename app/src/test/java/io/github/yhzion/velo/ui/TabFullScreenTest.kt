@@ -177,6 +177,49 @@ class TabFullScreenTest {
         tag("overview-full-screen-exit").assertIsDisplayed()
     }
 
+    @Config(qualifiers = "w821dp-h1088dp-360dpi")
+    @Test fun theFullScreenGridTakesTapsInTheHiddenCaptionsPlace() {
+        workspace()
+        compose.runOnIdle { app!!.settings.saveOverviewNewTabCard(true) }
+        enter()
+        val caption = tag("pane-caption").getBoundsInRoot()
+        overview()
+        fullScreenOverview()
+        tag("pane-caption").assertDoesNotExist()
+        val area = tag("pane-area").getBoundsInRoot()
+        assertEquals(area.bottom, tag("overview-stage").getBoundsInRoot().bottom)
+        // The third card starts the second row and extends past the bottom of the screen.
+        val card = compose.onNodeWithContentDescription("New Tab").getBoundsInRoot()
+        val y = (caption.top + caption.bottom) / 2
+        assertTrue(y > card.top && y < card.bottom)
+        compose.onRoot().performTouchInput { click(Offset(((card.left + card.right) / 2).toPx(), y.toPx())) }
+        compose.runOnIdle { assertEquals(1, ShadowVeloCore.commands.count { "\"op\":\"newWindow\"" in it }) }
+    }
+
+    @Test fun aFullScreenHandleOpensItsPanesMenuAndPinchWorksAfterDismissal() {
+        workspace()
+        enter()
+        val tab = tag("overview-stage").getBoundsInRoot()
+        overview()
+        click("overview-full-screen-back")
+        settle()
+        assertEquals(tab, tag("overview-stage").getBoundsInRoot())
+        tag("pane-caption").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Pane 2 menu").performTouchInput { click(center) }
+        settle()
+        label("Pane 2").assertIsDisplayed()
+        label("Split").assertIsDisplayed()
+        compose.onRoot().performTouchInput { click(Offset(1f, 1f)) }
+        settle()
+        label("Split").assertDoesNotExist()
+        tag("rail").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(input.workspaceAcceptsInput) }
+        spread(out = false)
+        tag("rail").assertIsDisplayed()
+        label("Split").assertDoesNotExist()
+        noLayoutCommands()
+    }
+
     @Test fun theOverviewAndAnotherTabStayFullScreenUntilExplicitExit() {
         workspace()
         val regular = tag("overview-stage").getBoundsInRoot()
@@ -221,6 +264,7 @@ class TabFullScreenTest {
         enter()
         overview()
         val stage = tag("overview-stage")
+        assertEquals(tag("pane-area").getBoundsInRoot().bottom, stage.getBoundsInRoot().bottom)
         val before = compose.onNodeWithContentDescription("Deploy notes").getBoundsInRoot()
         stage.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(5000f, 0f) }
         settle()

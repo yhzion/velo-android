@@ -911,12 +911,13 @@ internal fun Workspace(
     // A focus update while the menu is open must not retarget its commands.
     var railMenuFor by retain(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
     val tabPanes = window?.let(::tabBlocks).orEmpty()
-    // A tap opens the pane's menu as the rail's `…` does, for that pane and without focusing it: the menu's
-    // commands carry the block. The long press drags the pane across the overview (#217); Move Pane to Tab…, from
-    // the menu or the handle's screen reader action, picks its place there without a drag ([startPaneMove]).
+    // The handle opens that pane's menu without focusing it. In full screen there is no rail to host the
+    // menu, so use the centred menu over the panes, as the keyboard picker does.
     // Remembered, with the actions read through their current state, so that the panes see the same object on
     // every recomposition and can skip.
-    val openPaneMenuOf by rememberUpdatedState({ block: String -> railMenuFor = block })
+    val openPaneMenuOf by rememberUpdatedState({ block: String ->
+        if (fullScreen) menuFor = block else railMenuFor = block
+    })
     val movePaneOf by rememberUpdatedState({ block: String, root: Offset? -> overview.startPaneMove(conn.state.windows, conn.connected, block, root) })
     fun pickPlaceFor(block: String) = showing { movePaneOf(block, null) }()
     val paneHandles = remember {
@@ -927,6 +928,7 @@ internal fun Workspace(
     val radius = if (compactStyle) VeloTheme.radii.paneCompact else VeloTheme.radii.pane
     // Whether the overview shows, which its motion writes only when it comes or goes (#335, #347).
     val overviewVisible = overview.showing
+    val fullScreenOverview = fullScreen && overviewVisible && !overview.forMove && !overview.wheel
     var fullScreenMenu by remember(conn, state.session, window?.id) { mutableStateOf(false) }
     var revealControls by remember(conn, state.session, window?.id) { mutableStateOf(false) }
     val selectingText = remember(conn, state.session, window?.id) { mutableStateMapOf<String, Unit>() }
@@ -1085,7 +1087,7 @@ internal fun Workspace(
     val searchedBlock = activeSearch ?: copySearchBlock
     val requestedMenu = menuFor
     val openPaneMenu = requestedMenu?.takeIf { it in keyboardPanes }
-    val railTarget = railMenuFor?.takeIf { it in visiblePanes }
+    val railTarget = railMenuFor?.takeIf { !fullScreen && it in visiblePanes }
     if (railMenuFor != null && railTarget == null) {
         LaunchedEffect(railMenuFor) { railMenuFor = null }
     }
@@ -1670,7 +1672,7 @@ internal fun Workspace(
                         mark, radius, activeRemote?.icon.orEmpty(), notice?.text,
                         onReconnect = { app.reconnect(conn) },
                     )
-                    if (fullScreen && overviewVisible && !overview.forMove && !overview.wheel)
+                    if (fullScreenOverview)
                         FullScreenOverviewHeader(overview, { setFullScreen(false) })
                     // The row of capsules is a child of this box: a drag drops it at the nearest of its four places in this box.
                     // At a top corner the row starts below the panes' move handles and the input-paused capsule (top centre).
@@ -1719,7 +1721,10 @@ internal fun Workspace(
                     captionGaveWayUnderHinge = captionGivesWayUnderHinge(hingeSqueezedNow && imeInsets.getBottom(density) > 0,
                         captionGaveWayUnderHinge, it.size.height / density.density, captionRoom.intValue / density.density)
                 })
-                CaptionPlace({ !fullScreen && (squeezed && captionGaveWay || hingeSqueezed && captionGaveWayUnderHinge) }) {
+                CaptionPlace({
+                    if (fullScreen) fullScreenOverview
+                    else squeezed && captionGaveWay || hingeSqueezed && captionGaveWayUnderHinge
+                }) {
                     if (overviewVisible) {
                         if (captionRoom.intValue == 0) {
                             // First composition while the overview is open: measure the hidden caption so the stage keeps its height.
