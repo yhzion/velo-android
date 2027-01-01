@@ -1462,8 +1462,7 @@ internal fun Workspace(
                         ErrorNotice(conn, text = ::noticeText, heard = heard, waits = true, onShowAll = { wholeError = it })
                     }
                 } else null,
-                // The folds are the app's: they outlive the sidebar's closing, and a restart (#668).
-                state = retain(s) { SidebarState(s.sidebarFolds) }, made = app.madeSession)
+                state = retain(s) { SidebarState(s.sidebarFolds, s.sidebarActivity) }, made = app.madeSession)
             if (!covers) Spacer(Modifier.width(gap))
         }
         if (!panesHidden) Box(paneColumnSlot()) {

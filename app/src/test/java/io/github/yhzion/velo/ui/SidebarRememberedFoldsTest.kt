@@ -10,6 +10,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -119,6 +121,31 @@ class SidebarRememberedFoldsTest {
         compose.onNodeWithTag("session-header-$label").fetchSemanticsNode().config[SemanticsActions.OnClick].label == "Expand"
 
     private fun folds() = listOf("one", "two", "three").associateWith(::folded)
+
+    @Test fun theEyeKeepsBothChoicesAcrossRestartsWithoutChangingTheFolds() {
+        val first = app()
+        first.addRemote("velo", "https://velo.example.ts.net")
+        workspace(first, three)
+        click("rail-sidebar")
+        click("session-header-two")
+        assertTrue(folded("two"))
+        click("activity-toggle")
+        stop(first)
+
+        val second = app()
+        workspace(second, three)
+        click("rail-sidebar")
+        compose.onNodeWithTag("activity-toggle").assertIsSelected()
+        compose.onNodeWithTag("session-header-one").assertDoesNotExist()
+        click("activity-toggle")
+        assertTrue(folded("two"))
+        stop(second)
+
+        workspace(app(), three)
+        click("rail-sidebar")
+        compose.onNodeWithTag("session-header-one").assertIsDisplayed()
+        assertTrue(folded("two"))
+    }
 
     @Test fun twoFoldedSessionsStayFoldedAcrossTheSidebarsClosingAndARestart() {
         val first = app()

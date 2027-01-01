@@ -4,6 +4,14 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+
+- The Sidebar button stays at the bottom of the rail, below the Keyboard button, even when you scroll the other controls.
+
+### Fixed
+
+- The sidebar remembers whether Activity is on, even after you restart Velo.
+
 ## 2.62.0 - 2027-01-01
 
 ### Added

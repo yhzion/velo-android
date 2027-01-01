@@ -19,6 +19,7 @@ import io.github.yhzion.velo.ui.LastTabClose
 import io.github.yhzion.velo.ui.OverviewLayout
 import io.github.yhzion.velo.ui.RailPosition
 import io.github.yhzion.velo.ui.RailSwitchAction
+import io.github.yhzion.velo.ui.SidebarActivity
 import io.github.yhzion.velo.ui.SidebarFolds
 import io.github.yhzion.velo.ui.TapKey
 import io.github.yhzion.velo.ui.UndoCloseLasts
@@ -371,6 +372,9 @@ class Settings internal constructor(
      */
     var sidebarDocked by mutableStateOf(prefs.getBoolean("sidebarDocked", false))
         private set
+    internal val sidebarActivity = SidebarActivity(prefs.getBoolean("sidebarActivity", false)) { on ->
+        prefs.edit().putBoolean("sidebarActivity", on).apply()
+    }
     /**
      * The remotes and sessions folded in the sidebar (#668): read here at start and written on each change, so that they
      * stay folded across the sidebar's closing and a restart until they are unfolded. `foldedSessions` keeps a session

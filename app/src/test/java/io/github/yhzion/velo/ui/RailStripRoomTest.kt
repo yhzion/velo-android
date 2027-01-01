@@ -146,9 +146,7 @@ class RailStripRoomTest {
     private fun bounds(tag: String): DpRect = compose.onNodeWithTag(tag, useUnmergedTree = true).getBoundsInRoot()
     private fun height(b: DpRect) = (b.bottom - b.top).value
     private fun titles(tag: String) = compose.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes()
-    private val buttonsAboveStrip = listOf("rail-clock", "rail-keep-screen-on")
-    private val buttonsBelowStrip = listOf("rail-overview", "rail-sidebar")
-    private val buttons = buttonsAboveStrip + buttonsBelowStrip
+    private val buttons = listOf("rail-clock", "rail-keep-screen-on", "rail-overview", "rail-sidebar")
 
     /** How far apart two colours are: the largest difference of a channel, of 255. */
     private fun apart(a: Color, b: Color) = maxOf(abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue)) * 255f
@@ -197,16 +195,14 @@ class RailStripRoomTest {
         assertTrue("the front title is cut by $cut: $tile, $name in $strip", cut <= 0.5f)
     }
 
-    /**
-     * While the wheel opens, the buttons above the strip stay, and those below it move down with the strip as the
-     * Keyboard button at the rail's bottom gives way; with the keyboard up it stays, and nothing moves.
-     */
+    /** When Keyboard gives way, Overview moves down with the strip but Sidebar stays at the foot of the rail. */
     private fun assertButtonsMovedWithStrip(before: List<DpRect>, grown: Float) {
-        buttonsAboveStrip.zip(before.take(buttonsAboveStrip.size)).forEach { (tag, was) -> assertEquals("$tag moved", was, bounds(tag)) }
-        buttonsBelowStrip.zip(before.drop(buttonsAboveStrip.size)).forEach { (tag, was) ->
+        buttons.zip(before).forEach { (tag, was) ->
             val now = bounds(tag)
-            assertEquals("$tag left", was.left, now.left)
-            assertEquals("$tag top", was.top.value + grown, now.top.value, 0.6f)
+            if (tag == "rail-overview") {
+                assertEquals("$tag left", was.left, now.left)
+                assertEquals("$tag top", was.top.value + grown, now.top.value, 0.6f)
+            } else assertEquals("$tag moved", was, now)
         }
     }
 
@@ -274,7 +270,7 @@ class RailStripRoomTest {
         assertEquals(listOf("c"), picked.map { it.id })
     }
 
-    /** With the keyboard up on the Velvet the strip is gone outright, and the rail still scrolls to its last control. */
+    /** With the keyboard up on the Velvet the strip is gone and the Keyboard button scrolls into view above Sidebar. */
     @Test fun withTheKeyboardUpOnTheVelvetTheStripHasNoRoomAtAll() {
         rail(393, rim = 8, ime = 250, bar = 28)
         val r = bounds("rail")
@@ -283,7 +279,9 @@ class RailStripRoomTest {
         compose.mainClock.autoAdvance = true
         compose.onNodeWithTag("rail-keyboard").performScrollTo()
         compose.waitForIdle()
-        assertTrue(bounds("rail-keyboard").bottom.value <= r.bottom.value + 0.5f)
+        assertEquals(48f, height(bounds("rail-keyboard")), 0.6f)
+        assertTrue(bounds("rail-keyboard").bottom < bounds("rail-sidebar").top)
+        assertEquals(2f, (r.bottom - bounds("rail-sidebar").bottom).value, 0.6f)
     }
 
     /**

@@ -6,6 +6,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -181,6 +183,45 @@ class ActivityOpenWorkspaceTest {
             conn.noteActivity()
         }
         settle()
+    }
+
+    private fun click(tag: String) {
+        compose.onNodeWithTag(tag).performClick()
+        settle()
+    }
+
+    private fun reopenSessionList() {
+        click("rail-sidebar")
+        compose.onNodeWithTag("activity-toggle").assertIsSelected()
+        click("activity-toggle")
+    }
+
+    @Test fun reopeningTheSidebarKeepsTheActivityChoiceButNotTheFilter() {
+        val (controller, remoteId) = launch(threeTabs())
+        waitingAnswer(controller)
+        val activityRow = compose.onNodeWithTag("activity-row-$remoteId/s1/w2")
+        val tab = compose.onNodeWithTag("tab-row-w1")
+        click("rail-sidebar")
+        tab.assertIsDisplayed()
+        click("activity-toggle")
+        activityRow.assertIsDisplayed()
+        compose.onNode(hasSetTextAction() and hasContentDescription("Filter")).performTextInput("no-match")
+        settle()
+        activityRow.assertDoesNotExist()
+
+        click("sidebar-toggle")
+        compose.onNodeWithTag("sidebar").assertDoesNotExist()
+        click("rail-sidebar")
+        compose.onNodeWithTag("activity-toggle").assertIsSelected()
+        activityRow.assertIsDisplayed()
+        tab.assertDoesNotExist()
+
+        click("activity-toggle")
+        click("rail-sidebar")
+        compose.onNodeWithTag("sidebar").assertDoesNotExist()
+        click("rail-sidebar")
+        tab.assertIsDisplayed()
+        activityRow.assertDoesNotExist()
     }
 
     /** Opens Activity and chooses the row of the second tab: its pane is asked for, which the remote has not shown. */
@@ -489,10 +530,9 @@ class ActivityOpenWorkspaceTest {
         // The remote has not shown the first row's tab when the second row is chosen.
         compose.onNodeWithTag("activity-row-$remoteId/s1/w2").performClick()
         settle()
-        compose.onNodeWithTag("rail-sidebar").performClick()
-        settle()
-        compose.onNodeWithTag("activity-toggle").performClick()
-        settle()
+        compose.onNodeWithTag("sidebar").assertDoesNotExist()
+        click("rail-sidebar")
+        compose.onNodeWithTag("activity-toggle").assertIsSelected()
         compose.onNodeWithTag("activity-row-$remoteId/s1/w3").performClick()
         settle()
         val both = listOf(selectWindow("s1", "w2"), selectWindow("s1", "w3"))
@@ -537,8 +577,7 @@ class ActivityOpenWorkspaceTest {
         assertEquals(listOf(selectWindow("s1", "w2")), ops())
 
         // The person chooses another tab meanwhile: that ends the row's opening.
-        compose.onNodeWithTag("rail-sidebar").performClick()
-        settle()
+        reopenSessionList()
         compose.onNodeWithTag("tab-row-w3").performScrollTo().performClick()
         settle()
         val both = listOf(selectWindow("s1", "w2"), selectWindow("s1", "w3"))
@@ -565,8 +604,7 @@ class ActivityOpenWorkspaceTest {
         assertEquals(listOf(selectWindow("s1", "w2")), ops())
 
         // The remote has not shown the row's tab when the person taps the tab that is shown, to stay in it.
-        compose.onNodeWithTag("rail-sidebar").performClick()
-        settle()
+        reopenSessionList()
         compose.onNodeWithTag("tab-row-w1").performScrollTo().performClick()
         settle()
         val asked = listOf(selectWindow("s1", "w2"), selectWindow("s1", "w1"))
@@ -631,8 +669,7 @@ class ActivityOpenWorkspaceTest {
         chooseSecondTab(remoteId)
 
         // The sidebar's New Tab, in the session shown.
-        compose.onNodeWithTag("rail-sidebar").performClick()
-        settle()
+        reopenSessionList()
         compose.onNodeWithTag("session-new-tab-Work").performClick()
         settle()
         assertEquals(listOf("selectWindow", "newWindow"), sent())

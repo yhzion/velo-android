@@ -382,14 +382,26 @@ internal fun foldsOutput(text: String): Folds? = runCatching {
     Folds(remotes, sessions)
 }.getOrNull()
 
+/** The eye button's choice, shared by all remotes on this device. */
+@Stable
+internal class SidebarActivity(initial: Boolean = false, private val save: (Boolean) -> Unit = {}) {
+    private var current by mutableStateOf(initial)
+    var enabled: Boolean
+        get() = current
+        set(value) {
+            if (current == value) return
+            current = value
+            save(value)
+        }
+}
+
 /**
- * What the sidebar keeps while it is open: whether Activity is on, whether discovery is expanded, the filter's text,
- * and the tab row that shows Rename and Close after a left swipe ([revealed]). The remotes and sessions folded away
- * ([folds]; [collapsed] are its remotes) are the settings' and survive closing the sidebar or restarting the app.
+ * Settings keep [activityOnly] and the folded remotes and sessions ([folds]) across restarts. Discovery,
+ * the filter, menus and the swiped row ([revealed]) belong to one opening of the sidebar.
  */
 @Stable
-internal class SidebarState(val folds: SidebarFolds = SidebarFolds()) {
-    var activityOnly by mutableStateOf(false)
+internal class SidebarState(val folds: SidebarFolds = SidebarFolds(), activity: SidebarActivity = SidebarActivity()) {
+    var activityOnly by activity::enabled
     var foundExpanded by mutableStateOf(false)
     var query by mutableStateOf("")
     /** The remotes folded away, by id ([folds]). */
