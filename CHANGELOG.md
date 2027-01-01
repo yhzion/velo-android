@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.63.0 - 2027-01-01
+
 ### Changed
 
 - The Sidebar button stays at the bottom of the rail, below the Keyboard button, even when you scroll the other controls.
