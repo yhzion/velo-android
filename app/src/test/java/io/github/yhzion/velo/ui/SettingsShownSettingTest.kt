@@ -1613,6 +1613,7 @@ class SettingsShownSettingTest {
         val target = when (tag) {
             "remote-details-host-key" -> hasText("Host key") and hasAnyAncestor(hasTestTag("remote-details-security-group"))
             "remote-details-tab-starts" -> hasText("New Tab with…") and hasAnyAncestor(hasTestTag("remote-details-automation-group"))
+            REMOTES_SAVED -> hasTestTag("$tag-header")
             "font-slot" -> hasTestTag("font-slot-menu")
             "keyboard-feel" -> hasTestTag("keyboard-feel-list")
             "ssh-import-key", "ssh-replace-key", "tailscale-log-out", SplitAgainRow -> hasTestTag("$tag-button")

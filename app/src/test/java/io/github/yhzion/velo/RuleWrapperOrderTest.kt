@@ -473,6 +473,7 @@ class RuleWrapperOrderTest {
             "VeloCore.forwardOpen:host" to listOf("link.remoteHost"),
             "VeloCore.forwardRequested:host" to listOf("link.remoteHost"),
             "VeloCore.forwardRestore:rexHost" to listOf("forward.rexHost.orEmpty()"),
+            "VeloCore.forwardRestorable:on" to listOf("true", "false"),
         )
 
         /** Functions with two parameters of one type that no wrapper calls. */
