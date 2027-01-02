@@ -17713,34 +17713,119 @@ test "Core: two cores have no name of a forward in common (#1421)" {
     try testing.expect(!std.mem.eql(u8, ids[0], ids[1]));
 }
 
-test "Core: a forward whose server does not say which one it is in time, or whose link ends first, is not made (#1421)" {
-    for ([_]struct { link_ends: bool, err: anyerror }{ .{ .link_ends = true, .err = error.NotConnected }, .{ .link_ends = false, .err = error.Timeout } }) |case| {
+test "Core: a forward that waits for its server's word is not made once the link or the app's connection ends (#1421)" {
+    for ([_]enum { link, connection }{ .link, .connection }) |ends| {
         var recorder: Recorder = .{};
         defer recorder.deinit();
         const core = try withTerminal(&recorder, me);
         defer core.destroy();
         try nextLink(core);
-        if (!case.link_ends) core.host_wait_ms = 50;
-        var worker: ForwardWorker = .{ .port = try freePort() };
+        const status = try requestId(core, protocol.methods.serverStatus, "");
+        const port = try freePort();
+        var worker: ForwardWorker = .{ .port = port };
         defer worker.deinit();
         {
             const t = try std.Thread.spawn(.{}, ForwardWorker.open, .{ &worker, core });
             defer t.join();
-            if (case.link_ends) {
-                try std.Io.sleep(testing.io, .fromMilliseconds(30), .awake);
-                // The next link's server answers at once: that is no word of the one that was asked.
-                core.lock.lock();
-                defer core.lock.unlock();
-                core.linkEnded();
-                core.ready = true;
-                core.server_said = true;
-                core.lock.signal();
+            try waitForWaiter(core, &core.server_waiters);
+            switch (ends) {
+                .link => {
+                    // The next link's server answers at once: that is no word of the one that was asked.
+                    core.lock.lock();
+                    defer core.lock.unlock();
+                    core.linkEnded();
+                    core.ready = true;
+                    core.server_said = true;
+                    core.lock.signal();
+                },
+                // The link itself goes on: the core ends only once this worker is done.
+                .connection => _ = core.retireCloses(),
             }
         }
-        try testing.expectEqual(@as(?anyerror, case.err), worker.err);
+        try testing.expectEqual(@as(?anyerror, error.NotConnected), worker.err);
+        if (ends == .connection) {
+            // The word comes after all, and a worker of the app that began late asks as well.
+            try answer(core, status, "{\"instance_id\":\"run\",\"host_id\":\"host-here\"}");
+            try testing.expectError(error.NotConnected, core.forwardOpen(testing.allocator, term_block, "localhost", port));
+        }
         try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.newBlock));
         try testing.expectEqual(@as(usize, 0), core.forwards.items.len);
+        try expectClosed(port);
     }
+}
+
+test "Core: a server that never answers which one it is holds up one forward only, and gets no name after it (#1421)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    try nextLink(core);
+    const status = try requestId(core, protocol.methods.serverStatus, "");
+    core.host_wait_ms = 500;
+    var worker: ForwardWorker = .{ .port = try freePort() };
+    defer worker.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, ForwardWorker.open, .{ &worker, core });
+        defer t.join();
+        try waitForWaiter(core, &core.server_waiters);
+        // What is asked of the server after that wait has its usual time.
+        core.lock.lock();
+        core.host_wait_ms = 10_000;
+        core.lock.unlock();
+        try answer(core, try waitAsk(core, protocol.methods.newBlock), "{\"block_id\":\"block:fwd\",\"revision\":1}");
+    }
+    try testing.expectEqual(@as(?anyerror, null), worker.err);
+    // The next one waits for nothing.
+    try testing.expect(core.server_said);
+    try openForward(core, try freePort());
+    try expectServers(&recorder, &.{ null, null });
+    // Named now, the server could have a choice that a stop of these two does not forget.
+    try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{{\"instance_id\":\"run\",\"host_id\":\"host-here\"}}}}", .{status});
+    try testing.expectEqualStrings("", core.server_host_id);
+    try expectServers(&recorder, &.{ null, null });
+    // The next link asks again.
+    try nextLink(core);
+    try testing.expect(!core.server_said);
+    try answerServer(core, forwards_server);
+    try testing.expectEqualStrings(forwards_server, core.server_host_id);
+}
+
+test "Core: a forward that runs is answered before the server of a new link says which one it is, and a lost one stays until then (#1421)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const port = try freePort();
+    try openForward(core, port);
+    try nextLink(core);
+    const again = try core.forwardOpen(testing.allocator, term_block, "localhost", port);
+    defer testing.allocator.free(again);
+    try testing.expectEqualStrings(try std.fmt.allocPrint(arena.allocator(), "{{\"status\":\"ok\",\"port\":{d}}}", .{port}), again);
+    try testing.expect(!core.server_said);
+    try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.newBlock));
+    {
+        core.lock.lock();
+        defer core.lock.unlock();
+        core.forwards.items[0].gone = true;
+    }
+    var worker: ForwardWorker = .{ .port = port };
+    defer worker.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, ForwardWorker.open, .{ &worker, core });
+        defer t.join();
+        try waitForWaiter(core, &core.server_waiters);
+        {
+            core.lock.lock();
+            defer core.lock.unlock();
+            try testing.expectEqual(@as(usize, 1), core.forwards.items.len);
+        }
+        try answerServer(core, forwards_server);
+        try answer(core, try waitAsk(core, protocol.methods.newBlock), "{\"block_id\":\"block:again\",\"revision\":2}");
+    }
+    try testing.expectEqualStrings(again, worker.answer.?);
+    try expectServers(&recorder, &.{forwards_server});
 }
 
 /// Another link, whose server was asked which one it is and did not answer yet.
@@ -17759,7 +17844,7 @@ fn openAs(core: *Core, block: []const u8, server: ?[]const u8) !void {
     {
         const t = try std.Thread.spawn(.{}, ForwardWorker.open, .{ &worker, core });
         defer t.join();
-        try std.Io.sleep(testing.io, .fromMilliseconds(30), .awake);
+        try waitForWaiter(core, &core.server_waiters);
         try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.newBlock));
         if (server) |id| try answerServer(core, id) else try answerError(core, try requestId(core, protocol.methods.serverStatus, ""), "method_not_found");
         var buf: [96]u8 = undefined;
@@ -17907,11 +17992,16 @@ test "Core: the sweep waits for an ordinary forward still being created" {
 }
 
 fn waitForForwardSweep(core: *Core) !void {
+    try waitForWaiter(core, &core.sweep_waiters);
+}
+
+/// Waits until a thread of the core waits where it counts itself in `waiters`: it has let the lock go there.
+fn waitForWaiter(core: *Core, waiters: *const usize) !void {
     core.lock.lock();
     defer core.lock.unlock();
     const deadline = pane.monoNow() + std.time.ns_per_s;
-    while (core.sweep_waiters == 0) {
-        if (core.lock.waitUntil(deadline)) return error.SweepDidNotWait;
+    while (waiters.* == 0) {
+        if (core.lock.waitUntil(deadline)) return error.NothingWaits;
     }
 }
 
@@ -32736,6 +32826,30 @@ test "Core: a server that does not name hosts is taken at its word for a pane no
     defer UrlTaker.reset();
     try openRequested(core, "1", "http://localhost:5173/", "\"session_id\":\"session:b\",\"block_id\":\"block:c\",");
     try expectHanded(own_pane.block, null);
+}
+
+test "Core: a forward that waited for its server's word is of the machine its pane is on by then (#1421)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withHosts(&recorder, protocol.block_host_revision, &.{pane_on_b});
+    defer core.destroy();
+    {
+        core.lock.lock();
+        defer core.lock.unlock();
+        core.server_said = false;
+    }
+    var worker: ForwardWorker = .{ .port = try freePort() };
+    defer worker.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, ForwardWorker.open, .{ &worker, core });
+        defer t.join();
+        try waitForWaiter(core, &core.server_waiters);
+        try answerHosts(core, 2, &.{.{ .block = pane_on_b.block, .says = pane_on_c.says }});
+        try answerServer(core, forwards_server);
+        try answer(core, try waitAsk(core, protocol.methods.newBlock), "{\"block_id\":\"block:fwd\",\"revision\":1}");
+    }
+    try testing.expectEqual(@as(?anyerror, null), worker.err);
+    try expectQueued(core, protocol.methods.newBlock, "\"host\":\"host:c\"");
 }
 
 test "Core: the forward of a requested link is of the machine the request names, and a pane of that machine finds it (#1330)" {

@@ -645,6 +645,14 @@ class ShadowVeloCore {
         /** Cores passed to `destroy`, plus an optional hook [onDestroy] for lock-contention tests (#911). */
         val destroyedCores = CopyOnWriteArrayList<Long>()
         @Volatile var onDestroy: (() -> Unit)? = null
+        /** Each core that was told that its connection is being destroyed. */
+        val coresRetired = CopyOnWriteArrayList<Long>()
+
+        @JvmStatic @Implementation fun retireCloses(core: Long): Long {
+            coresRetired += core
+            return 0
+        }
+
         @JvmStatic @Implementation fun destroy(core: Long) {
             onDestroy?.invoke()
             destroyedCores += core

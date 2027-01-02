@@ -243,6 +243,16 @@ class HostConnectionRestoreTest {
         assertEquals(listOf(0 to 1, 0 to 0), app.told)
     }
 
+    /** A forward the person just asked for can wait in the core (#1421): it must hear of the end before its worker is done, as it ends only then. */
+    @Test fun theCoreHearsThatItsConnectionGoesWhileAWorkerStillHoldsIt() {
+        val app = Process()
+        app.show(state())
+        val before = ShadowVeloCore.coresRetired.size
+        app.conn.destroy()
+        assertEquals("the sweep was not answered", listOf("forward-sweep"), app.waiting)
+        assertEquals(before + 1, ShadowVeloCore.coresRetired.size)
+    }
+
     /** An extra address of a server closes its connection as the server says which one it is (#855): it makes no forward by then. */
     @Test fun aConnectionClosedAsItsServerSaysWhichItIsRestoresNothing() {
         store().savedForwards.set(studio, web, true)

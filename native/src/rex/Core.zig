@@ -2281,8 +2281,12 @@ pub const Core = struct {
     links_ended: u64 = 0,
     /// The link whose sweep ended (`forwardSweep`): a restore on another one sweeps first.
     swept_link: ?u64 = null,
-    /// This link's server said which one it is (`server_host_id`), or that it does not say (#1421).
+    /// This link's server said which one it is (`server_host_id`), or that it does not say (#1421). One that does
+    /// not answer in time is taken as one that does not say.
     server_said: bool = false,
+    server_waiters: if (builtin.is_test) usize else void = if (builtin.is_test) 0 else {},
+    /// The app's connection is being destroyed (`retireCloses`): no forward is made for it any more.
+    retired: bool = false,
     sweep_waiters: if (builtin.is_test) usize else void = if (builtin.is_test) 0 else {},
     /// How long an answer that can be another host's is waited for: what a tunnel says of itself, a
     /// new tunnel, and the process of a terminal to upload to. A test shortens it.
@@ -5764,13 +5768,33 @@ pub const Core = struct {
     fn awaitServer(self: *Core) !void {
         const link = self.links_ended;
         const deadline = ds.nowMs(self.io) + self.host_wait_ms;
+        if (builtin.is_test) {
+            self.server_waiters += 1;
+            self.lock.signal();
+        }
+        defer if (builtin.is_test) {
+            self.server_waiters -= 1;
+        };
         while (true) {
-            if (self.quit or !self.ready or self.links_ended != link) return error.NotConnected;
+            if (self.quit or self.retired or !self.ready or self.links_ended != link) return error.NotConnected;
             if (self.server_said) return;
             const left = deadline - ds.nowMs(self.io);
-            if (left <= 0) return error.Timeout;
+            if (left <= 0) return self.forgoServerName();
             ds.timedWait(&self.lock, @intCast(left));
         }
+    }
+
+    /// This link's server did not answer which one it is: on this link it is one that does not say, so that ports
+    /// can be forwarded all the same (#1421). The question is given up with it. An answer that came later would
+    /// name the server while a forward of it has no name, and a stop of that one would forget no choice.
+    fn forgoServerName(self: *Core) void {
+        var it = self.pending.iterator();
+        while (it.next()) |kv| if (kv.value_ptr.* == .server_status) {
+            self.pending.removeByPtr(kv.key_ptr);
+            break;
+        };
+        self.server_said = true;
+        self.lock.signal();
     }
 
     /// What the forward `f`, which runs already, answers to one who asks for it again.
@@ -5813,16 +5837,12 @@ pub const Core = struct {
             errdefer self.lock.unlock();
             // Only a terminal of Rex's own names its ports (#1220).
             if (restore == null and self.shellEntry(block) == null) return error.UnknownBlock;
-            if (!self.ready) return error.NotConnected;
-            if (restore) |r| try self.checkRestore(r) else if (callback == null and !self.server_said) {
-                // The view and what the pane shows can be others once it did.
-                try self.awaitServer();
-                self.lock.unlock();
-                continue;
-            }
+            if (!self.ready or self.retired) return error.NotConnected;
+            if (restore) |r| try self.checkRestore(r);
             const machine = asked_on orelse try self.paneHost(self.selected orelse return error.NotConnected, block) orelse "";
             if (rex_host == null and machine.len != 0) rex_host = try self.gpa.dupe(u8, machine);
-            if (callback == null) if (self.findForward(rex_host, host, port)) |f| {
+            const there = if (callback == null) self.findForward(rex_host, host, port) else null;
+            if (there) |f| {
                 // One of another server, which answered at this address before, is not what is restored.
                 const other = if (restore) |r| f.server.len != 0 and !std.mem.eql(u8, f.server, r.server) else false;
                 if (!f.gone and !other) {
@@ -5830,12 +5850,23 @@ pub const Core = struct {
                     self.lock.unlock();
                     return result;
                 }
+            }
+            // Only a new one waits: one that runs was answered as it is.
+            if (callback == null and restore == null and !self.server_said) {
+                try self.awaitServer();
+                // The view, and with it the pane's machine, can be another one by now.
+                if (rex_host) |record| self.gpa.free(record);
+                rex_host = null;
+                self.lock.unlock();
+                continue;
+            }
+            if (there) |f| {
                 // Its block is not there: it gives its port back first.
                 self.removeForward(f);
                 self.release();
                 self.endForward(f);
                 continue;
-            };
+            }
             // A parked core shows no session, and the tunnel of a restored forward needs only one to be in.
             const shown = self.selected orelse if (restore != null and self.sessions.items.len > 0) self.sessions.items[0].id else return error.NotConnected;
             const selected = try self.gpa.dupe(u8, shown);
@@ -5879,7 +5910,7 @@ pub const Core = struct {
         defer self.release();
         // The link can be another one since the lock was last held: its server did not say which one it is yet.
         if (restore) |r| try self.checkRestore(r);
-        if (self.links_ended != opening_link) return error.NotConnected;
+        if (self.retired or self.links_ended != opening_link) return error.NotConnected;
         const opening_epoch = self.epoch;
         if (callback) |c| {
             if (!self.callbackAllowed(c.call) or self.epoch != callback_epoch or self.callback_setup != .idle) return error.Canceled;
@@ -10213,9 +10244,13 @@ pub const Core = struct {
 
     /// The Android owner is being destroyed. Stop accepting close answers and return its final
     /// success watermark under the same lock, even if its last state has not reached main.
+    /// The core itself can stay until a worker of the app is done: a forward that one still waits to
+    /// make is not made any more (#1421).
     pub fn retireCloses(self: *Core) u64 {
         self.lock.lock();
         defer self.lock.unlock();
+        self.retired = true;
+        self.lock.signal();
         self.clearPendingCloses();
         self.endUndoClose();
         return self.last_close_confirmed;
