@@ -347,11 +347,13 @@ class HostConnectionRestoreTest {
         val late = app.answerLater("forward-restore")
         app.show(state(running))
         assertEquals(listOf(1L to true, 1L to false), ShadowVeloCore.forwardsRestorable.toList())
-        // Its own success, which a state listed first, closes nothing once only the switch is off.
+        // Its own success, which a state listed first, closes nothing once only the switch is off, and asks for nothing.
         app.store.savedForwards.set(studio, web, on = false)
+        val before = ShadowVeloCore.stateRequests.get()
         late()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(emptyList<String>(), app.waiting)
+        assertEquals(before, ShadowVeloCore.stateRequests.get())
     }
 
     /** A phone out of threads: the try never reached the core, which would otherwise keep its ticket (#1421). */

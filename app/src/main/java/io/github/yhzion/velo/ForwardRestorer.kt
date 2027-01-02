@@ -33,23 +33,21 @@ internal class ForwardRestorer(
         var takenBack = false
     }
 
-    /** The next state: the core made the forward, and the state that lists it did not arrive. */
-    private object Made : Step
-
     /** The next try, which is due later. */
     private class Due : Step
 
     private class Attempts {
         var made = 0
         var step: Step? = null
-        /** The block the core made that no state listed yet. */
-        var unlisted: String? = null
         /** When the forward was first seen running since it was last made. */
         var runningSince: Long? = null
     }
 
     private val attempts = HashMap<SavedForward, Attempts>()
     private val failures = mutableStateMapOf<SavedForward, ForwardAnswer>()
+
+    /** The tunnel blocks the core made for a server's forwards and that no state listed yet: given up, they end as well. */
+    private val unlisted = HashMap<Pair<String, SavedForward>, String>()
     private var tickets = 0L
     private var server: String? = null
     private var forwards = emptyList<ForwardInfo>()
@@ -72,30 +70,30 @@ internal class ForwardRestorer(
         }
         this.server = server
         this.forwards = forwards
+        unlisted.values.removeAll(::listed)
         if (server != null) saved(server).forEach { check(server, it) }
         changed()
     }
 
-    /** Try [forward] again now, with every try it had before forgotten. */
-    fun retry(forward: SavedForward) {
-        val server = server ?: return
-        forget(server, forward)
-        if (forward in saved(server)) check(server, forward)
+    /** Try [forward] of [server] again now, with every try it had before forgotten; nothing when it is not restored there any more. */
+    fun retry(server: String, forward: SavedForward) {
+        if (server != this.server || forward !in saved(server)) return
+        attempts.remove(forward)?.let(::takeBack)
+        failures.remove(forward)
+        check(server, forward)
         changed()
     }
 
     /** [forward] of [server] is given up or kept anew: the tries of it and of those it replaces end, and one on its way is taken back. */
     fun forget(server: String, forward: SavedForward) {
+        unlisted.keys.filter { (of, kept) -> of == server && forward.excludes(kept) }.forEach { unlisted.remove(it)?.let(close) }
         if (server != this.server) return
-        attempts.keys.filter(forward::excludes).forEach { ended ->
-            attempts.remove(ended)?.let { tries ->
-                takeBack(tries)
-                tries.unlisted?.let(close)
-            }
-        }
+        attempts.keys.filter(forward::excludes).forEach { attempts.remove(it)?.let(::takeBack) }
         failures.keys.removeAll(forward::excludes)
         changed()
     }
+
+    private fun listed(block: String) = forwards.any { it.block == block }
 
     private fun takeBack(tries: Attempts) {
         (tries.step as? Asked)?.let {
@@ -111,19 +109,17 @@ internal class ForwardRestorer(
             // Whoever made it: a try that did not begin must not make it once this one is stopped.
             (tries.step as? Asked)?.let { cancel(it.ticket) }
             tries.step = null
-            tries.unlisted = null
             if (tries.runningSince == null) tries.runningSince = now()
             failures.remove(forward)
             return
         }
-        if (tries.step is Asked || tries.step is Due) return
+        if (tries.step != null) return
         // A forward that ran for a while and ended is a new loss. One that ends as soon as it is made uses up its tries.
         tries.runningSince?.let { since -> if (now() - since >= STEADY_MS) tries.made = 0 }
         tries.runningSince = null
-        tries.step = null
         if (tries.made > RETRY_MS.size) {
             // Lost as soon as it was made, each time: no answer says why.
-            if (forward !in failures) failures[forward] = ForwardAnswer(code = "gone", message = "The remote closes it each time.")
+            if (forward !in failures) failures[forward] = LOST
             return
         }
         tries.made++
@@ -135,23 +131,26 @@ internal class ForwardRestorer(
     private fun answered(server: String, forward: SavedForward, tries: Attempts, asked: Asked, answer: ForwardAnswer) {
         if (asked.takenBack) {
             // It was made just before the core heard: it must not stay open unasked.
-            if (forward !in saved(server)) answer.block?.let(close)
+            answer.block?.let { if (forward !in saved(server)) close(it) else if (!listed(it)) unlisted[server to forward] = it }
             return
         }
         // A state listed it meanwhile.
         if (tries.step !== asked) return
+        tries.step = tryLater(forward, tries)
         if (answer.status == "ok") {
-            tries.step = Made
-            answer.block?.let { tries.unlisted = it }
+            // No state listed it: it is lost again already, or that state is, and the next one clears this up.
+            answer.block?.let { unlisted[server to forward] = it }
+            if (tries.step == null) failures[forward] = LOST else failures.remove(forward)
             refresh()
         } else {
             failures[forward] = answer
-            tries.step = RETRY_MS.getOrNull(tries.made - 1)?.let { wait -> tryLater(forward, tries, wait) }
         }
         changed()
     }
 
-    private fun tryLater(forward: SavedForward, tries: Attempts, wait: Long): Step {
+    /** Checks [forward] again once the wait after this try is over; null when it was the last one. */
+    private fun tryLater(forward: SavedForward, tries: Attempts): Step? {
+        val wait = RETRY_MS.getOrNull(tries.made - 1) ?: return null
         val due = Due()
         later(wait) {
             if (attempts[forward] === tries && tries.step === due) {
@@ -166,5 +165,6 @@ internal class ForwardRestorer(
     internal companion object {
         val RETRY_MS = listOf(2_000L, 10_000L, 30_000L)
         const val STEADY_MS = 60_000L
+        private val LOST = ForwardAnswer(code = "gone", message = "The remote closes it each time.")
     }
 }

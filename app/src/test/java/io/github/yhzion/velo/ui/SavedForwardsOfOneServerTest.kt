@@ -38,10 +38,12 @@ class SavedForwardsOfOneServerTest {
     private val web = ForwardInfo("block:1", "localhost", 5173, 5173, server = "host-1")
     private val kept = SavedForward("localhost", 5173, 5173)
 
+    private var ended = false
+
     @Before fun start() { app = appWithOneRemote(context).first }
 
     @After fun stop() {
-        app.destroy()
+        if (!ended) app.destroy()
         ShadowVeloCore.restoreAnswer = null
     }
 
@@ -120,11 +122,11 @@ class SavedForwardsOfOneServerTest {
         host.disconnectRemote(app.saved.last().id)
         assertNull(app.connectionOf(app.saved.last()))
         ShadowVeloCore.forwardsClosed.clear()
-        assertTrue(host.canStopForward(web))
+        assertEquals(web, host.forwardNow(web))
         host.stopForward(web)
         assertEquals(listOf(emptyList<SavedForward>(), emptyList()), lists())
         await { ShadowVeloCore.forwardsClosed.toList() == listOf("block:1") }
-        assertFalse("nor is one of another server meant", host.canStopForward(web.copy(block = "block:2", server = "host-2")))
+        assertNull("nor is one of another server meant", host.forwardNow(web.copy(block = "block:2", server = "host-2")))
     }
 
     /** With no connection left that could hear it, the answer still counts for the next one (#1421). */
@@ -133,10 +135,68 @@ class SavedForwardsOfOneServerTest {
         keep(app.saved.single(), on = true)
         host.disconnectRemote(app.saved.single().id)
         assertNull(app.connectionOf(app.saved.single()))
-        assertTrue(host.canStopForward(web))
+        assertEquals("it is restored, and not open", web, host.forwardNow(web))
         host.stopForward(web)
-        assertFalse(host.canStopForward(web))
+        assertNull(host.forwardNow(web))
         assertNull(app.store.savedForwardsText("host-1"))
+    }
+
+    /** The usual forward, which nobody chose to restore, and a sign-in's (#1421). */
+    @Test fun aForwardThatIsNotRestoredCanBeStopped() {
+        val signIn = web.copy(block = "block:2", port = 9000, localPort = 9000, callbackHost = "127.0.0.1")
+        connect(app.saved.single(), "host-1", UiState(forwards = listOf(web, signIn)))
+        ShadowVeloCore.forwardsClosed.clear()
+        for (forward in listOf(web, signIn)) {
+            assertEquals(forward, host.forwardNow(forward))
+            host.stopForward(forward)
+        }
+        await { ShadowVeloCore.forwardsClosed.sorted() == listOf("block:1", "block:2") }
+    }
+
+    /** The server said which one it is between the question and its answer (#1421): what was kept for it goes, and the port stays closed. */
+    @Test fun aStopAskedBeforeTheServerSaidWhichOneItIsCountsForThatOne() {
+        val row = app.saved.single()
+        connect(row, "host-1")
+        keep(row, on = true)
+        val asked = web.copy(server = null)
+        connect(row, null, UiState(forwards = listOf(asked)))
+        assertEquals(asked, host.forwardNow(asked))
+        connect(row, "host-1")
+        assertEquals(web, host.forwardNow(asked))
+        ShadowVeloCore.forwardsClosed.clear()
+        host.stopForward(asked)
+        assertNull(app.store.savedForwardsText("host-1"))
+        await { ShadowVeloCore.forwardsClosed.toList() == listOf("block:1") }
+    }
+
+    /** The address reaches another server while a forward of the last one is listed (#1421): nothing can be kept for that one any more. */
+    @Test fun aForwardOfTheLastServerOffersNoRestoreOnceTheAddressLeftIt() {
+        val row = app.saved.single()
+        connect(row, "host-1")
+        keep(row, on = true)
+        connect(row, "host-2")
+        val listed = forwardRows(host.forwards(row), host.forwardsServer(row), host::savedForwards) { null }.single()
+        assertEquals(web, listed.running)
+        assertNull(listed.saved)
+        assertFalse(listed.restores)
+        host.saveForward("host-1", kept, on = true)
+        assertNull(app.store.savedForwardsText("host-1"))
+    }
+
+    /** The connections of an app that ends go one by one (#1421): a port that one of them still waits to open keeps no service. */
+    @Test fun anAppThatEndsKeepsNoServiceForWhatItsConnectionsWaitFor() {
+        app.settings.saveStayConnected(false)
+        app.addRemote("Garage", "https://garage.example.com")
+        ShadowVeloCore.restoreAnswer = { """{"status":"error","code":"port_taken"}""" }
+        val (open, waiting) = app.saved
+        connect(waiting, "host-2", UiState(sessions = listOf(SessionInfo("session:a"))))
+        host.saveForward("host-2", kept, on = true)
+        await { host.restoreFailure(waiting, kept)?.code == "port_taken" }
+        connect(open, "host-1")
+        assertTrue(BackgroundConnectionService.wanted)
+        ended = true
+        app.destroy()
+        assertFalse(BackgroundConnectionService.wanted)
     }
 
     /** What the connection knows reaches the row and the app's background line, and the row's button reaches the connection (#1421). */
@@ -153,7 +213,7 @@ class SavedForwardsOfOneServerTest {
         val lines = generateSequence { shadowOf(context).nextStartedService }.map { it.getStringExtra(BackgroundConnectionService.EXTRA_TEXT) }.toList()
         assertEquals(listOf("Opening a forwarded port again"), lines)
         ShadowVeloCore.forwardsRestored.clear()
-        host.retryForward(row, kept)
+        host.retryForward(row, "host-1", kept)
         await { ShadowVeloCore.forwardsRestored.size == 1 }
         keep(row, on = false)
         assertFalse(BackgroundConnectionService.wanted)

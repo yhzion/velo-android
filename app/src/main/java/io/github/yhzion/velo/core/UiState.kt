@@ -286,9 +286,14 @@ data class ForwardInfo(
     /** The address as a link writes it, with an IPv6 host in brackets; one of another machine says so. */
     val label: String get() = (if (':' in host) "[$host]:$port" else "$host:$port") + if (rexHost == null) "" else " on another machine"
 
-    /** Whether this is what [earlier] is now: its own tunnel, or the one that was made again for it since (#1421). */
+    /**
+     * Whether this is what [earlier] is now: its own tunnel, or the one that was made again for it since (#1421). Its server
+     * can have said only since then which one it is.
+     */
     fun isNow(earlier: ForwardInfo): Boolean =
-        block == earlier.block || (server == earlier.server && earlier.toSaved()?.isOf(this) == true)
+        host == earlier.host && port == earlier.port && localPort == earlier.localPort && rexHost == earlier.rexHost && callbackHost == earlier.callbackHost &&
+            if (block == earlier.block) earlier.server == null || server == earlier.server
+            else server != null && server == earlier.server && callbackHost == null
 }
 
 /**

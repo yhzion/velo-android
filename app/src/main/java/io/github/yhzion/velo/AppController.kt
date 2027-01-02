@@ -270,9 +270,14 @@ class AppController(
         }
     }
 
-    /** Keep the process, and the connections, alive while the app is off screen ([BackgroundConnection]). */
-    internal fun updateBackground() =
+    /**
+     * Keep the process, and the connections, alive while the app is off screen ([BackgroundConnection]). Not for the
+     * connections that [destroy] ends one by one: it stopped the service before.
+     */
+    internal fun updateBackground() {
+        if (destroyed) return
         background.update(settings.stayConnected, resumedActivities > 0, remotes.all.size, remotes.all.sumOf { it.state.forwards.size }, remotes.all.sumOf { it.forwardsRestoring })
+    }
     init {
         rasterizer.font = settings.font
         rasterizer.setStyleFaces(settings.styleFaces)

@@ -1146,8 +1146,9 @@ const Pending = union(enum) {
     ask: *Ask,
     /// A detached create outlived its waiter: the block its eventual answer names is closed
     /// once a listing says it is still this client's. `foreign` once a notice that named no block
-    /// may have told of another client taking it.
-    late_close_block: struct { session: []u8, foreign: bool = false },
+    /// may have told of another client taking it. `notices` is `forward_notices` from before a restored
+    /// tunnel was asked for: one since then can have named its block, which the next sweep looks at.
+    late_close_block: struct { session: []u8, foreign: bool = false, notices: ?usize = null },
     /// That block and its session while the listing is asked for. Owned.
     late_owned: struct { session: []u8, block: []u8, foreign: bool = false },
     /// The upload worker stopped waiting, but later input still needs this write's answer.
@@ -2268,10 +2269,10 @@ pub const Core = struct {
     ordinary_forward_creates: usize = 0,
     /// The tries to restore a forward that the app allows on this link (`forwardRestorable`, #1421).
     restorable: std.ArrayList(Permit) = .empty,
-    /// The forwards of another server than this link's, being ended (`noteForwardsServer`, #1421).
-    ending: std.Io.Group = .init,
     /// How many links ended: an answer of a link that did says nothing on the next one.
     links_ended: u64 = 0,
+    /// The link whose sweep ended (`forwardSweep`): a forward made on it from then on is none it closes.
+    swept_link: ?u64 = null,
     sweep_waiters: if (builtin.is_test) usize else void = if (builtin.is_test) 0 else {},
     /// How long an answer that can be another host's is waited for: what a tunnel says of itself, a
     /// new tunnel, and the process of a terminal to upload to. A test shortens it.
@@ -2596,8 +2597,6 @@ pub const Core = struct {
         self.lock.unlock();
 
         if (self.control) |t| t.join();
-        // Nobody else begins one, and what runs takes the core's lock.
-        self.ending.await(self.io) catch {};
 
         self.lock.lock();
         while (self.live_streams > 0) self.lock.wait();
@@ -5722,7 +5721,9 @@ pub const Core = struct {
         self.lock.lock();
         defer self.lock.unlock();
         if (on) {
-            // Without room for it the restore is refused, and the app tries again.
+            // The app may not have heard yet that the link it swept ended: this one is swept first. Refused
+            // for that, or without room for it, the app tries again.
+            if (self.swept_link != self.links_ended) return;
             self.restorable.append(self.gpa, .{ .ticket = ticket }) catch {};
         } else if (self.permitOf(ticket)) |i| {
             const permit = self.restorable.swapRemove(i);
@@ -5746,34 +5747,14 @@ pub const Core = struct {
         if (!self.ready or !std.mem.eql(u8, self.server_host_id, restore.server)) return error.NotConnected;
     }
 
-    /// This link's server said which one it is (#1421). The forwards made on this link are its own. Those
-    /// of another server, which answered at this address before, end without a word to this one: it has
-    /// no such block, and the person forwarded no port of it. Caller holds the lock.
-    fn noteForwardsServer(self: *Core) void {
-        if (self.server_host_id.len == 0) return;
-        var i: usize = 0;
-        while (i < self.forwards.items.len) {
-            const fwd = self.forwards.items[i];
-            if (fwd.server.len == 0 and fwd.link == self.links_ended) {
-                fwd.server = self.gpa.dupe(u8, self.server_host_id) catch &.{};
-                self.dirty = true;
-            } else if (self.elsewhere(fwd)) {
-                self.removeForward(fwd);
-                if (self.ending.concurrent(self.io, endForward, .{ self, fwd })) |_| continue else |_| {
-                    // No thread for it now: it relays nothing, and stays listed for the person to stop.
-                    fwd.gone = true;
-                    self.forwards.insertAssumeCapacity(i, fwd);
-                }
-            }
-            i += 1;
-        }
-        // A connection that waits to know which server this is goes on (`forwardTicket`).
-        self.lock.signal();
-    }
-
-    /// Whether `fwd` is a forward of a server that says which it is, and this link's did not say the same.
-    fn elsewhere(self: *const Core, fwd: *const Forward) bool {
-        return fwd.server.len != 0 and !std.mem.eql(u8, fwd.server, self.server_host_id);
+    /// This link's server said which one it is (#1421): the forwards made on this link are its own. One made on
+    /// a link whose server never said has no name. Caller holds the lock.
+    fn nameForwards(self: *Core) void {
+        for (self.forwards.items) |fwd| if (fwd.server.len == 0 and fwd.link == self.links_ended) {
+            // Without room for the name it has none, and the app keeps nothing of it.
+            fwd.server = self.gpa.dupe(u8, self.server_host_id) catch &.{};
+            self.dirty = true;
+        };
     }
 
     /// What the forward `f`, which runs already, answers to one who asks for it again.
@@ -5820,12 +5801,14 @@ pub const Core = struct {
             const machine = asked_on orelse try self.paneHost(self.selected orelse return error.NotConnected, block) orelse "";
             if (rex_host == null and machine.len != 0) rex_host = try self.gpa.dupe(u8, machine);
             if (callback == null) if (self.findForward(rex_host, host, port)) |f| {
-                if (!f.gone) {
+                // One of another server, which answered at this address before, is not what is restored.
+                const other = if (restore) |r| f.server.len != 0 and !std.mem.eql(u8, f.server, r.server) else false;
+                if (!f.gone and !other) {
                     const result = try runningAnswer(gpa, f, restore);
                     self.lock.unlock();
                     return result;
                 }
-                // Its block is gone: it gives its port back first.
+                // Its block is not there: it gives its port back first.
                 self.removeForward(f);
                 self.release();
                 self.endForward(f);
@@ -5889,6 +5872,9 @@ pub const Core = struct {
         const notices = self.forward_notices;
         const stop: ?*const bool = if (restore) |r| r.taken_back else null;
         self.askBlock(&made, session, tunnel_request, stop, if (callback != null) 3000 else self.host_wait_ms) catch |err| {
+            if (restore != null) if (self.pending.getPtr(made.id)) |late| if (late.* == .late_close_block) {
+                late.late_close_block.notices = notices;
+            };
             // The server answers for a host that went silent only after about a minute: Velo says before that
             // which machine it was. A tunnel made late is closed when its answer comes.
             if (err == error.Timeout and rex_host != null) return forwardRefusal(gpa, "OtherHost", other_host_message);
@@ -5949,7 +5935,12 @@ pub const Core = struct {
                 self.gpa.destroy(fwd);
                 return err;
             },
-            .server = self.gpa.dupe(u8, self.server_host_id) catch &.{},
+            .server = self.gpa.dupe(u8, self.server_host_id) catch |err| {
+                self.gpa.free(fwd.host);
+                self.gpa.free(fwd.block);
+                self.gpa.destroy(fwd);
+                return err;
+            },
             .link = self.links_ended,
             .rex_host = rex_host,
             .port = port,
@@ -6409,7 +6400,7 @@ pub const Core = struct {
     /// Whether the server names this client as the last owner of a forward's block, asked now.
     /// False when it cannot be asked, so that nothing is closed on no word.
     fn forwardBlockStillOurs(self: *Core, fwd: *const Forward) bool {
-        if (!self.ready or self.elsewhere(fwd)) return false;
+        if (!self.ready) return false;
         const call = protocol.blockCall(self.gpa, fwd.session, fwd.block) catch return false;
         var info: Ask = .{};
         defer info.deinit(self.gpa);
@@ -6463,7 +6454,7 @@ pub const Core = struct {
         defer a.deinit(self.gpa);
         for (self.forwards.items) |f| {
             f.closing = true;
-            if (!self.ready or self.elsewhere(f)) continue;
+            if (!self.ready) continue;
             const payload = protocol.closeBlock(self.gpa, f.session, f.block) catch continue;
             self.ask(&a, protocol.methods.closeBlock, payload, null, 1000) catch {};
         }
@@ -6487,6 +6478,10 @@ pub const Core = struct {
         defer self.release();
         if (!self.ready) return error.NotConnected;
         const epoch = self.epoch;
+        const link = self.links_ended;
+        defer if (self.links_ended == link) {
+            self.swept_link = link;
+        };
         // Copied: the list may change while the core waits for answers.
         var sessions: std.ArrayList([]u8) = .empty;
         defer {
@@ -6670,17 +6665,7 @@ pub const Core = struct {
         if (fwd.closing) return error.Canceled;
         if (fwd.gone) return error.Gone;
         if (!self.ready) return error.NotConnected;
-        // Another server can answer at the address now. It is asked for nothing, so a connection waits until
-        // this link's server said which one it is; a forward of another one is closing by then
-        // (`noteForwardsServer`, #1421).
-        const deadline = ds.nowMs(self.io) + ticket_wait_ms;
-        while (fwd.server.len != 0 and self.server_host_id.len == 0) {
-            const left = deadline - ds.nowMs(self.io);
-            if (left <= 0) return error.NotConnected;
-            ds.timedWait(&self.lock, @intCast(left));
-            if (fwd.closing) return error.Canceled;
-            if (!self.ready) return error.NotConnected;
-        }
+        const link = self.links_ended;
         if (fwd.callback) |watch| {
             try self.awaitCallbackHandoff(fwd, watch);
             if (!self.callbackRelaying(fwd)) return error.Canceled;
@@ -6694,14 +6679,16 @@ pub const Core = struct {
                 try self.ask(&a, protocol.methods.attach, try protocol.sessionView(gpa, fwd.session), &fwd.closing, ticket_wait_ms);
                 if (a.payload == null) return self.refusedStream(fwd, &a);
                 // An answer of the link that just ended says nothing of the next one.
-                if (!self.ready) return error.NotConnected;
+                if (!self.ready or self.links_ended != link) return error.NotConnected;
+                if (fwd.closing) return error.Canceled;
                 if (self.exists(fwd.session)) self.noteAttachment(fwd.session, .attached);
             }
             const asked = fwd.let_go;
             try self.ask(&a, protocol.methods.ownBlock, try protocol.ownBlock(gpa, fwd.session, fwd.block), &fwd.closing, ticket_wait_ms);
             if (a.payload == null) return self.refusedStream(fwd, &a);
             // An answer of the link that just ended: the next link has taken nothing.
-            if (!self.ready) return error.NotConnected;
+            if (!self.ready or self.links_ended != link) return error.NotConnected;
+            if (fwd.closing) return error.Canceled;
             // A notice that lets the block go while the claim was asked for came the later of the
             // two words: the block is not this link's for sure, whatever the answer said of before.
             fwd.claimed = fwd.let_go == asked;
@@ -9072,7 +9059,7 @@ pub const Core = struct {
         switch (pending) {
             .late_close_block => |kept| if (err == null) {
                 const block = model.str(model.get(payload orelse .null, "block_id")) orelse return;
-                self.askLateOwner(kept.session, block, kept.foreign);
+                self.askLateOwner(kept.session, block, kept.foreign or (kept.notices orelse self.forward_notices) != self.forward_notices);
             },
             .late_owned => |kept| {
                 // Closed only on the server's word: a listing that names the block this client's, or
@@ -9403,7 +9390,7 @@ pub const Core = struct {
                 }
                 self.noteServerInstance(payload orelse .null);
                 self.setText(&self.server_host_id, protocol.serverHostId(payload orelse .null));
-                self.noteForwardsServer();
+                self.nameForwards();
             },
             // Commands are offered independently, based on the terminal creator on this link.
             .creators => {

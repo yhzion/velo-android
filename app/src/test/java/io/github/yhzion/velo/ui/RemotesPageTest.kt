@@ -110,14 +110,15 @@ private class RemotesHost(val fake: FakeSettingsHost, initial: List<Remote>) : S
     var forwardList by mutableStateOf<Map<String, List<ForwardInfo>>>(emptyMap())
     var kept by mutableStateOf<Map<String, List<SavedForward>>>(emptyMap())
     var failures by mutableStateOf<Map<SavedForward, ForwardAnswer>>(emptyMap())
-    val retried = mutableListOf<Pair<String, SavedForward>>()
+    val retried = mutableListOf<Triple<String, String, SavedForward>>()
     val stopped = mutableListOf<String>()
     val disconnected = mutableListOf<String>()
     val sent = mutableListOf<Triple<String, String, SshRouteDraft>>()
 
     override fun forwards(remote: Remote) = forwardList[remote.id].orEmpty()
     // Each remote of the page reaches a server of its own, "on-" and the remote's id.
-    override fun canStopForward(forward: ForwardInfo) = forwardList.values.flatten().any { it.isNow(forward) } || forward.toSaved() in savedForwards(forward.server.orEmpty())
+    override fun forwardNow(forward: ForwardInfo) =
+        forwardList.values.flatten().firstOrNull { it.isNow(forward) } ?: forward.takeIf { it.toSaved() in savedForwards(it.server.orEmpty()) }
     override fun stopForward(forward: ForwardInfo) { stopped += forward.block }
     override fun forwardsServer(remote: Remote) = "on-${remote.id}"
     override fun savedForwards(server: String) = kept[server].orEmpty()
@@ -125,7 +126,7 @@ private class RemotesHost(val fake: FakeSettingsHost, initial: List<Remote>) : S
     override fun saveForward(server: String, forward: SavedForward, on: Boolean) {
         kept += server to savedForwards(server).filterNot(forward::excludes) + listOfNotNull(forward.takeIf { on })
     }
-    override fun retryForward(remote: Remote, forward: SavedForward) { retried += remote.id to forward }
+    override fun retryForward(remote: Remote, server: String, forward: SavedForward) { retried += Triple(remote.id, server, forward) }
     override fun disconnectRemote(id: String) { disconnected += id }
     override fun addRemote(label: String, url: String, route: SshRouteDraft, opening: Int): String? {
         remoteWithUrl(list.value, url)?.let { return it.label }
@@ -433,6 +434,41 @@ class RemotesPageTest {
         compose.onNodeWithTag("stop-forward-confirm").assertDoesNotExist()
     }
 
+    /** The server said which one it is only while the question was open (#1421): the question is about what the forward is by then. */
+    @Test fun theStopQuestionSaysThatARestoreEndsOnceTheServerSaidWhichOneItIs() {
+        show()
+        val forward = ForwardInfo("blk-1", "localhost", 3000, 13000)
+        compose.runOnIdle {
+            host.forwardList = mapOf("a" to listOf(forward))
+            host.kept = mapOf("on-a" to listOf(SavedForward("localhost", 3000, 13000)))
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Stop forwarding localhost:3000 of Alpha").performScrollTo().performClick()
+        val ends = "Programs on this phone that use the port lose it. The remote can forward it again. Velo will no longer restore it."
+        compose.onNodeWithText(ends).assertDoesNotExist()
+        compose.runOnIdle { host.forwardList = mapOf("a" to listOf(forward.copy(server = "on-a"))) }
+        compose.waitForIdle()
+        compose.onNodeWithText(ends).assertIsDisplayed()
+    }
+
+    /** Two remotes of one name (#1421): what is said of a switch or a button tells them apart by their addresses. */
+    @Test fun theForwardsOfTwoRemotesOfOneNameAreToldApart() {
+        show()
+        val kept = SavedForward("localhost", 3000, 41000)
+        compose.runOnIdle {
+            host.list.value = listOf(Remote("a", "Studio", "https://alpha.example"), Remote("b", "Studio", "https://beta.example"))
+            host.forwardList = mapOf("a" to listOf(ForwardInfo("blk-1", "localhost", 3000, 3000, server = "on-a")))
+            host.kept = mapOf("on-b" to listOf(kept))
+            host.failures = mapOf(kept to ForwardAnswer(code = "port_taken", message = "This port of the phone is already in use."))
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Restore localhost:3000 of Studio (https://alpha.example) automatically").assertExists()
+        compose.onNodeWithContentDescription("Restore localhost:3000 of Studio (https://beta.example) automatically").assertExists()
+        compose.onNodeWithContentDescription("Try localhost:3000 of Studio (https://beta.example) again").assertExists()
+        compose.onNodeWithContentDescription("Stop forwarding localhost:3000 of Studio (https://alpha.example)").performScrollTo().performClick()
+        compose.onNodeWithText("Stop forwarding localhost:3000 of Studio (https://alpha.example)?").assertIsDisplayed()
+    }
+
     /** The question names the forward as its row does (#1421), also where only the phone's port tells two rows apart. */
     @Test fun theStopQuestionNamesTheForwardAsItsRowDoes() {
         show()
@@ -459,7 +495,7 @@ class RemotesPageTest {
         compose.waitForIdle()
         compose.onNodeWithText("Not open at 127.0.0.1:13000. This port of the phone is already in use.", useUnmergedTree = true).assertExists()
         compose.onNodeWithContentDescription("Try localhost:3000 of Alpha again").performScrollTo().performClick()
-        assertEquals(listOf("a" to kept), host.retried)
+        assertEquals(listOf(Triple("a", "on-a", kept)), host.retried)
 
         compose.onNodeWithTag("forward-restore-13000-row").performScrollTo().assertIsOn().performClick()
         compose.waitForIdle()

@@ -239,15 +239,17 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
     if (draft.open) {
         AddRemoteDialog(add = { label, url, route -> host.addRemote(label, url, route, session?.generation ?: 0) }, onDismiss = { draft.open = false }, saved = host.saved, tailnetState = state, draft = draft)
     }
-    stopping?.let { (forward, label) ->
+    stopping?.let { (asked, label) ->
         // A forward that ended meanwhile, or whose remote was removed, has nothing to stop: no question is asked for it.
         // One that is restored has: it may be between two tunnels (#1421).
-        if (host.canStopForward(forward)) VeloDialog(stopForwardTitle(label), onDismissRequest = { stopping = null },
-            text = stopForwardNote(forward.server?.let(host::savedForwards).orEmpty().any { it.isOf(forward) }), confirmText = "Stop forwarding",
-            destructive = true, tagPrefix = "stop-forward", onConfirm = {
-                stopping = null
-                host.stopForward(forward)
-            })
+        host.forwardNow(asked)?.let { forward ->
+            VeloDialog(stopForwardTitle(label), onDismissRequest = { stopping = null },
+                text = stopForwardNote(forward.server?.let(host::savedForwards).orEmpty().any { it.isOf(forward) }), confirmText = "Stop forwarding",
+                destructive = true, tagPrefix = "stop-forward", onConfirm = {
+                    stopping = null
+                    host.stopForward(forward)
+                })
+        }
     }
     host.saved.firstOrNull { it.id == removingId }?.let { remote ->
         RemoveRemoteDialog(remote, remove = { host.removeRemote(remote.id) }, onDismiss = { removingId = null })
@@ -288,12 +290,13 @@ internal const val REMOTES_SAVED = "remotes-saved"
 /**
  * A forward under its remote (#1421): its address, where it is or why it is not open, a button that tries again when that
  * failed, one that stops an open one through [stop], with the name its question gives it, and the switch that restores it.
- * A sign-in's has no switch, nor has one of a server that did not say which it is.
+ * A sign-in's has no switch, nor has one of a server that nothing can be kept for. Another remote can have the same name:
+ * the buttons and the switch name the address as well then.
  */
 @Composable
 private fun ForwardedPort(row: ForwardRow, remote: Remote, host: SettingsHost, stop: (ForwardInfo, String) -> Unit) {
     val c = VeloTheme.surface
-    val name = "${row.label} of ${remoteName(remote)}"
+    val name = "${row.label} of ${remoteName(remote)}" + if (host.saved.any { it.id != remote.id && remoteName(it) == remoteName(remote) }) " (${remote.url})" else ""
     Row(
         Modifier.groupBleed().fillMaxWidth().heightIn(min = VeloTheme.sizes.row).groupInset().padding(start = VeloTheme.space.s16),
         verticalAlignment = Alignment.CenterVertically,
@@ -302,7 +305,7 @@ private fun ForwardedPort(row: ForwardRow, remote: Remote, host: SettingsHost, s
             Text(row.label, style = VeloTheme.type.body, color = c.text)
             Text(row.detail, style = VeloTheme.type.caption, color = c.secondary)
         }
-        if (row.retry && row.saved != null) RowIconButton(Icons.Default.Refresh, "Try $name again", { host.retryForward(remote, row.saved) })
+        if (row.retry && row.saved != null && row.server != null) RowIconButton(Icons.Default.Refresh, "Try $name again", { host.retryForward(remote, row.server, row.saved) })
         if (row.running != null) RowIconButton(Icons.Default.Close, "Stop forwarding $name", { stop(row.running, name) })
     }
     if (row.saved != null && row.server != null) Box(Modifier.padding(start = VeloTheme.space.s16)) {

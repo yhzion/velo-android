@@ -124,9 +124,11 @@ class HostStore(private val prefs: SharedPreferences) {
         val before = saved.firstOrNull { it.id == id && it.hostId != hostId } ?: return
         val next = saved.map { if (it.id == id) it.copy(hostId = hostId) else it }
         val edit = prefs.edit().putString(REMOTES, json.encodeToString(remoteList, next))
-        if (hostId.isEmpty()) edit.putString(LAST_SERVER + id, before.hostId)
-        else edit.remove(LAST_SERVER + id).forgetForwards(lastServer(before), next)
-        edit.apply()
+        if (hostId.isEmpty()) return edit.putString(LAST_SERVER + id, before.hostId).apply()
+        val server = lastServer(before)
+        edit.remove(LAST_SERVER + id).forgetForwards(server, next)
+        // Written before this returns, as in [removeRemote], when forwards may go: the address can reach their server again (#1421).
+        if (server == hostId || savedForwards.of(server).isEmpty()) edit.apply() else if (!edit.commit()) savedForwards.unwritten()
     }
 
     /** The server [remote]'s address reached last, also while it is asked again which one that is ([setRemoteHostId]); "" when none ever said. */

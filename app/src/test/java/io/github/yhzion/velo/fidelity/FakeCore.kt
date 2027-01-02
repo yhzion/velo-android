@@ -19,6 +19,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -194,17 +195,22 @@ class ShadowVeloCore {
         /** Each ticket of a restore a core was told to allow, or no more, since a test last cleared it. */
         val forwardsRestorable = CopyOnWriteArrayList<Pair<Long, Boolean>>()
 
+        /** The tickets each core ever allowed: as the real one does, it refuses a restore under any other. */
+        private val allowedRestores = CopyOnWriteArraySet<Pair<Long, Long>>()
+
         /** What `forwardRestore` answers for the phone's port; null is a forward that failed. A test that sets it clears it. */
         @Volatile
         var restoreAnswer: ((Int) -> String?)? = null
 
         @JvmStatic @Implementation fun forwardRestore(core: Long, ticket: Long, server: String, rexHost: String, host: String, port: Int, localPort: Int): String? {
             forwardsRestored += RestoreAsked(server, rexHost, "$host:$port", localPort)
+            if (core to ticket !in allowedRestores) return """{"status":"error","code":"Canceled"}"""
             return restoreAnswer?.invoke(localPort)
         }
 
         @JvmStatic @Implementation fun forwardRestorable(core: Long, ticket: Long, on: Boolean) {
             forwardsRestorable += ticket to on
+            if (on) allowedRestores += core to ticket
         }
 
         /** How many times a core swept the tunnels its client left, since a test last cleared it. */

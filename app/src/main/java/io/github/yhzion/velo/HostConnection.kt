@@ -1180,7 +1180,7 @@ open class HostConnection(
     /** Why the saved [forward] could not be made on this connection; null when it runs or was not tried. */
     internal fun restoreFailure(forward: SavedForward): ForwardAnswer? = restorer.failure(forward)
 
-    internal fun retryForward(forward: SavedForward) = restorer.retry(forward)
+    internal fun retryForward(server: String, forward: SavedForward) = restorer.retry(server, forward)
 
     /** Once this link's sweep was answered and its server said what it is. A tunnel needs a session to be in. */
     private fun restoreForwards() = restorer.update(
@@ -1373,14 +1373,18 @@ open class HostConnection(
         forwardWork("forward-close", Unit, { VeloCore.forwardClose(core, block) }) {}
     }
 
+    /** What [forward] is now on this connection ([ForwardInfo.isNow]); null when it is open here no more. */
+    internal fun forwardNow(forward: ForwardInfo): ForwardInfo? = state.forwards.firstOrNull { it.isNow(forward) }
+
     /**
-     * The person stops [forward]: it ends, and is not restored any more (#1421). The one that runs for it now ends, which
-     * can have another tunnel than the one that was asked about: a port that was stopped never comes back.
+     * The person stops [forward]: it ends, and is not restored any more (#1421). What it is now counts: since the person was
+     * asked it can have got another tunnel, or its server can have said which one it is. A port that was stopped never comes back.
      */
     fun stopForward(forward: ForwardInfo) {
         if (destroyed) return
-        env.store.savedForwards.forget(forward)
-        closeForward(state.forwards.firstOrNull { it.isNow(forward) }?.block ?: forward.block)
+        val now = forwardNow(forward) ?: forward
+        env.store.savedForwards.forget(now)
+        closeForward(now.block)
     }
 
     /** Ends the running download, if any. Main thread. */

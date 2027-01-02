@@ -88,7 +88,7 @@ class ForwardRestorerTest {
         }
         update(true, emptyList())
         exhaust()
-        restorer.retry(web)
+        restorer.retry("host-a", web)
         assertNull(restorer.failure(web))
         exhaust()
         update(false, emptyList())
@@ -126,22 +126,53 @@ class ForwardRestorerTest {
     /** The state that lists one was lost: the whole state is asked for. One that it does not list either is lost itself, and not made forever. */
     @Test fun oneThatIsMadeAndNeverListedIsNotMadeForever() {
         update(true, emptyList())
-        for (n in 1..10) {
-            if (asked.size == n) {
-                answer(made("block:$n"))
-                assertEquals(n, refreshed)
-                assertEquals("it is not made twice before that state", n, asked.size)
-                assertEquals(1, restorer.making(emptyList()))
-            }
+        for (n in 1..4) {
+            answer(made("block:$n"))
+            assertEquals(n, refreshed)
             update(true, emptyList())
+            assertEquals("nothing but its time makes it again", n, asked.size)
+            if (n == 4) break
+            assertEquals(1, restorer.making(emptyList()))
+            assertNull(restorer.failure(web))
+            runDue()
         }
         assertEquals(4, asked.size)
         assertEquals("gone", restorer.failure(web)?.code)
         assertEquals(0, restorer.making(emptyList()))
-        // The core can have it all the same: given up, it ends.
+        // The core can have it all the same, also with no connection: given up, it ends.
+        update(false, emptyList())
         saved = emptyList()
         restorer.forget("host-a", web)
         assertEquals(listOf("block:4"), closed)
+    }
+
+    /** Made just before its connection ended, and still wanted (#1421): it stays, and ends once it is given up before a state lists it. */
+    @Test fun oneMadeAsItsConnectionEndedStaysUntilItIsGivenUp() {
+        for (listed in listOf(false, true)) {
+            saved = listOf(web)
+            closed.clear()
+            update(true, emptyList())
+            update(false, emptyList())
+            answer(made("block:late"))
+            assertEquals(emptyList<String>(), closed)
+            if (listed) update(true, listOf(running.copy(block = "block:late")))
+            saved = emptyList()
+            restorer.forget("host-a", web)
+            assertEquals("the switch alone closes no forward of the list", if (listed) emptyList() else listOf("block:late"), closed)
+            update(false, emptyList())
+        }
+    }
+
+    /** A tap on a row that is out of date by then (#1421): it is for the forward it shows, and ends no other's try. */
+    @Test fun aRetryIsForTheForwardOfItsRowWhileThatIsRestored() {
+        update(true, emptyList())
+        answer(taken)
+        restorer.retry("host-b", web)
+        restorer.retry("host-a", web.copy(port = 3000))
+        assertEquals(1, asked.size)
+        assertEquals(taken, restorer.failure(web))
+        runDue()
+        assertEquals("its own next try stays", 2, asked.size)
     }
 
     /** Another server answers at the address, where the person chose the same port (#1421): each has its own tries. */
@@ -172,6 +203,7 @@ class ForwardRestorerTest {
         restorer.forget("host-a", web)
         answer(made("block:1"))
         assertEquals(emptyList<String>(), closed)
+        assertEquals("nor does it start anything", 0 to 0, refreshed to due.size)
     }
 
     /** Its programs know the phone's port: the same target on another one is not it (#1421). */
@@ -240,7 +272,7 @@ class ForwardRestorerTest {
     @Test fun aTryThatWasDueBeforeThePersonTriedAgainMakesNoSecondOne() {
         update(true, emptyList())
         answer(taken)
-        restorer.retry(web)
+        restorer.retry("host-a", web)
         assertEquals(2, asked.size)
         runDue()
         assertEquals(2, asked.size)

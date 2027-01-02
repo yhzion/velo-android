@@ -87,8 +87,11 @@ internal interface SettingsHost {
     val saved: List<Remote>
     /** The ports of [remote] forwarded to the phone. */
     fun forwards(remote: Remote): List<ForwardInfo>
-    /** Whether there is anything left to stop of [forward]: it is open, by its own tunnel or a later one, or it is restored. */
-    fun canStopForward(forward: ForwardInfo): Boolean
+    /**
+     * What is left to stop of [forward] (#1421): what it is now on the connection that has it, by its own tunnel or a later
+     * one, or the same one while it is restored and not open. Null when nothing is.
+     */
+    fun forwardNow(forward: ForwardInfo): ForwardInfo?
     /** Ends [forward] on whichever connection has it now, and restores it no more (#1421). */
     fun stopForward(forward: ForwardInfo)
     /**
@@ -96,13 +99,14 @@ internal interface SettingsHost {
      * address shares (#855), else the one its address reached last. Null on a connection whose server did not say yet.
      */
     fun forwardsServer(remote: Remote): String?
-    /** The forwards the person chose to restore on [server], open now or not (#1421). */
-    fun savedForwards(server: String): List<SavedForward>
+    /** The forwards the person chose to restore on [server], open now or not (#1421); null when none can be kept, as no saved remote reached it last. */
+    fun savedForwards(server: String): List<SavedForward>?
     /** Why Velo could not open the saved [forward] on the connection [remote] has; null when it did or did not try. */
     fun restoreFailure(remote: Remote, forward: SavedForward): ForwardAnswer?
     /** Restore [forward] on [server] from now on, or with [on] false no more. One that is open stays open. */
     fun saveForward(server: String, forward: SavedForward, on: Boolean)
-    fun retryForward(remote: Remote, forward: SavedForward)
+    /** Try the [forward] that is restored on [server] again now, on the connection [remote] has. */
+    fun retryForward(remote: Remote, server: String, forward: SavedForward)
     /**
      * Saves a remote, with what its Advanced rows hold for an ssh login ([route], #886), in the settings opened as the [opening]th;
      * returns the label of the saved remote that already has [url], else null. A remote saved replaces [addedOffer].
@@ -220,20 +224,20 @@ internal class AppSettingsHost(private val app: AppController, context: Context)
     override val background get() = app.background
     override val saved get() = app.saved
     override fun forwards(remote: Remote) = app.connectionOf(remote)?.state?.forwards.orEmpty()
-    private fun having(forward: ForwardInfo) = app.connections.filter { conn -> conn.state.forwards.any { it.isNow(forward) } }
-    override fun canStopForward(forward: ForwardInfo) = app.store.savedForwards.restores(forward) || having(forward).isNotEmpty()
+    override fun forwardNow(forward: ForwardInfo) =
+        app.connections.firstNotNullOfOrNull { it.forwardNow(forward) } ?: forward.takeIf(app.store.savedForwards::restores)
     override fun stopForward(forward: ForwardInfo) {
         app.store.savedForwards.forget(forward)
-        having(forward).forEach { it.stopForward(forward) }
+        app.connections.filter { it.forwardNow(forward) != null }.forEach { it.stopForward(forward) }
     }
     override fun forwardsServer(remote: Remote): String? {
         val conn = app.connectionOf(remote)?.takeIf { it.connected }
         return (if (conn != null) conn.serverId.orEmpty() else app.store.lastServer(remote)).ifEmpty { null }
     }
-    override fun savedForwards(server: String) = app.store.savedForwards.of(server)
+    override fun savedForwards(server: String) = app.store.savedForwards.run { if (keeps(server)) of(server) else null }
     override fun restoreFailure(remote: Remote, forward: SavedForward) = app.connectionOf(remote)?.restoreFailure(forward)
     override fun saveForward(server: String, forward: SavedForward, on: Boolean) = app.store.savedForwards.set(server, forward, on)
-    override fun retryForward(remote: Remote, forward: SavedForward) { app.connectionOf(remote)?.retryForward(forward) }
+    override fun retryForward(remote: Remote, server: String, forward: SavedForward) { app.connectionOf(remote)?.retryForward(server, forward) }
     override fun addRemote(label: String, url: String, route: SshRouteDraft, opening: Int): String? = app.addRemoteInSettings(label, url, route, opening)
     override val addedOffer get() = app.addedRemoteOffer
     override fun clearAddedOffer() = app.clearAddedRemoteOffer()

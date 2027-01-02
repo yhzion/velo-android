@@ -133,8 +133,8 @@ Handles are opaque `Long`s. Every call returns quickly; work happens on core thr
 | `paneClearSelection(core, block: String)` | Ends the pane's selection: `paneCopy` copies the screen again. |
 | `forwardOpen(core, block: String, host: String, port: Int): String` | Blocking, on an app thread: forwards `host`:`port` of the remote, which a link in the terminal `block` names, to the phone (see "Port forwards"). Answers `{"status":"ok","port":N}` for the phone's `127.0.0.1:N`, or `{"status":"error","code","message"?}` (`too_old` for a server without tunnel blocks, `OtherHost` when the pane runs on another host of the server and Rex made no tunnel there). The port is one of the machine the pane runs on. A forward of the same host and port of the same machine is used again. |
 | `forwardRequested(core, block: String, rexHost: String, host: String, port: Int): String` | `forwardOpen` for a link Rex was asked to open: `block` is the shown pane it goes through, and the port is one of `rexHost`, the server's record of the machine the asking pane runs on, or `""` for the server's own (#1330). |
-| `forwardRestore(core, ticket: Long, server: String, rexHost: String, host: String, port: Int, localPort: Int): String` | Blocking: makes a forward the person chose to restore again (#1421). It names no pane. The phone listens on `localPort` or not at all: `port_taken` when that port is in use, `other_port` when the same forward runs on another port of the phone. The link must be to the server whose `host_id` is `server`, else `NotConnected`. `ticket` must be allowed (`forwardRestorable`), else `Canceled`; it is used up. Answers as `forwardOpen`, with the new tunnel's `block`, after the state that lists the forward; one that runs there already is answered without it. |
-| `forwardRestorable(core, ticket: Long, on: Boolean)` | Allows the one `forwardRestore` that has `ticket`, on the link there is now, or no more. The app gives each try a new number, so taking one back leaves every other try as it is. A link that ends takes back all of them. One that waits for the server's answer when its ticket is taken back ends at once as `Canceled`: it relays nothing and gives the phone's port back. The tunnel the server made for it is closed once the server says that it is still this client's. |
+| `forwardRestore(core, ticket: Long, server: String, rexHost: String, host: String, port: Int, localPort: Int): String` | Blocking: makes a forward the person chose to restore again (#1421). It names no pane. The phone listens on `localPort` or not at all: `port_taken` when that port is in use, `other_port` when the same forward runs on another port of the phone. The link must be to the server whose `host_id` is `server`, else `NotConnected`. `ticket` must be allowed (`forwardRestorable`), else `Canceled`; it is used up. Answers as `forwardOpen`, with the new tunnel's `block`, after the state that lists the forward; one that runs there already is answered without it. One that is left of another server takes no part: it gives its place to the new one. |
+| `forwardRestorable(core, ticket: Long, on: Boolean)` | Allows the one `forwardRestore` that has `ticket`, on the link there is now, or no more. It allows none before `forwardSweep` was answered on that link. The app gives each try a new number, so taking one back leaves every other try as it is. A link that ends takes back all of them. One that waits for the server's answer when its ticket is taken back ends at once as `Canceled`: it relays nothing and gives the phone's port back. A tunnel the server makes for it after that is closed once the server lists it as still this client's, and one that another client may have taken is left to the next sweep. |
 | `forwardClose(core, block: String)` | Blocking: ends the forward of the tunnel block `block`, its connections, and the block. |
 | `forwardSweep(core): Boolean` | Blocking: closes the tunnel blocks in the sessions whose `last_owner` is this client and that are no forward of this core: the forwards of an app that was stopped. False when the core could not look. |
 
@@ -300,18 +300,17 @@ leaves them, and `forwardSweep`, which the app runs once on each link,
 closes them when the client comes back with its reconnect token.
 
 Each forward in the state names the server it is of (`server`), by the `host_id` that server reports, as soon as the
-server of the link it was made on said it. Another server can answer at the same address on a later link. Until the new
-link's server said which one it is, a connection to the phone's port waits and nothing is asked for it. The forwards of
-another server then end without a request about their blocks (`Core.noteForwardsServer`). A forward of a server that
-never said its `host_id` stays as it is.
+server of the link it was made on said it. Another server can answer at the same address on a later link. The forwards
+of the last one stay listed by the name of their own server, and say that they stopped working (`gone`) once the new one
+refuses a stream of theirs: it has no such block. A forward of a server that never said its `host_id` names none.
 
 A forward ends with the process. The person can turn on **Restore automatically** for it (#1421): it ends all the
 same, and the app makes a new one on the same port of the phone when it can. `core/SavedForwards.kt` keeps its machine,
 host, port and phone port for the server the forward names, not for an address. So whichever saved address reaches the
-server finds it, and another server that answers at the address does not. A forward that names no server cannot be kept.
-One port of the phone is kept for one forward of a server: the one chosen last. The list goes when the server is no more
-the last one that any saved remote reached. **Connect** after **Disconnect** asks an address again which server it
-reaches, so `HostStore` keeps the last one apart (`lastServer:<id>`) until an answer comes.
+server finds it, and another server that answers at the address does not. A forward that names no server cannot be kept,
+nor can one whose server is no more the last one that any saved remote reached: the list goes then. One port of the
+phone is kept for one forward of a server: the one chosen last. **Connect** after **Disconnect** asks an address again
+which server it reaches, so `HostStore` keeps the last one apart (`lastServer:<id>`) until an answer comes.
 
 `ForwardRestorer` asks for it with `forwardRestore` when a link's own sweep was answered, the server said its `host_id`
 and it has a session, and when the state says that the forward's block is `gone`. The core learns that only from a
@@ -321,10 +320,10 @@ running starts the count again. The tunnel goes in the selected session, or in t
 background service stays while a forward is being made again, and its line says so while none is open.
 
 Stopping a forward or turning its switch off forgets it on the server it names, in whichever address's row, and also
-when that address is disconnected or reaches another server by then. Every connection to that server hears of it before
-the change is written: a try that waits is dropped, and the ticket of one on its way is taken back. The change is
-written before the tap is done, and the person is told when it could not be. A sign-in's temporary forward is never
-kept.
+when that address is disconnected or reaches another server by then. A server that says which one it is only after the
+person was asked counts as well (`ForwardInfo.isNow`). Every connection to that server hears of it before the change is
+written: a try that waits is dropped, and the ticket of one on its way is taken back. The change is written before the
+tap is done, and the person is told when it could not be. A sign-in's temporary forward is never kept.
 
 ## Terminal size
 

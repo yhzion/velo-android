@@ -197,7 +197,7 @@ internal fun forwardDetail(forward: ForwardInfo): String {
 
 /**
  * One forward as a remote's list in Settings shows it (#1421): [running], the one the core holds, or a [saved] one that is
- * not open now. [saved] is what the switch keeps of it on [server], the server it is of; null when nothing can be kept.
+ * not open now. [saved] is what the switch keeps of it on [server], the server it is of; null when nothing can be kept for that.
  * [restores] says whether it is restored, and [retry] whether the row offers to try that again.
  */
 internal data class ForwardRow(
@@ -207,18 +207,20 @@ internal data class ForwardRow(
 /**
  * The rows of a remote's [forwards], and of the forwards that [saved] has of its [server] and that none of them is, with why
  * one could not be made ([failure]). An open one is a matter of the server it is of, whatever the remote's address reaches now.
+ * [saved] is null for a server that nothing can be kept for.
  */
 internal fun forwardRows(
-    forwards: List<ForwardInfo>, server: String?, saved: (String) -> List<SavedForward>, failure: (SavedForward) -> ForwardAnswer?,
+    forwards: List<ForwardInfo>, server: String?, saved: (String) -> List<SavedForward>?, failure: (SavedForward) -> ForwardAnswer?,
 ): List<ForwardRow> {
     val waiting = server?.let(saved).orEmpty().filter { kept -> forwards.none { it.server == server && kept.isOf(it) } }
     val listed = forwards + waiting.map { it.listed() }
     val running = forwards.map { forward ->
-        val kept = forward.toSaved()
-        val restores = kept != null && kept in saved(forward.server!!)
+        val there = forward.server?.let(saved)
+        val kept = if (there == null) null else forward.toSaved()
+        val restores = kept != null && kept in there.orEmpty()
         ForwardRow(
             forwardLabel(forward, listed), forwardDetail(forward), forward, forward.server, kept,
-            restores, retry = restores && forward.gone && failure(kept) != null,
+            restores, retry = restores && forward.gone && kept?.let(failure) != null,
         )
     }
     return running + waiting.map { kept ->

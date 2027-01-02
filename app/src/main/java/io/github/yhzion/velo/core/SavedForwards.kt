@@ -72,6 +72,9 @@ class SavedForwards(private val store: HostStore) {
         return decode(text).also { readByServer[server] = text to it }
     }
 
+    /** Whether forwards can be kept for [server]: a saved remote reached it last. */
+    fun keeps(server: String): Boolean = store.remotes().any { store.lastServer(it) == server }
+
     /** Whether [forward] is restored on its server. */
     fun restores(forward: ForwardInfo): Boolean = forward.toSaved() in of(forward.server)
 
@@ -85,7 +88,7 @@ class SavedForwards(private val store: HostStore) {
      * It is written before this returns: a port the person stopped must not come back after the app is killed right then.
      */
     fun set(server: String?, forward: SavedForward, on: Boolean) {
-        if (server.isNullOrEmpty() || (on && store.remotes().none { store.lastServer(it) == server })) return
+        if (server.isNullOrEmpty() || (on && !keeps(server))) return
         val current = of(server)
         val next = if (on) current.filterNot(forward::excludes) + forward else current - forward
         val changes = next != current

@@ -129,6 +129,9 @@ class LocalForwardsTest {
         val rows = forwardRows(listOf(open), "host-b", { if (it == "host-b") listOf(saved) else emptyList() }) { null }
         assertEquals(listOf("host-a" to false, "host-b" to true), rows.map { it.server to it.restores })
         assertEquals(listOf(open, null), rows.map { it.running })
+        // No remote reaches its server any more: nothing can be kept for that one.
+        val left = forwardRows(listOf(open), "host-b", { if (it == "host-b") listOf(saved) else null }) { null }
+        assertEquals(listOf(null, saved), left.map { it.saved })
     }
 
     @Test

@@ -170,6 +170,27 @@ class SavedForwardsTest {
         assertEquals("the person chooses again", emptyList<SavedForward>(), store.savedForwards.of(laptop))
     }
 
+    /** The app is killed right after another server answered (#1421): the address can reach the last one again, which must open nothing. */
+    @Test fun whatLeavesWithAnotherServerIsWrittenAtOnceAndSaidWhenItCannotBe() {
+        var said = 0
+        store.savedForwards.unwritten = { said++ }
+        store.savedForwards.set(laptop, web, true)
+        store.setRemoteHostId(lab, "host-new-laptop")
+        prefs.crash()
+        val next = HostStore(prefs)
+        assertEquals(emptyList<SavedForward>(), next.savedForwards.of(laptop))
+        assertEquals("host-new-laptop", next.lastServer(next.findRemote(lab)!!))
+        assertEquals(0, said)
+        prefs.commitsFail = true
+        store.setRemoteHostId(lab, laptop)
+        assertEquals("nothing was kept for the one that left", 0, said)
+        prefs.commitsFail = false
+        store.savedForwards.set(laptop, web, true)
+        prefs.commitsFail = true
+        store.setRemoteHostId(lab, "host-new-laptop")
+        assertEquals(1, said)
+    }
+
     @Test fun textThatIsNoListRestoresNothing() {
         for (text in listOf("{broken", """[{"host":"localhost","port":5173}]""", """[{"host":"localhost","port":1,"localPort":1,"callbackHost":"127.0.0.1"}]""")) {
             store.saveSavedForwardsText(studio, text)
@@ -197,5 +218,8 @@ class SavedForwardsTest {
         val others = listOf(again.copy(server = laptop), again.copy(localPort = 5173), again.copy(rexHost = "host:b"), again.copy(callbackHost = "127.0.0.1"))
         assertEquals(others.map { false }, others.map { it.isNow(asked) })
         assertEquals("no server says that they are the same", false, again.copy(server = null).isNow(asked.copy(server = null)))
+        // Its own tunnel, whose server said since then which one it is. A block of another server can have the same id.
+        assertEquals(true, asked.isNow(asked.copy(server = null)))
+        assertEquals(listOf(false, false), listOf(asked.copy(server = laptop), asked.copy(port = 3000)).map { it.isNow(asked) })
     }
 }
