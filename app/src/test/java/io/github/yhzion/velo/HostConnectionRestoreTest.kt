@@ -259,6 +259,19 @@ class HostConnectionRestoreTest {
         }
     }
 
+    /** A remote whose panes are not shown is parked (#1421): its forwards come back as those of the shown one do. */
+    @Test fun aParkedConnectionRestoresAForwardWhoseTunnelIsGone() {
+        store().savedForwards.set(studio, web, true)
+        val app = Process()
+        app.conn.park()
+        app.show(state(running))
+        app.run("forward-sweep")
+        assertEquals(emptyList<String>(), app.waiting)
+        app.show(state(running.copy(gone = true)))
+        app.run("forward-restore")
+        assertEquals(listOf(ask), asked)
+    }
+
     /** Its last session closes and the next one opens on the same connection (#1421): the tries go on where they were. */
     @Test fun theTriesGoOnWhereTheyWereWhenAServerHasASessionAgain() {
         store().savedForwards.set(studio, web, true)
