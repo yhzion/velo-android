@@ -129,7 +129,7 @@ internal fun forwardQuestionText(
 ): String =
     "${cutForQuestion(link.url)}\n\n${forwardQuestionSource(remote, asked, source)} To open it, Velo forwards port ${link.port} of ${machineName(remote, rexHost)} to this phone. " +
         "While the forward is open, apps on this phone can reach that port of ${if (rexHost == null) remote else "that machine"}. " +
-        "It stays open while Velo runs, until you stop it in Settings › Remote Hosts. There you can also have it restored automatically."
+        "It ends when you stop it in Settings › Remote Hosts, or when Velo ends."
 
 /**
  * The machine a question about a pane of the remote named [remote] means: the remote's own, or with [rexHost]

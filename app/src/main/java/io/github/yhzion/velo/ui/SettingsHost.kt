@@ -216,15 +216,17 @@ internal class AppSettingsHost(private val app: AppController, context: Context)
     override val saved get() = app.saved
     override fun forwards(remote: Remote) = app.connectionOf(remote)?.state?.forwards.orEmpty()
     override fun stopForward(remote: Remote, forward: ForwardInfo) { app.connectionOf(remote)?.stopForward(forward) }
-    /** The server [remote] reaches: what it says on a live connection, which an extra address shares (#855), else what it said last. */
-    private fun serverOf(remote: Remote): String? =
-        (app.connectionOf(remote)?.takeIf { it.connected }?.let { it.serverId.orEmpty() } ?: remote.hostId).ifEmpty { null }
+    /**
+     * The server whose forwards the row of [remote] shows: what it says on a live connection, which an extra address shares
+     * (#855), else the one its address reached last. Null on a connection whose server did not say yet.
+     */
+    private fun serverOf(remote: Remote): String? {
+        val conn = app.connectionOf(remote)?.takeIf { it.connected }
+        return (if (conn != null) conn.serverId.orEmpty() else app.store.lastServer(remote)).ifEmpty { null }
+    }
     override fun savedForwards(remote: Remote) = serverOf(remote)?.let(app.store.savedForwards::of)
     override fun restoreFailure(remote: Remote, forward: SavedForward) = app.connectionOf(remote)?.restoreFailure(forward)
-    override fun saveForward(remote: Remote, forward: SavedForward, on: Boolean) {
-        app.store.savedForwards.set(serverOf(remote), forward, on)
-        app.connectionOf(remote)?.forwardSaved(forward)
-    }
+    override fun saveForward(remote: Remote, forward: SavedForward, on: Boolean) = app.store.savedForwards.set(serverOf(remote), forward, on)
     override fun retryForward(remote: Remote, forward: SavedForward) { app.connectionOf(remote)?.retryForward(forward) }
     override fun addRemote(label: String, url: String, route: SshRouteDraft, opening: Int): String? = app.addRemoteInSettings(label, url, route, opening)
     override val addedOffer get() = app.addedRemoteOffer

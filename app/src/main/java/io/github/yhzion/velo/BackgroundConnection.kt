@@ -100,12 +100,13 @@ internal class BackgroundConnection(private val context: Context) {
     fun unrestrictedSettings() = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
 
     /**
-     * Start or stop the service: it runs while [enabled] or the phone forwards ports ([forwards]),
-     * no activity is on screen ([foreground] false) and [remotes] are connected. Starting happens
-     * as the app leaves the screen, while Android still lets it start a foreground service.
+     * Start or stop the service: it runs while [enabled] or the phone forwards ports ([forwards]) or
+     * opens some again ([restoring]), no activity is on screen ([foreground] false) and [remotes] are
+     * connected. Starting happens as the app leaves the screen, while Android still lets it start a
+     * foreground service.
      */
-    fun update(enabled: Boolean, foreground: Boolean, remotes: Int, forwards: Int = 0) {
-        val wanted = wanted(enabled, foreground, remotes, forwards)
+    fun update(enabled: Boolean, foreground: Boolean, remotes: Int, forwards: Int = 0, restoring: Int = 0) {
+        val wanted = wanted(enabled, foreground, remotes, forwards + restoring)
         BackgroundConnectionService.wanted = wanted
         if (!wanted) {
             // Even when this controller thinks nothing runs: a start it lost track of (a later
@@ -115,7 +116,7 @@ internal class BackgroundConnection(private val context: Context) {
             shownText = null
             return
         }
-        val text = statusText(remotes, forwards)
+        val text = statusText(remotes, forwards, restoring)
         if (running && text == shownText) return
         try {
             context.startForegroundService(Intent(context, BackgroundConnectionService::class.java).putExtra(BackgroundConnectionService.EXTRA_TEXT, text))
@@ -133,9 +134,11 @@ internal class BackgroundConnection(private val context: Context) {
         internal fun wanted(enabled: Boolean, foreground: Boolean, remotes: Int, forwards: Int = 0) =
             (enabled || forwards > 0) && !foreground && remotes > 0
 
-        internal fun statusText(remotes: Int, forwards: Int = 0) = when {
+        internal fun statusText(remotes: Int, forwards: Int = 0, restoring: Int = 0) = when {
             forwards == 1 -> "Forwarding 1 port to this phone"
             forwards > 1 -> "Forwarding $forwards ports to this phone"
+            restoring == 1 -> "Opening a forwarded port again"
+            restoring > 1 -> "Opening $restoring forwarded ports again"
             remotes == 1 -> "Connected to 1 remote · notifications stay on"
             else -> "Connected to $remotes remotes · notifications stay on"
         }

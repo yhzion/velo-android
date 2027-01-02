@@ -440,7 +440,7 @@ These are Android `SharedPreferences` names, not search tags or core setting nam
 | Notifications › Program activity › Alert types | `hiddenActivityStatuses`, `mutedActivityStatuses`, `terminalNotice`, `terminalSound`, `activitySound.<PaneAlertKind>` (Blocked, Done, Error, Working or Terminal) |
 | Pane alert state | `paneSubscriptions`, `activityRoutes` |
 | Remote Hosts › This device › Tailscale | `tailnet`, `tailnetSendLogs`, `tailnetName`, `deviceIcon`, `tailnetRan`, `tailnetControlUrl`, `tailnetControlLocked` (initially inherited from `tailnetRan`), `tailnetMagicDnsSuffix`, `tailnetJoined` |
-| Remote Hosts › Saved | `remotes`, `active`, `openLinks:<id>`, `tabStarts:<id>`, `sshRoute:<login>`, `savedForwards:<host_id>` |
+| Remote Hosts › Saved | `remotes`, `active`, `openLinks:<id>`, `tabStarts:<id>`, `lastServer:<id>`, `sshRoute:<login>`, `savedForwards:<host_id>` |
 | Remote Hosts › Permissions | `programCopy`, `offerSpeaker`, `offerMicrophone` |
 | Connection and activity state | `pairingRemoteId`, `token:<host>`, `session:<host>`, `activityRead:<host>`, `manualUnread:<host>`, `mutedTabs:<host>` |
 | Debug only | `debugFencePrefix` |
@@ -457,7 +457,7 @@ These are Android `SharedPreferences` names, not search tags or core setting nam
 
 ## Settings migration table (#1068)
 
-The first column records the former paths at `91ef9b10`, checked again at `0ae1b91f`. The second column gives the current locations. [SettingsCatalog](../app/src/main/java/io/github/yhzion/velo/ui/SettingsSearch.kt) and [SettingsSearchReachTest.expected](../app/src/test/java/io/github/yhzion/velo/ui/SettingsSearchReachTest.kt) agree on 88 direct entries and 14 generated alerts. Four program kinds contribute three entries each. Terminal notifications uses its notification switch as the title result, so it contributes two.
+The first column records the former paths at `91ef9b10`, checked again at `0ae1b91f`. The second column gives the current locations. [SettingsCatalog](../app/src/main/java/io/github/yhzion/velo/ui/SettingsSearch.kt) and [SettingsSearchReachTest.expected](../app/src/test/java/io/github/yhzion/velo/ui/SettingsSearchReachTest.kt) agree on 89 direct entries and 14 generated alerts. Four program kinds contribute three entries each. Terminal notifications uses its notification switch as the title result, so it contributes two.
 
 - **Baseline (93)** includes Appearance 19, Workspace 8, Keyboard 20, Notifications 20, Remotes 18 and About 8.
 - **Current catalog (103)** includes Interface 17, Terminal 15, Keyboard 21, Notifications 20, Remote Hosts 21 and General 9.

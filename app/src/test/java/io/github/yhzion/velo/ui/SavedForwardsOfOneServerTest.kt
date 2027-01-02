@@ -4,11 +4,13 @@ import android.app.Application
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
+import io.github.yhzion.velo.BackgroundConnectionService
 import io.github.yhzion.velo.appWithOneRemote
 import io.github.yhzion.velo.awaitFirstDial
 import io.github.yhzion.velo.core.ForwardInfo
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.SavedForward
+import io.github.yhzion.velo.core.SessionInfo
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.fidelity.CorePackage
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
@@ -17,6 +19,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,13 +39,26 @@ class SavedForwardsOfOneServerTest {
 
     @Before fun start() { app = appWithOneRemote(context).first }
 
-    @After fun stop() { app.destroy() }
+    @After fun stop() {
+        app.destroy()
+        ShadowVeloCore.restoreAnswer = null
+    }
 
-    private fun connect(remote: Remote, server: String?) {
+    private fun connect(remote: Remote, server: String?, state: UiState = UiState(forwards = listOf(web))) {
         val conn = checkNotNull(app.connectionOf(remote))
         awaitFirstDial(conn)
-        conn.publish(UiState(status = "connected", server = "studio", serverHostId = server, forwards = listOf(web)))
+        conn.publish(state.copy(status = "connected", server = "studio", serverHostId = server))
         shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    /** Waits for what a worker's answer brings to the main thread. */
+    private fun await(what: () -> Boolean) {
+        val until = System.currentTimeMillis() + 5_000
+        while (!what() && System.currentTimeMillis() < until) {
+            Thread.sleep(5)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertTrue(what())
     }
 
     private fun lists() = app.saved.map(host::savedForwards)
@@ -78,6 +94,32 @@ class SavedForwardsOfOneServerTest {
         host.stopForward(app.saved.single(), web)
         assertEquals(listOf(emptyList<SavedForward>()), lists())
         assertNull(app.store.savedForwardsText("host-1"))
+    }
+
+    /** An address the person disconnected still shows the server's list, and what is given up there is given up for all (#1421). */
+    @Test fun theRowOfADisconnectedAddressChangesTheSameList() {
+        app.addRemote("Garage", "https://garage.example.com")
+        app.saved.forEach { connect(it, "host-1") }
+        host.saveForward(app.saved.first(), kept, on = true)
+        host.disconnectRemote(app.saved.last().id)
+        assertNull(app.connectionOf(app.saved.last()))
+        assertEquals(listOf(listOf(kept), listOf(kept)), lists())
+        host.saveForward(app.saved.last(), kept, on = false)
+        assertEquals(listOf(emptyList<SavedForward>(), emptyList()), lists())
+    }
+
+    /** What the connection knows reaches the row and the background line, and the row's button reaches the connection (#1421). */
+    @Test fun aRowSaysWhyItsForwardIsNotOpenAndTriesItAgain() {
+        val row = app.saved.single()
+        ShadowVeloCore.restoreAnswer = { """{"status":"error","code":"port_taken"}""" }
+        connect(row, "host-1", UiState(sessions = listOf(SessionInfo("session:a"))))
+        host.saveForward(row, kept, on = true)
+        await { host.restoreFailure(row, kept)?.code == "port_taken" }
+        val lines = generateSequence { shadowOf(context).nextStartedService }.map { it.getStringExtra(BackgroundConnectionService.EXTRA_TEXT) }
+        assertEquals("Opening a forwarded port again", lines.last())
+        ShadowVeloCore.forwardsRestored.clear()
+        host.retryForward(row, kept)
+        await { ShadowVeloCore.forwardsRestored.size == 1 }
     }
 
     @Test fun aConnectedServerThatHasNotSaidWhatItIsOffersNone() {

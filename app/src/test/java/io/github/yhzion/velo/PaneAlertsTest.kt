@@ -309,6 +309,10 @@ class PaneAlertsTest {
         assertFalse(BackgroundConnection.wanted(enabled = false, foreground = true, remotes = 1, forwards = 1))
         assertEquals("Forwarding 1 port to this phone", BackgroundConnection.statusText(1, forwards = 1))
         assertEquals("Forwarding 2 ports to this phone", BackgroundConnection.statusText(1, forwards = 2))
+        // One that is being opened again is not open (#1421).
+        assertEquals("Opening a forwarded port again", BackgroundConnection.statusText(1, restoring = 1))
+        assertEquals("Opening 2 forwarded ports again", BackgroundConnection.statusText(1, restoring = 2))
+        assertEquals("Forwarding 1 port to this phone", BackgroundConnection.statusText(1, forwards = 1, restoring = 1))
     }
 
     @Test fun aSeenPaneFindsEveryTokenItsNotificationsCarryAndNoOtherPanes() {

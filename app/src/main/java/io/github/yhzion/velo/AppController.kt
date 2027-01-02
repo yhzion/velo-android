@@ -9,6 +9,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings.Global
 import android.util.Log
+import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -148,7 +149,10 @@ class AppController(
     init {
         railShake.askSensor { shakeSensor = it }
     }
-    val store = HostStore(prefs).also { it.migrate() }
+    val store = HostStore(prefs).also {
+        it.migrate()
+        it.savedForwards.unwritten = { Toast.makeText(context, "Couldn’t save the change to the ports Velo restores", Toast.LENGTH_LONG).show() }
+    }
     init {
         // The rankings the removed dials learned (#422) stay on no phone.
         context.deleteSharedPreferences("next-actions")
@@ -266,7 +270,7 @@ class AppController(
 
     /** Keep the process, and the connections, alive while the app is off screen ([BackgroundConnection]). */
     internal fun updateBackground() =
-        background.update(settings.stayConnected, resumedActivities > 0, remotes.all.size, remotes.all.sumOf { it.forwardsHeld })
+        background.update(settings.stayConnected, resumedActivities > 0, remotes.all.size, remotes.all.sumOf { it.state.forwards.size }, remotes.all.sumOf { it.forwardsRestoring })
     init {
         rasterizer.font = settings.font
         rasterizer.setStyleFaces(settings.styleFaces)

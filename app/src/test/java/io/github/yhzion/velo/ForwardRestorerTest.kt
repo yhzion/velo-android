@@ -9,23 +9,31 @@ import org.junit.Test
 
 /** When a forward the person chose to restore is made again, how often, and when it is given up (#1421). */
 class ForwardRestorerTest {
+    private class Ask(val ticket: Long, val forward: SavedForward, val done: (ForwardAnswer) -> Unit)
+
     private val web = SavedForward("localhost", 5173, 5173)
     private val running = ForwardInfo("block:1", "localhost", 5173, 5173)
     private var saved = listOf(web)
     private var time = 0L
-    private val asked = mutableListOf<Pair<SavedForward, (ForwardAnswer) -> Unit>>()
-    private val canceled = mutableListOf<SavedForward>()
+    private val asked = mutableListOf<Ask>()
+    private val canceled = mutableListOf<Long>()
     private val closed = mutableListOf<String>()
     private val due = mutableListOf<Pair<Long, () -> Unit>>()
     private val restorer = ForwardRestorer(
-        saved = { saved }, make = { forward, done -> asked += forward to done }, cancel = { canceled += it }, close = { closed += it },
+        saved = { saved }, make = { ticket, forward, done -> asked += Ask(ticket, forward, done) }, cancel = { canceled += it }, close = { closed += it },
         later = { ms, work -> due += ms to work }, now = { time }, changed = {},
     )
 
     private val taken = ForwardAnswer(code = "port_taken", message = "This port of the phone is already in use.")
     private fun made(block: String) = ForwardAnswer(status = "ok", port = 5173, block = block)
-    private fun answer(answer: ForwardAnswer) = asked.last().second(answer)
+    private fun answer(answer: ForwardAnswer) = asked.last().done(answer)
     private fun runDue() = due.removeAt(0).second()
+
+    /** The core lists a forward it made before it answers. */
+    private fun makeIt(block: String) {
+        restorer.update(true, listOf(running.copy(block = block)))
+        answer(made(block))
+    }
 
     @Test fun nothingIsMadeBeforeTheConnectionIsOpenOrForAForwardThatRuns() {
         restorer.update(false, emptyList())
@@ -39,22 +47,19 @@ class ForwardRestorerTest {
         restorer.update(true, listOf(running))
         restorer.update(true, listOf(running.copy(gone = true)))
         restorer.update(true, emptyList())
-        assertEquals("only the one chosen is", saved, asked.map { it.first })
+        assertEquals("only the one chosen is", saved, asked.map { it.forward })
     }
 
     @Test fun anOpenConnectionMakesItOnceAndAgainOnTheNextConnection() {
         restorer.update(true, emptyList())
         restorer.update(true, emptyList())
-        assertEquals("one is on its way", listOf(web), asked.map { it.first })
-        answer(made("block:1"))
-        // A state from before it was made can still arrive after the answer.
-        restorer.update(true, emptyList())
-        assertEquals("it is made, and not yet listed", 1, asked.size)
+        assertEquals("one is on its way", listOf(web), asked.map { it.forward })
+        makeIt("block:1")
         restorer.update(true, listOf(running))
         assertEquals(1, asked.size)
         restorer.update(false, emptyList())
         restorer.update(true, emptyList())
-        assertEquals(2, asked.size)
+        assertEquals("each try has a ticket of its own", listOf(1L, 2L), asked.map { it.ticket })
     }
 
     @Test fun oneThatCannotBeMadeIsTriedFourTimesAndThenOnlyByThePersonOrTheNextConnection() {
@@ -97,7 +102,7 @@ class ForwardRestorerTest {
             restorer.update(true, listOf(running.copy(block = "block:$n", gone = true)))
             if (asked.size == n) {
                 assertNull(restorer.failure(web))
-                answer(made("block:${n + 1}"))
+                makeIt("block:${n + 1}")
             }
         }
         assertEquals(4, asked.size)
@@ -113,10 +118,19 @@ class ForwardRestorerTest {
         assertEquals(5, asked.size)
     }
 
+    /** One that is made and that no state lists offers another try instead of a wait without an end. */
+    @Test fun oneThatIsMadeAndNeverListedIsNotMadeForever() {
+        restorer.update(true, emptyList())
+        repeat(10) { n -> asked.getOrNull(n)?.done(made("block:$n")) }
+        assertEquals(4, asked.size)
+        assertEquals("gone", restorer.failure(web)?.code)
+        assertEquals(0, restorer.making(emptyList()))
+    }
+
     /** Its programs know the phone's port: the same target on another one is not it (#1421). */
     @Test fun aForwardOnAnotherPortOfThePhoneIsNotTheOneKept() {
         restorer.update(true, listOf(running.copy(localPort = 41000)))
-        assertEquals(listOf(web), asked.map { it.first })
+        assertEquals(listOf(web), asked.map { it.forward })
         val inTheWay = ForwardAnswer(code = "other_port", message = "Velo forwards it to another port of this phone now. Stop that one first.")
         answer(inTheWay)
         restorer.update(true, listOf(running.copy(localPort = 41000)))
@@ -127,7 +141,7 @@ class ForwardRestorerTest {
         restorer.update(true, emptyList())
         saved = emptyList()
         restorer.forget(web)
-        assertEquals("the core hears it at once", listOf(web), canceled)
+        assertEquals("the core hears it at once", listOf(1L), canceled)
         // Its answer was already on the way.
         answer(made("block:late"))
         assertEquals(listOf("block:late"), closed)
@@ -135,14 +149,35 @@ class ForwardRestorerTest {
         assertEquals(1, asked.size)
     }
 
+    /** Turned off and on again at once: the port is wanted, so the one that was made meanwhile stays. */
+    @Test fun theLateAnswerOfOneChosenAnewClosesNothing() {
+        restorer.update(true, emptyList())
+        restorer.forget(web)
+        restorer.update(true, emptyList())
+        assertEquals(listOf(1L, 2L), asked.map { it.ticket })
+        asked.first().done(made("block:late"))
+        assertEquals(emptyList<String>(), closed)
+    }
+
+    /** Another forward is chosen for the phone's port: the try of the one that had it ends. */
+    @Test fun oneReplacedByAnotherOnItsPortIsTakenBack() {
+        restorer.update(true, emptyList())
+        val other = SavedForward("localhost", 3000, 5173, rexHost = "host:b")
+        saved = listOf(other)
+        restorer.forget(other)
+        assertEquals(listOf(1L), canceled)
+        restorer.update(true, emptyList())
+        assertEquals(listOf(web, other), asked.map { it.forward })
+    }
+
     @Test fun oneOnItsWayIsTakenBackWhenItsConnectionEnds() {
         restorer.update(true, emptyList())
         restorer.update(false, emptyList())
-        assertEquals(listOf(web), canceled)
+        assertEquals(listOf(1L), canceled)
         restorer.update(true, emptyList())
         answer(taken)
         restorer.update(false, emptyList())
-        assertEquals("one that only waits for its next try is not on its way", listOf(web), canceled)
+        assertEquals("one that only waits for its next try is not on its way", listOf(1L), canceled)
     }
 
     @Test fun oneGivenUpWhileItWaitsForItsNextTryIsNotTried() {
@@ -173,7 +208,7 @@ class ForwardRestorerTest {
 
     @Test fun anAnswerOfTheLastConnectionSaysNothingOfThisOne() {
         restorer.update(true, emptyList())
-        val late = asked.single().second
+        val late = asked.single().done
         restorer.update(false, emptyList())
         restorer.update(true, emptyList())
         late(ForwardAnswer(code = "NotConnected"))
@@ -188,9 +223,7 @@ class ForwardRestorerTest {
         restorer.update(true, gone)
         assertEquals("the lost one still counts itself", 0, restorer.making(gone))
         assertEquals(1, restorer.making(emptyList()))
-        answer(made("block:2"))
-        assertEquals("made, and not yet listed", 1, restorer.making(emptyList()))
-        restorer.update(true, listOf(running.copy(block = "block:2")))
+        makeIt("block:2")
         assertEquals(0, restorer.making(listOf(running.copy(block = "block:2"))))
 
         restorer.update(true, emptyList())

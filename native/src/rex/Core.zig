@@ -1800,8 +1800,9 @@ const port_taken_message = "This port of the phone is already in use.";
 const other_port_message = "Velo forwards it to another port of this phone now. Stop that one first.";
 
 /// A forward that is restored (`Core.forwardRestore`): the server it is kept for, by the `host_id` it
-/// says, and the phone's port it takes.
-pub const Restore = struct { server: []const u8, local_port: u16 };
+/// says, the phone's port it takes, and the number of this try, which the app allows
+/// (`Core.forwardRestorable`).
+pub const Restore = struct { server: []const u8, local_port: u16, ticket: u64 };
 
 /// The connections one forward serves at a time. Any app on the phone can connect to its
 /// port, and each connection costs a task here and a stream on the remote. A browser that
@@ -2255,8 +2256,10 @@ pub const Core = struct {
     forwards: std.ArrayList(*Forward) = .empty,
     /// Ordinary tunnel creates whose returned block is not yet registered.
     ordinary_forward_creates: usize = 0,
-    /// The phone's ports the app lets a restored forward take (`forwardRestorable`, #1421).
-    restorable: std.ArrayList(u16) = .empty,
+    /// The tries to restore a forward that the app allows (`forwardRestorable`, #1421).
+    restorable: std.ArrayList(u64) = .empty,
+    /// How many links ended: a try to restore a forward goes on only on the link it began on.
+    links_ended: u64 = 0,
     sweep_waiters: if (builtin.is_test) usize else void = if (builtin.is_test) 0 else {},
     /// How long an answer that can be another host's is waited for: what a tunnel says of itself, a
     /// new tunnel, and the process of a terminal to upload to. A test shortens it.
@@ -5685,29 +5688,29 @@ pub const Core = struct {
     /// same host and port that runs there already is answered without one, and one that runs on
     /// another port of the phone is in the way (`other_port`).
     pub fn forwardRestore(self: *Core, gpa: Allocator, restore: Restore, rex_host: []const u8, host: []const u8, port: u16) ![]u8 {
+        defer self.forwardRestorable(restore.ticket, false);
         return self.openForward(gpa, "", rex_host, host, port, null, restore);
     }
 
-    /// Lets `forwardRestore` take the phone's `local_port`, or with `on` false no more (#1421). The
-    /// app says so on its own thread: one being made then ends before it relays anything, so a
-    /// person who gives a port up does not wait for the remote's answer.
-    pub fn forwardRestorable(self: *Core, local_port: u16, on: bool) void {
+    /// Allows the one `forwardRestore` that has `ticket`, or with `on` false no more (#1421). The app
+    /// says so on its own thread: one being made then ends before it relays anything, so a person who
+    /// gives a port up does not wait for the remote's answer. No other try is concerned.
+    pub fn forwardRestorable(self: *Core, ticket: u64, on: bool) void {
         self.lock.lock();
         defer self.lock.unlock();
-        const at = std.mem.findScalar(u16, self.restorable.items, local_port);
-        if (!on) {
-            if (at) |i| _ = self.restorable.swapRemove(i);
-        } else if (at == null) {
+        if (on) {
             // Without room for it the restore is refused, and the app tries again.
-            self.restorable.append(self.gpa, local_port) catch {};
+            self.restorable.append(self.gpa, ticket) catch {};
+        } else if (std.mem.findScalar(u64, self.restorable.items, ticket)) |i| {
+            _ = self.restorable.swapRemove(i);
         }
     }
 
-    /// Whether `restore` may go on: the app still allows its port, and this link is to the server it is
-    /// kept for. Another server can answer at the same address, and the person chose no port of it.
+    /// Whether `restore` may go on: the app still allows it, and this link is to the server it is kept
+    /// for. Another server can answer at the same address, and the person chose no port of it.
     /// Caller holds the lock.
     fn checkRestore(self: *const Core, restore: Restore) error{ Canceled, NotConnected }!void {
-        if (std.mem.findScalar(u16, self.restorable.items, restore.local_port) == null) return error.Canceled;
+        if (std.mem.findScalar(u64, self.restorable.items, restore.ticket) == null) return error.Canceled;
         if (!self.ready or !std.mem.eql(u8, self.server_host_id, restore.server)) return error.NotConnected;
     }
 
@@ -5809,6 +5812,7 @@ pub const Core = struct {
         // The link can be another one since the lock was last held.
         if (restore) |r| try self.checkRestore(r);
         const opening_epoch = self.epoch;
+        const opening_link = self.links_ended;
         if (callback) |c| {
             if (!self.callbackAllowed(c.call) or self.epoch != callback_epoch or self.callback_setup != .idle) return error.Canceled;
             self.callback_setup = .creating;
@@ -5838,15 +5842,22 @@ pub const Core = struct {
             if (std.mem.eql(u8, code, "not_found")) return forwardRefusal(gpa, "too_old", too_old_message);
             return forwardRefusal(gpa, code, made.message orelse "The remote did not make the forward.");
         };
-        // Once the server named the block, every failed exit closes it on this link.
+        // Once the server named the block, every failed exit closes it on this link. A restored one that
+        // another client may have taken meanwhile, or that was made on a link that ended, is left to the
+        // next sweep, which asks whose it is.
         var discard_tunnel = true;
-        defer if (discard_tunnel and self.epoch == opening_epoch) {
+        defer if (discard_tunnel and self.epoch == opening_epoch and
+            (restore == null or (self.links_ended == opening_link and self.forward_notices == notices)))
+        {
             if (protocol.closeBlock(self.gpa, session, tunnel_block)) |payload| {
                 _ = self.sendRequest(protocol.methods.closeBlock, payload, .close);
             } else |_| {}
         };
         if (!self.ready or self.epoch != opening_epoch) return error.NotConnected;
-        if (restore) |r| try self.checkRestore(r);
+        if (restore) |r| {
+            if (self.links_ended != opening_link) return error.NotConnected;
+            try self.checkRestore(r);
+        }
         if (callback) |c| {
             if (!self.callbackAllowed(c.call) or self.epoch != callback_epoch) return error.Canceled;
             self.callback_setup = .{ .checking = tunnel_block };
@@ -13097,6 +13108,7 @@ pub const Core = struct {
     /// The control connection ended. Called with `lock` held; also a test seam for a
     /// dropped link.
     pub fn linkEnded(self: *Core) void {
+        self.links_ended += 1;
         self.services.invalidate(true);
         if (self.shell_upload) |op| op.link_lost = true;
         self.invalidateComposerLocked();

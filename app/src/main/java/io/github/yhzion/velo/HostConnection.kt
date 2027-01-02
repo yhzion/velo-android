@@ -22,6 +22,7 @@ import io.github.yhzion.velo.core.PaneJump
 import io.github.yhzion.velo.core.PointerAnswer
 import io.github.yhzion.velo.core.PointerStep
 import io.github.yhzion.velo.core.SavedForward
+import io.github.yhzion.velo.core.SavedForwards
 import io.github.yhzion.velo.core.VeloCore
 import io.github.yhzion.velo.core.StateAccumulator
 import io.github.yhzion.velo.core.StateDelivery
@@ -333,25 +334,29 @@ open class HostConnection(
     private var forwardWorkers = 0
     /** Callback tunnels stay with the remote while the browser is in front; not with a composable. */
     private val callbackForwards = mutableSetOf<String>()
-    /** Detached tunnel blocks left by this client are swept once per live link. */
-    private var swept = false
-    /** The sweep of this link was answered: a forward made from here on is none it could close. */
-    private var sweepAnswered = false
+    /** The link ([linkGeneration]) whose detached tunnel blocks, left by this client, are swept: once for each. */
+    private var sweptLink = -1
+    /** The link whose sweep was answered: a forward made on it from here on is none the sweep could close. */
+    private var sweepAnsweredLink = -1
     /** The server this connection reached last, by what it said it is: the forwards to restore are its own (#1421). */
     private var forwardsServer: String? = null
     /** Makes the server's forwards again that the person chose to restore (#1421). */
     private val restorer = ForwardRestorer(
         saved = { env.store.savedForwards.of(forwardsServer) },
         make = ::restoreForward,
-        cancel = { VeloCore.forwardRestorable(core, it.localPort, false) },
+        cancel = { ticket -> VeloCore.forwardRestorable(core, ticket, false) },
         close = ::closeForward,
         later = { ms, work -> main.postDelayed(work, ms) },
         now = SystemClock::elapsedRealtime,
         changed = ::noteForwards,
     )
-    /** The forwards that need the app: those open, and those being made again, so that it is kept between the two (#1421). */
-    internal val forwardsHeld: Int get() = state.forwards.size + restorer.making(state.forwards)
+    private val savedForwardsWatcher = SavedForwards.Watcher { server, forward, kept ->
+        if (server == forwardsServer) if (kept) restoreForwards() else restorer.forget(forward)
+    }.also(env.store.savedForwards::watch)
+    /** The forwards being made again: the app is needed for them as for an open one, so that it is kept between the two (#1421). */
+    internal val forwardsRestoring: Int get() = restorer.making(state.forwards)
     private var forwardsNoted = 0
+    private var restoringNoted = 0
     /** Parking disabled the core's automatic selection; wait for a session if the list is empty. */
     private var waitingForSessions = false
     /** A session selected to restore it; the last session is not saved until the core shows it. */
@@ -1160,21 +1165,15 @@ open class HostConnection(
         }
     }
 
-    private fun restoreForward(forward: SavedForward, done: (ForwardAnswer) -> Unit) {
+    private fun restoreForward(ticket: Long, forward: SavedForward, done: (ForwardAnswer) -> Unit) {
         val server = checkNotNull(forwardsServer)
-        VeloCore.forwardRestorable(core, forward.localPort, true)
+        VeloCore.forwardRestorable(core, ticket, true)
         forwardWork("forward-restore", ForwardAnswer(code = "internal"), {
-            ForwardAnswer.parse(VeloCore.forwardRestore(core, server, forward.rexHost.orEmpty(), forward.host, forward.port, forward.localPort))
+            ForwardAnswer.parse(VeloCore.forwardRestore(core, ticket, server, forward.rexHost.orEmpty(), forward.host, forward.port, forward.localPort))
         }) { answer ->
             Log.i(FORWARD_LOG, "restore of ${forward.listed().label}: ${answer.status} ${answer.port} ${answer.code}")
             done(answer)
         }
-    }
-
-    /** Whether [forward] is kept to be restored changed (#1421): its tries start anew, or end. A running one goes on either way. */
-    internal fun forwardSaved(forward: SavedForward) {
-        restorer.forget(forward)
-        restoreForwards()
     }
 
     /** Why the saved [forward] could not be made on this connection; null when it runs or was not tried. */
@@ -1184,12 +1183,16 @@ open class HostConnection(
 
     /** Once this link's sweep was answered and its server said what it is. A tunnel needs a session to be in. */
     private fun restoreForwards() = restorer.update(
-        !destroyed && connected && sweepAnswered && state.serverHostId != null && state.sessions.isNotEmpty(), state.forwards,
+        !destroyed && connected && sweepAnsweredLink == linkGeneration && state.serverHostId != null && state.sessions.isNotEmpty(), state.forwards,
     )
 
     private fun noteForwards() {
-        if (forwardsHeld == forwardsNoted) return
-        forwardsNoted = forwardsHeld
+        val open = state.forwards.size
+        val restoring = forwardsRestoring
+        // One that goes is no reason to keep the app, and who ends it says what is left ([destroy]).
+        if (destroyed || (open == forwardsNoted && restoring == restoringNoted)) return
+        forwardsNoted = open
+        restoringNoted = restoring
         onForwardsChanged()
     }
 
@@ -1370,16 +1373,14 @@ open class HostConnection(
     }
 
     /**
-     * The person stops [forward]: it ends, and is not restored any more (#1421). The forward is named and not only its
-     * block, which one being restored replaces: a port that was stopped never comes back.
+     * The person stops [forward]: it ends, and is not restored any more (#1421). The one that runs for it now ends, which
+     * can have another tunnel than the one that was asked about: a port that was stopped never comes back.
      */
     fun stopForward(forward: ForwardInfo) {
         if (destroyed) return
-        forward.toSaved()?.let {
-            env.store.savedForwards.set(forwardsServer, it, on = false)
-            forwardSaved(it)
-        }
-        closeForward(forward.block)
+        val kept = forward.toSaved()
+        if (kept != null) env.store.savedForwards.set(forwardsServer, kept, on = false)
+        closeForward((if (kept == null) null else state.forwards.firstOrNull(kept::isOf))?.block ?: forward.block)
     }
 
     /** Ends the running download, if any. Main thread. */
@@ -1470,9 +1471,12 @@ open class HostConnection(
         destroyed = true
         callbackForwards.clear()
         onCloseSettled(this, Long.MAX_VALUE, 0L, VeloCore.retireCloses(core))
+        val forwarded = state.forwards.isNotEmpty()
         publish(UiState(), UiState().steady(), dials)
-        // The core ends the forwards as it goes.
+        env.store.savedForwards.unwatch(savedForwardsWatcher)
+        // The core ends the forwards as it goes, and makes none that is on its way.
         restoreForwards()
+        if (forwarded) onForwardsChanged()
         error = null
         failure = null
         // A clipboard paste that waits for focus or for its read ends here; its late steps do nothing.
@@ -1530,33 +1534,32 @@ open class HostConnection(
         if (connected) noteActivity()
         failure = keptFailure(failure, next.status)
         if (connected) stoppedOn = stoppedAfter(stoppedOn, DialEvent.Connected)
-        if (connected) state.serverHostId?.let { forwardsServer = it }
+        if (connected) state.serverHostId?.let { server ->
+            // Another server answers at the address now: the forwards of the last one lead nowhere, and are none of its own.
+            if (forwardsServer != null && forwardsServer != server) state.forwards.forEach { if (it.callbackHost == null) closeForward(it.block) }
+            forwardsServer = server
+        }
         // While connected, and once as the link goes down: last seen is kept as when it went down.
         if (serverSaid || connected || wasConnected) onServerSaid(next)
         if (connected != wasConnected) {
-            if (!connected) {
-                // A create whose answer never came can also leave a block to sweep on the next link.
-                swept = false
-                sweepAnswered = false
-                callbackForwards.toList().forEach(::closeForward)
-            }
+            if (!connected) callbackForwards.toList().forEach(::closeForward)
             if (connected) {
                 restoring = null
                 // A Reconnect that went through: a later failure is no answer to it.
                 errorNote.connected()
                 // The core keeps the set while its link is down; said again, it is sure to hold.
                 streams.resend()
-                // Once per connection: the forwards of an app that was stopped left their blocks.
-                if (!swept) {
-                    swept = true
+                // Once per link: the forwards of an app that was stopped left their blocks, and so can a create whose
+                // answer never came. A sweep that could not look is over as well, and closes nothing any more.
+                if (sweptLink != linkGeneration) {
                     val link = linkGeneration
-                    forwardWork("forward-sweep", false, { VeloCore.forwardSweep(core) }) { looked ->
+                    sweptLink = link
+                    forwardWork("forward-sweep", false, { VeloCore.forwardSweep(core) }) {
                         // The answer of a link that ended says nothing of this one, whose own sweep may still run.
-                        if (!connected || link != linkGeneration) return@forwardWork
-                        if (!looked) swept = false
-                        // A sweep that could not look is over as well, and closes nothing any more.
-                        sweepAnswered = true
-                        restoreForwards()
+                        if (link == linkGeneration) {
+                            sweepAnsweredLink = link
+                            restoreForwards()
+                        }
                     }
                 }
             }

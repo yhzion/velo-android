@@ -116,19 +116,25 @@ class HostStore(private val prefs: SharedPreferences) {
 
     /**
      * Keep [hostId] as the server the remote [id]'s address reached: the `host_id` its `server.status` reports, the
-     * machine and account it runs as ([Remote.hostId], #855); "" forgets it. Its place, name, icon, URL and flag
-     * stay. An unknown [id], or one that already keeps [hostId], changes nothing; no server is told.
+     * machine and account it runs as ([Remote.hostId], #855); "" forgets it until the server is asked again. Its place,
+     * name, icon, URL and flag stay. An unknown [id], or one that already keeps [hostId], changes nothing; no server is told.
      */
     fun setRemoteHostId(id: String, hostId: String) {
         val saved = remotes()
         val before = saved.firstOrNull { it.id == id && it.hostId != hostId } ?: return
         val next = saved.map { if (it.id == id) it.copy(hostId = hostId) else it }
-        prefs.edit().putString(REMOTES, json.encodeToString(remoteList, next)).forgetForwards(before.hostId, next).apply()
+        val edit = prefs.edit().putString(REMOTES, json.encodeToString(remoteList, next))
+        if (hostId.isEmpty()) edit.putString(LAST_SERVER + id, before.hostId)
+        else edit.remove(LAST_SERVER + id).forgetForwards(lastServer(before), next)
+        edit.apply()
     }
 
-    /** The forwards to restore on the server [hostId] (#1421) go once none of [remotes] reaches it any more. */
-    private fun SharedPreferences.Editor.forgetForwards(hostId: String, remotes: List<Remote>) =
-        if (remotes.none { it.hostId == hostId }) remove(SAVED_FORWARDS + hostId) else this
+    /** The server [remote]'s address reached last, also while it is asked again which one that is ([setRemoteHostId]); "" when none ever said. */
+    internal fun lastServer(remote: Remote): String = remote.hostId.ifEmpty { prefs.getString(LAST_SERVER + remote.id, null).orEmpty() }
+
+    /** The forwards to restore on [server] (#1421) go once it is the last one that none of [remotes] reached. */
+    private fun SharedPreferences.Editor.forgetForwards(server: String, remotes: List<Remote>) =
+        if (remotes.none { lastServer(it) == server }) remove(SAVED_FORWARDS + server) else this
 
     /**
      * Move the remote [id] just before the remote [before], or to the end when [before] is null (#317). Only the saved
@@ -152,6 +158,7 @@ class HostStore(private val prefs: SharedPreferences) {
     fun removeRemote(id: String) {
         val saved = remotes()
         val gone = saved.firstOrNull { it.id == id } ?: return
+        val restores = savedForwards.of(lastServer(gone)).isNotEmpty()
         val edit = prefs.edit()
             .putString(REMOTES, json.encodeToString(remoteList, saved - gone))
             .remove(TOKEN + key(gone.url))
@@ -159,12 +166,14 @@ class HostStore(private val prefs: SharedPreferences) {
             .remove(ACTIVITY_READ + key(gone.url))
             .remove(MANUAL_UNREAD + key(gone.url))
             .remove(MUTED_TABS + key(gone.url))
-            .forgetForwards(gone.hostId, saved - gone)
+            .forgetForwards(lastServer(gone), saved - gone)
+            .remove(LAST_SERVER + gone.id)
             .remove(OPEN_LINKS + gone.id)
             .remove(TAB_STARTS + gone.id)
         // Its login's record goes with it, as the host key trusted for that login does (#795): the person was told it is removed from this phone.
         sshRouteKey(gone.url)?.let { edit.remove(SSH_ROUTE + it) }
-        edit.apply()
+        // Written before this returns: a remote removed right before the app is killed would open its forwards again (#1421).
+        if (!edit.commit() && restores) savedForwards.unwritten()
     }
 
     /**
@@ -299,8 +308,8 @@ class HostStore(private val prefs: SharedPreferences) {
     internal fun saveMutedTabsText(url: String, value: String?) = prefs.edit().putString(MUTED_TABS + key(url), value).apply()
 
     internal fun savedForwardsText(server: String): String? = prefs.getString(SAVED_FORWARDS + server, null)
-    /** Written before this returns, unlike the rest: [io.github.yhzion.velo.core.SavedForwards.set]. */
-    internal fun saveSavedForwardsText(server: String, value: String?) { prefs.edit().putString(SAVED_FORWARDS + server, value).commit() }
+    /** Written before this returns, unlike the rest; false when it could not be ([io.github.yhzion.velo.core.SavedForwards.set]). */
+    internal fun saveSavedForwardsText(server: String, value: String?): Boolean = prefs.edit().putString(SAVED_FORWARDS + server, value).commit()
 
     fun lastSession(url: String): String? = prefs.getString(SESSION + key(url), null)
     fun saveLastSession(url: String, id: String?) = prefs.edit().putString(SESSION + key(url), id).apply()
@@ -348,6 +357,7 @@ class HostStore(private val prefs: SharedPreferences) {
         const val MANUAL_UNREAD = "manualUnread:"
         const val MUTED_TABS = "mutedTabs:"
         const val SAVED_FORWARDS = "savedForwards:"
+        const val LAST_SERVER = "lastServer:"
         const val SESSION = "session:"
         const val TAB_STARTS = "tabStarts:"
         const val SSH_ROUTE = "sshRoute:"

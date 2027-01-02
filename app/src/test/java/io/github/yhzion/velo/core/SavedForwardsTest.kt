@@ -1,5 +1,7 @@
 package io.github.yhzion.velo.core
 
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import io.github.yhzion.velo.FakePrefs
 import io.github.yhzion.velo.HostStore
 import org.junit.Assert.assertEquals
@@ -23,13 +25,13 @@ class SavedForwardsTest {
 
     @Test fun eachServerKeepsItsOwnAndALaterStoreReadsThem() {
         assertEquals(emptyList<SavedForward>(), store.savedForwards.of(studio))
-        val other = web.copy(rexHost = "host:b")
+        val other = web.copy(rexHost = "host:b", localPort = 41001)
         store.savedForwards.set(studio, web, true)
         store.savedForwards.set(studio, other, true)
         val later = HostStore(prefs).savedForwards
         assertEquals(listOf(web, other), later.of(studio))
         assertEquals(emptyList<SavedForward>(), later.of(laptop))
-        assertEquals("""[{"host":"localhost","port":5173,"localPort":41000},{"host":"localhost","port":5173,"localPort":41000,"rexHost":"host:b"}]""",
+        assertEquals("""[{"host":"localhost","port":5173,"localPort":41000},{"host":"localhost","port":5173,"localPort":41001,"rexHost":"host:b"}]""",
             store.savedForwardsText(studio))
     }
 
@@ -52,6 +54,14 @@ class SavedForwardsTest {
         assertNull(store.savedForwardsText(studio))
     }
 
+    /** One port of the phone holds one forward: the one chosen last is restored there. */
+    @Test fun onePortOfThePhoneIsKeptForOneForward() {
+        store.savedForwards.set(studio, web, true)
+        val other = SavedForward("localhost", 3000, 41000, rexHost = "host:b")
+        store.savedForwards.set(studio, other, true)
+        assertEquals(listOf(other), store.savedForwards.of(studio))
+    }
+
     /** A kill right after the tap must neither bring a stopped port back nor lose one just chosen. */
     @Test fun aChoiceIsWrittenBeforeItIsDone() {
         prefs.flush()
@@ -61,6 +71,56 @@ class SavedForwardsTest {
         store.savedForwards.set(studio, web, false)
         prefs.crash()
         assertEquals(emptyList<SavedForward>(), HostStore(prefs).savedForwards.of(studio))
+    }
+
+    /** A full disk: the choice holds while Velo runs, the person hears that no more is sure, and the next one is written again. */
+    @Test fun aChoiceThatCannotBeWrittenIsSaid() {
+        store.savedForwards.set(studio, web, true)
+        var said = 0
+        store.savedForwards.unwritten = { said++ }
+        prefs.commitsFail = true
+        store.savedForwards.set(studio, web, false)
+        assertEquals(1, said)
+        assertEquals(emptyList<SavedForward>(), store.savedForwards.of(studio))
+        prefs.commitsFail = false
+        store.savedForwards.set(studio, web, true)
+        store.savedForwards.set(studio, web, false)
+        prefs.crash()
+        assertEquals(1, said)
+        assertEquals(emptyList<SavedForward>(), HostStore(prefs).savedForwards.of(studio))
+    }
+
+    @Test fun aRemovalThatCannotBeWrittenIsSaidWhenItWouldBringForwardsBack() {
+        var said = 0
+        store.savedForwards.unwritten = { said++ }
+        store.savedForwards.set(laptop, web, true)
+        prefs.commitsFail = true
+        store.removeRemote(atHome)
+        assertEquals("none were kept for its server", 0, said)
+        store.removeRemote(lab)
+        assertEquals(1, said)
+    }
+
+    @Test fun aRowThatReadTheListReadsItAgainAfterAChange() {
+        val row by derivedStateOf { store.savedForwards.of(studio) }
+        assertEquals(emptyList<SavedForward>(), row)
+        store.savedForwards.set(studio, web, true)
+        assertEquals(listOf(web), row)
+    }
+
+    @Test fun aChangeIsHeardBeforeAndAfterItIsKept() {
+        val heard = mutableListOf<Pair<Boolean, List<SavedForward>>>()
+        val watcher = SavedForwards.Watcher { server, forward, kept ->
+            assertEquals(studio to web, server to forward)
+            heard += kept to store.savedForwards.of(studio)
+        }
+        store.savedForwards.watch(watcher)
+        store.savedForwards.set(studio, web, true)
+        assertEquals(listOf(false to emptyList(), true to listOf(web)), heard)
+        store.savedForwards.set(studio, web, true)
+        store.savedForwards.unwatch(watcher)
+        store.savedForwards.set(studio, web, false)
+        assertEquals("nothing changed, then nobody listens", 2, heard.size)
     }
 
     @Test fun theyLeaveWithTheLastRemoteThatReachesTheirServer() {
@@ -73,6 +133,33 @@ class SavedForwardsTest {
         remote("https://studio.tailnet.example", studio)
         assertEquals(emptyList<SavedForward>(), store.savedForwards.of(studio))
         assertEquals(listOf(web), store.savedForwards.of(laptop))
+    }
+
+    /** A kill right after the removal must not bring the remote back with its forwards. */
+    @Test fun aRemovedRemoteIsGoneBeforeItsRemovalIsDone() {
+        store.savedForwards.set(laptop, web, true)
+        store.removeRemote(lab)
+        prefs.crash()
+        assertNull(HostStore(prefs).findRemote(lab))
+        assertEquals(emptyList<SavedForward>(), HostStore(prefs).savedForwards.of(laptop))
+    }
+
+    /** Connect after a Disconnect asks the address again which server it reaches (#855): the same one still has its forwards. */
+    @Test fun theyStayWhileTheirAddressIsAskedAgain() {
+        store.savedForwards.set(laptop, web, true)
+        store.setRemoteHostId(lab, "")
+        assertEquals(listOf(web), store.savedForwards.of(laptop))
+        assertEquals(laptop, store.lastServer(store.findRemote(lab)!!))
+        store.setRemoteHostId(lab, laptop)
+        assertEquals(listOf(web), store.savedForwards.of(laptop))
+        // Another server answers, or the remote goes before any does.
+        store.setRemoteHostId(lab, "")
+        store.setRemoteHostId(lab, "host-new-laptop")
+        assertEquals(emptyList<SavedForward>(), store.savedForwards.of(laptop))
+        store.savedForwards.set("host-new-laptop", web, true)
+        store.setRemoteHostId(lab, "")
+        store.removeRemote(lab)
+        assertEquals(emptyList<SavedForward>(), store.savedForwards.of("host-new-laptop"))
     }
 
     @Test fun theyLeaveWhenTheirAddressReachesAnotherServer() {

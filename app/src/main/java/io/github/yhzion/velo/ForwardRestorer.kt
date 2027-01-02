@@ -10,21 +10,22 @@ import io.github.yhzion.velo.ui.ForwardAnswer
  * when the tunnel block of one is gone. One that could not be made is tried again after each of [RETRY_MS], and then not
  * before the next connection or [retry]. Main thread only.
  *
- * [make] asks the core for one and answers later, and [cancel] takes back one that was asked for and not answered.
- * [close] ends the forward of a tunnel block. [later] runs its work after that many milliseconds, and [now] is a clock in
- * milliseconds. [changed] hears that [making] may have.
+ * [make] asks the core for one under a ticket of its own and answers later: the state that lists a forward it made comes
+ * before its answer. [cancel] takes back the ticket of one that was not answered. [close] ends the forward of a tunnel
+ * block. [later] runs its work after that many milliseconds, and [now] is a clock in milliseconds. [changed] hears that
+ * [making] may have.
  */
 internal class ForwardRestorer(
     private val saved: () -> List<SavedForward>,
-    private val make: (SavedForward, (ForwardAnswer) -> Unit) -> Unit,
-    private val cancel: (SavedForward) -> Unit,
+    private val make: (Long, SavedForward, (ForwardAnswer) -> Unit) -> Unit,
+    private val cancel: (Long) -> Unit,
     private val close: (String) -> Unit,
     private val later: (Long, () -> Unit) -> Unit,
     private val now: () -> Long,
     private val changed: () -> Unit,
 ) {
-    /** What a forward waits for: the core's answer ([asked]), the state that shows the tunnel [block] it made, or its next try. */
-    private class Step(val asked: Boolean = false, val block: String? = null)
+    /** What a forward waits for: the core's answer to [ticket], or with none its next try. */
+    private class Step(val ticket: Long?)
 
     private class Attempts {
         var made = 0
@@ -35,10 +36,11 @@ internal class ForwardRestorer(
 
     private val attempts = HashMap<SavedForward, Attempts>()
     private val failures = mutableStateMapOf<SavedForward, ForwardAnswer>()
+    private var tickets = 0L
     private var open = false
     private var forwards = emptyList<ForwardInfo>()
 
-    /** How many forwards are on their way and not among the connection's [forwards]: the app is needed for them as for an open one. */
+    /** How many forwards are on their way and not among the connection's [forwards]. */
     fun making(forwards: List<ForwardInfo>): Int = attempts.count { (forward, tries) -> tries.step != null && forwards.none(forward::isOf) }
 
     /** Why [forward] could not be made; null when it runs, or was not tried on this connection. */
@@ -47,7 +49,7 @@ internal class ForwardRestorer(
     /** The connection can make forwards now ([open]) and has [forwards]. A connection that opens starts every count again. */
     fun update(open: Boolean, forwards: List<ForwardInfo>) {
         if (open != this.open) {
-            attempts.forEach { (forward, tries) -> takeBack(forward, tries) }
+            attempts.values.forEach(::takeBack)
             attempts.clear()
             failures.clear()
         }
@@ -64,67 +66,69 @@ internal class ForwardRestorer(
         changed()
     }
 
-    /** [forward] is no more to be restored, or starts anew: what is known of its tries goes, and one on its way is taken back. */
+    /** [forward] is given up or kept anew: the tries of it and of those it replaces end, and one on its way is taken back. */
     fun forget(forward: SavedForward) {
-        attempts.keys.filter(forward::sameTarget).forEach { kept -> attempts.remove(kept)?.let { takeBack(kept, it) } }
-        failures.keys.removeAll(forward::sameTarget)
+        attempts.keys.filter(forward::excludes).forEach { attempts.remove(it)?.let(::takeBack) }
+        failures.keys.removeAll(forward::excludes)
         changed()
     }
 
-    private fun takeBack(forward: SavedForward, tries: Attempts) {
-        if (tries.step?.asked == true) cancel(forward)
+    private fun takeBack(tries: Attempts) {
+        tries.step?.ticket?.let(cancel)
     }
 
     private fun check(forward: SavedForward) {
         val tries = attempts.getOrPut(forward) { Attempts() }
-        val listed = forwards.firstOrNull(forward::isOf)
-        if (listed != null && !listed.gone) {
+        if (forwards.any { forward.isOf(it) && !it.gone }) {
             tries.step = null
             if (tries.runningSince == null) tries.runningSince = now()
             failures.remove(forward)
             return
         }
-        // The state that shows the forward just made can come after the answer; once it does, a gone one is lost again.
-        tries.step?.let { step -> if (step.block == null || step.block != listed?.block) return }
+        if (tries.step != null) return
         // A forward that ran for a while and ended is a new loss. One that ends as soon as it is made uses up its tries.
         tries.runningSince?.let { since -> if (now() - since >= STEADY_MS) tries.made = 0 }
         tries.runningSince = null
-        tries.step = null
         if (tries.made > RETRY_MS.size) {
             // Lost as soon as it was made, each time: no answer says why.
             if (forward !in failures) failures[forward] = ForwardAnswer(code = "gone", message = "The remote closes it each time.")
             return
         }
         tries.made++
-        val step = Step(asked = true)
+        val step = Step(++tickets)
         tries.step = step
-        make(forward) { answer -> answered(forward, tries, step, answer) }
+        make(tickets, forward) { answer -> answered(forward, tries, step, answer) }
     }
 
     private fun answered(forward: SavedForward, tries: Attempts, step: Step, answer: ForwardAnswer) {
-        // The person gave it up, or the connection ended, as its answer was on the way: it must not stay open unasked.
         if (attempts[forward] !== tries) {
+            // Given up as its answer was on the way: it must not stay open unasked.
             if (forward !in saved()) answer.block?.let(close)
             return
         }
-        // The state showed it running before the answer came.
+        // A state showed it running meanwhile.
         if (tries.step !== step) return
+        tries.step = null
         if (answer.status == "ok") {
-            tries.step = answer.block?.let { Step(block = it) }
+            // It ran and is lost again already.
+            check(forward)
         } else {
             failures[forward] = answer
-            val wait = RETRY_MS.getOrNull(tries.made - 1)
-            tries.step = wait?.let { Step() }?.also { next ->
-                later(wait) {
-                    if (attempts[forward] === tries && tries.step === next) {
-                        tries.step = null
-                        check(forward)
-                        changed()
-                    }
-                }
-            }
+            RETRY_MS.getOrNull(tries.made - 1)?.let { wait -> tryLater(forward, tries, wait) }
         }
         changed()
+    }
+
+    private fun tryLater(forward: SavedForward, tries: Attempts, wait: Long) {
+        val step = Step(ticket = null)
+        tries.step = step
+        later(wait) {
+            if (attempts[forward] === tries && tries.step === step) {
+                tries.step = null
+                check(forward)
+                changed()
+            }
+        }
     }
 
     internal companion object {

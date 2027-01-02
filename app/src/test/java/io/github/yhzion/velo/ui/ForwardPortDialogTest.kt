@@ -126,7 +126,7 @@ class ForwardPortDialogTest {
         assertEquals("Forward port 8765?", question.title)
         assertEquals(
             "http://localhost:8765\n\nYou typed this port. To open it, Velo forwards port 8765 of workstation to this phone. " +
-                "While the forward is open, apps on this phone can reach that port of workstation. It stays open while Velo runs, until you stop it in Settings › Remote Hosts. There you can also have it restored automatically.",
+                "While the forward is open, apps on this phone can reach that port of workstation. It ends when you stop it in Settings › Remote Hosts, or when Velo ends.",
             question.text,
         )
         assertEquals("Forward", question.confirm)

@@ -21,6 +21,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /** What `forwardRestore` was asked for: the server, the machine, the address on it and the phone's port. */
@@ -190,20 +191,28 @@ class ShadowVeloCore {
         /** Each forward a core was asked to restore (#1421), since a test last cleared it. */
         val forwardsRestored = CopyOnWriteArrayList<RestoreAsked>()
 
-        /** Each port of the phone a core was told that a restore may take, or no more, since a test last cleared it. */
-        val forwardsRestorable = CopyOnWriteArrayList<Pair<Int, Boolean>>()
+        /** Each ticket of a restore a core was told to allow, or no more, since a test last cleared it. */
+        val forwardsRestorable = CopyOnWriteArrayList<Pair<Long, Boolean>>()
 
         /** What `forwardRestore` answers for the phone's port; null is a forward that failed. A test that sets it clears it. */
         @Volatile
         var restoreAnswer: ((Int) -> String?)? = null
 
-        @JvmStatic @Implementation fun forwardRestore(core: Long, server: String, rexHost: String, host: String, port: Int, localPort: Int): String? {
+        @JvmStatic @Implementation fun forwardRestore(core: Long, ticket: Long, server: String, rexHost: String, host: String, port: Int, localPort: Int): String? {
             forwardsRestored += RestoreAsked(server, rexHost, "$host:$port", localPort)
             return restoreAnswer?.invoke(localPort)
         }
 
-        @JvmStatic @Implementation fun forwardRestorable(core: Long, localPort: Int, on: Boolean) {
-            forwardsRestorable += localPort to on
+        @JvmStatic @Implementation fun forwardRestorable(core: Long, ticket: Long, on: Boolean) {
+            forwardsRestorable += ticket to on
+        }
+
+        /** How many times a core swept the tunnels its client left, since a test last cleared it. */
+        val forwardSweeps = AtomicInteger()
+
+        @JvmStatic @Implementation fun forwardSweep(core: Long): Boolean {
+            forwardSweeps.incrementAndGet()
+            return true
         }
 
         @JvmStatic @Implementation fun forwardClose(core: Long, block: String) {

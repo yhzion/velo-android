@@ -119,7 +119,7 @@ private class RemotesHost(val fake: FakeSettingsHost, initial: List<Remote>) : S
     override fun savedForwards(remote: Remote) = kept[remote.id].orEmpty()
     override fun restoreFailure(remote: Remote, forward: SavedForward) = failures[forward]
     override fun saveForward(remote: Remote, forward: SavedForward, on: Boolean) {
-        kept += remote.id to savedForwards(remote).filterNot(forward::sameTarget) + listOfNotNull(forward.takeIf { on })
+        kept += remote.id to savedForwards(remote).filterNot(forward::excludes) + listOfNotNull(forward.takeIf { on })
     }
     override fun retryForward(remote: Remote, forward: SavedForward) { retried += remote.id to forward }
     override fun disconnectRemote(id: String) { disconnected += id }
@@ -384,7 +384,7 @@ class RemotesPageTest {
         compose.waitForIdle()
         compose.onNodeWithTag("forward-restore-5173-row").performScrollTo().assertIsOff()
         compose.onNodeWithTag("forward-restore-9000-row").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Restore localhost:3000 automatically").performScrollTo().assertIsOff().performClick()
+        compose.onNodeWithContentDescription("Restore localhost:3000 of Alpha automatically").performScrollTo().assertIsOff().performClick()
         compose.onNodeWithTag("forward-restore-13000-row").assertIsOn()
         compose.onNodeWithTag("forward-restore-5173-row").assertIsOff()
         assertEquals(mapOf("a" to listOf(SavedForward("localhost", 3000, 13000))), host.kept)
@@ -413,6 +413,18 @@ class RemotesPageTest {
         assertEquals(listOf("a" to "blk-1"), host.stopped)
     }
 
+    /** The question names the forward as its row does (#1421), also where only the phone's port tells two rows apart. */
+    @Test fun theStopQuestionNamesTheForwardAsItsRowDoes() {
+        show()
+        compose.runOnIdle {
+            host.forwardList = mapOf("a" to listOf(ForwardInfo("blk-1", "localhost", 5173, 5173)))
+            host.kept = mapOf("a" to listOf(SavedForward("localhost", 5173, 41000)))
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Stop forwarding localhost:5173 (phone port 5173)").performScrollTo().performClick()
+        compose.onNodeWithText("Stop forwarding localhost:5173 (phone port 5173)?").assertIsDisplayed()
+    }
+
     /** A saved forward that is not open stays in the list, says why, offers another try and can be given up (#1421). */
     @Test fun aSavedForwardThatCouldNotBeOpenedSaysWhyAndCanBeTriedAgainOrGivenUp() {
         show()
@@ -420,13 +432,13 @@ class RemotesPageTest {
         compose.runOnIdle { host.kept = mapOf("a" to listOf(kept)) }
         compose.waitForIdle()
         compose.onNodeWithText("Not open now. Velo opens it at 127.0.0.1:13000 once the remote is connected and has a session.", useUnmergedTree = true).assertExists()
-        compose.onNodeWithContentDescription("Try localhost:3000 again").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Try localhost:3000 of Alpha again").assertDoesNotExist()
         compose.onNodeWithContentDescription("Stop forwarding localhost:3000").assertDoesNotExist()
 
         compose.runOnIdle { host.failures = mapOf(kept to ForwardAnswer(code = "port_taken", message = "This port of the phone is already in use.")) }
         compose.waitForIdle()
         compose.onNodeWithText("Not open at 127.0.0.1:13000. This port of the phone is already in use.", useUnmergedTree = true).assertExists()
-        compose.onNodeWithContentDescription("Try localhost:3000 again").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Try localhost:3000 of Alpha again").performScrollTo().performClick()
         assertEquals(listOf("a" to kept), host.retried)
 
         compose.onNodeWithTag("forward-restore-13000-row").performScrollTo().assertIsOn().performClick()
