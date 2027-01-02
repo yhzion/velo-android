@@ -141,7 +141,7 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
     override val background = BackgroundConnection(context)
     override var saved: List<Remote> = emptyList()
     override fun forwards(remote: Remote) = emptyList<ForwardInfo>()
-    override fun stopForward(remote: Remote, block: String) {}
+    override fun stopForward(remote: Remote, forward: ForwardInfo) {}
     override fun savedForwards(remote: Remote) = emptyList<SavedForward>()
     override fun restoreFailure(remote: Remote, forward: SavedForward): ForwardAnswer? = null
     override fun saveForward(remote: Remote, forward: SavedForward, on: Boolean) {}

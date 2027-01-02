@@ -206,6 +206,7 @@ class SettingsSearchReachTest {
         KeyPageAction.Import.label to route(Remotes, SshKey, "ssh-import-key"),
         KeyPageAction.Replace.label to route(Remotes, SshKey, "ssh-replace-key"),
         AddRemoteCommand to route(Remotes, setting = "remotes-add-remote-row"),
+        RESTORE_FORWARD to route(Remotes, setting = REMOTES_SAVED),
         REMOTE_PROGRAM_COPY to route(Remotes, setting = "remotes-program-copy"),
         REMOTE_PROGRAM_SOUND to route(Remotes, setting = "remotes-program-sound"),
         REMOTE_PROGRAM_MICROPHONE to route(Remotes, setting = "remotes-program-microphone"),
@@ -267,9 +268,9 @@ class SettingsSearchReachTest {
             shadowOf(context.getSystemService(PowerManager::class.java)).setIgnoringBatteryOptimizations(context.packageName, true)
         }
         val expected = expected()
-        assertEquals(102, expected.size)
+        assertEquals(103, expected.size)
         assertEquals(listOf("Customize tabs", "Customize panes"), SettingsNavigationEntries.map { it.title })
-        assertEquals(listOf(17, 15, 21, 20, 20, 9), SettingsCategory.entries.map { category ->
+        assertEquals(listOf(17, 15, 21, 20, 21, 9), SettingsCategory.entries.map { category ->
             SettingsCatalog.count { it.category == category }
         })
         assertEquals(SettingsCatalog.map { it.title }.sorted(), expected.map { it.first }.sorted())
@@ -281,6 +282,13 @@ class SettingsSearchReachTest {
             else reach(hit)?.let(wrong::add)
         }
         assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
+    }
+
+    /** Each forwarded port has its restore switch under its remote (#1421): the find goes to the group they are in, by what the switch is for too. */
+    @Test fun theRestoreSwitchIsFoundByWhatItIsFor() {
+        show()
+        for (words in listOf("restore automatically", "port forward", "포트 포워딩"))
+            assertEquals(words, route(Remotes, setting = REMOTES_SAVED), find(words).first().route)
     }
 
     /** A row that waits for another setting: its find names that setting, goes to its row, and that row takes the ask. */

@@ -142,7 +142,7 @@ class PaletteCloseForwardsTest {
             PaletteRemote(mac, connectedState(m1)),
         )
         val closed = mutableListOf<Pair<String, String>>()
-        val close: (Remote, String) -> Unit = { remote, block -> closed.add(remote.id to block) }
+        val close: (Remote, ForwardInfo) -> Unit = { remote, forward -> closed.add(remote.id to forward.block) }
 
         val rows = closeForwardCommands(remotes, "8000")
         runCloseForwardAction(rows.single().action, close)
@@ -172,7 +172,7 @@ class PaletteCloseForwardsTest {
             rows.map { it.label },
         )
         val closed = mutableListOf<String>()
-        rows.take(3).forEach { row -> runCloseForwardAction(row.action) { _, block -> closed += block } }
+        rows.take(3).forEach { row -> runCloseForwardAction(row.action) { _, forward -> closed += forward.block } }
         assertEquals(listOf("tunnel:a", "tunnel:b", "tunnel:c"), closed)
     }
 
@@ -186,7 +186,7 @@ class PaletteCloseForwardsTest {
             PaletteRemote(mac, connectedState(m1, m2)),
         )
         val closed = mutableListOf<Pair<String, String>>()
-        val close: (Remote, String) -> Unit = { remote, block -> closed.add(remote.id to block) }
+        val close: (Remote, ForwardInfo) -> Unit = { remote, forward -> closed.add(remote.id to forward.block) }
 
         val rows = closeForwardCommands(remotes, "all")
         assertEquals(listOf("Close All Port Forwards"), rows.map { it.label })

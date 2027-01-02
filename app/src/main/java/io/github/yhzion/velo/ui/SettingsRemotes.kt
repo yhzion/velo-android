@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.yhzion.velo.R
 import io.github.yhzion.velo.SshKey
 import io.github.yhzion.velo.TailnetState
+import io.github.yhzion.velo.core.ForwardInfo
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.isSshLocator
 import io.github.yhzion.velo.ui.theme.ActionRow
@@ -65,6 +66,7 @@ import io.github.yhzion.velo.ui.theme.choiceFocus
 import io.github.yhzion.velo.ui.theme.groupBleed
 import io.github.yhzion.velo.ui.theme.groupInset
 import io.github.yhzion.velo.ui.theme.rounded
+import io.github.yhzion.velo.ui.theme.shownSetting
 import io.github.yhzion.velo.ui.theme.statusColor
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -143,8 +145,8 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
     var removingId by rememberSaveable { mutableStateOf<String?>(null) }
     var renamingId by rememberSaveable { mutableStateOf<String?>(null) }
     var iconId by rememberSaveable { mutableStateOf<String?>(null) }
-    // The forwarded port waiting for the answer to its question: its remote's id and its block.
-    var stopping by retain { mutableStateOf<Pair<String, String>?>(null) }
+    // The forwarded port waiting for the answer to its question, and its remote's id.
+    var stopping by retain { mutableStateOf<Pair<String, ForwardInfo>?>(null) }
     val c = VeloTheme.surface
     val state = host.tailnetState
     // Reading the phone key is Keystore work: off the main thread, as the key page reads it.
@@ -175,7 +177,7 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
             PageRow("remotes-ssh-key", SSH_KEY_ROW, phoneKeyLine(keys),
                 rememberVectorPainter(Icons.Default.Key), c.text, openSshKey, line = "fingerprint")
         }
-        GroupHeader("Saved", Modifier.testTag("remotes-saved-header"))
+        GroupHeader("Saved", Modifier.shownSetting(REMOTES_SAVED).testTag("remotes-saved-header"))
         GroupCard(Modifier.testTag("remotes-saved-group")) {
             for (remote in host.saved) {
                 key(remote.id) {
@@ -236,16 +238,17 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
     if (draft.open) {
         AddRemoteDialog(add = { label, url, route -> host.addRemote(label, url, route, session?.generation ?: 0) }, onDismiss = { draft.open = false }, saved = host.saved, tailnetState = state, draft = draft)
     }
-    stopping?.let { (id, block) ->
+    stopping?.let { (id, forward) ->
         val remote = host.saved.firstOrNull { it.id == id }
         val forwards = remote?.let(host::forwards).orEmpty()
-        val forward = forwards.firstOrNull { it.block == block }
+        val restores = remote?.let(host::savedForwards).orEmpty().any { it.isOf(forward) }
         // A forward that ended meanwhile, or a remote that was removed, has nothing to stop: no question is asked for it.
-        if (remote != null && forward != null) VeloDialog(stopForwardTitle(forwardLabel(forward, forwards)), onDismissRequest = { stopping = null },
-            text = stopForwardNote(restores = host.savedForwards(remote).any { it.isOf(forward) }), confirmText = "Stop forwarding",
+        // One that is restored has: it may be between two tunnels (#1421).
+        if (remote != null && (restores || forwards.any { it.block == forward.block })) VeloDialog(stopForwardTitle(forwardLabel(forward, forwards)),
+            onDismissRequest = { stopping = null }, text = stopForwardNote(restores), confirmText = "Stop forwarding",
             destructive = true, tagPrefix = "stop-forward", onConfirm = {
                 stopping = null
-                host.stopForward(remote, block)
+                host.stopForward(remote, forward)
             })
     }
     host.saved.firstOrNull { it.id == removingId }?.let { remote ->
@@ -279,16 +282,17 @@ internal fun stopForwardTitle(label: String) = "Stop forwarding $label?"
 internal fun stopForwardNote(restores: Boolean) =
     "Programs on this phone that use the port lose it. The remote can forward it again." + if (restores) " Velo will no longer restore it." else ""
 
-/** What the switch that restores a forward is called and says (#1421). */
+/** What the switch that restores a forward is called and says (#1421), and the row a search for it goes to: each forward has its own. */
 internal const val RESTORE_FORWARD = "Restore automatically"
 internal const val RESTORE_FORWARD_LINE = "Opens the same port again after Velo restarts or the remote drops it"
+internal const val REMOTES_SAVED = "remotes-saved"
 
 /**
  * A forward under its remote (#1421): its address, where it is or why it is not open, a button that tries again when that
  * failed, one that stops an open one through [stop], and the switch that restores it. A sign-in's has no switch.
  */
 @Composable
-private fun ForwardedPort(row: ForwardRow, remote: Remote, host: SettingsHost, stop: (String) -> Unit) {
+private fun ForwardedPort(row: ForwardRow, remote: Remote, host: SettingsHost, stop: (ForwardInfo) -> Unit) {
     val c = VeloTheme.surface
     Row(
         Modifier.groupBleed().fillMaxWidth().heightIn(min = VeloTheme.sizes.row).groupInset().padding(start = VeloTheme.space.s16),
@@ -299,7 +303,7 @@ private fun ForwardedPort(row: ForwardRow, remote: Remote, host: SettingsHost, s
             Text(row.detail, style = VeloTheme.type.caption, color = c.secondary)
         }
         if (row.retry && row.saved != null) RowIconButton(Icons.Default.Refresh, "Try ${row.label} again", { host.retryForward(remote, row.saved) })
-        if (row.running != null) RowIconButton(Icons.Default.Close, "Stop forwarding ${row.label}", { stop(row.running.block) })
+        if (row.running != null) RowIconButton(Icons.Default.Close, "Stop forwarding ${row.label}", { stop(row.running) })
     }
     if (row.saved != null) Box(Modifier.padding(start = VeloTheme.space.s16)) {
         SwitchRow(RESTORE_FORWARD, row.restores, { host.saveForward(remote, row.saved, it) },

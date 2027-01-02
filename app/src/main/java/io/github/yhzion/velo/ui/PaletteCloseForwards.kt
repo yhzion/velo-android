@@ -51,14 +51,14 @@ fun closeForwardCommands(
 }
 
 /**
- * Carries out a Close Port Forward [action] (#909) through the caller's [closeForward]. A forward
+ * Carries out a Close Port Forward [action] (#909) through the caller's [stopForward]. A forward
  * that ended since the rows were built closes nothing: the close is fire-and-forget and the core
  * ends the block, so the rows claim no result.
  */
-internal fun runCloseForwardAction(action: PaletteAction, closeForward: (Remote, String) -> Unit) {
+internal fun runCloseForwardAction(action: PaletteAction, stopForward: (Remote, ForwardInfo) -> Unit) {
     when (action) {
-        is PaletteAction.CloseForward -> closeForward(action.remote, action.forward.block)
-        is PaletteAction.CloseAllForwards -> for (target in action.targets) closeForward(target.remote, target.forward.block)
+        is PaletteAction.CloseForward -> stopForward(action.remote, action.forward)
+        is PaletteAction.CloseAllForwards -> for (target in action.targets) stopForward(target.remote, target.forward)
         else -> {}
     }
 }

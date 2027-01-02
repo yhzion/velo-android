@@ -6,7 +6,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Added
 
-- Restore automatically, a switch for each forwarded port in Settings › Remote Hosts: Velo opens the port again after a restart or when the remote drops it. It is off at first.
+- Restore automatically, a switch for each forwarded port in Settings › Remote Hosts: Velo tries to open the port again after a restart or when the remote drops it. It is off at first.
 
 ### Fixed
 

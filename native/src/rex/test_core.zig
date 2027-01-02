@@ -16648,19 +16648,34 @@ fn expectQueued(core: *Core, method: []const u8, part: []const u8) !void {
     }
 }
 
+/// What the server of a test says it is (`host_id`), for a forward kept to be restored on it (#1421).
+const forwards_server = "host-here";
+
+/// Lets a restored forward take the phone's `local` on a core whose server said that it is `forwards_server`.
+fn allowRestore(core: *Core, local: u16) !void {
+    {
+        core.lock.lock();
+        defer core.lock.unlock();
+        if (core.server_host_id.len == 0) core.server_host_id = try testing.allocator.dupe(u8, forwards_server);
+    }
+    core.forwardRestorable(local, true);
+}
+
 const ForwardWorker = struct {
     port: u16,
     block: []const u8 = term_block,
     /// The machine a request of Rex names (`forwardRequested`); null for a tap in the pane.
     asked_on: ?[]const u8 = null,
-    /// The phone's port of a forward that is restored (`forwardRestore`), on the machine `asked_on`.
+    /// The phone's port of a forward that is restored (`forwardRestore`), on the machine `asked_on` of
+    /// the server `server`.
     restore_to: ?u16 = null,
+    server: []const u8 = forwards_server,
     answer: ?[]u8 = null,
     err: ?anyerror = null,
 
     fn open(w: *ForwardWorker, core: *Core) void {
         const answered = if (w.restore_to) |local|
-            core.forwardRestore(testing.allocator, w.asked_on orelse "", "localhost", w.port, local)
+            core.forwardRestore(testing.allocator, .{ .server = w.server, .local_port = local }, w.asked_on orelse "", "localhost", w.port)
         else if (w.asked_on) |machine|
             core.forwardRequested(testing.allocator, w.block, machine, "localhost", w.port)
         else
@@ -17271,6 +17286,7 @@ test "Core: a forward whose block is gone on the remote is made again by the nex
 
 /// Restores the forward of `localhost:port` on the phone's `local`, whose new block the server names `block`.
 fn restoreForward(core: *Core, port: u16, local: u16, machine: []const u8, block: []const u8) !ForwardWorker {
+    try allowRestore(core, local);
     var worker: ForwardWorker = .{ .port = port, .asked_on = machine, .restore_to = local };
     errdefer worker.deinit();
     {
@@ -17308,9 +17324,17 @@ test "Core: a restored forward names no pane, takes the phone's port it had, and
 
     // It runs: asked for again, it is answered as it is, and names no block the app would close.
     const asked = queued(core, "session.new_block");
-    const again = try core.forwardRestore(testing.allocator, "host:b", "localhost", port, local);
+    const here: core_mod.Restore = .{ .server = forwards_server, .local_port = local };
+    const again = try core.forwardRestore(testing.allocator, here, "host:b", "localhost", port);
     defer testing.allocator.free(again);
     try testing.expectEqualStrings(try std.fmt.allocPrint(arena.allocator(), "{{\"status\":\"ok\",\"port\":{d}}}", .{local}), again);
+    try testing.expectEqual(asked, queued(core, "session.new_block"));
+    // On another port of the phone it is in the way: its answer would name a port the programs do not know.
+    const elsewhere = try freePort();
+    try allowRestore(core, elsewhere);
+    const refused = try core.forwardRestore(testing.allocator, .{ .server = forwards_server, .local_port = elsewhere }, "host:b", "localhost", port);
+    defer testing.allocator.free(refused);
+    try testing.expectEqualStrings("{\"status\":\"error\",\"code\":\"other_port\",\"message\":\"Velo forwards it to another port of this phone now. Stop that one first.\"}", refused);
     try testing.expectEqual(asked, queued(core, "session.new_block"));
 }
 
@@ -17351,12 +17375,67 @@ test "Core: a restored forward whose phone port another program has is refused, 
     defer arena.deinit();
     const core = try withTerminal(&recorder, me);
     defer core.destroy();
-    const refused = try core.forwardRestore(testing.allocator, "", "localhost", port, port);
+    try allowRestore(core, port);
+    const refused = try core.forwardRestore(testing.allocator, .{ .server = forwards_server, .local_port = port }, "", "localhost", port);
     defer testing.allocator.free(refused);
-    try testing.expect(std.mem.find(u8, refused, "\"code\":\"port_taken\"") != null);
+    try testing.expectEqualStrings("{\"status\":\"error\",\"code\":\"port_taken\",\"message\":\"This port of the phone is already in use.\"}", refused);
     // Nothing was asked of the remote, and nothing listens.
     try testing.expectEqual(@as(usize, 0), queued(core, "session.new_block"));
     try testing.expectEqual(@as(usize, 0), (try lastForwards(&recorder, arena.allocator())).len);
+}
+
+test "Core: a restored forward is made only on the server it is kept for and while the app allows it (#1421)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const port = try freePort();
+    const gpa = testing.allocator;
+    // The server did not say what it is yet.
+    core.forwardRestorable(port, true);
+    try testing.expectError(error.NotConnected, core.forwardRestore(gpa, .{ .server = forwards_server, .local_port = port }, "", "localhost", port));
+    try allowRestore(core, port);
+    // Another one answers at the address now.
+    try testing.expectError(error.NotConnected, core.forwardRestore(gpa, .{ .server = "host-other", .local_port = port }, "", "localhost", port));
+    core.forwardRestorable(port, false);
+    try testing.expectError(error.Canceled, core.forwardRestore(gpa, .{ .server = forwards_server, .local_port = port }, "", "localhost", port));
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.new_block"));
+}
+
+test "Core: a restored forward given up while the remote makes it relays nothing, and its block closes (#1421)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const port = try freePort();
+    const streams = queued(core, protocol.methods.dataConnect);
+    try allowRestore(core, port);
+    var worker: ForwardWorker = .{ .port = port, .asked_on = "", .restore_to = port };
+    defer worker.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, ForwardWorker.open, .{ &worker, core });
+        defer t.join();
+        const ask = try waitAsk(core, "session.new_block");
+        // A program of the phone is there already, and waits for its connection to be taken.
+        const browser = try connectLoopback(port);
+        defer browser.close(testing.io);
+        core.forwardRestorable(port, false);
+        try answer(core, ask, "{\"block_id\":\"block:late\",\"revision\":1}");
+    }
+    try testing.expectEqual(@as(?anyerror, error.Canceled), worker.err);
+    try expectQueued(core, protocol.methods.closeBlock, "\"block_id\":\"block:late\"");
+    try testing.expectEqual(streams, queued(core, protocol.methods.dataConnect));
+    try testing.expectEqual(@as(usize, 0), (try lastForwards(&recorder, arena.allocator())).len);
+    try expectClosed(port);
+}
+
+/// Nothing listens on the phone's `port`.
+fn expectClosed(port: u16) !void {
+    const stream = connectLoopback(port) catch |err| return testing.expectEqual(@as(anyerror, error.ConnectionRefused), err);
+    stream.close(testing.io);
+    return error.StillListens;
 }
 
 test "Core: a parked core, which shows no session, restores a forward (#1421)" {
@@ -17672,6 +17751,19 @@ fn expectBrowsed(port: u16, request: []const u8) !void {
     try expectPage(page, request);
 }
 
+/// What the server of `core` says it is, once it did.
+fn liveServer(a: std.mem.Allocator, core: *Core) ![]const u8 {
+    for (0..100) |_| {
+        {
+            core.lock.lock();
+            defer core.lock.unlock();
+            if (core.server_host_id.len > 0) return a.dupe(u8, core.server_host_id);
+        }
+        try std.Io.sleep(testing.io, .fromMilliseconds(50), .awake);
+    }
+    return error.UnknownServer;
+}
+
 test "live: a forward is lost with a stopped app and with its block, and a restore opens its phone port again (#1421)" {
     const url = try liveUrl();
     const gpa = testing.allocator;
@@ -17713,10 +17805,12 @@ test "live: a forward is lost with a stopped app and with its block, and a resto
     defer second.destroy();
     try second.forwardSweep();
     try expectNoTunnels(&desk, made.session);
-    try testing.expectError(error.ConnectionRefused, connectLoopback(local));
+    try expectClosed(local);
     try testing.expectEqual(@as(usize, 0), (try lastForwards(&after, a)).len);
 
-    const restored = try second.forwardRestore(gpa, "", "127.0.0.1", web.port(), local);
+    const here: core_mod.Restore = .{ .server = try liveServer(a, second), .local_port = local };
+    second.forwardRestorable(local, true);
+    const restored = try second.forwardRestore(gpa, here, "", "127.0.0.1", web.port());
     defer gpa.free(restored);
     var block = (try liveAnswer(a, restored)).block;
     try expectBrowsed(local, "GET /restored");
@@ -17735,7 +17829,7 @@ test "live: a forward is lost with a stopped app and with its block, and a resto
         } else |_| {}
         try waitConnections(&after, 0);
         try testing.expect(model.boolean(model.get((try lastForwards(&after, a))[0], "gone")).?);
-        const again = try second.forwardRestore(gpa, "", "127.0.0.1", web.port(), local);
+        const again = try second.forwardRestore(gpa, here, "", "127.0.0.1", web.port());
         defer gpa.free(again);
         block = (try liveAnswer(a, again)).block;
         try expectBrowsed(local, request);

@@ -735,11 +735,14 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_forwardRequested(env: Env, _:
     return forward(env, core, block, r.bytes, host, port);
 }
 
-/// forwardRestore(core: Long, rexHost: String, host: String, port: Int, localPort: Int): String
+/// forwardRestore(core: Long, server: String, rexHost: String, host: String, port: Int, localPort: Int): String
 /// Blocking: makes a forward the person chose to restore again, on the phone's `localPort` and no
-/// other (`Core.forwardRestore`). Answers as `forwardOpen`, with the new tunnel's `block`.
-export fn Java_io_github_yhzion_velo_core_VeloCore_forwardRestore(env: Env, _: c.jclass, core: c.jlong, rex_host: c.jstring, host: c.jstring, port: c.jint, local_port: c.jint) callconv(.c) c.jstring {
+/// other, and only on `server` (`Core.forwardRestore`). Answers as `forwardOpen`, with the new
+/// tunnel's `block`.
+export fn Java_io_github_yhzion_velo_core_VeloCore_forwardRestore(env: Env, _: c.jclass, core: c.jlong, server: c.jstring, rex_host: c.jstring, host: c.jstring, port: c.jint, local_port: c.jint) callconv(.c) c.jstring {
     const self = handleFrom(core) orelse return null;
+    const s = Text.init(env, server) orelse return null;
+    defer s.deinit();
     const r = Text.init(env, rex_host) orelse return null;
     defer r.deinit();
     const h = Text.init(env, host) orelse return null;
@@ -747,8 +750,15 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_forwardRestore(env: Env, _: c
     return forwardText(env, blk: {
         const p = forwardPort(port) catch |err| break :blk err;
         const local = forwardPort(local_port) catch |err| break :blk err;
-        break :blk self.core.forwardRestore(gpa, r.bytes, h.bytes, p, local);
+        break :blk self.core.forwardRestore(gpa, .{ .server = s.bytes, .local_port = local }, r.bytes, h.bytes, p);
     });
+}
+
+/// forwardRestorable(core: Long, localPort: Int, on: Boolean)
+/// Allows a restored forward on the phone's `localPort`, or no more (`Core.forwardRestorable`).
+export fn Java_io_github_yhzion_velo_core_VeloCore_forwardRestorable(_: Env, _: c.jclass, core: c.jlong, local_port: c.jint, on: c.jboolean) callconv(.c) void {
+    const self = handleFrom(core) orelse return;
+    self.core.forwardRestorable(forwardPort(local_port) catch return, on != c.JNI_FALSE);
 }
 
 fn forward(env: Env, core: c.jlong, block: c.jstring, asked_on: ?[]const u8, host: c.jstring, port: c.jint) c.jstring {

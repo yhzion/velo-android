@@ -115,7 +115,7 @@ private class RemotesHost(val fake: FakeSettingsHost, initial: List<Remote>) : S
     val sent = mutableListOf<Triple<String, String, SshRouteDraft>>()
 
     override fun forwards(remote: Remote) = forwardList[remote.id].orEmpty()
-    override fun stopForward(remote: Remote, block: String) { stopped += remote.id to block }
+    override fun stopForward(remote: Remote, forward: ForwardInfo) { stopped += remote.id to forward.block }
     override fun savedForwards(remote: Remote) = kept[remote.id].orEmpty()
     override fun restoreFailure(remote: Remote, forward: SavedForward) = failures[forward]
     override fun saveForward(remote: Remote, forward: SavedForward, on: Boolean) {
@@ -391,10 +391,26 @@ class RemotesPageTest {
 
         // Stopping it says what else ends.
         compose.onNodeWithContentDescription("Stop forwarding localhost:3000").performScrollTo().performClick()
-        compose.onNodeWithText(stopForwardNote(restores = true)).assertIsDisplayed()
+        compose.onNodeWithText("Programs on this phone that use the port lose it. The remote can forward it again. Velo will no longer restore it.").assertIsDisplayed()
         compose.onNodeWithTag("stop-forward-cancel").performClick()
         compose.onNodeWithTag("forward-restore-13000-row").performScrollTo().performClick()
         assertEquals(emptyList<SavedForward>(), host.kept["a"])
+    }
+
+    /** The question stays and stops the forward while a restore replaces its tunnel (#1421): the forward is in no list just then. */
+    @Test fun aRestoredForwardCanBeStoppedWhileItsTunnelIsReplaced() {
+        show()
+        val forward = ForwardInfo("blk-1", "localhost", 3000, 13000)
+        compose.runOnIdle {
+            host.forwardList = mapOf("a" to listOf(forward))
+            host.kept = mapOf("a" to listOf(SavedForward("localhost", 3000, 13000)))
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Stop forwarding localhost:3000").performScrollTo().performClick()
+        compose.runOnIdle { host.forwardList = emptyMap() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("stop-forward-confirm").performClick()
+        assertEquals(listOf("a" to "blk-1"), host.stopped)
     }
 
     /** A saved forward that is not open stays in the list, says why, offers another try and can be given up (#1421). */
@@ -403,13 +419,13 @@ class RemotesPageTest {
         val kept = SavedForward("localhost", 3000, 13000)
         compose.runOnIdle { host.kept = mapOf("a" to listOf(kept)) }
         compose.waitForIdle()
-        compose.onNodeWithText("Not open now. Velo opens it at 127.0.0.1:13000 when the remote is connected.", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Not open now. Velo opens it at 127.0.0.1:13000 once the remote is connected and has a session.", useUnmergedTree = true).assertExists()
         compose.onNodeWithContentDescription("Try localhost:3000 again").assertDoesNotExist()
         compose.onNodeWithContentDescription("Stop forwarding localhost:3000").assertDoesNotExist()
 
-        compose.runOnIdle { host.failures = mapOf(kept to ForwardAnswer(code = "port_taken", message = "Another app uses this port of the phone.")) }
+        compose.runOnIdle { host.failures = mapOf(kept to ForwardAnswer(code = "port_taken", message = "This port of the phone is already in use.")) }
         compose.waitForIdle()
-        compose.onNodeWithText("Not open at 127.0.0.1:13000. Another app uses this port of the phone.", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Not open at 127.0.0.1:13000. This port of the phone is already in use.", useUnmergedTree = true).assertExists()
         compose.onNodeWithContentDescription("Try localhost:3000 again").performScrollTo().performClick()
         assertEquals(listOf("a" to kept), host.retried)
 

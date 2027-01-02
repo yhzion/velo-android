@@ -403,7 +403,7 @@ internal fun RexBlocks(
                             // The line under it, its phone port, tells two other machines apart.
                             "Stop forwarding port ${forward.port}" + if (forward.rexHost == null) "" else " of another machine",
                             {
-                                if (panel.usable()) conn.closeForward(forward.block)
+                                if (panel.usable()) conn.stopForward(forward)
                                 else if (panel.current()) panel.replaced.value = true
                             },
                             note = forwardDetail(forward),

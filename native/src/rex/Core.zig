@@ -1796,7 +1796,12 @@ const PortsWatch = struct {
 const too_old_message = "This remote's Rex server is too old to forward ports.";
 const no_shell_there = "The pane runs on another machine, and Rex could not start a shell there. It may be out of reach.";
 const other_host_message = "The pane runs on another machine, and Rex could not forward a port from it.";
-const port_taken_message = "Another app uses this port of the phone.";
+const port_taken_message = "This port of the phone is already in use.";
+const other_port_message = "Velo forwards it to another port of this phone now. Stop that one first.";
+
+/// A forward that is restored (`Core.forwardRestore`): the server it is kept for, by the `host_id` it
+/// says, and the phone's port it takes.
+pub const Restore = struct { server: []const u8, local_port: u16 };
 
 /// The connections one forward serves at a time. Any app on the phone can connect to its
 /// port, and each connection costs a task here and a stream on the remote. A browser that
@@ -2250,6 +2255,8 @@ pub const Core = struct {
     forwards: std.ArrayList(*Forward) = .empty,
     /// Ordinary tunnel creates whose returned block is not yet registered.
     ordinary_forward_creates: usize = 0,
+    /// The phone's ports the app lets a restored forward take (`forwardRestorable`, #1421).
+    restorable: std.ArrayList(u16) = .empty,
     sweep_waiters: if (builtin.is_test) usize else void = if (builtin.is_test) 0 else {},
     /// How long an answer that can be another host's is waited for: what a tunnel says of itself, a
     /// new tunnel, and the process of a terminal to upload to. A test shortens it.
@@ -2593,6 +2600,7 @@ pub const Core = struct {
         self.creates_sent.deinit(gpa);
         self.host_creates.deinit(gpa);
         self.owed_restores.deinit(gpa);
+        self.restorable.deinit(gpa);
         self.outbox.deinit(gpa);
         self.pending.deinit(gpa);
         self.awaited.deinit(gpa);
@@ -5672,11 +5680,41 @@ pub const Core = struct {
     /// Blocking, on an app thread: makes a forward the person chose to restore again (#1421), when
     /// the app that held it was stopped or its block is gone. No pane names the port: it is one of
     /// `rex_host`, the server's record of the machine, "" for the server's own. The phone listens on
-    /// `local_port` and no other, as its programs know that one: one another program has is refused
+    /// the port of `restore` and no other, as its programs know that one: one that is in use is refused
     /// as `port_taken`. Answers as `forwardOpen`, with the new tunnel's `block`; a forward of the
-    /// same host and port that runs already is answered without one.
-    pub fn forwardRestore(self: *Core, gpa: Allocator, rex_host: []const u8, host: []const u8, port: u16, local_port: u16) ![]u8 {
-        return self.openForward(gpa, "", rex_host, host, port, null, local_port);
+    /// same host and port that runs there already is answered without one, and one that runs on
+    /// another port of the phone is in the way (`other_port`).
+    pub fn forwardRestore(self: *Core, gpa: Allocator, restore: Restore, rex_host: []const u8, host: []const u8, port: u16) ![]u8 {
+        return self.openForward(gpa, "", rex_host, host, port, null, restore);
+    }
+
+    /// Lets `forwardRestore` take the phone's `local_port`, or with `on` false no more (#1421). The
+    /// app says so on its own thread: one being made then ends before it relays anything, so a
+    /// person who gives a port up does not wait for the remote's answer.
+    pub fn forwardRestorable(self: *Core, local_port: u16, on: bool) void {
+        self.lock.lock();
+        defer self.lock.unlock();
+        const at = std.mem.findScalar(u16, self.restorable.items, local_port);
+        if (!on) {
+            if (at) |i| _ = self.restorable.swapRemove(i);
+        } else if (at == null) {
+            // Without room for it the restore is refused, and the app tries again.
+            self.restorable.append(self.gpa, local_port) catch {};
+        }
+    }
+
+    /// Whether `restore` may go on: the app still allows its port, and this link is to the server it is
+    /// kept for. Another server can answer at the same address, and the person chose no port of it.
+    /// Caller holds the lock.
+    fn checkRestore(self: *const Core, restore: Restore) error{ Canceled, NotConnected }!void {
+        if (std.mem.findScalar(u16, self.restorable.items, restore.local_port) == null) return error.Canceled;
+        if (!self.ready or !std.mem.eql(u8, self.server_host_id, restore.server)) return error.NotConnected;
+    }
+
+    /// What the forward `f`, which runs already, answers to one who asks for it again.
+    fn runningAnswer(gpa: Allocator, f: *const Forward, restore: ?Restore) ![]u8 {
+        if (restore) |r| if (r.local_port != f.local_port) return forwardRefusal(gpa, "other_port", other_port_message);
+        return forwardAnswer(gpa, f.local_port);
     }
 
     pub fn callbackReady(self: *Core, call: []const u8) bool {
@@ -5694,9 +5732,9 @@ pub const Core = struct {
     }
 
     /// `asked_on` is the machine a request names (`forwardRequested`); null for the pane's own.
-    /// `restore_port` is the phone's port a restored forward takes (`forwardRestore`), which names no
-    /// pane in `block`; null for a forward of a pane.
-    fn openForward(self: *Core, gpa: Allocator, block: []const u8, asked_on: ?[]const u8, host: []const u8, port: u16, callback: ?CallbackOpen, restore_port: ?u16) ![]u8 {
+    /// `restore` is a forward made again (`forwardRestore`), which names no pane in `block`; null for a
+    /// forward of a pane.
+    fn openForward(self: *Core, gpa: Allocator, block: []const u8, asked_on: ?[]const u8, host: []const u8, port: u16, callback: ?CallbackOpen, restore: ?Restore) ![]u8 {
         var watch: ?CallbackWatch = null;
         defer if (watch) |w| w.deinit(self.gpa);
         // The other host that dials, if any (#1330): a copy, as the view goes with the next one. The
@@ -5711,13 +5749,14 @@ pub const Core = struct {
             self.lock.lock();
             errdefer self.lock.unlock();
             // Only a terminal of Rex's own names its ports (#1220).
-            if (restore_port == null and self.shellEntry(block) == null) return error.UnknownBlock;
+            if (restore == null and self.shellEntry(block) == null) return error.UnknownBlock;
             if (!self.ready) return error.NotConnected;
+            if (restore) |r| try self.checkRestore(r);
             const machine = asked_on orelse try self.paneHost(self.selected orelse return error.NotConnected, block) orelse "";
             if (rex_host == null and machine.len != 0) rex_host = try self.gpa.dupe(u8, machine);
             if (callback == null) if (self.findForward(rex_host, host, port)) |f| {
                 if (!f.gone) {
-                    const result = try forwardAnswer(gpa, f.local_port);
+                    const result = try runningAnswer(gpa, f, restore);
                     self.lock.unlock();
                     return result;
                 }
@@ -5728,7 +5767,7 @@ pub const Core = struct {
                 continue;
             };
             // A parked core shows no session, and the tunnel of a restored forward needs only one to be in.
-            const shown = self.selected orelse if (restore_port != null and self.sessions.items.len > 0) self.sessions.items[0].id else return error.NotConnected;
+            const shown = self.selected orelse if (restore != null and self.sessions.items.len > 0) self.sessions.items[0].id else return error.NotConnected;
             const selected = try self.gpa.dupe(u8, shown);
             errdefer self.gpa.free(selected);
             if (callback) |c| {
@@ -5749,10 +5788,10 @@ pub const Core = struct {
         };
         var session_owned = true;
         defer if (session_owned) self.gpa.free(session);
-        var listener = (if (callback != null) self.listenCallback(host, port) else if (restore_port) |exact| listenOn(exact) else listenLoopback(port)) catch |err| {
+        var listener = (if (callback != null) self.listenCallback(host, port) else if (restore) |r| listenOn(r.local_port) else listenLoopback(port)) catch |err| {
             log.warn("could not listen for a forward: {s}", .{@errorName(err)});
             if (callback != null) return error.CallbackPortUnavailable;
-            if (restore_port != null and err == error.AddressInUse) return forwardRefusal(gpa, "port_taken", port_taken_message);
+            if (restore != null and err == error.AddressInUse) return forwardRefusal(gpa, "port_taken", port_taken_message);
             return forwardRefusal(gpa, "listen_failed", "Velo could not listen on a port of this phone.");
         };
         var listener_owned = true;
@@ -5767,6 +5806,8 @@ pub const Core = struct {
 
         self.lock.lock();
         defer self.release();
+        // The link can be another one since the lock was last held.
+        if (restore) |r| try self.checkRestore(r);
         const opening_epoch = self.epoch;
         if (callback) |c| {
             if (!self.callbackAllowed(c.call) or self.epoch != callback_epoch or self.callback_setup != .idle) return error.Canceled;
@@ -5805,6 +5846,7 @@ pub const Core = struct {
             } else |_| {}
         };
         if (!self.ready or self.epoch != opening_epoch) return error.NotConnected;
+        if (restore) |r| try self.checkRestore(r);
         if (callback) |c| {
             if (!self.callbackAllowed(c.call) or self.epoch != callback_epoch) return error.Canceled;
             self.callback_setup = .{ .checking = tunnel_block };
@@ -5820,9 +5862,9 @@ pub const Core = struct {
         }
         // Another tap made the same forward meanwhile: that one stays.
         if (callback == null) if (self.findForward(rex_host, host, port)) |f| if (!f.gone) {
-            return forwardAnswer(gpa, f.local_port);
+            return runningAnswer(gpa, f, restore);
         };
-        const answer = if (callback != null or restore_port != null) try tunnelAnswer(gpa, local_port, tunnel_block) else try forwardAnswer(gpa, local_port);
+        const answer = if (callback != null or restore != null) try tunnelAnswer(gpa, local_port, tunnel_block) else try forwardAnswer(gpa, local_port);
         errdefer gpa.free(answer);
 
         const fwd = try self.gpa.create(Forward);

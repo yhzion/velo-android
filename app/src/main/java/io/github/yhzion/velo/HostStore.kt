@@ -121,9 +121,14 @@ class HostStore(private val prefs: SharedPreferences) {
      */
     fun setRemoteHostId(id: String, hostId: String) {
         val saved = remotes()
-        if (saved.none { it.id == id && it.hostId != hostId }) return
-        writeRemotes(saved.map { if (it.id == id) it.copy(hostId = hostId) else it })
+        val before = saved.firstOrNull { it.id == id && it.hostId != hostId } ?: return
+        val next = saved.map { if (it.id == id) it.copy(hostId = hostId) else it }
+        prefs.edit().putString(REMOTES, json.encodeToString(remoteList, next)).forgetForwards(before.hostId, next).apply()
     }
+
+    /** The forwards to restore on the server [hostId] (#1421) go once none of [remotes] reaches it any more. */
+    private fun SharedPreferences.Editor.forgetForwards(hostId: String, remotes: List<Remote>) =
+        if (remotes.none { it.hostId == hostId }) remove(SAVED_FORWARDS + hostId) else this
 
     /**
      * Move the remote [id] just before the remote [before], or to the end when [before] is null (#317). Only the saved
@@ -154,7 +159,7 @@ class HostStore(private val prefs: SharedPreferences) {
             .remove(ACTIVITY_READ + key(gone.url))
             .remove(MANUAL_UNREAD + key(gone.url))
             .remove(MUTED_TABS + key(gone.url))
-            .remove(SAVED_FORWARDS + key(gone.url))
+            .forgetForwards(gone.hostId, saved - gone)
             .remove(OPEN_LINKS + gone.id)
             .remove(TAB_STARTS + gone.id)
         // Its login's record goes with it, as the host key trusted for that login does (#795): the person was told it is removed from this phone.
@@ -293,8 +298,9 @@ class HostStore(private val prefs: SharedPreferences) {
     internal fun mutedTabsText(url: String): String? = prefs.getString(MUTED_TABS + key(url), null)
     internal fun saveMutedTabsText(url: String, value: String?) = prefs.edit().putString(MUTED_TABS + key(url), value).apply()
 
-    internal fun savedForwardsText(url: String): String? = prefs.getString(SAVED_FORWARDS + key(url), null)
-    internal fun saveSavedForwardsText(url: String, value: String?) = prefs.edit().putString(SAVED_FORWARDS + key(url), value).apply()
+    internal fun savedForwardsText(server: String): String? = prefs.getString(SAVED_FORWARDS + server, null)
+    /** Written before this returns, unlike the rest: [io.github.yhzion.velo.core.SavedForwards.set]. */
+    internal fun saveSavedForwardsText(server: String, value: String?) { prefs.edit().putString(SAVED_FORWARDS + server, value).commit() }
 
     fun lastSession(url: String): String? = prefs.getString(SESSION + key(url), null)
     fun saveLastSession(url: String, id: String?) = prefs.edit().putString(SESSION + key(url), id).apply()

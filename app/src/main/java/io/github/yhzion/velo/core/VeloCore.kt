@@ -186,9 +186,12 @@ object VeloCore {
     @JvmStatic external fun forwardRequested(core: Long, block: String, rexHost: String, host: String, port: Int): String?
     /**
      * Blocking: makes a forward the person chose to restore again (`Core.forwardRestore`, #1421), on the phone's
-     * [localPort] and no other. [rexHost] is the server's record of the machine, or "" for the server's own.
+     * [localPort] and no other, and only on the server that says it is [server] ([UiState.serverHostId]). [rexHost] is the
+     * server's record of the machine, or "" for the server's own. [forwardRestorable] allows it first.
      */
-    @JvmStatic external fun forwardRestore(core: Long, rexHost: String, host: String, port: Int, localPort: Int): String?
+    @JvmStatic external fun forwardRestore(core: Long, server: String, rexHost: String, host: String, port: Int, localPort: Int): String?
+    /** Allows [forwardRestore] on the phone's [localPort], or with [on] false no more: one being made then relays nothing. */
+    @JvmStatic external fun forwardRestorable(core: Long, localPort: Int, on: Boolean)
     @JvmStatic external fun callbackForward(core: Long, call: String, block: String, host: String, port: Int, address: String, pid: Long): String?
     @JvmStatic external fun callbackForwardLive(core: Long, block: String): Boolean
     @JvmStatic external fun callbackReady(core: Long, call: String): Boolean

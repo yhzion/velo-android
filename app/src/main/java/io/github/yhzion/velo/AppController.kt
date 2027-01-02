@@ -266,7 +266,7 @@ class AppController(
 
     /** Keep the process, and the connections, alive while the app is off screen ([BackgroundConnection]). */
     internal fun updateBackground() =
-        background.update(settings.stayConnected, resumedActivities > 0, remotes.all.size, remotes.all.sumOf { it.state.forwards.size })
+        background.update(settings.stayConnected, resumedActivities > 0, remotes.all.size, remotes.all.sumOf { it.forwardsHeld })
     init {
         rasterizer.font = settings.font
         rasterizer.setStyleFaces(settings.styleFaces)

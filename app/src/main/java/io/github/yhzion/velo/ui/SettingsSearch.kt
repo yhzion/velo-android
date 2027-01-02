@@ -320,6 +320,8 @@ internal val SettingsCatalog: List<SettingEntry> = listOf(
         words = "new key, regenerate, phone key, 새 키, 키 바꾸기"),
     SettingEntry(AddRemoteCommand, "원격 추가", Remotes, tag = "remotes-add-remote-row",
         words = "add host, server, pair, qr code, new remote, 서버 추가, 페어링"),
+    SettingEntry(RESTORE_FORWARD, "포트 자동 복구", Remotes, tag = REMOTES_SAVED, subtitle = RESTORE_FORWARD_LINE,
+        words = "port forward, port forwarding, forwarded ports, localhost, 포트 전달, 포트 포워딩, 자동 복구"),
     SettingEntry(REMOTE_OPEN_LINKS, "Rex의 링크와 질문", Remotes, SettingsLevel.RemoteDetails, "remote-details-open-links",
         subtitle = REMOTE_OPEN_LINKS_LINE, words = "open links, rex open, remote control, 링크", perRemote = PerRemote.Any),
     SettingEntry(TAB_STARTS_TITLE, "새 탭 시작 명령", Remotes, SettingsLevel.RemoteDetails, "remote-details-tab-starts", words = "tab starts, startup command, 새 탭",

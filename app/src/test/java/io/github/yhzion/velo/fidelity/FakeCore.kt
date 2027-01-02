@@ -23,6 +23,9 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
+/** What `forwardRestore` was asked for: the server, the machine, the address on it and the phone's port. */
+data class RestoreAsked(val server: String, val rexHost: String, val address: String, val localPort: Int)
+
 /**
  * The native core, absent from a unit test: no library is loaded, and each call does nothing (each
  * core starts under its own handle, [starts], and a pane takes no bracketed paste, and a key or a text sent to a pane is only kept in [keys] or [texts]). A test that draws a [HostConnection]
@@ -184,16 +187,23 @@ class ShadowVeloCore {
             return null
         }
 
-        /** Each forward a core was asked to restore (#1421): the machine, the address on it and the phone's port, since a test last cleared it. */
-        val forwardsRestored = CopyOnWriteArrayList<Triple<String, String, Int>>()
+        /** Each forward a core was asked to restore (#1421), since a test last cleared it. */
+        val forwardsRestored = CopyOnWriteArrayList<RestoreAsked>()
+
+        /** Each port of the phone a core was told that a restore may take, or no more, since a test last cleared it. */
+        val forwardsRestorable = CopyOnWriteArrayList<Pair<Int, Boolean>>()
 
         /** What `forwardRestore` answers for the phone's port; null is a forward that failed. A test that sets it clears it. */
         @Volatile
         var restoreAnswer: ((Int) -> String?)? = null
 
-        @JvmStatic @Implementation fun forwardRestore(core: Long, rexHost: String, host: String, port: Int, localPort: Int): String? {
-            forwardsRestored += Triple(rexHost, "$host:$port", localPort)
+        @JvmStatic @Implementation fun forwardRestore(core: Long, server: String, rexHost: String, host: String, port: Int, localPort: Int): String? {
+            forwardsRestored += RestoreAsked(server, rexHost, "$host:$port", localPort)
             return restoreAnswer?.invoke(localPort)
+        }
+
+        @JvmStatic @Implementation fun forwardRestorable(core: Long, localPort: Int, on: Boolean) {
+            forwardsRestorable += localPort to on
         }
 
         @JvmStatic @Implementation fun forwardClose(core: Long, block: String) {

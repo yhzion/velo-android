@@ -2149,7 +2149,7 @@ internal fun Workspace(
                 is PaletteAction.GoToTab -> runAcrossRemote(action)
                 is PaletteAction.NewSessionOn -> runAcrossRemote(action)
                 is PaletteAction.CloseForward, is PaletteAction.CloseAllForwards ->
-                    runCloseForwardAction(action) { remote, block -> app.connectionOf(remote)?.closeForward(block) }
+                    runCloseForwardAction(action) { remote, forward -> app.connectionOf(remote)?.stopForward(forward) }
             }
         }
         val (unitItems, acrossItems) = paletteItems(units).partition { !it.action.isAcrossRemotes() }
