@@ -1,6 +1,7 @@
 package io.github.yhzion.velo.ui
 
 import io.github.yhzion.velo.core.ForwardInfo
+import io.github.yhzion.velo.core.SavedForward
 import io.github.yhzion.velo.core.UiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -69,6 +70,25 @@ class LocalForwardsTest {
         assertEquals(5173, ForwardAnswer.parse("""{"status":"ok","port":5173}""").port)
     }
 
+    /** A forward that relays nothing any more never reads as open, restored or not (#1421). */
+    @Test
+    fun aForwardThatNoLongerWorksSaysSoWhetherItIsRestoredOrNot() {
+        val gone = ForwardInfo("block:f", "localhost", 5173, 41000, gone = true)
+        val said = "Stopped working at 127.0.0.1:41000: the remote closed it. Forward the port again to use it."
+        val plain = forwardRows(listOf(gone), emptyList()) { null }.single()
+        assertEquals(said, plain.detail)
+        assertFalse(plain.restores)
+        assertFalse("there is nothing to try for a forward nobody restores", plain.retry)
+        // The one kept is the same forward, though the phone had another port for it when it was kept.
+        val kept = forwardRows(listOf(gone), listOf(SavedForward("localhost", 5173, 5173))) { null }.single()
+        assertEquals(said, kept.detail)
+        assertTrue(kept.restores && kept.retry)
+        // One of another machine is another forward, and has a row of its own.
+        val both = forwardRows(listOf(gone.copy(gone = false)), listOf(SavedForward("localhost", 5173, 5173, rexHost = "host:b"))) { null }
+        assertEquals(listOf("localhost:5173", "localhost:5173 on another machine"), both.map { it.label })
+        assertEquals(listOf(false, true), both.map { it.restores })
+    }
+
     @Test
     fun aForwardIsListedByTheRemotesAddressAndThePhonesPort() {
         assertEquals("localhost:5173", ForwardInfo("block:f", "localhost", 5173, 5173, 0).label)
@@ -121,7 +141,7 @@ class LocalForwardsTest {
         val question = forwardTap(link, hidden = false, forwards = listOf(here), remote = "workstation", rexHost = "host:1") { opened++ }!!
         assertEquals(
             "http://localhost:5173/\n\nA program in the terminal printed this link. To open it, Velo forwards port 5173 of another machine of workstation to this phone. " +
-                "While the forward is open, apps on this phone can reach that port of that machine. It stays open until you stop it in Settings › Remote Hosts.",
+                "While the forward is open, apps on this phone can reach that port of that machine. It stays open while Velo runs, until you stop it in Settings › Remote Hosts. There you can also have it restored automatically.",
             question.text,
         )
         assertEquals(0, opened)
@@ -143,7 +163,7 @@ class LocalForwardsTest {
         assertEquals("Forward port 5173?", forwardQuestionTitle(link))
         assertEquals(
             "http://localhost:5173/app?x=1\n\nA program in the terminal printed this link. To open it, Velo forwards port 5173 of workstation to this phone. " +
-                "While the forward is open, apps on this phone can reach that port of workstation. It stays open until you stop it in Settings › Remote Hosts.",
+                "While the forward is open, apps on this phone can reach that port of workstation. It stays open while Velo runs, until you stop it in Settings › Remote Hosts. There you can also have it restored automatically.",
             forwardQuestionText(link, "workstation"),
         )
         val long = loopbackLink("http://localhost:5173/" + "a".repeat(500))!!
@@ -173,7 +193,7 @@ class LocalForwardsTest {
         assertEquals("Forward port 5173?", question.title)
         assertEquals(
             "http://localhost:5173/\n\nRex on workstation asked Velo to open this link. To open it, Velo forwards port 5173 of workstation to this phone. " +
-                "While the forward is open, apps on this phone can reach that port of workstation. It stays open until you stop it in Settings › Remote Hosts.",
+                "While the forward is open, apps on this phone can reach that port of workstation. It stays open while Velo runs, until you stop it in Settings › Remote Hosts. There you can also have it restored automatically.",
             question.text,
         )
         question.dismissed()
@@ -222,7 +242,7 @@ class LocalForwardsTest {
         assertEquals("Forward port 8765?", question.title)
         assertEquals(
             "http://localhost:8765\n\nA program in this pane listens on this port. To open it, Velo forwards port 8765 of workstation to this phone. " +
-                "While the forward is open, apps on this phone can reach that port of workstation. It stays open until you stop it in Settings › Remote Hosts.",
+                "While the forward is open, apps on this phone can reach that port of workstation. It stays open while Velo runs, until you stop it in Settings › Remote Hosts. There you can also have it restored automatically.",
             question.text,
         )
         assertEquals("Forward", question.confirm)

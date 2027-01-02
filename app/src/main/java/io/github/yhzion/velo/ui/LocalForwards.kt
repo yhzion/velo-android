@@ -1,7 +1,9 @@
 package io.github.yhzion.velo.ui
 
 import io.github.yhzion.velo.core.ForwardInfo
+import io.github.yhzion.velo.core.SavedForward
 import io.github.yhzion.velo.core.UiState
+import io.github.yhzion.velo.core.toSaved
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.net.URI
@@ -80,11 +82,14 @@ internal data class ForwardAnswer(val status: String = "error", val port: Int = 
 }
 
 /** What the notice says when [answer] made no forward for [link]; null when it made one. */
-internal fun forwardFailure(answer: ForwardAnswer, link: LoopbackLink): String? = when {
+internal fun forwardFailure(answer: ForwardAnswer, link: LoopbackLink): String? = forwardFailure(answer, link.label)
+
+/** [forwardFailure] for the forward of the address [label]. */
+internal fun forwardFailure(answer: ForwardAnswer, label: String): String? = when {
     answer.status == "ok" && answer.port in 1..65535 -> null
     answer.code == "NotConnected" -> "The remote is not connected."
     answer.message.isNotEmpty() -> answer.message
-    else -> "Velo could not forward ${link.label} (${answer.code.ifEmpty { "error" }})."
+    else -> "Velo could not forward $label (${answer.code.ifEmpty { "error" }})."
 }
 
 /**
@@ -123,7 +128,8 @@ internal fun forwardQuestionText(
     link: LoopbackLink, remote: String, asked: Boolean = false, source: ForwardPortSource? = null, rexHost: String? = null,
 ): String =
     "${cutForQuestion(link.url)}\n\n${forwardQuestionSource(remote, asked, source)} To open it, Velo forwards port ${link.port} of ${machineName(remote, rexHost)} to this phone. " +
-        "While the forward is open, apps on this phone can reach that port of ${if (rexHost == null) remote else "that machine"}. It stays open until you stop it in Settings › Remote Hosts."
+        "While the forward is open, apps on this phone can reach that port of ${if (rexHost == null) remote else "that machine"}. " +
+        "It stays open while Velo runs, until you stop it in Settings › Remote Hosts. There you can also have it restored automatically."
 
 /**
  * The machine a question about a pane of the remote named [remote] means: the remote's own, or with [rexHost]
@@ -178,11 +184,37 @@ internal fun forwardLabel(forward: ForwardInfo, forwards: List<ForwardInfo>): St
 /** The line under a forward in the remote's list: where the phone reaches it, and what it relays. */
 internal fun forwardDetail(forward: ForwardInfo): String {
     val host = forward.callbackHost ?: "127.0.0.1"
-    val label = if (forward.callbackHost == null) "On this phone" else "Temporary sign-in"
-    val at = "$label at ${if (':' in host) "[$host]" else host}:${forward.localPort}"
+    val address = "${if (':' in host) "[$host]" else host}:${forward.localPort}"
+    if (forward.gone) return "Stopped working at $address: the remote closed it. Forward the port again to use it."
+    val at = "${if (forward.callbackHost == null) "On this phone" else "Temporary sign-in"} at $address"
     return when (forward.connections) {
         0 -> at
         1 -> "$at · 1 connection"
         else -> "$at · ${forward.connections} connections"
+    }
+}
+
+/**
+ * One forward as a remote's list in Settings shows it (#1421): [running], the one the core holds, or a [saved] one that is
+ * not open now. [restores] says whether it is restored, and [retry] whether the row offers to try that again.
+ */
+internal data class ForwardRow(
+    val label: String, val detail: String, val running: ForwardInfo?, val saved: SavedForward?, val restores: Boolean, val retry: Boolean,
+)
+
+/** The rows of a remote's [forwards] and of the [saved] ones none of them is, with why one could not be made ([failure]). */
+internal fun forwardRows(forwards: List<ForwardInfo>, saved: List<SavedForward>, failure: (SavedForward) -> ForwardAnswer?): List<ForwardRow> {
+    val running = forwards.map { forward ->
+        val kept = saved.firstOrNull { it.isOf(forward) }
+        ForwardRow(
+            forwardLabel(forward, forwards), forwardDetail(forward), forward, kept ?: forward.toSaved(),
+            restores = kept != null, retry = kept != null && forward.gone,
+        )
+    }
+    return running + saved.filter { kept -> forwards.none(kept::isOf) }.map { kept ->
+        val why = failure(kept)?.let { forwardFailure(it, kept.label) }
+        val detail = if (why != null) "Not open at 127.0.0.1:${kept.localPort}. $why"
+        else "Not open now. Velo opens it at 127.0.0.1:${kept.localPort} when the remote is connected."
+        ForwardRow(kept.label, detail, null, kept, restores = true, retry = why != null)
     }
 }

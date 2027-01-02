@@ -184,6 +184,18 @@ class ShadowVeloCore {
             return null
         }
 
+        /** Each forward a core was asked to restore (#1421): the machine, the address on it and the phone's port, since a test last cleared it. */
+        val forwardsRestored = CopyOnWriteArrayList<Triple<String, String, Int>>()
+
+        /** What `forwardRestore` answers for the phone's port; null is a forward that failed. A test that sets it clears it. */
+        @Volatile
+        var restoreAnswer: ((Int) -> String?)? = null
+
+        @JvmStatic @Implementation fun forwardRestore(core: Long, rexHost: String, host: String, port: Int, localPort: Int): String? {
+            forwardsRestored += Triple(rexHost, "$host:$port", localPort)
+            return restoreAnswer?.invoke(localPort)
+        }
+
         @JvmStatic @Implementation fun forwardClose(core: Long, block: String) {
             forwardsClosed += block
         }

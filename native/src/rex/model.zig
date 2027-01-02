@@ -554,6 +554,8 @@ pub const ForwardInfo = struct {
     local_port: u16,
     /// Connections it relays now.
     connections: u32,
+    /// Its tunnel block is gone on the remote, so it relays nothing until it is made again.
+    gone: bool = false,
     /// The phone-side host of a temporary sign-in forward, if this is one.
     callback_host: ?[]const u8 = null,
     /// The other host of the server whose port it is, by the server's record of it; null for the
@@ -622,7 +624,7 @@ pub fn leadBlock(w: *const Window) ?*const Block {
 
 /// The JSON Kotlin consumes (app/src/main/java/io/github/yhzion/velo/core/UiState.kt):
 /// {status, server, account, canTransferWindow, canNewFloating, canClearTerminal, canResetTerminal, canUploadToShellFolder, undoCloseAvailable, undoCloseId, settledCloseId, confirmedCloseId, balanceNoticeId, serverVersion, controlApiRevision,
-///  forwards:[{block,host,port,localPort,connections,callbackHost?,rexHost?}], sessions:[{id,label,tabs:[{id,label,icon?,glyph,panes,active,minimized,block,title,program,cwd,
+///  forwards:[{block,host,port,localPort,connections,gone?,callbackHost?,rexHost?}], sessions:[{id,label,tabs:[{id,label,icon?,glyph,panes,active,minimized,block,title,program,cwd,
 ///  activity,since?,progress?,atPrompt?,others?,otherGlyphs?,layout?,zoomed?,floating?,floatingLayouts?}]}], session, windows:[{id,label,icon?,glyph,
 ///  layout,zoomed,minimized, floating:[{block,x,y,w,h,layer?,box?}], floatingLayouts?:[{layer,layout}]}], window, focused,
 ///  blocks:{id:{icon?,glyph,title,program,cwd,resume?,resumeEligible?,activity,since?,progress?,atPrompt?,terminalUi?,terminalApi?,unavailableReason?,rexHost?}}}
@@ -773,6 +775,10 @@ fn writeState(gpa: Allocator, jw: *json.Stringify, state: UiState) StateError![4
         try jw.write(f.local_port);
         try jw.objectField("connections");
         try jw.write(f.connections);
+        if (f.gone) {
+            try jw.objectField("gone");
+            try jw.write(true);
+        }
         if (f.callback_host) |host| {
             try jw.objectField("callbackHost");
             try writeString(jw, host);

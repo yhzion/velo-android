@@ -3,6 +3,7 @@ package io.github.yhzion.velo
 import android.content.SharedPreferences
 import io.github.yhzion.velo.core.MutedTabs
 import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.core.SavedForwards
 import io.github.yhzion.velo.core.SshRoute
 import io.github.yhzion.velo.core.SshRouteDraft
 import io.github.yhzion.velo.core.checkJump
@@ -52,6 +53,9 @@ class HostStore(private val prefs: SharedPreferences) {
 
     /** The tabs muted on the saved remotes (#644): one for this store, so every reader and writer sees the same state. */
     val mutedTabs = MutedTabs(this)
+
+    /** The port forwards to restore on the saved remotes (#1421): one for this store, as [mutedTabs] is. */
+    val savedForwards = SavedForwards(this)
 
     /** Whether the saved remote [id] may open links from Rex (its "Links and questions from Rex" switch, #557): off until the person turns it on in its details. */
     fun openLinks(id: String): Boolean = prefs.getBoolean(OPEN_LINKS + id, false)
@@ -150,6 +154,7 @@ class HostStore(private val prefs: SharedPreferences) {
             .remove(ACTIVITY_READ + key(gone.url))
             .remove(MANUAL_UNREAD + key(gone.url))
             .remove(MUTED_TABS + key(gone.url))
+            .remove(SAVED_FORWARDS + key(gone.url))
             .remove(OPEN_LINKS + gone.id)
             .remove(TAB_STARTS + gone.id)
         // Its login's record goes with it, as the host key trusted for that login does (#795): the person was told it is removed from this phone.
@@ -288,6 +293,9 @@ class HostStore(private val prefs: SharedPreferences) {
     internal fun mutedTabsText(url: String): String? = prefs.getString(MUTED_TABS + key(url), null)
     internal fun saveMutedTabsText(url: String, value: String?) = prefs.edit().putString(MUTED_TABS + key(url), value).apply()
 
+    internal fun savedForwardsText(url: String): String? = prefs.getString(SAVED_FORWARDS + key(url), null)
+    internal fun saveSavedForwardsText(url: String, value: String?) = prefs.edit().putString(SAVED_FORWARDS + key(url), value).apply()
+
     fun lastSession(url: String): String? = prefs.getString(SESSION + key(url), null)
     fun saveLastSession(url: String, id: String?) = prefs.edit().putString(SESSION + key(url), id).apply()
 
@@ -333,6 +341,7 @@ class HostStore(private val prefs: SharedPreferences) {
         const val ACTIVITY_READ = "activityRead:"
         const val MANUAL_UNREAD = "manualUnread:"
         const val MUTED_TABS = "mutedTabs:"
+        const val SAVED_FORWARDS = "savedForwards:"
         const val SESSION = "session:"
         const val TAB_STARTS = "tabStarts:"
         const val SSH_ROUTE = "sshRoute:"

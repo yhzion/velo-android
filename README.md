@@ -38,7 +38,7 @@ A coding agent can also open its own pane for a job and close it when the job is
 
 ## Open what the terminal printed
 
-Tap a `localhost` or `127.0.0.1` address that a server printed. Velo asks first, forwards that port from the machine the pane runs on to the phone, and opens the page in your browser. While the forward is open, other apps on the phone can reach that port too. Stop it in **Settings → Remote Hosts → Saved**.
+Tap a `localhost` or `127.0.0.1` address that a server printed. Velo asks first, forwards that port from the machine the pane runs on to the phone, and opens the page in your browser. While the forward is open, other apps on the phone can reach that port too. It ends when Velo does, or when you stop it in **Settings → Remote Hosts → Saved**. Turn on **Restore automatically** there for a port you always need: Velo then opens it again when it reconnects.
 
 When a server never prints its address, choose **Forward Port…** in the pane's menu (tap the rail's `…` or the pane's handle) or in the command palette. With a complete port list, Velo shows up to eight local listeners and their programs. Tap a listener, or enter a port number. If the list is incomplete or unavailable, enter the port manually. Confirm the port before Velo forwards it.
 

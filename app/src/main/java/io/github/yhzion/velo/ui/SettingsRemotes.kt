@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -193,23 +194,10 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
                             RemoteAction.ChangeIcon -> iconId = remote.id
                         }
                     }
-                    // The remote's ports forwarded to the phone (#226): they stay until stopped here.
-                    val forwards = host.forwards(remote)
-                    for (forward in forwards) {
-                        key(forward.block) {
-                            val label = forwardLabel(forward, forwards)
-                            Row(
-                                Modifier.groupBleed().fillMaxWidth().heightIn(min = VeloTheme.sizes.row).groupInset().padding(start = VeloTheme.space.s16),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f).padding(vertical = VeloTheme.space.s8)) {
-                                    Text(label, style = VeloTheme.type.body, color = c.text)
-                                    Text(forwardDetail(forward), style = VeloTheme.type.caption, color = c.secondary)
-                                }
-                                RowIconButton(Icons.Default.Close, "Stop forwarding $label", { stopping = remote.id to forward.block })
-                            }
-                            GroupDivider()
-                        }
+                    // The remote's ports forwarded to the phone (#226) until Velo ends or they are stopped here, and those
+                    // the person chose to restore, open or not (#1421).
+                    for (row in forwardRows(host.forwards(remote), host.savedForwards(remote)) { host.restoreFailure(remote, it) }) {
+                        key(row.running?.block ?: row.saved) { ForwardedPort(row, remote, host) { stopping = remote.id to it } }
                     }
                 }
             }
@@ -253,7 +241,8 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
         val forwards = remote?.let(host::forwards).orEmpty()
         val forward = forwards.firstOrNull { it.block == block }
         // A forward that ended meanwhile, or a remote that was removed, has nothing to stop: no question is asked for it.
-        if (remote != null && forward != null) VeloDialog(stopForwardTitle(forwardLabel(forward, forwards)), onDismissRequest = { stopping = null }, text = STOP_FORWARD_NOTE, confirmText = "Stop forwarding",
+        if (remote != null && forward != null) VeloDialog(stopForwardTitle(forwardLabel(forward, forwards)), onDismissRequest = { stopping = null },
+            text = stopForwardNote(restores = host.savedForwards(remote).any { it.isOf(forward) }), confirmText = "Stop forwarding",
             destructive = true, tagPrefix = "stop-forward", onConfirm = {
                 stopping = null
                 host.stopForward(remote, block)
@@ -286,8 +275,39 @@ internal fun addedRemoteCommand(remote: Remote) = "Set up ${remote.label.ifEmpty
 /** What stopping a forwarded port asks, by the forward's [label]. */
 internal fun stopForwardTitle(label: String) = "Stop forwarding $label?"
 
-/** What stopping a forwarded port costs. */
-internal const val STOP_FORWARD_NOTE = "Programs on this phone that use the port lose it. The remote can forward it again."
+/** What stopping a forwarded port costs; one that is restored automatically ([restores]) is not any more (#1421). */
+internal fun stopForwardNote(restores: Boolean) =
+    "Programs on this phone that use the port lose it. The remote can forward it again." + if (restores) " Velo will no longer restore it." else ""
+
+/** What the switch that restores a forward is called and says (#1421). */
+internal const val RESTORE_FORWARD = "Restore automatically"
+internal const val RESTORE_FORWARD_LINE = "Opens the same port again after Velo restarts or the remote drops it"
+
+/**
+ * A forward under its remote (#1421): its address, where it is or why it is not open, a button that tries again when that
+ * failed, one that stops an open one through [stop], and the switch that restores it. A sign-in's has no switch.
+ */
+@Composable
+private fun ForwardedPort(row: ForwardRow, remote: Remote, host: SettingsHost, stop: (String) -> Unit) {
+    val c = VeloTheme.surface
+    Row(
+        Modifier.groupBleed().fillMaxWidth().heightIn(min = VeloTheme.sizes.row).groupInset().padding(start = VeloTheme.space.s16),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(vertical = VeloTheme.space.s8)) {
+            Text(row.label, style = VeloTheme.type.body, color = c.text)
+            Text(row.detail, style = VeloTheme.type.caption, color = c.secondary)
+        }
+        if (row.retry && row.saved != null) RowIconButton(Icons.Default.Refresh, "Try ${row.label} again", { host.retryForward(remote, row.saved) })
+        if (row.running != null) RowIconButton(Icons.Default.Close, "Stop forwarding ${row.label}", { stop(row.running.block) })
+    }
+    if (row.saved != null) Box(Modifier.padding(start = VeloTheme.space.s16)) {
+        SwitchRow(RESTORE_FORWARD, row.restores, { host.saveForward(remote, row.saved, it) },
+            Modifier.semantics { contentDescription = "Restore ${row.label} automatically" },
+            subtitle = RESTORE_FORWARD_LINE, tag = "forward-restore-${row.saved.localPort}")
+    }
+    GroupDivider()
+}
 
 /**
  * A row that opens a page: its icon, its name over a [line] about it, what [trailing] adds, and a

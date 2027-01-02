@@ -1796,6 +1796,7 @@ const PortsWatch = struct {
 const too_old_message = "This remote's Rex server is too old to forward ports.";
 const no_shell_there = "The pane runs on another machine, and Rex could not start a shell there. It may be out of reach.";
 const other_host_message = "The pane runs on another machine, and Rex could not forward a port from it.";
+const port_taken_message = "Another app uses this port of the phone.";
 
 /// The connections one forward serves at a time. Any app on the phone can connect to its
 /// port, and each connection costs a task here and a stream on the remote. A browser that
@@ -1889,7 +1890,8 @@ const Forward = struct {
     /// came is not made: the notice names a later owner than the claim's answer does.
     let_go: usize = 0,
     closing: bool = false,
-    /// The remote has no such block or session any more: the next tap makes the forward again.
+    /// The remote has no such block or session any more: the next tap, or the app for a forward
+    /// the person chose to restore (`forwardRestore`), makes the forward again.
     gone: bool = false,
 
     fn destroy(self: *Forward, gpa: Allocator) void {
@@ -1944,7 +1946,7 @@ fn forwardAnswer(gpa: Allocator, port: u16) Allocator.Error![]u8 {
     return std.fmt.allocPrint(gpa, "{{\"status\":\"ok\",\"port\":{d}}}", .{port});
 }
 
-fn callbackAnswer(gpa: Allocator, port: u16, block: []const u8) Allocator.Error![]u8 {
+fn tunnelAnswer(gpa: Allocator, port: u16, block: []const u8) Allocator.Error![]u8 {
     return json.Stringify.valueAlloc(gpa, .{ .status = "ok", .port = port, .block = block }, .{});
 }
 
@@ -5653,18 +5655,28 @@ pub const Core = struct {
     /// "message"}`. A forward of the same host and port of the same machine is used again. The phone
     /// listens on the same port when it can, so the browser's origin is the one on the remote.
     pub fn forwardOpen(self: *Core, gpa: Allocator, block: []const u8, host: []const u8, port: u16) ![]u8 {
-        return self.openForward(gpa, block, null, host, port, null);
+        return self.openForward(gpa, block, null, host, port, null, null);
     }
 
     /// `forwardOpen` for a link Rex was asked to open: `block` is the shown pane it goes through
     /// (`forwardPane`), and the port is one of `rex_host`, the machine the link was asked for on, as
     /// the hand-over names it (`UrlOpen.withHost`); "" for the server's own (#1330).
     pub fn forwardRequested(self: *Core, gpa: Allocator, block: []const u8, rex_host: []const u8, host: []const u8, port: u16) ![]u8 {
-        return self.openForward(gpa, block, rex_host, host, port, null);
+        return self.openForward(gpa, block, rex_host, host, port, null, null);
     }
 
     pub fn callbackForward(self: *Core, gpa: Allocator, call: []const u8, block: []const u8, hint: url_open.Callback) ![]u8 {
-        return self.openForward(gpa, block, null, hint.host, hint.port, .{ .call = call, .hint = hint });
+        return self.openForward(gpa, block, null, hint.host, hint.port, .{ .call = call, .hint = hint }, null);
+    }
+
+    /// Blocking, on an app thread: makes a forward the person chose to restore again (#1421), when
+    /// the app that held it was stopped or its block is gone. No pane names the port: it is one of
+    /// `rex_host`, the server's record of the machine, "" for the server's own. The phone listens on
+    /// `local_port` and no other, as its programs know that one: one another program has is refused
+    /// as `port_taken`. Answers as `forwardOpen`, with the new tunnel's `block`; a forward of the
+    /// same host and port that runs already is answered without one.
+    pub fn forwardRestore(self: *Core, gpa: Allocator, rex_host: []const u8, host: []const u8, port: u16, local_port: u16) ![]u8 {
+        return self.openForward(gpa, "", rex_host, host, port, null, local_port);
     }
 
     pub fn callbackReady(self: *Core, call: []const u8) bool {
@@ -5682,7 +5694,9 @@ pub const Core = struct {
     }
 
     /// `asked_on` is the machine a request names (`forwardRequested`); null for the pane's own.
-    fn openForward(self: *Core, gpa: Allocator, block: []const u8, asked_on: ?[]const u8, host: []const u8, port: u16, callback: ?CallbackOpen) ![]u8 {
+    /// `restore_port` is the phone's port a restored forward takes (`forwardRestore`), which names no
+    /// pane in `block`; null for a forward of a pane.
+    fn openForward(self: *Core, gpa: Allocator, block: []const u8, asked_on: ?[]const u8, host: []const u8, port: u16, callback: ?CallbackOpen, restore_port: ?u16) ![]u8 {
         var watch: ?CallbackWatch = null;
         defer if (watch) |w| w.deinit(self.gpa);
         // The other host that dials, if any (#1330): a copy, as the view goes with the next one. The
@@ -5697,7 +5711,7 @@ pub const Core = struct {
             self.lock.lock();
             errdefer self.lock.unlock();
             // Only a terminal of Rex's own names its ports (#1220).
-            if (self.shellEntry(block) == null) return error.UnknownBlock;
+            if (restore_port == null and self.shellEntry(block) == null) return error.UnknownBlock;
             if (!self.ready) return error.NotConnected;
             const machine = asked_on orelse try self.paneHost(self.selected orelse return error.NotConnected, block) orelse "";
             if (rex_host == null and machine.len != 0) rex_host = try self.gpa.dupe(u8, machine);
@@ -5713,7 +5727,9 @@ pub const Core = struct {
                 self.endForward(f);
                 continue;
             };
-            const selected = try self.gpa.dupe(u8, self.selected orelse return error.NotConnected);
+            // A parked core shows no session, and the tunnel of a restored forward needs only one to be in.
+            const shown = self.selected orelse if (restore_port != null and self.sessions.items.len > 0) self.sessions.items[0].id else return error.NotConnected;
+            const selected = try self.gpa.dupe(u8, shown);
             errdefer self.gpa.free(selected);
             if (callback) |c| {
                 if (!self.callbackAllowed(c.call) or !self.callback_consent.?.matches(block, c.hint)) return error.Canceled;
@@ -5733,9 +5749,10 @@ pub const Core = struct {
         };
         var session_owned = true;
         defer if (session_owned) self.gpa.free(session);
-        var listener = (if (callback != null) self.listenCallback(host, port) else listenLoopback(port)) catch |err| {
+        var listener = (if (callback != null) self.listenCallback(host, port) else if (restore_port) |exact| listenOn(exact) else listenLoopback(port)) catch |err| {
             log.warn("could not listen for a forward: {s}", .{@errorName(err)});
             if (callback != null) return error.CallbackPortUnavailable;
+            if (restore_port != null and err == error.AddressInUse) return forwardRefusal(gpa, "port_taken", port_taken_message);
             return forwardRefusal(gpa, "listen_failed", "Velo could not listen on a port of this phone.");
         };
         var listener_owned = true;
@@ -5805,7 +5822,7 @@ pub const Core = struct {
         if (callback == null) if (self.findForward(rex_host, host, port)) |f| if (!f.gone) {
             return forwardAnswer(gpa, f.local_port);
         };
-        const answer = if (callback != null) try callbackAnswer(gpa, local_port, tunnel_block) else try forwardAnswer(gpa, local_port);
+        const answer = if (callback != null or restore_port != null) try tunnelAnswer(gpa, local_port, tunnel_block) else try forwardAnswer(gpa, local_port);
         errdefer gpa.free(answer);
 
         const fwd = try self.gpa.create(Forward);
@@ -7304,6 +7321,7 @@ pub const Core = struct {
             .port = f.port,
             .local_port = f.local_port,
             .connections = f.connections,
+            .gone = f.gone,
             .callback_host = if (f.callback == null) null else if (f.other_listener != null) "localhost" else f.host,
             .rex_host = f.rex_host,
         };

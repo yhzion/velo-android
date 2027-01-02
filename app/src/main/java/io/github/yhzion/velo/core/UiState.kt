@@ -273,13 +273,14 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
  * A port of the remote that the phone forwards (#226): [host]:[port] on the remote, reached on
  * the phone at `127.0.0.1:`[localPort] through the tunnel block [block]. [connections] counts the
  * connections it relays now. [rexHost] is the other machine of the remote that the port is on, as
- * [BlockInfo.rexHost] names it; null for the server's own (#1330).
+ * [BlockInfo.rexHost] names it; null for the server's own (#1330). [gone] says that block is gone on the
+ * remote: the forward relays nothing until it is made again (#1421).
  */
 @Immutable
 @Serializable
 data class ForwardInfo(
     val block: String, val host: String, val port: Int, val localPort: Int, val connections: Int = 0, val callbackHost: String? = null,
-    val rexHost: String? = null,
+    val rexHost: String? = null, val gone: Boolean = false,
 ) {
     /** The address as a link writes it, with an IPv6 host in brackets; one of another machine says so. */
     val label: String get() = (if (':' in host) "[$host]:$port" else "$host:$port") + if (rexHost == null) "" else " on another machine"

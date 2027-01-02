@@ -77,6 +77,8 @@ import io.github.yhzion.velo.TerminalFont
 import io.github.yhzion.velo.openSshPem
 import io.github.yhzion.velo.core.ForwardInfo
 import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.core.SavedForward
+import io.github.yhzion.velo.ui.ForwardAnswer
 import io.github.yhzion.velo.core.SshRouteDraft
 import io.github.yhzion.velo.readNotice
 import io.github.yhzion.velo.ui.FakeRemoteIconRules
@@ -140,6 +142,10 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
     override var saved: List<Remote> = emptyList()
     override fun forwards(remote: Remote) = emptyList<ForwardInfo>()
     override fun stopForward(remote: Remote, block: String) {}
+    override fun savedForwards(remote: Remote) = emptyList<SavedForward>()
+    override fun restoreFailure(remote: Remote, forward: SavedForward): ForwardAnswer? = null
+    override fun saveForward(remote: Remote, forward: SavedForward, on: Boolean) {}
+    override fun retryForward(remote: Remote, forward: SavedForward) {}
     override fun addRemote(label: String, url: String, route: SshRouteDraft, opening: Int): String? = null
     override var addedOffer: AddedRemoteOffer? by mutableStateOf(null)
     override fun clearAddedOffer() { addedOffer = null }

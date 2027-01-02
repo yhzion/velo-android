@@ -2045,6 +2045,25 @@ test "stateJson: a forward made on another host names it (#1330)" {
     try testing.expect(std.mem.find(u8, text, "\"forwards\":[{\"block\":\"block:fwd\",\"host\":\"localhost\",\"port\":5173,\"localPort\":41000,\"connections\":0,\"rexHost\":\"host:b\"}]") != null);
 }
 
+test "stateJson: only a forward whose block is gone says so (#1421)" {
+    const forwards = [_]model.ForwardInfo{
+        .{ .block = "block:a", .host = "localhost", .port = 5173, .local_port = 5173, .connections = 0, .gone = true },
+        .{ .block = "block:b", .host = "localhost", .port = 3000, .local_port = 3000, .connections = 0 },
+    };
+    const text = try model.stateJson(testing.allocator, .{
+        .status = .connected,
+        .server = "rex",
+        .session = null,
+        .sessions = &.{},
+        .view = null,
+        .blocks = &.empty,
+        .forwards = &forwards,
+    });
+    defer testing.allocator.free(text);
+    try testing.expect(std.mem.find(u8, text, "\"localPort\":5173,\"connections\":0,\"gone\":true}") != null);
+    try testing.expect(std.mem.find(u8, text, "\"localPort\":3000,\"connections\":0}") != null);
+}
+
 test "stateJson: a tab of another session names its other panes' programs in layout order (#226)" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();

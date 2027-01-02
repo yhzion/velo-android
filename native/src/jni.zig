@@ -735,17 +735,42 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_forwardRequested(env: Env, _:
     return forward(env, core, block, r.bytes, host, port);
 }
 
+/// forwardRestore(core: Long, rexHost: String, host: String, port: Int, localPort: Int): String
+/// Blocking: makes a forward the person chose to restore again, on the phone's `localPort` and no
+/// other (`Core.forwardRestore`). Answers as `forwardOpen`, with the new tunnel's `block`.
+export fn Java_io_github_yhzion_velo_core_VeloCore_forwardRestore(env: Env, _: c.jclass, core: c.jlong, rex_host: c.jstring, host: c.jstring, port: c.jint, local_port: c.jint) callconv(.c) c.jstring {
+    const self = handleFrom(core) orelse return null;
+    const r = Text.init(env, rex_host) orelse return null;
+    defer r.deinit();
+    const h = Text.init(env, host) orelse return null;
+    defer h.deinit();
+    return forwardText(env, blk: {
+        const p = forwardPort(port) catch |err| break :blk err;
+        const local = forwardPort(local_port) catch |err| break :blk err;
+        break :blk self.core.forwardRestore(gpa, r.bytes, h.bytes, p, local);
+    });
+}
+
 fn forward(env: Env, core: c.jlong, block: c.jstring, asked_on: ?[]const u8, host: c.jstring, port: c.jint) c.jstring {
     const self = handleFrom(core) orelse return null;
     const b = Text.init(env, block) orelse return null;
     defer b.deinit();
     const h = Text.init(env, host) orelse return null;
     defer h.deinit();
-    const answer = blk: {
-        const p = std.math.cast(u16, port) orelse break :blk error.BadPort;
-        if (p == 0) break :blk error.BadPort;
+    return forwardText(env, blk: {
+        const p = forwardPort(port) catch |err| break :blk err;
         break :blk if (asked_on) |machine| self.core.forwardRequested(gpa, b.bytes, machine, h.bytes, p) else self.core.forwardOpen(gpa, b.bytes, h.bytes, p);
-    } catch |err| {
+    });
+}
+
+fn forwardPort(port: c.jint) error{BadPort}!u16 {
+    const p = std.math.cast(u16, port) orelse return error.BadPort;
+    return if (p == 0) error.BadPort else p;
+}
+
+/// What a forward's making answered, or why it failed, as the text the app reads.
+fn forwardText(env: Env, made: anyerror![]u8) c.jstring {
+    const answer = made catch |err| {
         var buf: [96]u8 = undefined;
         const text = std.fmt.bufPrint(&buf, "{{\"status\":\"error\",\"code\":\"{s}\"}}", .{@errorName(err)}) catch return null;
         return jni.newString(gpa, env, text);
