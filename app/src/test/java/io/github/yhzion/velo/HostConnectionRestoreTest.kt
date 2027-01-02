@@ -141,6 +141,21 @@ class HostConnectionRestoreTest {
         assertEquals(listOf("forward-restore"), app.waiting)
     }
 
+    /** The answers can come in the other order: the old one takes back nothing that this link's own allowed. */
+    @Test fun theLateSweepOfALinkThatEndedTakesNothingBack() {
+        store().savedForwards.set(studio, web, true)
+        val app = Process()
+        app.show(state())
+        val late = app.answerLater("forward-sweep")
+        app.show(down)
+        app.show(state())
+        app.run("forward-sweep")
+        late()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(1L to true), ShadowVeloCore.forwardsRestorable.toList())
+        assertEquals(listOf("forward-restore"), app.waiting)
+    }
+
     /** Another server can answer at the address: the person chose no port of it (#1421). */
     @Test fun anotherServerAtTheSameAddressGetsNoForwardOfThisOne() {
         store().savedForwards.set(studio, web, true)
