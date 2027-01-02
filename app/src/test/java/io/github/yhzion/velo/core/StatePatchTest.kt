@@ -111,10 +111,10 @@ class StatePatchTest {
         val stream = StateAccumulator { error("unexpected resync") }
         assertEquals(emptyList<ForwardInfo>(), checkNotNull(stream.accept(1, true, full)).state.forwards)
         val forwarding = ScalarFixtures.scalars(given + ("forwards" to Json.parseToJsonElement(
-            """[{"block":"block:f","host":"localhost","port":5173,"localPort":41000,"connections":2},{"block":"block:g","host":"localhost","port":5173,"localPort":41001,"rexHost":"host:1"}]""")))
+            """[{"id":"forward:1","host":"localhost","port":5173,"localPort":41000,"connections":2},{"id":"forward:2","host":"localhost","port":5173,"localPort":41001,"rexHost":"host:1"}]""")))
         val next = checkNotNull(stream.accept(2, false, forwarding)).state
         // The second dials the same port of another host of the server (#1330).
-        assertEquals(listOf(ForwardInfo("block:f", "localhost", 5173, 41000, 2), ForwardInfo("block:g", "localhost", 5173, 41001, rexHost = "host:1")), next.forwards)
+        assertEquals(listOf(ForwardInfo("forward:1", "localhost", 5173, 41000, 2), ForwardInfo("forward:2", "localhost", 5173, 41001, rexHost = "host:1")), next.forwards)
         // A patch of another group keeps them.
         assertEquals(next.forwards, checkNotNull(stream.accept(3, false, """{"blocks":{}}""")).state.forwards)
     }

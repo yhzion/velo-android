@@ -271,29 +271,27 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
 
 /**
  * A port of the remote that the phone forwards (#226): [host]:[port] on the remote, reached on
- * the phone at `127.0.0.1:`[localPort] through the tunnel block [block]. [connections] counts the
- * connections it relays now. [rexHost] is the other machine of the remote that the port is on, as
- * [BlockInfo.rexHost] names it; null for the server's own (#1330). [gone] says that block is gone on the
+ * the phone at `127.0.0.1:`[localPort] through a tunnel block of its own. [id] is the core's name for it, which no
+ * other forward of any remote has while the app runs. [connections] counts the connections it relays now. [rexHost] is the other machine of the remote that the port is on, as
+ * [BlockInfo.rexHost] names it; null for the server's own (#1330). [gone] says its block is gone on the
  * remote: the forward relays nothing until it is made again (#1421). [server] is the server whose port it is, by what
  * that says it is ([UiState.serverHostId]); null when it did not say.
  */
 @Immutable
 @Serializable
 data class ForwardInfo(
-    val block: String, val host: String, val port: Int, val localPort: Int, val connections: Int = 0, val callbackHost: String? = null,
+    val id: String, val host: String, val port: Int, val localPort: Int, val connections: Int = 0, val callbackHost: String? = null,
     val rexHost: String? = null, val gone: Boolean = false, val server: String? = null,
 ) {
     /** The address as a link writes it, with an IPv6 host in brackets; one of another machine says so. */
     val label: String get() = (if (':' in host) "[$host]:$port" else "$host:$port") + if (rexHost == null) "" else " on another machine"
 
     /**
-     * Whether this is what [earlier] is now: its own tunnel, or the one that was made again for it since (#1421). Its server
-     * can have said only since then which one it is.
+     * Whether this is what [earlier] is now: that one itself, or the one that was made again for it on its server since
+     * (#1421).
      */
     fun isNow(earlier: ForwardInfo): Boolean =
-        host == earlier.host && port == earlier.port && localPort == earlier.localPort && rexHost == earlier.rexHost && callbackHost == earlier.callbackHost &&
-            if (block == earlier.block) earlier.server == null || server == earlier.server
-            else server != null && server == earlier.server && callbackHost == null
+        id == earlier.id || (server == earlier.server && earlier.toSaved()?.isOf(this) == true)
 }
 
 /**

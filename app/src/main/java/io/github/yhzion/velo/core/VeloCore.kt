@@ -193,10 +193,11 @@ object VeloCore {
     /** Allows the [forwardRestore] that has [ticket], or with [on] false no more: one being made then relays nothing. */
     @JvmStatic external fun forwardRestorable(core: Long, ticket: Long, on: Boolean)
     @JvmStatic external fun callbackForward(core: Long, call: String, block: String, host: String, port: Int, address: String, pid: Long): String?
-    @JvmStatic external fun callbackForwardLive(core: Long, block: String): Boolean
+    /** Whether the sign-in's forward [id] (`ForwardInfo.id`) still relays. */
+    @JvmStatic external fun callbackForwardLive(core: Long, id: String): Boolean
     @JvmStatic external fun callbackReady(core: Long, call: String): Boolean
-    /** Blocking: ends the forward of the tunnel block [block], its connections and the block. */
-    @JvmStatic external fun forwardClose(core: Long, block: String)
+    /** Blocking: ends the forward [id] (`ForwardInfo.id`), its connections and its tunnel block. */
+    @JvmStatic external fun forwardClose(core: Long, id: String)
     /** Blocking: closes the tunnel blocks this client left behind; false when it could not look. */
     @JvmStatic external fun forwardSweep(core: Long): Boolean
     /** Blocking: asks the programs of the pane [block] which ports they listen to (`Core.panePorts`); answers JSON. */

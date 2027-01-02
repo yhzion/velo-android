@@ -39,7 +39,7 @@ class UrlOpensTest {
             callbacks += Triple(call, block, callback)
             callbackAnswer = done
         }
-        override fun closeCallback(block: String) { closedCallbacks += block }
+        override fun closeCallback(id: String) { closedCallbacks += id }
 
         // The pane's own machine is Forward Port's to use: a requested link names its own ([UrlOpenRequest.rexHost]).
         override fun openForward(block: String, link: LoopbackLink, done: (ForwardAnswer) -> Unit) = error("a requested link goes by its own machine")
@@ -95,7 +95,7 @@ class UrlOpensTest {
         asked.open()
         assertEquals(Triple("sign-in", "block:t", signIn.callback!!), conn.callbacks.single())
         assertTrue(launched.isEmpty())
-        conn.callbackAnswer!!(ForwardAnswer("ok", 4567, block = "block:oauth"))
+        conn.callbackAnswer!!(ForwardAnswer("ok", 4567, id = "forward:oauth"))
         assertEquals(listOf(signIn.url), launched)
         assertEquals(UrlOpenOutcome.Opened, conn.answers.single().second)
         assertTrue(conn.closedCallbacks.isEmpty())
@@ -139,20 +139,20 @@ class UrlOpensTest {
     }
 
     @Test fun aSignInThatLosesTheWorkspaceOrGetsTheWrongPortClosesOnlyItsOwnForward() {
-        val conn = Link(forwards = listOf(ForwardInfo("block:manual", "localhost", 4567, 4567)))
+        val conn = Link(forwards = listOf(ForwardInfo("forward:manual", "localhost", 4567, 4567)))
         opens.take(conn, signIn, shown = true, remote = "workstation", browser)
         val asked = question!!
         question = null
         asked.open()
         opens.left()
-        conn.callbackAnswer!!(ForwardAnswer("ok", 4567, block = "block:old"))
+        conn.callbackAnswer!!(ForwardAnswer("ok", 4567, id = "forward:old"))
         assertEquals(UrlOpenOutcome.Away, conn.answers.single().second)
         opens.take(conn, signIn.copy(call = "retry"), shown = true, remote = "workstation", browser)
         val retry = question!!
         question = null
         retry.open()
-        conn.callbackAnswer!!(ForwardAnswer("ok", 4568, block = "block:wrong"))
-        assertEquals(listOf("block:old", "block:wrong"), conn.closedCallbacks)
+        conn.callbackAnswer!!(ForwardAnswer("ok", 4568, id = "forward:wrong"))
+        assertEquals(listOf("forward:old", "forward:wrong"), conn.closedCallbacks)
         assertEquals(UrlOpenOutcome.ForwardFailed, conn.answers.last().second)
         assertTrue(launched.isEmpty())
     }

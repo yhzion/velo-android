@@ -35,7 +35,7 @@ class SavedForwardsOfOneServerTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private lateinit var app: AppController
     private val host by lazy { AppSettingsHost(app, context) }
-    private val web = ForwardInfo("block:1", "localhost", 5173, 5173, server = "host-1")
+    private val web = ForwardInfo("forward:1", "localhost", 5173, 5173, server = "host-1")
     private val kept = SavedForward("localhost", 5173, 5173)
 
     private var ended = false
@@ -125,8 +125,8 @@ class SavedForwardsOfOneServerTest {
         assertEquals(web, host.forwardNow(web))
         host.stopForward(web)
         assertEquals(listOf(emptyList<SavedForward>(), emptyList()), lists())
-        await { ShadowVeloCore.forwardsClosed.toList() == listOf("block:1") }
-        assertNull("nor is one of another server meant", host.forwardNow(web.copy(block = "block:2", server = "host-2")))
+        await { ShadowVeloCore.forwardsClosed.toList() == listOf("forward:1") }
+        assertNull("nor is one of another server meant", host.forwardNow(web.copy(id = "forward:2", server = "host-2")))
     }
 
     /** With no connection left that could hear it, the answer still counts for the next one (#1421). */
@@ -143,14 +143,14 @@ class SavedForwardsOfOneServerTest {
 
     /** The usual forward, which nobody chose to restore, and a sign-in's (#1421). */
     @Test fun aForwardThatIsNotRestoredCanBeStopped() {
-        val signIn = web.copy(block = "block:2", port = 9000, localPort = 9000, callbackHost = "127.0.0.1")
+        val signIn = web.copy(id = "forward:2", port = 9000, localPort = 9000, callbackHost = "127.0.0.1")
         connect(app.saved.single(), "host-1", UiState(forwards = listOf(web, signIn)))
         ShadowVeloCore.forwardsClosed.clear()
         for (forward in listOf(web, signIn)) {
             assertEquals(forward, host.forwardNow(forward))
             host.stopForward(forward)
         }
-        await { ShadowVeloCore.forwardsClosed.sorted() == listOf("block:1", "block:2") }
+        await { ShadowVeloCore.forwardsClosed.sorted() == listOf("forward:1", "forward:2") }
     }
 
     /** The server said which one it is between the question and its answer (#1421): what was kept for it goes, and the port stays closed. */
@@ -166,7 +166,7 @@ class SavedForwardsOfOneServerTest {
         ShadowVeloCore.forwardsClosed.clear()
         host.stopForward(asked)
         assertNull(app.store.savedForwardsText("host-1"))
-        await { ShadowVeloCore.forwardsClosed.toList() == listOf("block:1") }
+        await { ShadowVeloCore.forwardsClosed.toList() == listOf("forward:1") }
     }
 
     /** The address reaches another server while a forward of the last one is listed (#1421): nothing can be kept for that one any more. */

@@ -2,6 +2,7 @@ package io.github.yhzion.velo
 
 import android.app.Application
 import android.content.Context
+import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
@@ -36,7 +37,7 @@ class HostConnectionRestoreTest {
     private val studio = "host-studio"
     private val open = mutableListOf<Process>()
     private val web = SavedForward("localhost", 5173, 41000)
-    private val running = ForwardInfo("block:1", "localhost", 5173, 41000, server = studio)
+    private val running = ForwardInfo("forward:1", "localhost", 5173, 41000, server = studio)
 
     private fun store() = HostStore(prefs)
     private val kept get() = store().savedForwards.of(studio)
@@ -53,9 +54,11 @@ class HostConnectionRestoreTest {
         /** The open forwards and those on their way, each time the app was told that they changed. */
         val told = mutableListOf<Pair<Int, Int>>()
         private val workers = mutableListOf<Pair<String, () -> Unit>>()
+        /** What the app does as it hears that a remote is connected, or that its server said which one it is. */
+        var onConnectivity = {}
         /** The phone has no thread left. */
         var noThread = false
-        val conn: HostConnection = object : HostConnection(url, env(store), initiallyParked = false, onConnectivityChanged = {}, onForwardsChanged = { note() }) {
+        val conn: HostConnection = object : HostConnection(url, env(store), initiallyParked = false, onConnectivityChanged = { connectivity() }, onForwardsChanged = { note() }) {
             override fun startWorker(name: String, body: () -> Unit) {
                 if (noThread) throw OutOfMemoryError("no thread")
                 workers += name to body
@@ -63,6 +66,8 @@ class HostConnectionRestoreTest {
         }
 
         init { open += this; awaitFirstDial(conn) }
+
+        private fun connectivity() = onConnectivity()
 
         private fun note() { told += conn.state.forwards.size to conn.forwardsRestoring }
 
@@ -109,7 +114,7 @@ class HostConnectionRestoreTest {
         ShadowVeloCore.forwardsRestorable.clear()
         ShadowVeloCore.forwardsClosed.clear()
         ShadowVeloCore.forwardSweeps.set(0)
-        ShadowVeloCore.restoreAnswer = { """{"status":"ok","port":$it,"block":"block:again"}""" }
+        ShadowVeloCore.restoreAnswer = { """{"status":"ok","port":$it,"id":"forward:again"}""" }
     }
 
     @After fun stop() {
@@ -120,7 +125,7 @@ class HostConnectionRestoreTest {
     @Test fun onlyTheForwardThePersonChoseComesBackInTheNextProcessAfterItsSweep() {
         store().savedForwards.set(studio, web, true)
         val first = Process()
-        first.show(state(running, ForwardInfo("block:2", "localhost", 3000, 3000)))
+        first.show(state(running, ForwardInfo("forward:2", "localhost", 3000, 3000)))
         first.run("forward-sweep")
         assertEquals("it runs", emptyList<String>(), first.waiting)
         first.finish()
@@ -216,25 +221,61 @@ class HostConnectionRestoreTest {
         // The core gives the old one up before it makes the new one, and lists that one before it answers.
         app.show(state())
         val answer = app.answerLater("forward-restore")
-        app.show(state(there.copy(block = "block:again")))
+        app.show(state(there.copy(id = "forward:again")))
         answer()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(listOf(ask.copy(rexHost = "host:b")), asked)
         assertEquals("never none between the two", listOf(1 to 0, 0 to 1, 1 to 0), app.told)
         assertEquals(emptyList<String>(), app.waiting)
-        app.conn.stopForward(there.copy(block = "block:again"))
+        app.conn.stopForward(there.copy(id = "forward:again"))
         app.show(state())
         assertEquals(0 to 0, app.told.last())
     }
 
-    @Test fun aConnectionThatGoesSaysNothingOfAForwardOnItsWay() {
+    /** The app counts a forward on its way as an open one (#1421): the line of its service must not go on naming one that went. */
+    @Test fun aConnectionThatGoesSaysThatItsForwardOnItsWayWentToo() {
         store().savedForwards.set(studio, web, true)
         val app = Process()
         app.show(state())
         app.run("forward-sweep")
         assertEquals(listOf(0 to 1), app.told)
         app.conn.destroy()
-        assertEquals("the app has ended its service already", listOf(0 to 1), app.told)
+        assertEquals(listOf(0 to 1, 0 to 0), app.told)
+    }
+
+    /** An extra address of a server closes its connection as the server says which one it is (#855): it makes no forward by then. */
+    @Test fun aConnectionClosedAsItsServerSaysWhichItIsRestoresNothing() {
+        store().savedForwards.set(studio, web, true)
+        for (parked in listOf(false, true)) {
+            ShadowVeloCore.forwardsRestorable.clear()
+            val app = Process()
+            if (parked) app.conn.park()
+            app.show(state(server = null))
+            app.run("forward-sweep")
+            app.onConnectivity = { app.conn.destroy() }
+            app.show(state())
+            assertEquals("parked: $parked", emptyList<Pair<Long, Boolean>>(), ShadowVeloCore.forwardsRestorable.toList())
+            assertEquals("parked: $parked", emptyList<String>(), app.waiting)
+        }
+    }
+
+    /** Its last session closes and the next one opens on the same connection (#1421): the tries go on where they were. */
+    @Test fun theTriesGoOnWhereTheyWereWhenAServerHasASessionAgain() {
+        store().savedForwards.set(studio, web, true)
+        ShadowVeloCore.restoreAnswer = { """{"status":"error","code":"port_taken"}""" }
+        val app = Process()
+        app.show(state())
+        app.run("forward-sweep")
+        app.run("forward-restore")
+        app.show(state(sessions = emptyList()))
+        idleFor(2_100)
+        assertEquals("there is no session its tunnel can be in", emptyList<String>(), app.waiting)
+        app.show(state())
+        app.run("forward-restore")
+        idleFor(5_000)
+        assertEquals("the second wait is the longer one", emptyList<String>(), app.waiting)
+        idleFor(5_100)
+        assertEquals(listOf("forward-restore"), app.waiting)
     }
 
     @Test fun oneThatWasStoppedNeverComesBack() {
@@ -246,7 +287,7 @@ class HostConnectionRestoreTest {
         app.conn.stopForward(running)
         assertEquals(emptyList<SavedForward>(), kept)
         app.run("forward-close")
-        assertEquals(listOf("block:1"), ShadowVeloCore.forwardsClosed.toList())
+        assertEquals(listOf("forward:1"), ShadowVeloCore.forwardsClosed.toList())
         app.show(state())
         assertEquals(emptyList<String>(), app.waiting)
         app.finish()
@@ -264,16 +305,14 @@ class HostConnectionRestoreTest {
         app.run("forward-sweep")
         app.show(state(running.copy(gone = true)))
         app.show(state())
-        val late = app.answerLater("forward-restore")
+        // The core makes it just before it hears of the stop: the answer is on its way.
+        app.answerLater("forward-restore")()
         app.conn.stopForward(running)
         assertEquals(emptyList<SavedForward>(), kept)
         assertEquals("the core hears it at once", 1L to false, ShadowVeloCore.forwardsRestorable.last())
         app.run("forward-close")
-        // The core had made it just before it heard.
-        late()
-        shadowOf(Looper.getMainLooper()).idle()
         app.run("forward-close")
-        assertEquals(listOf("block:1", "block:again"), ShadowVeloCore.forwardsClosed.toList())
+        assertEquals(listOf("forward:1", "forward:again"), ShadowVeloCore.forwardsClosed.toList())
         app.show(state())
         assertEquals(emptyList<String>(), app.waiting)
     }
@@ -286,12 +325,12 @@ class HostConnectionRestoreTest {
         app.run("forward-sweep")
         app.show(state(running.copy(gone = true)))
         val answer = app.answerLater("forward-restore")
-        app.show(state(running.copy(block = "block:again")))
+        app.show(state(running.copy(id = "forward:again")))
         answer()
         shadowOf(Looper.getMainLooper()).idle()
         app.conn.stopForward(running)
         app.run("forward-close")
-        assertEquals(listOf("block:again"), ShadowVeloCore.forwardsClosed.toList())
+        assertEquals(listOf("forward:again"), ShadowVeloCore.forwardsClosed.toList())
     }
 
     /** A row of another address of the server, which has no connection of its own, gives it up as well (#1421). */
@@ -300,14 +339,13 @@ class HostConnectionRestoreTest {
         val app = Process()
         app.show(state())
         app.run("forward-sweep")
-        val late = app.answerLater("forward-restore")
+        // The core makes it just before it hears that it is given up: the answer is on its way.
+        app.answerLater("forward-restore")()
         app.store.savedForwards.set(studio, web, on = false)
         assertEquals(listOf(1L to true, 1L to false), ShadowVeloCore.forwardsRestorable.toList())
-        // The core had made it just before it heard.
-        late()
         shadowOf(Looper.getMainLooper()).idle()
         app.run("forward-close")
-        assertEquals(listOf("block:again"), ShadowVeloCore.forwardsClosed.toList())
+        assertEquals(listOf("forward:again"), ShadowVeloCore.forwardsClosed.toList())
         // Nor is one that waits for its next try.
         app.store.savedForwards.set(studio, web, on = true)
         ShadowVeloCore.restoreAnswer = { """{"status":"error","code":"port_taken"}""" }
@@ -351,11 +389,30 @@ class HostConnectionRestoreTest {
         val late = app.answerLater("forward-restore")
         app.show(state(running))
         assertEquals(listOf(1L to true, 1L to false), ShadowVeloCore.forwardsRestorable.toList())
-        // Its own success, which a state listed first, closes nothing once only the switch is off, and asks for nothing.
-        app.store.savedForwards.set(studio, web, on = false)
-        val before = ShadowVeloCore.stateRequests.get()
         late()
         shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("the core refuses the ticket it was given back", null, app.conn.restoreFailure(web))
+        app.conn.stopForward(running)
+        app.run("forward-close")
+        app.show(state())
+        idleFor(60_000)
+        assertEquals(emptyList<String>(), app.waiting)
+    }
+
+    /** Its own success, which a state listed first, closes nothing once only the switch is off, and asks for nothing (#1421). */
+    @Test fun theLateAnswerOfAForwardAStateListedDoesNothing() {
+        store().savedForwards.set(studio, web, true)
+        val app = Process()
+        app.show(state())
+        app.run("forward-sweep")
+        val before = ShadowVeloCore.stateRequests.get()
+        val late = app.answerLater("forward-restore")
+        // The main thread gets the state, then the switch, and then the answer.
+        app.conn.publish(state(running.copy(id = "forward:again")))
+        Handler(Looper.getMainLooper()).post { app.store.savedForwards.set(studio, web, on = false) }
+        late()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(emptyList<SavedForward>(), kept)
         assertEquals(emptyList<String>(), app.waiting)
         assertEquals(before, ShadowVeloCore.stateRequests.get())
     }
@@ -385,7 +442,7 @@ class HostConnectionRestoreTest {
         assertEquals("it is not made twice", emptyList<String>(), app.waiting)
         app.store.savedForwards.set(studio, web, on = false)
         app.run("forward-close")
-        assertEquals(listOf("block:again"), ShadowVeloCore.forwardsClosed.toList())
+        assertEquals(listOf("forward:again"), ShadowVeloCore.forwardsClosed.toList())
     }
 
     /** Another server answers at the address: what is kept for the last one is not given up by what ends there (#1421). */
@@ -394,13 +451,13 @@ class HostConnectionRestoreTest {
         app.store.saveRemote("Lab", "https://lab.tailnet.example")
         app.store.setRemoteHostId(app.store.findRemote("https://lab.tailnet.example")!!.id, "host-other")
         for (server in listOf(studio, "host-other")) app.store.savedForwards.set(server, web, true)
-        app.show(state(running.copy(block = "block:2", server = "host-other"), server = "host-other"))
+        app.show(state(running.copy(id = "forward:2", server = "host-other"), server = "host-other"))
         app.run("forward-sweep")
         app.conn.stopForward(running)
         assertEquals(emptyList<SavedForward>(), kept)
         assertEquals(listOf(web), store().savedForwards.of("host-other"))
         app.run("forward-close")
-        assertEquals("the other server's stays open", listOf("block:1"), ShadowVeloCore.forwardsClosed.toList())
+        assertEquals("the other server's stays open", listOf("forward:1"), ShadowVeloCore.forwardsClosed.toList())
     }
 
     @Test fun aRemoteRemovedWhileItsForwardIsMadeTakesThatBack() {
@@ -416,7 +473,7 @@ class HostConnectionRestoreTest {
     @Test fun aSignInsTemporaryForwardIsNotOneToRestore() {
         store().savedForwards.set(studio, SavedForward("localhost", 9000, 9000), true)
         val app = Process()
-        val signIn = ForwardInfo("block:1", "localhost", 9000, 9000, callbackHost = "127.0.0.1", server = studio)
+        val signIn = ForwardInfo("forward:1", "localhost", 9000, 9000, callbackHost = "127.0.0.1", server = studio)
         app.show(state(signIn))
         app.run("forward-sweep")
         assertEquals("the saved one is another forward", listOf("forward-restore"), app.waiting)

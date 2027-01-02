@@ -11,7 +11,7 @@ import io.github.yhzion.velo.ui.ForwardAnswer
  * [RETRY_MS], and then not before the next connection or [retry]. Main thread only.
  *
  * [make] asks the core for one on a server under a ticket of its own and answers later: the state that lists a forward it
- * made comes before its answer. [cancel] takes back a ticket. [close] ends the forward of a tunnel block. [refresh] asks for
+ * made comes before its answer. [cancel] takes back a ticket. [close] ends the forward of an id. [refresh] asks for
  * the whole state again. [later] runs its work after that many milliseconds, and [now] is a clock in milliseconds.
  * [changed] hears that [making] may have.
  */
@@ -46,10 +46,11 @@ internal class ForwardRestorer(
     private val attempts = HashMap<SavedForward, Attempts>()
     private val failures = mutableStateMapOf<SavedForward, ForwardAnswer>()
 
-    /** The tunnel blocks the core made for a server's forwards and that no state listed yet: given up, they end as well. */
+    /** The ids of the forwards the core made for a server's and that no state listed yet: given up, they end as well. */
     private val unlisted = HashMap<Pair<String, SavedForward>, String>()
     private var tickets = 0L
     private var server: String? = null
+    private var ready = false
     private var forwards = emptyList<ForwardInfo>()
 
     /** How many forwards are on their way and not among the connection's [forwards]. */
@@ -59,16 +60,18 @@ internal class ForwardRestorer(
     fun failure(forward: SavedForward): ForwardAnswer? = failures[forward]
 
     /**
-     * The connection can make forwards on [server] now, or with null on none, and has [forwards]. One that can again, or that
-     * reaches another server, starts every count anew.
+     * The connection reaches [server] now, or with null none, and has [forwards]. One that reaches it again, or reaches
+     * another one, starts every count anew. While it is not [ready], which a server without a session is not, no try
+     * starts, and the counts stay: a last session that closes takes the tunnels in it along, and is no new connection.
      */
-    fun update(server: String?, forwards: List<ForwardInfo>) {
+    fun update(server: String?, ready: Boolean, forwards: List<ForwardInfo>) {
         if (server != this.server) {
             attempts.values.forEach(::takeBack)
             attempts.clear()
             failures.clear()
         }
         this.server = server
+        this.ready = ready
         this.forwards = forwards
         unlisted.values.removeAll(::listed)
         if (server != null) saved(server).forEach { check(server, it) }
@@ -93,7 +96,7 @@ internal class ForwardRestorer(
         changed()
     }
 
-    private fun listed(block: String) = forwards.any { it.block == block }
+    private fun listed(id: String) = forwards.any { it.id == id }
 
     private fun takeBack(tries: Attempts) {
         (tries.step as? Asked)?.let {
@@ -113,7 +116,7 @@ internal class ForwardRestorer(
             failures.remove(forward)
             return
         }
-        if (tries.step != null) return
+        if (tries.step != null || !ready) return
         // A forward that ran for a while and ended is a new loss. One that ends as soon as it is made uses up its tries.
         tries.runningSince?.let { since -> if (now() - since >= STEADY_MS) tries.made = 0 }
         tries.runningSince = null
@@ -131,7 +134,7 @@ internal class ForwardRestorer(
     private fun answered(server: String, forward: SavedForward, tries: Attempts, asked: Asked, answer: ForwardAnswer) {
         if (asked.takenBack) {
             // It was made just before the core heard: it must not stay open unasked.
-            answer.block?.let { if (forward !in saved(server)) close(it) else if (!listed(it)) unlisted[server to forward] = it }
+            answer.id?.let { if (forward !in saved(server)) close(it) else if (!listed(it)) unlisted[server to forward] = it }
             return
         }
         // A state listed it meanwhile.
@@ -139,7 +142,7 @@ internal class ForwardRestorer(
         tries.step = tryLater(forward, tries)
         if (answer.status == "ok") {
             // No state listed it: it is lost again already, or that state is, and the next one clears this up.
-            answer.block?.let { unlisted[server to forward] = it }
+            answer.id?.let { unlisted[server to forward] = it }
             if (tries.step == null) failures[forward] = LOST else failures.remove(forward)
             refresh()
         } else {

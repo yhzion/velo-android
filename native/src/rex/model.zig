@@ -546,9 +546,10 @@ pub const BlockInfo = struct {
 };
 
 /// A port forward of the core (#226): `host`:`port` of the remote, reached on the phone at
-/// `127.0.0.1:local_port` through the tunnel block `block`.
+/// `127.0.0.1:local_port` through a tunnel block of its own.
 pub const ForwardInfo = struct {
-    block: []const u8,
+    /// What the app calls it: no other forward of the process has this id (`Core.forwardId`).
+    id: []const u8,
     host: []const u8,
     port: u16,
     local_port: u16,
@@ -626,7 +627,7 @@ pub fn leadBlock(w: *const Window) ?*const Block {
 
 /// The JSON Kotlin consumes (app/src/main/java/io/github/yhzion/velo/core/UiState.kt):
 /// {status, server, account, canTransferWindow, canNewFloating, canClearTerminal, canResetTerminal, canUploadToShellFolder, undoCloseAvailable, undoCloseId, settledCloseId, confirmedCloseId, balanceNoticeId, serverVersion, controlApiRevision,
-///  forwards:[{block,host,port,localPort,connections,gone?,callbackHost?,rexHost?,server?}], sessions:[{id,label,tabs:[{id,label,icon?,glyph,panes,active,minimized,block,title,program,cwd,
+///  forwards:[{id,host,port,localPort,connections,gone?,callbackHost?,rexHost?,server?}], sessions:[{id,label,tabs:[{id,label,icon?,glyph,panes,active,minimized,block,title,program,cwd,
 ///  activity,since?,progress?,atPrompt?,others?,otherGlyphs?,layout?,zoomed?,floating?,floatingLayouts?}]}], session, windows:[{id,label,icon?,glyph,
 ///  layout,zoomed,minimized, floating:[{block,x,y,w,h,layer?,box?}], floatingLayouts?:[{layer,layout}]}], window, focused,
 ///  blocks:{id:{icon?,glyph,title,program,cwd,resume?,resumeEligible?,activity,since?,progress?,atPrompt?,terminalUi?,terminalApi?,unavailableReason?,rexHost?}}}
@@ -767,8 +768,8 @@ fn writeState(gpa: Allocator, jw: *json.Stringify, state: UiState) StateError![4
     try jw.beginArray();
     for (state.forwards) |f| {
         try jw.beginObject();
-        try jw.objectField("block");
-        try writeString(jw, f.block);
+        try jw.objectField("id");
+        try writeString(jw, f.id);
         try jw.objectField("host");
         try writeString(jw, f.host);
         try jw.objectField("port");

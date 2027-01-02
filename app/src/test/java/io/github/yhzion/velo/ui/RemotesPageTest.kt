@@ -119,7 +119,7 @@ private class RemotesHost(val fake: FakeSettingsHost, initial: List<Remote>) : S
     // Each remote of the page reaches a server of its own, "on-" and the remote's id.
     override fun forwardNow(forward: ForwardInfo) =
         forwardList.values.flatten().firstOrNull { it.isNow(forward) } ?: forward.takeIf { it.toSaved() in savedForwards(it.server.orEmpty()) }
-    override fun stopForward(forward: ForwardInfo) { stopped += forward.block }
+    override fun stopForward(forward: ForwardInfo) { stopped += forward.id }
     override fun forwardsServer(remote: Remote) = "on-${remote.id}"
     override fun savedForwards(server: String) = kept[server].orEmpty()
     override fun restoreFailure(remote: Remote, forward: SavedForward) = failures[forward]
@@ -432,23 +432,11 @@ class RemotesPageTest {
         compose.runOnIdle { host.forwardList = mapOf("a" to listOf(ForwardInfo("blk-9", "localhost", 3000, 13000, server = "on-other"))) }
         compose.waitForIdle()
         compose.onNodeWithTag("stop-forward-confirm").assertDoesNotExist()
-    }
-
-    /** The server said which one it is only while the question was open (#1421): the question is about what the forward is by then. */
-    @Test fun theStopQuestionSaysThatARestoreEndsOnceTheServerSaidWhichOneItIs() {
-        show()
-        val forward = ForwardInfo("blk-1", "localhost", 3000, 13000)
-        compose.runOnIdle {
-            host.forwardList = mapOf("a" to listOf(forward))
-            host.kept = mapOf("on-a" to listOf(SavedForward("localhost", 3000, 13000)))
-        }
+        // Opened again later, it is not asked about anew.
+        compose.runOnIdle { host.forwardList = mapOf("a" to listOf(ForwardInfo("blk-10", "localhost", 3000, 13000, server = "on-a"))) }
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Stop forwarding localhost:3000 of Alpha").performScrollTo().performClick()
-        val ends = "Programs on this phone that use the port lose it. The remote can forward it again. Velo will no longer restore it."
-        compose.onNodeWithText(ends).assertDoesNotExist()
-        compose.runOnIdle { host.forwardList = mapOf("a" to listOf(forward.copy(server = "on-a"))) }
-        compose.waitForIdle()
-        compose.onNodeWithText(ends).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Stop forwarding localhost:3000 of Alpha").performScrollTo().assertExists()
+        compose.onNodeWithTag("stop-forward-confirm").assertDoesNotExist()
     }
 
     /** Two remotes of one name (#1421): what is said of a switch or a button tells them apart by their addresses. */

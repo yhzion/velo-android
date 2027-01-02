@@ -119,7 +119,7 @@ internal interface UrlOpenLink {
     fun callbackReady(call: String): Boolean = false
     fun openCallback(call: String, block: String, callback: UrlOpenRequest.Callback, done: (ForwardAnswer) -> Unit) =
         done(ForwardAnswer(code = "NotConnected"))
-    fun closeCallback(block: String) {}
+    fun closeCallback(id: String) {}
 
     /** Answers the request [call]. The core sends one answer for a call and drops the rest. */
     fun urlOpened(call: String, outcome: UrlOpenOutcome, detail: String = "")
@@ -237,16 +237,16 @@ internal class UrlOpens(
             openingCallback = held
             conn.openCallback(request.call, request.block, callback) answer@{ answer ->
                 if (openingCallback !== held) {
-                    answer.block?.let(conn::closeCallback)
+                    answer.id?.let(conn::closeCallback)
                     return@answer
                 }
                 openingCallback = null
                 if (!current() || !conn.callbackReady(request.call)) {
-                    answer.block?.let(conn::closeCallback)
+                    answer.id?.let(conn::closeCallback)
                     return@answer conn.urlOpened(request.call, UrlOpenOutcome.Away)
                 }
-                if (answer.status != "ok" || answer.port != callback.port || answer.block.isNullOrEmpty()) {
-                    answer.block?.let(conn::closeCallback)
+                if (answer.status != "ok" || answer.port != callback.port || answer.id.isNullOrEmpty()) {
+                    answer.id?.let(conn::closeCallback)
                     val message = when (answer.code) {
                         "CallbackPortUnavailable" -> "Port ${callback.port} is not available on this phone."
                         "ListenerUnavailable" -> "The sign-in program is no longer listening on the remote."
@@ -258,7 +258,7 @@ internal class UrlOpens(
                     return@answer conn.urlOpened(request.call, UrlOpenOutcome.ForwardFailed, message)
                 }
                 val outcome = launch(request.url).outcome()
-                if (outcome != UrlOpenOutcome.Opened) conn.closeCallback(answer.block)
+                if (outcome != UrlOpenOutcome.Opened) conn.closeCallback(answer.id)
                 conn.urlOpened(request.call, outcome)
             }
         }

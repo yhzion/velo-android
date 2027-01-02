@@ -2007,7 +2007,7 @@ test "stateJson: a forward is listed with the phone's port among the scalars" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const forwards = [_]model.ForwardInfo{.{ .block = "block:fwd", .host = "localhost", .port = 5173, .local_port = 41000, .connections = 2 }};
+    const forwards = [_]model.ForwardInfo{.{ .id = "forward:1", .host = "localhost", .port = 5173, .local_port = 41000, .connections = 2 }};
     const snapshot = try model.stateSnapshot(testing.allocator, .{
         .status = .connected,
         .server = "rex",
@@ -2018,7 +2018,7 @@ test "stateJson: a forward is listed with the phone's port among the scalars" {
         .forwards = &forwards,
     });
     defer snapshot.deinit(testing.allocator);
-    try testing.expect(std.mem.find(u8, snapshot.text, "\"forwards\":[{\"block\":\"block:fwd\",\"host\":\"localhost\",\"port\":5173,\"localPort\":41000,\"connections\":2}]") != null);
+    try testing.expect(std.mem.find(u8, snapshot.text, "\"forwards\":[{\"id\":\"forward:1\",\"host\":\"localhost\",\"port\":5173,\"localPort\":41000,\"connections\":2}]") != null);
     // A change of a forward alone sends the scalars again, not the sessions or the panes.
     const before = try model.stateSnapshot(testing.allocator, .{ .status = .connected, .server = "rex", .session = null, .sessions = &.{}, .view = null, .blocks = &.empty });
     defer before.deinit(testing.allocator);
@@ -2031,7 +2031,7 @@ test "stateJson: a forward is listed with the phone's port among the scalars" {
 }
 
 test "stateJson: a forward made on another host names it (#1330)" {
-    const forwards = [_]model.ForwardInfo{.{ .block = "block:fwd", .host = "localhost", .port = 5173, .local_port = 41000, .connections = 0, .rex_host = "host:b" }};
+    const forwards = [_]model.ForwardInfo{.{ .id = "forward:1", .host = "localhost", .port = 5173, .local_port = 41000, .connections = 0, .rex_host = "host:b" }};
     const text = try model.stateJson(testing.allocator, .{
         .status = .connected,
         .server = "rex",
@@ -2042,13 +2042,13 @@ test "stateJson: a forward made on another host names it (#1330)" {
         .forwards = &forwards,
     });
     defer testing.allocator.free(text);
-    try testing.expect(std.mem.find(u8, text, "\"forwards\":[{\"block\":\"block:fwd\",\"host\":\"localhost\",\"port\":5173,\"localPort\":41000,\"connections\":0,\"rexHost\":\"host:b\"}]") != null);
+    try testing.expect(std.mem.find(u8, text, "\"forwards\":[{\"id\":\"forward:1\",\"host\":\"localhost\",\"port\":5173,\"localPort\":41000,\"connections\":0,\"rexHost\":\"host:b\"}]") != null);
 }
 
 test "stateJson: a forward says that its block is gone, and which server it is of, only when it is so (#1421)" {
     const forwards = [_]model.ForwardInfo{
-        .{ .block = "block:a", .host = "localhost", .port = 5173, .local_port = 5173, .connections = 0, .gone = true, .server = "host-here" },
-        .{ .block = "block:b", .host = "localhost", .port = 3000, .local_port = 3000, .connections = 0 },
+        .{ .id = "forward:1", .host = "localhost", .port = 5173, .local_port = 5173, .connections = 0, .gone = true, .server = "host-here" },
+        .{ .id = "forward:2", .host = "localhost", .port = 3000, .local_port = 3000, .connections = 0 },
     };
     const text = try model.stateJson(testing.allocator, .{
         .status = .connected,

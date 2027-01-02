@@ -1129,18 +1129,18 @@ open class HostConnection(
         Thread({ body() }, name).start()
     }
 
-    private fun trackCallback(block: String) {
+    private fun trackCallback(id: String) {
         val until = SystemClock.elapsedRealtime() + 5 * 60_000L
-        callbackForwards.add(block)
+        callbackForwards.add(id)
         fun check() {
-            if (destroyed || block !in callbackForwards) return
+            if (destroyed || id !in callbackForwards) return
             if (!openLinks || !connected || SystemClock.elapsedRealtime() >= until) {
-                closeForward(block)
+                closeForward(id)
                 return
             }
-            forwardWork("callback-check", false, { VeloCore.callbackForwardLive(core, block) }) { live ->
-                if (destroyed || block !in callbackForwards) return@forwardWork
-                if (live) main.postDelayed(::check, 1_000) else closeForward(block)
+            forwardWork("callback-check", false, { VeloCore.callbackForwardLive(core, id) }) { live ->
+                if (destroyed || id !in callbackForwards) return@forwardWork
+                if (live) main.postDelayed(::check, 1_000) else closeForward(id)
             }
         }
         main.postDelayed(::check, 1_000)
@@ -1184,7 +1184,7 @@ open class HostConnection(
 
     /** Once this link's sweep was answered and its server said what it is. A tunnel needs a session to be in. */
     private fun restoreForwards() = restorer.update(
-        state.serverHostId.takeIf { !destroyed && connected && sweepAnsweredLink == linkGeneration && state.sessions.isNotEmpty() }, state.forwards,
+        state.serverHostId.takeIf { !destroyed && connected && sweepAnsweredLink == linkGeneration }, state.sessions.isNotEmpty(), state.forwards,
     )
 
     private fun noteForwards() {
@@ -1299,11 +1299,11 @@ open class HostConnection(
                 ForwardAnswer.parse(VeloCore.callbackForward(core, call, block, callback.host, callback.port, callback.address, callback.pid ?: 0L))
             }) { answer ->
                 if (destroyed) return@forwardWork done(ForwardAnswer(code = "NotConnected"))
-                if (answer.status == "ok") answer.block?.let(::trackCallback)
+                if (answer.status == "ok") answer.id?.let(::trackCallback)
                 done(answer)
             }
         }
-        override fun closeCallback(block: String) { closeForward(block) }
+        override fun closeCallback(id: String) { closeForward(id) }
         // The core words the answer for the server (`UrlOpen.outcome`) and drops one for a call it holds no more.
         override fun urlOpened(call: String, outcome: UrlOpenOutcome, detail: String) {
             Log.i(FORWARD_LOG, "url open $call: ${outcome.wire}")
@@ -1366,11 +1366,11 @@ open class HostConnection(
         return true
     }
 
-    /** Ends the forward of the tunnel block [block]: the phone stops listening, and the block closes. */
-    fun closeForward(block: String) {
+    /** Ends the forward [id] ([ForwardInfo.id]): the phone stops listening, and its tunnel block closes. */
+    fun closeForward(id: String) {
         if (destroyed) return
-        callbackForwards.remove(block)
-        forwardWork("forward-close", Unit, { VeloCore.forwardClose(core, block) }) {}
+        callbackForwards.remove(id)
+        forwardWork("forward-close", Unit, { VeloCore.forwardClose(core, id) }) {}
     }
 
     /** What [forward] is now on this connection ([ForwardInfo.isNow]); null when it is open here no more. */
@@ -1378,13 +1378,13 @@ open class HostConnection(
 
     /**
      * The person stops [forward]: it ends, and is not restored any more (#1421). What it is now counts: since the person was
-     * asked it can have got another tunnel, or its server can have said which one it is. A port that was stopped never comes back.
+     * asked it can have been made again. A port that was stopped never comes back.
      */
     fun stopForward(forward: ForwardInfo) {
         if (destroyed) return
         val now = forwardNow(forward) ?: forward
         env.store.savedForwards.forget(now)
-        closeForward(now.block)
+        closeForward(now.id)
     }
 
     /** Ends the running download, if any. Main thread. */
@@ -1475,7 +1475,8 @@ open class HostConnection(
         destroyed = true
         callbackForwards.clear()
         onCloseSettled(this, Long.MAX_VALUE, 0L, VeloCore.retireCloses(core))
-        val forwarded = state.forwards.isNotEmpty()
+        // One on its way counts for the app as an open one does, and the answer of neither comes any more.
+        val forwarded = state.forwards.isNotEmpty() || forwardsRestoring > 0
         publish(UiState(), UiState().steady(), dials)
         env.store.savedForwards.unwatch(savedForwardsWatcher)
         // The core ends the forwards as it goes, and makes none that is on its way.
@@ -1565,11 +1566,11 @@ open class HostConnection(
             // Publish connectivity before deciding whether this bootstrap should attach anything.
             onConnectivityChanged()
         }
-        restoreForwards()
         if (next.status != wasStatus) onStatusChanged(this)
         if (parked) {
             // Parked panes stop streaming, but a changed server identity still rewires one connection per server.
             if (connected && state.serverHostId != wasHostId) onConnectivityChanged()
+            restoreForwards()
             return
         }
         if (connected && waitingForSessions) {
@@ -1584,8 +1585,10 @@ open class HostConnection(
         if (session != null && restoring == null && session != env.store.lastSession(url)) {
             env.store.saveLastSession(url, session)
         }
-        // Last, as the remote list may close this connection for it: the server said which machine it is (#855).
+        // Late, as the remote list may close this connection for it: the server said which machine it is (#855).
         if (connected && state.serverHostId != wasHostId) onConnectivityChanged()
+        // After that: a connection that is closed as another one reaches its server has no forward to restore (#1421).
+        restoreForwards()
     }
 
     private fun postStateRequest() {

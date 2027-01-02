@@ -738,7 +738,7 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_forwardRequested(env: Env, _:
 /// forwardRestore(core: Long, ticket: Long, server: String, rexHost: String, host: String, port: Int, localPort: Int): String
 /// Blocking: makes a forward the person chose to restore again, on the phone's `localPort` and no
 /// other, only on `server`, and only while `ticket` is allowed (`Core.forwardRestore`). Answers as
-/// `forwardOpen`, with the new tunnel's `block`.
+/// `forwardOpen`, with the new forward's `id`.
 export fn Java_io_github_yhzion_velo_core_VeloCore_forwardRestore(env: Env, _: c.jclass, core: c.jlong, ticket: c.jlong, server: c.jstring, rex_host: c.jstring, host: c.jstring, port: c.jint, local_port: c.jint) callconv(.c) c.jstring {
     const self = handleFrom(core) orelse return null;
     // Also where nothing was asked of the core: the ticket is for this call alone.
@@ -749,11 +749,13 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_forwardRestore(env: Env, _: c
     defer r.deinit();
     const h = Text.init(env, host) orelse return null;
     defer h.deinit();
-    return forwardText(env, blk: {
+    const out = forwardText(env, blk: {
         const p = forwardPort(port) catch |err| break :blk err;
         const local = forwardPort(local_port) catch |err| break :blk err;
         break :blk self.core.forwardRestore(gpa, .{ .server = s.bytes, .local_port = local, .ticket = @bitCast(ticket) }, r.bytes, h.bytes, p);
     });
+    if (out == null) self.core.restoreClose(@bitCast(ticket));
+    return out;
 }
 
 /// forwardRestorable(core: Long, ticket: Long, on: Boolean)
@@ -816,11 +818,11 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_callbackForward(env: Env, _: 
     return out;
 }
 
-export fn Java_io_github_yhzion_velo_core_VeloCore_callbackForwardLive(env: Env, _: c.jclass, core: c.jlong, block: c.jstring) callconv(.c) c.jboolean {
+export fn Java_io_github_yhzion_velo_core_VeloCore_callbackForwardLive(env: Env, _: c.jclass, core: c.jlong, id: c.jstring) callconv(.c) c.jboolean {
     const self = handleFrom(core) orelse return c.JNI_FALSE;
-    const id = Text.init(env, block) orelse return c.JNI_FALSE;
-    defer id.deinit();
-    return if (self.core.callbackForwardLive(id.bytes)) c.JNI_TRUE else c.JNI_FALSE;
+    const name = Text.init(env, id) orelse return c.JNI_FALSE;
+    defer name.deinit();
+    return if (self.core.callbackForwardLive(name.bytes)) c.JNI_TRUE else c.JNI_FALSE;
 }
 
 export fn Java_io_github_yhzion_velo_core_VeloCore_callbackReady(env: Env, _: c.jclass, core: c.jlong, call: c.jstring) callconv(.c) c.jboolean {
@@ -830,13 +832,13 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_callbackReady(env: Env, _: c.
     return if (self.core.callbackReady(id.bytes)) c.JNI_TRUE else c.JNI_FALSE;
 }
 
-/// forwardClose(core: Long, block: String)
-/// Blocking: ends the forward of the tunnel block `block`, its connections, and the block.
-export fn Java_io_github_yhzion_velo_core_VeloCore_forwardClose(env: Env, _: c.jclass, core: c.jlong, block: c.jstring) callconv(.c) void {
+/// forwardClose(core: Long, id: String)
+/// Blocking: ends the forward `id`, its connections, and its tunnel block.
+export fn Java_io_github_yhzion_velo_core_VeloCore_forwardClose(env: Env, _: c.jclass, core: c.jlong, id: c.jstring) callconv(.c) void {
     const self = handleFrom(core) orelse return;
-    const b = Text.init(env, block) orelse return;
-    defer b.deinit();
-    self.core.forwardClose(b.bytes) catch {};
+    const name = Text.init(env, id) orelse return;
+    defer name.deinit();
+    self.core.forwardClose(name.bytes) catch {};
 }
 
 /// forwardSweep(core: Long): Boolean

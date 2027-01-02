@@ -1874,15 +1874,22 @@ const CallbackWatch = struct {
 
 const CallbackOpen = struct { call: []const u8, hint: url_open.Callback };
 
+/// How many forwards the cores of this process made: the next one's number.
+var forwards_made: std.atomic.Value(u64) = .init(0);
+
 /// A loopback listener relayed over a detached Rex tunnel block (#226).
 const Forward = struct {
+    /// What the app calls it (`id`). No other forward of this process has it, while the blocks of two servers
+    /// can have one id.
+    number: u64,
     session: []u8,
     block: []u8,
-    /// The server that has `block`, by the `host_id` it says (#1421); "" while it did not say. Another
-    /// one can answer at the address on a later link.
+    /// The server that has `block`, by the `host_id` it says (#1421); "" for one that says none. Settled before
+    /// the forward is made (`awaitServer`), but for a sign-in's, which nobody restores and which does not wait
+    /// for it. Another server can answer at the address on a later link.
     server: []u8 = &.{},
-    /// The link it was made on (`Core.links_ended`): only that one's server can still be named.
-    link: u64 = 0,
+    /// The try that made it, for a restored one (`Restore.ticket`).
+    ticket: ?u64 = null,
     /// The other host of the server that dials `host`:`port`, by the server's record of it; null
     /// for the server's own machine (#1330).
     rex_host: ?[]u8 = null,
@@ -1963,8 +1970,9 @@ fn forwardAnswer(gpa: Allocator, port: u16) Allocator.Error![]u8 {
     return std.fmt.allocPrint(gpa, "{{\"status\":\"ok\",\"port\":{d}}}", .{port});
 }
 
-fn tunnelAnswer(gpa: Allocator, port: u16, block: []const u8) Allocator.Error![]u8 {
-    return json.Stringify.valueAlloc(gpa, .{ .status = "ok", .port = port, .block = block }, .{});
+/// The answer for one that the app ends by its `id`: a sign-in's, and a restored one.
+fn namedAnswer(gpa: Allocator, port: u16, id: []const u8) Allocator.Error![]u8 {
+    return json.Stringify.valueAlloc(gpa, .{ .status = "ok", .port = port, .id = id }, .{});
 }
 
 fn forwardRefusal(gpa: Allocator, code: []const u8, message: []const u8) Allocator.Error![]u8 {
@@ -2271,8 +2279,10 @@ pub const Core = struct {
     restorable: std.ArrayList(Permit) = .empty,
     /// How many links ended: an answer of a link that did says nothing on the next one.
     links_ended: u64 = 0,
-    /// The link whose sweep ended (`forwardSweep`): a forward made on it from then on is none it closes.
+    /// The link whose sweep ended (`forwardSweep`): a restore on another one sweeps first.
     swept_link: ?u64 = null,
+    /// This link's server said which one it is (`server_host_id`), or that it does not say (#1421).
+    server_said: bool = false,
     sweep_waiters: if (builtin.is_test) usize else void = if (builtin.is_test) 0 else {},
     /// How long an answer that can be another host's is waited for: what a tunnel says of itself, a
     /// new tunnel, and the process of a terminal to upload to. A test shortens it.
@@ -5697,17 +5707,21 @@ pub const Core = struct {
     /// the app that held it was stopped or its block is gone. No pane names the port: it is one of
     /// `rex_host`, the server's record of the machine, "" for the server's own. The phone listens on
     /// the port of `restore` and no other, as its programs know that one: one that is in use is refused
-    /// as `port_taken`. Answers as `forwardOpen`, with the new tunnel's `block`; a forward of the
+    /// as `port_taken`. Answers as `forwardOpen`, with the new forward's `id`; a forward of the
     /// same host and port that runs there already is answered without one, and one that runs on
     /// another port of the phone is in the way (`other_port`).
     pub fn forwardRestore(self: *Core, gpa: Allocator, restore: Restore, rex_host: []const u8, host: []const u8, port: u16) ![]u8 {
         var taken_back = false;
-        {
+        const unswept = blk: {
             self.lock.lock();
             defer self.lock.unlock();
-            if (self.permitOf(restore.ticket)) |i| self.restorable.items[i].taken_back = &taken_back;
-        }
+            const i = self.permitOf(restore.ticket) orelse return error.Canceled;
+            self.restorable.items[i].taken_back = &taken_back;
+            break :blk self.swept_link != self.links_ended;
+        };
         defer self.forwardRestorable(restore.ticket, false);
+        // The app's own sweep could not start, or was of a link that ended before the app heard of it.
+        if (unswept) self.forwardSweep() catch {};
         var asked = restore;
         asked.taken_back = &taken_back;
         return self.openForward(gpa, "", rex_host, host, port, null, asked);
@@ -5721,9 +5735,7 @@ pub const Core = struct {
         self.lock.lock();
         defer self.lock.unlock();
         if (on) {
-            // The app may not have heard yet that the link it swept ended: this one is swept first. Refused
-            // for that, or without room for it, the app tries again.
-            if (self.swept_link != self.links_ended) return;
+            // Without room for it the restore is refused, and the app tries again.
             self.restorable.append(self.gpa, .{ .ticket = ticket }) catch {};
         } else if (self.permitOf(ticket)) |i| {
             const permit = self.restorable.swapRemove(i);
@@ -5747,14 +5759,18 @@ pub const Core = struct {
         if (!self.ready or !std.mem.eql(u8, self.server_host_id, restore.server)) return error.NotConnected;
     }
 
-    /// This link's server said which one it is (#1421): the forwards made on this link are its own. One made on
-    /// a link whose server never said has no name. Caller holds the lock.
-    fn nameForwards(self: *Core) void {
-        for (self.forwards.items) |fwd| if (fwd.server.len == 0 and fwd.link == self.links_ended) {
-            // Without room for the name it has none, and the app keeps nothing of it.
-            fwd.server = self.gpa.dupe(u8, self.server_host_id) catch &.{};
-            self.dirty = true;
-        };
+    /// Waits until this link's server said which one it is, or that it does not say, so that a forward is made
+    /// with its server's name and never gets one later (#1421). Caller holds the lock.
+    fn awaitServer(self: *Core) !void {
+        const link = self.links_ended;
+        const deadline = ds.nowMs(self.io) + self.host_wait_ms;
+        while (true) {
+            if (self.quit or !self.ready or self.links_ended != link) return error.NotConnected;
+            if (self.server_said) return;
+            const left = deadline - ds.nowMs(self.io);
+            if (left <= 0) return error.Timeout;
+            ds.timedWait(&self.lock, @intCast(left));
+        }
     }
 
     /// What the forward `f`, which runs already, answers to one who asks for it again.
@@ -5797,7 +5813,12 @@ pub const Core = struct {
             // Only a terminal of Rex's own names its ports (#1220).
             if (restore == null and self.shellEntry(block) == null) return error.UnknownBlock;
             if (!self.ready) return error.NotConnected;
-            if (restore) |r| try self.checkRestore(r);
+            if (restore) |r| try self.checkRestore(r) else if (callback == null and !self.server_said) {
+                // The view and what the pane shows can be others once it did.
+                try self.awaitServer();
+                self.lock.unlock();
+                continue;
+            }
             const machine = asked_on orelse try self.paneHost(self.selected orelse return error.NotConnected, block) orelse "";
             if (rex_host == null and machine.len != 0) rex_host = try self.gpa.dupe(u8, machine);
             if (callback == null) if (self.findForward(rex_host, host, port)) |f| {
@@ -5920,11 +5941,14 @@ pub const Core = struct {
         if (callback == null) if (self.findForward(rex_host, host, port)) |f| if (!f.gone) {
             return runningAnswer(gpa, f, restore);
         };
-        const answer = if (callback != null or restore != null) try tunnelAnswer(gpa, local_port, tunnel_block) else try forwardAnswer(gpa, local_port);
+        const number = forwards_made.fetchAdd(1, .monotonic) + 1;
+        var id_buf: [28]u8 = undefined;
+        const answer = if (callback != null or restore != null) try namedAnswer(gpa, local_port, forwardId(number, &id_buf)) else try forwardAnswer(gpa, local_port);
         errdefer gpa.free(answer);
 
         const fwd = try self.gpa.create(Forward);
         fwd.* = .{
+            .number = number,
             .session = session,
             .block = self.gpa.dupe(u8, tunnel_block) catch |err| {
                 self.gpa.destroy(fwd);
@@ -5941,7 +5965,7 @@ pub const Core = struct {
                 self.gpa.destroy(fwd);
                 return err;
             },
-            .link = self.links_ended,
+            .ticket = if (restore) |r| r.ticket else null,
             .rex_host = rex_host,
             .port = port,
             .local_port = local_port,
@@ -6000,10 +6024,10 @@ pub const Core = struct {
 
     /// Recheck just this callback. If its owner stopped listening, finish any current
     /// browser response but don't start relaying to a different process on that port.
-    pub fn callbackForwardLive(self: *Core, tunnel_block: []const u8) bool {
+    pub fn callbackForwardLive(self: *Core, id: []const u8) bool {
         self.lock.lock();
         defer self.release();
-        const fwd = self.forwardOfBlock(tunnel_block) orelse return false;
+        const fwd = self.forwardOf(id) orelse return false;
         const watch = fwd.callback orelse return false;
         if (!self.ready or !self.remote_control or fwd.closing or ds.nowMs(self.io) >= fwd.callback_until) return false;
         switch (fwd.callback_phase) {
@@ -6018,7 +6042,7 @@ pub const Core = struct {
         var looked: Ask = .{};
         defer looked.deinit(self.gpa);
         self.ask(&looked, protocol.methods.terminalPorts, request, null, 2000) catch return false;
-        const current = self.forwardOfBlock(tunnel_block) orelse return false;
+        const current = self.forwardOf(id) orelse return false;
         if (self.epoch != epoch or !self.remote_control or current.closing) return false;
         const check = current.callback orelse return false;
         const hint: url_open.Callback = .{ .port = current.port, .host = current.host, .address = check.bind, .pid = check.pid };
@@ -6373,16 +6397,29 @@ pub const Core = struct {
         self.ports_watch.end(self.gpa);
     }
 
-    /// Blocking, on an app thread: ends the forward of the tunnel block `block`, its
-    /// connections, and the block. One another client may have taken since this link held it is
+    /// Blocking, on an app thread: ends the forward that the app calls `id` (`forwardId`), its
+    /// connections, and its tunnel block. A block another client may have taken since this link held it is
     /// not closed on no word: the server is asked who holds it first, and only a block still
     /// named this client's is closed.
-    pub fn forwardClose(self: *Core, block: []const u8) !void {
+    pub fn forwardClose(self: *Core, id: []const u8) !void {
         self.lock.lock();
-        const fwd = self.forwardOfBlock(block) orelse {
+        const fwd = self.forwardOf(id) orelse {
             self.lock.unlock();
             return error.UnknownForward;
         };
+        self.closeForward(fwd);
+    }
+
+    /// Blocking: JNI did not deliver the answer of the restore `ticket`, so the app cannot end the forward it made
+    /// (#1421). Ends it as `forwardClose` does; a restore that made none leaves nothing to end.
+    pub fn restoreClose(self: *Core, ticket: u64) void {
+        self.lock.lock();
+        for (self.forwards.items) |fwd| if (fwd.ticket == ticket) return self.closeForward(fwd);
+        self.lock.unlock();
+    }
+
+    /// Ends `fwd`. Called with the lock held, which it gives back.
+    fn closeForward(self: *Core, fwd: *Forward) void {
         self.removeForward(fwd);
         // Since this link last held the block, another client may have taken it: `forwardTicket`
         // takes it back on the next connection, and a sweep after a new link closes only what is
@@ -6427,10 +6464,14 @@ pub const Core = struct {
         self.lock.unlock();
     }
 
-    fn forwardOfBlock(self: *const Core, block: []const u8) ?*Forward {
-        for (self.forwards.items) |f| {
-            if (std.mem.eql(u8, f.block, block)) return f;
-        }
+    /// What the app calls the forward of `number`, in the state, in its answer and to end it.
+    fn forwardId(number: u64, buf: *[28]u8) []const u8 {
+        return std.fmt.bufPrint(buf, "forward:{d}", .{number}) catch unreachable;
+    }
+
+    fn forwardOf(self: *const Core, id: []const u8) ?*Forward {
+        var buf: [28]u8 = undefined;
+        for (self.forwards.items) |f| if (std.mem.eql(u8, forwardId(f.number, &buf), id)) return f;
         return null;
     }
 
@@ -6548,7 +6589,8 @@ pub const Core = struct {
 
     fn heldForwardBlock(self: *const Core, id: []const u8) bool {
         if (self.callback_setup == .checking and std.mem.eql(u8, self.callback_setup.checking, id)) return true;
-        return self.forwardOfBlock(id) != null;
+        for (self.forwards.items) |f| if (std.mem.eql(u8, f.block, id)) return true;
+        return false;
     }
 
     /// The forward's accept loop, until the forward ends.
@@ -6655,6 +6697,15 @@ pub const Core = struct {
         self.release();
     }
 
+    /// Asks this link's server something for a stream of `fwd`, and goes on only on that link and while the
+    /// forward is not ending: an answer of a link that ended, a refusal as well, says nothing of the next one.
+    fn askForStream(self: *Core, fwd: *const Forward, a: *Ask, method: []const u8, payload: []u8) !void {
+        const link = self.links_ended;
+        try self.ask(a, method, payload, &fwd.closing, ticket_wait_ms);
+        if (!self.ready or self.links_ended != link) return error.NotConnected;
+        if (fwd.closing) return error.Canceled;
+    }
+
     /// A ticket for a new stream of the forward's block, with the address that issued it
     /// (`Issued`): this connection's own. Attaches the block's session and takes the block
     /// first when this link has not. Without the address no ticket is given.
@@ -6665,7 +6716,6 @@ pub const Core = struct {
         if (fwd.closing) return error.Canceled;
         if (fwd.gone) return error.Gone;
         if (!self.ready) return error.NotConnected;
-        const link = self.links_ended;
         if (fwd.callback) |watch| {
             try self.awaitCallbackHandoff(fwd, watch);
             if (!self.callbackRelaying(fwd)) return error.Canceled;
@@ -6676,19 +6726,13 @@ pub const Core = struct {
             // `data.connect` needs the session attached. One that does not exist for this
             // core (a fence) is attached here, outside `attached`.
             if (!self.isAttached(fwd.session)) {
-                try self.ask(&a, protocol.methods.attach, try protocol.sessionView(gpa, fwd.session), &fwd.closing, ticket_wait_ms);
+                try self.askForStream(fwd, &a, protocol.methods.attach, try protocol.sessionView(gpa, fwd.session));
                 if (a.payload == null) return self.refusedStream(fwd, &a);
-                // An answer of the link that just ended says nothing of the next one.
-                if (!self.ready or self.links_ended != link) return error.NotConnected;
-                if (fwd.closing) return error.Canceled;
                 if (self.exists(fwd.session)) self.noteAttachment(fwd.session, .attached);
             }
             const asked = fwd.let_go;
-            try self.ask(&a, protocol.methods.ownBlock, try protocol.ownBlock(gpa, fwd.session, fwd.block), &fwd.closing, ticket_wait_ms);
+            try self.askForStream(fwd, &a, protocol.methods.ownBlock, try protocol.ownBlock(gpa, fwd.session, fwd.block));
             if (a.payload == null) return self.refusedStream(fwd, &a);
-            // An answer of the link that just ended: the next link has taken nothing.
-            if (!self.ready or self.links_ended != link) return error.NotConnected;
-            if (fwd.closing) return error.Canceled;
             // A notice that lets the block go while the claim was asked for came the later of the
             // two words: the block is not this link's for sure, whatever the answer said of before.
             fwd.claimed = fwd.let_go == asked;
@@ -6697,7 +6741,7 @@ pub const Core = struct {
         self.io.random(&random);
         var ref: [21]u8 = undefined;
         const name = std.fmt.bufPrint(&ref, "conn:{x}", .{random[0..]}) catch unreachable;
-        try self.ask(&a, protocol.methods.dataConnect, try protocol.streamConnect(gpa, fwd.session, fwd.block, name, tunnel.subprotocol), &fwd.closing, ticket_wait_ms);
+        try self.askForStream(fwd, &a, protocol.methods.dataConnect, try protocol.streamConnect(gpa, fwd.session, fwd.block, name, tunnel.subprotocol));
         if (fwd.callback) |watch| try self.verifyCallbackListener(fwd, watch);
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
@@ -7429,7 +7473,7 @@ pub const Core = struct {
         for (self.sessions.items, sessions) |s, *out| out.* = .{ .id = s.id, .label = s.label, .view = self.viewOf(s.id) };
         const forwards = try a.alloc(model.ForwardInfo, self.forwards.items.len);
         for (self.forwards.items, forwards) |f, *out| out.* = .{
-            .block = f.block,
+            .id = forwardId(f.number, try a.create([28]u8)),
             .host = f.host,
             .port = f.port,
             .local_port = f.local_port,
@@ -8322,6 +8366,7 @@ pub const Core = struct {
         self.server_platform = &.{};
         self.gpa.free(self.server_host_id);
         self.server_host_id = &.{};
+        self.server_said = false;
         if (self.server_instance_id) |id| self.gpa.free(id);
         self.server_instance_id = null;
         self.server_api_revision = null;
@@ -9382,6 +9427,8 @@ pub const Core = struct {
                 self.refreshShellUploadLocked();
             },
             .server_status => {
+                self.server_said = true;
+                self.lock.signal();
                 // An older server without the method leaves the machine unknown (#855).
                 if (err) |e| {
                     if (self.server_instance_id == null and (std.mem.eql(u8, e.code, "method_not_found") or
@@ -9390,7 +9437,6 @@ pub const Core = struct {
                 }
                 self.noteServerInstance(payload orelse .null);
                 self.setText(&self.server_host_id, protocol.serverHostId(payload orelse .null));
-                self.nameForwards();
             },
             // Commands are offered independently, based on the terminal creator on this link.
             .creators => {
@@ -9857,7 +9903,8 @@ pub const Core = struct {
         _ = self.sendRequest(protocol.methods.listCreators, &.{}, .creators);
         // Diagnostics never hold up bootstrap or turn an unavailable method into a connection error.
         _ = self.sendRequest(protocol.methods.serverVersion, &.{}, .server_version);
-        _ = self.sendRequest(protocol.methods.serverStatus, &.{}, .server_status);
+        // One that cannot even be asked says nothing either.
+        if (!self.sendRequest(protocol.methods.serverStatus, &.{}, .server_status)) self.server_said = true;
         // Whether the server has `session.new_layer`: a request it cannot act on (#664).
         if (protocol.newLayerCheck(self.gpa, float_move.floated, &self.createKey())) |check| {
             _ = self.sendRequest(protocol.methods.newLayer, check, .new_layer_check);

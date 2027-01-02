@@ -176,7 +176,7 @@ class ShadowVeloCore {
          */
         val forwards = CopyOnWriteArrayList<Triple<String, String?, String>>()
 
-        /** Each forward a core was asked to close, by its tunnel's block, since a test last cleared it. */
+        /** Each forward a core was asked to close, by its id, since a test last cleared it. */
         val forwardsClosed = CopyOnWriteArrayList<String>()
 
         @JvmStatic @Implementation fun forwardOpen(core: Long, block: String, host: String, port: Int): String? {
@@ -195,7 +195,7 @@ class ShadowVeloCore {
         /** Each ticket of a restore a core was told to allow, or no more, since a test last cleared it. */
         val forwardsRestorable = CopyOnWriteArrayList<Pair<Long, Boolean>>()
 
-        /** The tickets each core ever allowed: as the real one does, it refuses a restore under any other. */
+        /** The tickets each core allows now. As the real one does, it refuses a restore under any other, and a ticket is good for one. */
         private val allowedRestores = CopyOnWriteArraySet<Pair<Long, Long>>()
 
         /** What `forwardRestore` answers for the phone's port; null is a forward that failed. A test that sets it clears it. */
@@ -204,13 +204,13 @@ class ShadowVeloCore {
 
         @JvmStatic @Implementation fun forwardRestore(core: Long, ticket: Long, server: String, rexHost: String, host: String, port: Int, localPort: Int): String? {
             forwardsRestored += RestoreAsked(server, rexHost, "$host:$port", localPort)
-            if (core to ticket !in allowedRestores) return """{"status":"error","code":"Canceled"}"""
+            if (!allowedRestores.remove(core to ticket)) return """{"status":"error","code":"Canceled"}"""
             return restoreAnswer?.invoke(localPort)
         }
 
         @JvmStatic @Implementation fun forwardRestorable(core: Long, ticket: Long, on: Boolean) {
             forwardsRestorable += ticket to on
-            if (on) allowedRestores += core to ticket
+            if (on) allowedRestores += core to ticket else allowedRestores -= core to ticket
         }
 
         /** How many times a core swept the tunnels its client left, since a test last cleared it. */
@@ -228,8 +228,8 @@ class ShadowVeloCore {
             stateRequests.incrementAndGet()
         }
 
-        @JvmStatic @Implementation fun forwardClose(core: Long, block: String) {
-            forwardsClosed += block
+        @JvmStatic @Implementation fun forwardClose(core: Long, id: String) {
+            forwardsClosed += id
         }
 
         @Volatile
@@ -648,6 +648,7 @@ class ShadowVeloCore {
         @JvmStatic @Implementation fun destroy(core: Long) {
             onDestroy?.invoke()
             destroyedCores += core
+            allowedRestores.removeIf { it.first == core }
         }
 
         /**

@@ -70,9 +70,9 @@ private fun isLoopbackHost(host: String): Boolean =
         (host.length > ".localhost".length && host.endsWith(".localhost")) ||
         (host.startsWith("127.") && host.all { it.isDigit() || it == '.' })
 
-/** The core's answer to `forwardOpen`: the phone's [port], or why there is no forward. */
+/** The core's answer to `forwardOpen`: the phone's [port], or why there is no forward. [id] names one the app ends by itself ([ForwardInfo.id]). */
 @Serializable
-internal data class ForwardAnswer(val status: String = "error", val port: Int = 0, val code: String = "", val message: String = "", val block: String? = null) {
+internal data class ForwardAnswer(val status: String = "error", val port: Int = 0, val code: String = "", val message: String = "", val id: String? = null) {
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
 

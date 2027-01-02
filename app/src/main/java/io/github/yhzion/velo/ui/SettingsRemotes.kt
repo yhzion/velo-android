@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -200,7 +201,7 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
                     // The remote's ports forwarded to the phone (#226) until Velo ends or they are stopped here, and those
                     // the person chose to restore, open or not (#1421).
                     for (row in forwardRows(host.forwards(remote), host.forwardsServer(remote), host::savedForwards) { host.restoreFailure(remote, it) }) {
-                        key(row.running?.block ?: row.saved) { ForwardedPort(row, remote, host) { forward, label -> stopping = forward to label } }
+                        key(row.running?.id ?: row.saved) { ForwardedPort(row, remote, host) { forward, label -> stopping = forward to label } }
                     }
                 }
             }
@@ -240,9 +241,12 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
         AddRemoteDialog(add = { label, url, route -> host.addRemote(label, url, route, session?.generation ?: 0) }, onDismiss = { draft.open = false }, saved = host.saved, tailnetState = state, draft = draft)
     }
     stopping?.let { (asked, label) ->
-        // A forward that ended meanwhile, or whose remote was removed, has nothing to stop: no question is asked for it.
-        // One that is restored has: it may be between two tunnels (#1421).
-        host.forwardNow(asked)?.let { forward ->
+        // A forward that ended meanwhile, or whose remote was removed, has nothing to stop: the question ends with it, and
+        // does not come back with a later forward of the port. One that is restored has: it may be between two tunnels (#1421).
+        val forward = host.forwardNow(asked)
+        if (forward == null) {
+            LaunchedEffect(asked) { stopping = null }
+        } else {
             VeloDialog(stopForwardTitle(label), onDismissRequest = { stopping = null },
                 text = stopForwardNote(forward.server?.let(host::savedForwards).orEmpty().any { it.isOf(forward) }), confirmText = "Stop forwarding",
                 destructive = true, tagPrefix = "stop-forward", onConfirm = {
