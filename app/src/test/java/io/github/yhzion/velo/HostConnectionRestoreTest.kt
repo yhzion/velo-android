@@ -3,6 +3,7 @@ package io.github.yhzion.velo
 import android.app.Application
 import android.content.Context
 import android.os.Looper
+import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.core.ForwardInfo
 import io.github.yhzion.velo.core.SavedForward
@@ -324,10 +325,13 @@ class HostConnectionRestoreTest {
         val app = Process()
         app.show(state())
         app.run("forward-sweep")
+        // By the clock and not by what was waited: a frame that Robolectric draws meanwhile moves the clock as well.
+        val before = SystemClock.uptimeMillis()
         app.run("forward-restore")
-        idleFor(1_999)
+        val answered = SystemClock.uptimeMillis()
+        idleFor(before + 1_999 - SystemClock.uptimeMillis())
         assertEquals(emptyList<String>(), app.waiting)
-        idleFor(1)
+        idleFor(answered + 2_000 - SystemClock.uptimeMillis())
         assertEquals(listOf("forward-restore"), app.waiting)
         assertEquals(listOf(1L to true, 2L to true), ShadowVeloCore.forwardsRestorable.toList())
         // The phone turns to a network that asks for a leave first: nothing is opened on the link the core still has.
