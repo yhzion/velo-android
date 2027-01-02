@@ -17724,10 +17724,12 @@ test "Core: a forward that waits for its server's word is not made once the link
         const port = try freePort();
         var worker: ForwardWorker = .{ .port = port };
         defer worker.deinit();
+        var ended = ds.nowMs(testing.io);
         {
             const t = try std.Thread.spawn(.{}, ForwardWorker.open, .{ &worker, core });
             defer t.join();
             try waitForWaiter(core, &core.server_waiters);
+            ended = ds.nowMs(testing.io);
             switch (ends) {
                 .link => {
                     // The next link's server answers at once: that is no word of the one that was asked.
@@ -17743,6 +17745,8 @@ test "Core: a forward that waits for its server's word is not made once the link
             }
         }
         try testing.expectEqual(@as(?anyerror, error.NotConnected), worker.err);
+        // At once, and not only when the wait for the server is over.
+        try testing.expect(ds.nowMs(testing.io) - ended < @divTrunc(core.host_wait_ms, 2));
         if (ends == .connection) {
             // The word comes after all, and a worker of the app that began late asks as well.
             try answer(core, status, "{\"instance_id\":\"run\",\"host_id\":\"host-here\"}");

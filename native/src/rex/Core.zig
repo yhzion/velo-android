@@ -5837,7 +5837,7 @@ pub const Core = struct {
             errdefer self.lock.unlock();
             // Only a terminal of Rex's own names its ports (#1220).
             if (restore == null and self.shellEntry(block) == null) return error.UnknownBlock;
-            if (!self.ready or self.retired) return error.NotConnected;
+            if (!self.ready) return error.NotConnected;
             if (restore) |r| try self.checkRestore(r);
             const machine = asked_on orelse try self.paneHost(self.selected orelse return error.NotConnected, block) orelse "";
             if (rex_host == null and machine.len != 0) rex_host = try self.gpa.dupe(u8, machine);
