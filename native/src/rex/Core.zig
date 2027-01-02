@@ -5805,6 +5805,7 @@ pub const Core = struct {
         defer if (rex_host) |record| self.gpa.free(record);
         var remote_host = host;
         var callback_epoch: u64 = 0;
+        var opening_link: u64 = undefined;
         var ports: Ask = .{};
         defer ports.deinit(self.gpa);
         const session = while (true) {
@@ -5852,6 +5853,7 @@ pub const Core = struct {
                 self.callback_consent.?.watch = null;
                 remote_host = matched.target;
             }
+            opening_link = self.links_ended;
             self.lock.unlock();
             break selected;
         };
@@ -5875,10 +5877,10 @@ pub const Core = struct {
 
         self.lock.lock();
         defer self.release();
-        // The link can be another one since the lock was last held.
+        // The link can be another one since the lock was last held: its server did not say which one it is yet.
         if (restore) |r| try self.checkRestore(r);
+        if (self.links_ended != opening_link) return error.NotConnected;
         const opening_epoch = self.epoch;
-        const opening_link = self.links_ended;
         if (callback) |c| {
             if (!self.callbackAllowed(c.call) or self.epoch != callback_epoch or self.callback_setup != .idle) return error.Canceled;
             self.callback_setup = .creating;

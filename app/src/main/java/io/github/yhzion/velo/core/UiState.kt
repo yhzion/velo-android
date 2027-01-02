@@ -272,10 +272,10 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
 /**
  * A port of the remote that the phone forwards (#226): [host]:[port] on the remote, reached on
  * the phone at `127.0.0.1:`[localPort] through a tunnel block of its own. [id] is the core's name for it, which no
- * other forward of any remote has while the app runs. [connections] counts the connections it relays now. [rexHost] is the other machine of the remote that the port is on, as
- * [BlockInfo.rexHost] names it; null for the server's own (#1330). [gone] says its block is gone on the
- * remote: the forward relays nothing until it is made again (#1421). [server] is the server whose port it is, by what
- * that says it is ([UiState.serverHostId]); null when it did not say.
+ * other forward of any remote has while the app runs. [connections] counts the connections it relays now. [rexHost]
+ * is the other machine of the remote that the port is on, as [BlockInfo.rexHost] names it; null for the server's own
+ * (#1330). [gone] says its block is gone on the remote: the forward relays nothing until it is made again (#1421).
+ * [server] is the server whose port it is, by what that says it is ([UiState.serverHostId]); null when it does not say.
  */
 @Immutable
 @Serializable
