@@ -183,19 +183,17 @@ class SavedForwardsOfOneServerTest {
         assertNull(app.store.savedForwardsText("host-1"))
     }
 
-    /** The connections of an app that ends go one by one (#1421): a port that one of them still waits to open keeps no service. */
-    @Test fun anAppThatEndsKeepsNoServiceForWhatItsConnectionsWaitFor() {
+    /** The connections of an app that ends go one by one (#1421): the first to go starts no service for a port the other still has. */
+    @Test fun anAppThatEndsStartsNoServiceForTheConnectionsStillToEnd() {
         app.settings.saveStayConnected(false)
         app.addRemote("Garage", "https://garage.example.com")
-        ShadowVeloCore.restoreAnswer = { """{"status":"error","code":"port_taken"}""" }
-        val (open, waiting) = app.saved
-        connect(waiting, "host-2", UiState(sessions = listOf(SessionInfo("session:a"))))
-        host.saveForward("host-2", kept, on = true)
-        await { host.restoreFailure(waiting, kept)?.code == "port_taken" }
-        connect(open, "host-1")
+        app.saved.forEachIndexed { n, row -> connect(row, "host-$n", UiState(forwards = listOf(web.copy(server = "host-$n")))) }
+        assertEquals(2, app.connections.size)
         assertTrue(BackgroundConnectionService.wanted)
+        generateSequence { shadowOf(context).nextStartedService }.toList()
         ended = true
         app.destroy()
+        assertNull(shadowOf(context).nextStartedService)
         assertFalse(BackgroundConnectionService.wanted)
     }
 
