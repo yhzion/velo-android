@@ -17593,11 +17593,12 @@ test "Core: a restore allowed on a link that ended is refused, and one on a link
     try expectRestored(core, &worker, port, "block:fwd");
     try testing.expectEqual(@as(usize, 0), core.restorable.items.len);
 
-    // A sweep that got no answer ends the restore no more than the app's own would.
+    // A sweep that one host did not answer ends the restore no more than the app's own would.
     {
         core.lock.lock();
         defer core.lock.unlock();
         core.swept_link = null;
+        core.host_wait_ms = 50;
     }
     const next = try freePort();
     core.forwardRestorable(4, true);
@@ -17606,7 +17607,18 @@ test "Core: a restore allowed on a link that ended is refused, and one on a link
     {
         const t = try std.Thread.spawn(.{}, ForwardWorker.open, .{ &after, core });
         defer t.join();
-        for ([_][]const u8{ "session:a", "session:b" }) |session| try answerError(core, try waitAskFor(core, protocol.methods.listBlocks, session), "internal");
+        // The requests of the first sweep are in the outbox still: what is waited for is told by its answer.
+        try answer(core, try waitAskFor(core, protocol.methods.listBlocks, "session:a"),
+            \\{"blocks":[{"block_id":"block:silent","flavor":"com.superlogical.tunnel.dial"}]}
+        );
+        const second = try waitAskFor(core, protocol.methods.listBlocks, "session:b");
+        try testing.expectEqual(@as(usize, 1), queuedFor(core, protocol.methods.tunnelInfo, "block:silent"));
+        {
+            core.lock.lock();
+            defer core.lock.unlock();
+            core.host_wait_ms = 10_000;
+        }
+        try answer(core, second, "{\"blocks\":[]}");
         try answer(core, try waitAsk(core, protocol.methods.newBlock), "{\"block_id\":\"block:next\",\"revision\":2}");
     }
     try expectRestored(core, &after, next, "block:next");
@@ -17833,6 +17845,8 @@ test "Core: a stream whose link ends, or whose forward is stopped, as its answer
         try testing.expect(!core.forwards.items[0].claimed);
         // A refusal of the last link says nothing of the block on this one.
         try testing.expect(!core.forwards.items[0].gone);
+        // No server answers the core as it goes: it need not wait for one.
+        core.ready = false;
     }
 }
 
