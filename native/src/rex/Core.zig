@@ -6670,8 +6670,9 @@ pub const Core = struct {
         if (fwd.closing) return error.Canceled;
         if (fwd.gone) return error.Gone;
         if (!self.ready) return error.NotConnected;
-        // Another server can answer at the address now. It is asked for nothing, so a connection waits
-        // until this link's server said which one it is (#1421).
+        // Another server can answer at the address now. It is asked for nothing, so a connection waits until
+        // this link's server said which one it is; a forward of another one is closing by then
+        // (`noteForwardsServer`, #1421).
         const deadline = ds.nowMs(self.io) + ticket_wait_ms;
         while (fwd.server.len != 0 and self.server_host_id.len == 0) {
             const left = deadline - ds.nowMs(self.io);
@@ -6680,7 +6681,6 @@ pub const Core = struct {
             if (fwd.closing) return error.Canceled;
             if (!self.ready) return error.NotConnected;
         }
-        if (self.elsewhere(fwd)) return error.NotConnected;
         if (fwd.callback) |watch| {
             try self.awaitCallbackHandoff(fwd, watch);
             if (!self.callbackRelaying(fwd)) return error.Canceled;
