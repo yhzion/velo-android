@@ -141,10 +141,12 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
     override val background = BackgroundConnection(context)
     override var saved: List<Remote> = emptyList()
     override fun forwards(remote: Remote) = emptyList<ForwardInfo>()
-    override fun stopForward(remote: Remote, forward: ForwardInfo) {}
-    override fun savedForwards(remote: Remote) = emptyList<SavedForward>()
+    override fun canStopForward(forward: ForwardInfo) = false
+    override fun stopForward(forward: ForwardInfo) {}
+    override fun forwardsServer(remote: Remote): String? = null
+    override fun savedForwards(server: String) = emptyList<SavedForward>()
     override fun restoreFailure(remote: Remote, forward: SavedForward): ForwardAnswer? = null
-    override fun saveForward(remote: Remote, forward: SavedForward, on: Boolean) {}
+    override fun saveForward(server: String, forward: SavedForward, on: Boolean) {}
     override fun retryForward(remote: Remote, forward: SavedForward) {}
     override fun addRemote(label: String, url: String, route: SshRouteDraft, opening: Int): String? = null
     override var addedOffer: AddedRemoteOffer? by mutableStateOf(null)

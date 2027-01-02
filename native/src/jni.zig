@@ -741,6 +741,8 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_forwardRequested(env: Env, _:
 /// `forwardOpen`, with the new tunnel's `block`.
 export fn Java_io_github_yhzion_velo_core_VeloCore_forwardRestore(env: Env, _: c.jclass, core: c.jlong, ticket: c.jlong, server: c.jstring, rex_host: c.jstring, host: c.jstring, port: c.jint, local_port: c.jint) callconv(.c) c.jstring {
     const self = handleFrom(core) orelse return null;
+    // Also where nothing was asked of the core: the ticket is for this call alone.
+    defer self.core.forwardRestorable(@bitCast(ticket), false);
     const s = Text.init(env, server) orelse return null;
     defer s.deinit();
     const r = Text.init(env, rex_host) orelse return null;

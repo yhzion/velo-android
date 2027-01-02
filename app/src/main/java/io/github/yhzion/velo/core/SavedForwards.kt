@@ -29,8 +29,11 @@ data class SavedForward(val host: String, val port: Int, val localPort: Int, val
         other.localPort == localPort || (other.port == port && other.host == host && other.rexHost == rexHost)
 }
 
-/** What is kept of this forward to restore it; null for a sign-in's temporary forward, whose approval is for one sign-in. */
-fun ForwardInfo.toSaved(): SavedForward? = if (callbackHost == null) SavedForward(host, port, localPort, rexHost) else null
+/**
+ * What is kept of this forward to restore it on its server; null for a sign-in's temporary forward, whose approval is for one
+ * sign-in, and for a forward of a server that did not say which it is.
+ */
+fun ForwardInfo.toSaved(): SavedForward? = if (callbackHost == null && server != null) SavedForward(host, port, localPort, rexHost) else null
 
 /**
  * The forwards to restore on the servers of the remotes a [HostStore] keeps, on this phone: none until the person chooses
@@ -54,6 +57,9 @@ class SavedForwards(private val store: HostStore) {
     /** Each server's list with the text it was read from: a connection asks for it with every state. */
     private val readByServer = HashMap<String, Pair<String, List<SavedForward>>>()
 
+    /** The servers whose last change could not be written: the next one is, even when it says the same again. */
+    private val unsaved = HashSet<String>()
+
     fun watch(watcher: Watcher) { watchers += watcher }
     fun unwatch(watcher: Watcher) { watchers -= watcher }
 
@@ -66,6 +72,14 @@ class SavedForwards(private val store: HostStore) {
         return decode(text).also { readByServer[server] = text to it }
     }
 
+    /** Whether [forward] is restored on its server. */
+    fun restores(forward: ForwardInfo): Boolean = forward.toSaved() in of(forward.server)
+
+    /** Restore [forward] no more on its server. */
+    fun forget(forward: ForwardInfo) {
+        forward.toSaved()?.let { set(forward.server, it, on = false) }
+    }
+
     /**
      * Keep [forward] of [server] to restore it, in place of those it [SavedForward.excludes], or with [on] false forget it.
      * It is written before this returns: a port the person stopped must not come back after the app is killed right then.
@@ -74,11 +88,13 @@ class SavedForwards(private val store: HostStore) {
         if (server.isNullOrEmpty() || (on && store.remotes().none { store.lastServer(it) == server })) return
         val current = of(server)
         val next = if (on) current.filterNot(forward::excludes) + forward else current - forward
-        if (next == current) return
-        watchers.forEach { it.changed(server, forward, kept = false) }
+        val changes = next != current
+        if (!changes && server !in unsaved) return
+        if (changes) watchers.forEach { it.changed(server, forward, kept = false) }
         val written = store.saveSavedForwardsText(server, if (next.isEmpty()) null else Json.encodeToString(list, next))
+        if (written) unsaved -= server else unsaved += server
         revision++
-        watchers.forEach { it.changed(server, forward, kept = true) }
+        if (changes) watchers.forEach { it.changed(server, forward, kept = true) }
         if (!written) unwritten()
     }
 

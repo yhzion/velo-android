@@ -248,6 +248,8 @@ class AppController(
     internal var scriptPrompt by mutableStateOf<io.github.yhzion.velo.ui.HeldPrompt?>(null)
     /** The workspaces on screen that show questions. */
     internal var promptHosts = 0
+    /** The open connections: one for each server the saved remotes reach (#855). */
+    internal val connections: Collection<HostConnection> get() = remotes.all
     /** The remotes connected now: with more than one, a question names the remote that asks. */
     internal val connectedRemotes: Int get() = remotes.all.count { it.state.status == "connected" }
 

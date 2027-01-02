@@ -17,6 +17,7 @@ import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.publish
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -34,7 +35,7 @@ class SavedForwardsOfOneServerTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private lateinit var app: AppController
     private val host by lazy { AppSettingsHost(app, context) }
-    private val web = ForwardInfo("block:1", "localhost", 5173, 5173)
+    private val web = ForwardInfo("block:1", "localhost", 5173, 5173, server = "host-1")
     private val kept = SavedForward("localhost", 5173, 5173)
 
     @Before fun start() { app = appWithOneRemote(context).first }
@@ -61,7 +62,10 @@ class SavedForwardsOfOneServerTest {
         assertTrue(what())
     }
 
-    private fun lists() = app.saved.map(host::savedForwards)
+    private fun lists() = app.saved.map { row -> host.forwardsServer(row)?.let(host::savedForwards) }
+
+    /** The switch in the row of [remote]. */
+    private fun keep(remote: Remote, on: Boolean) = host.saveForward(checkNotNull(host.forwardsServer(remote)), kept, on)
 
     @Test fun aForwardKeptInTheRowOfEitherAddressIsKeptInBoth() {
         app.addRemote("Garage", "https://garage.example.com")
@@ -70,9 +74,9 @@ class SavedForwardsOfOneServerTest {
         assertSame("one connection for both addresses", app.connectionOf(one), app.connectionOf(two))
 
         for (row in listOf(one, two)) {
-            host.saveForward(row, kept, on = true)
+            keep(row, on = true)
             assertEquals(listOf(listOf(kept), listOf(kept)), lists())
-            host.saveForward(row, kept, on = false)
+            keep(row, on = false)
             assertEquals(listOf(emptyList<SavedForward>(), emptyList()), lists())
         }
     }
@@ -83,7 +87,7 @@ class SavedForwardsOfOneServerTest {
         app.saved.forEach { connect(it, "host-1") }
         val (one, two) = app.saved
         val connected = checkNotNull(app.connectionOf(one)).url
-        host.saveForward(one, kept, on = true)
+        keep(one, on = true)
         // The connected address goes, so the other one is connected.
         val (gone, left) = if (one.url == connected) one to two else two to one
         host.removeRemote(gone.id)
@@ -91,7 +95,7 @@ class SavedForwardsOfOneServerTest {
         assertEquals(left.url, checkNotNull(app.connectionOf(left)).url)
         assertEquals(listOf(listOf(kept)), lists())
 
-        host.stopForward(app.saved.single(), web)
+        host.stopForward(web)
         assertEquals(listOf(emptyList<SavedForward>()), lists())
         assertNull(app.store.savedForwardsText("host-1"))
     }
@@ -100,33 +104,78 @@ class SavedForwardsOfOneServerTest {
     @Test fun theRowOfADisconnectedAddressChangesTheSameList() {
         app.addRemote("Garage", "https://garage.example.com")
         app.saved.forEach { connect(it, "host-1") }
-        host.saveForward(app.saved.first(), kept, on = true)
+        keep(app.saved.first(), on = true)
         host.disconnectRemote(app.saved.last().id)
         assertNull(app.connectionOf(app.saved.last()))
         assertEquals(listOf(listOf(kept), listOf(kept)), lists())
-        host.saveForward(app.saved.last(), kept, on = false)
+        keep(app.saved.last(), on = false)
         assertEquals(listOf(emptyList<SavedForward>(), emptyList()), lists())
     }
 
-    /** What the connection knows reaches the row and the background line, and the row's button reaches the connection (#1421). */
+    /** The address whose row asked is disconnected before the answer: the port still ends on the connection that has it (#1421). */
+    @Test fun aStopEndsTheForwardOnTheConnectionThatHasIt() {
+        app.addRemote("Garage", "https://garage.example.com")
+        app.saved.forEach { connect(it, "host-1") }
+        keep(app.saved.last(), on = true)
+        host.disconnectRemote(app.saved.last().id)
+        assertNull(app.connectionOf(app.saved.last()))
+        ShadowVeloCore.forwardsClosed.clear()
+        assertTrue(host.canStopForward(web))
+        host.stopForward(web)
+        assertEquals(listOf(emptyList<SavedForward>(), emptyList()), lists())
+        await { ShadowVeloCore.forwardsClosed.toList() == listOf("block:1") }
+        assertFalse("nor is one of another server meant", host.canStopForward(web.copy(block = "block:2", server = "host-2")))
+    }
+
+    /** With no connection left that could hear it, the answer still counts for the next one (#1421). */
+    @Test fun aStopWithoutAConnectionGivesTheForwardUp() {
+        connect(app.saved.single(), "host-1")
+        keep(app.saved.single(), on = true)
+        host.disconnectRemote(app.saved.single().id)
+        assertNull(app.connectionOf(app.saved.single()))
+        assertTrue(host.canStopForward(web))
+        host.stopForward(web)
+        assertFalse(host.canStopForward(web))
+        assertNull(app.store.savedForwardsText("host-1"))
+    }
+
+    /** What the connection knows reaches the row and the app's background line, and the row's button reaches the connection (#1421). */
     @Test fun aRowSaysWhyItsForwardIsNotOpenAndTriesItAgain() {
         val row = app.saved.single()
+        app.settings.saveStayConnected(false)
         ShadowVeloCore.restoreAnswer = { """{"status":"error","code":"port_taken"}""" }
         connect(row, "host-1", UiState(sessions = listOf(SessionInfo("session:a"))))
-        host.saveForward(row, kept, on = true)
+        generateSequence { shadowOf(context).nextStartedService }.toList()
+        keep(row, on = true)
         await { host.restoreFailure(row, kept)?.code == "port_taken" }
-        val lines = generateSequence { shadowOf(context).nextStartedService }.map { it.getStringExtra(BackgroundConnectionService.EXTRA_TEXT) }
-        assertEquals("Opening a forwarded port again", lines.last())
+        // The app is kept for it, though no port is open and the person wants no connection in the background.
+        assertTrue(BackgroundConnectionService.wanted)
+        val lines = generateSequence { shadowOf(context).nextStartedService }.map { it.getStringExtra(BackgroundConnectionService.EXTRA_TEXT) }.toList()
+        assertEquals(listOf("Opening a forwarded port again"), lines)
         ShadowVeloCore.forwardsRestored.clear()
         host.retryForward(row, kept)
         await { ShadowVeloCore.forwardsRestored.size == 1 }
+        keep(row, on = false)
+        assertFalse(BackgroundConnectionService.wanted)
     }
 
     @Test fun aConnectedServerThatHasNotSaidWhatItIsOffersNone() {
         connect(app.saved.single(), "host-1")
-        host.saveForward(app.saved.single(), kept, on = true)
+        keep(app.saved.single(), on = true)
         // Its address is reached again, and who answers is not known yet.
         connect(app.saved.single(), null)
         assertEquals(listOf(null), lists())
+    }
+
+    /** The address reached a server that never says which it is: its port is not the last known server's to keep, also once the link is down (#1421). */
+    @Test fun aForwardOfAnUnknownServerIsKeptForNone() {
+        val row = app.saved.single()
+        connect(row, "host-1")
+        val unknown = UiState(forwards = listOf(web.copy(server = null)))
+        connect(row, null, unknown)
+        checkNotNull(app.connectionOf(row)).publish(unknown.copy(status = "reconnecting"))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("host-1", host.forwardsServer(app.saved.single()))
+        assertNull(forwardRows(host.forwards(row), "host-1", host::savedForwards) { null }.single().saved)
     }
 }

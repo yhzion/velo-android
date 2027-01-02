@@ -52,8 +52,9 @@ fun closeForwardCommands(
 
 /**
  * Carries out a Close Port Forward [action] (#909) through the caller's [stopForward]. A forward
- * that ended since the rows were built closes nothing: the close is fire-and-forget and the core
- * ends the block, so the rows claim no result.
+ * that ended since the rows were built closes nothing, and one whose tunnel was made again since
+ * (#1421) closes by the new one: the close is fire-and-forget and the core ends the block, so the
+ * rows claim no result.
  */
 internal fun runCloseForwardAction(action: PaletteAction, stopForward: (Remote, ForwardInfo) -> Unit) {
     when (action) {

@@ -145,8 +145,9 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
     var removingId by rememberSaveable { mutableStateOf<String?>(null) }
     var renamingId by rememberSaveable { mutableStateOf<String?>(null) }
     var iconId by rememberSaveable { mutableStateOf<String?>(null) }
-    // The forwarded port waiting for the answer to its question, its remote's id, and the name its row had.
-    var stopping by retain { mutableStateOf<Triple<String, ForwardInfo, String>?>(null) }
+    // The forwarded port waiting for the answer to its question, and the name its row had. The forward says which server it is
+    // of, so the answer is about that one whatever the address reaches by then (#1421).
+    var stopping by retain { mutableStateOf<Pair<ForwardInfo, String>?>(null) }
     val c = VeloTheme.surface
     val state = host.tailnetState
     // Reading the phone key is Keystore work: off the main thread, as the key page reads it.
@@ -198,8 +199,8 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
                     }
                     // The remote's ports forwarded to the phone (#226) until Velo ends or they are stopped here, and those
                     // the person chose to restore, open or not (#1421).
-                    for (row in forwardRows(host.forwards(remote), host.savedForwards(remote)) { host.restoreFailure(remote, it) }) {
-                        key(row.running?.block ?: row.saved) { ForwardedPort(row, remote, host) { stopping = Triple(remote.id, it, row.label) } }
+                    for (row in forwardRows(host.forwards(remote), host.forwardsServer(remote), host::savedForwards) { host.restoreFailure(remote, it) }) {
+                        key(row.running?.block ?: row.saved) { ForwardedPort(row, remote, host) { forward, label -> stopping = forward to label } }
                     }
                 }
             }
@@ -238,16 +239,14 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
     if (draft.open) {
         AddRemoteDialog(add = { label, url, route -> host.addRemote(label, url, route, session?.generation ?: 0) }, onDismiss = { draft.open = false }, saved = host.saved, tailnetState = state, draft = draft)
     }
-    stopping?.let { (id, forward, label) ->
-        val remote = host.saved.firstOrNull { it.id == id }
-        val restores = remote?.let(host::savedForwards).orEmpty().any { it.isOf(forward) }
-        // A forward that ended meanwhile, or a remote that was removed, has nothing to stop: no question is asked for it.
+    stopping?.let { (forward, label) ->
+        // A forward that ended meanwhile, or whose remote was removed, has nothing to stop: no question is asked for it.
         // One that is restored has: it may be between two tunnels (#1421).
-        if (remote != null && (restores || host.forwards(remote).any { it.block == forward.block })) VeloDialog(stopForwardTitle(label),
-            onDismissRequest = { stopping = null }, text = stopForwardNote(restores), confirmText = "Stop forwarding",
+        if (host.canStopForward(forward)) VeloDialog(stopForwardTitle(label), onDismissRequest = { stopping = null },
+            text = stopForwardNote(forward.server?.let(host::savedForwards).orEmpty().any { it.isOf(forward) }), confirmText = "Stop forwarding",
             destructive = true, tagPrefix = "stop-forward", onConfirm = {
                 stopping = null
-                host.stopForward(remote, forward)
+                host.stopForward(forward)
             })
     }
     host.saved.firstOrNull { it.id == removingId }?.let { remote ->
@@ -288,11 +287,13 @@ internal const val REMOTES_SAVED = "remotes-saved"
 
 /**
  * A forward under its remote (#1421): its address, where it is or why it is not open, a button that tries again when that
- * failed, one that stops an open one through [stop], and the switch that restores it. A sign-in's has no switch.
+ * failed, one that stops an open one through [stop], with the name its question gives it, and the switch that restores it.
+ * A sign-in's has no switch, nor has one of a server that did not say which it is.
  */
 @Composable
-private fun ForwardedPort(row: ForwardRow, remote: Remote, host: SettingsHost, stop: (ForwardInfo) -> Unit) {
+private fun ForwardedPort(row: ForwardRow, remote: Remote, host: SettingsHost, stop: (ForwardInfo, String) -> Unit) {
     val c = VeloTheme.surface
+    val name = "${row.label} of ${remoteName(remote)}"
     Row(
         Modifier.groupBleed().fillMaxWidth().heightIn(min = VeloTheme.sizes.row).groupInset().padding(start = VeloTheme.space.s16),
         verticalAlignment = Alignment.CenterVertically,
@@ -301,12 +302,12 @@ private fun ForwardedPort(row: ForwardRow, remote: Remote, host: SettingsHost, s
             Text(row.label, style = VeloTheme.type.body, color = c.text)
             Text(row.detail, style = VeloTheme.type.caption, color = c.secondary)
         }
-        if (row.retry && row.saved != null) RowIconButton(Icons.Default.Refresh, "Try ${row.label} of ${remoteName(remote)} again", { host.retryForward(remote, row.saved) })
-        if (row.running != null) RowIconButton(Icons.Default.Close, "Stop forwarding ${row.label}", { stop(row.running) })
+        if (row.retry && row.saved != null) RowIconButton(Icons.Default.Refresh, "Try $name again", { host.retryForward(remote, row.saved) })
+        if (row.running != null) RowIconButton(Icons.Default.Close, "Stop forwarding $name", { stop(row.running, name) })
     }
-    if (row.saved != null) Box(Modifier.padding(start = VeloTheme.space.s16)) {
-        SwitchRow(RESTORE_FORWARD, row.restores, { host.saveForward(remote, row.saved, it) },
-            Modifier.semantics { contentDescription = "Restore ${row.label} of ${remoteName(remote)} automatically" },
+    if (row.saved != null && row.server != null) Box(Modifier.padding(start = VeloTheme.space.s16)) {
+        SwitchRow(RESTORE_FORWARD, row.restores, { host.saveForward(row.server, row.saved, it) },
+            Modifier.semantics { contentDescription = "Restore $name automatically" },
             subtitle = RESTORE_FORWARD_LINE, tag = "forward-restore-${row.saved.localPort}")
     }
     GroupDivider()

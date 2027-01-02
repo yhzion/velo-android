@@ -73,26 +73,26 @@ class LocalForwardsTest {
     /** A forward that relays nothing any more never reads as open, restored or not (#1421). */
     @Test
     fun aForwardThatNoLongerWorksSaysSoWhetherItIsRestoredOrNot() {
-        val gone = ForwardInfo("block:f", "localhost", 5173, 41000, gone = true)
+        val gone = ForwardInfo("block:f", "localhost", 5173, 41000, gone = true, server = "host-a")
         val said = "Stopped working at 127.0.0.1:41000: the remote closed it. Forward the port again to use it."
         val given = ForwardAnswer(code = "gone", message = "The remote closes it each time.")
-        val plain = forwardRows(listOf(gone), emptyList()) { given }.single()
+        val plain = forwardRows(listOf(gone), "host-a", { emptyList() }) { given }.single()
         assertEquals(said, plain.detail)
         assertFalse(plain.restores)
         assertFalse("there is nothing to try for a forward nobody restores", plain.retry)
         val saved = listOf(SavedForward("localhost", 5173, 41000))
-        val kept = forwardRows(listOf(gone), saved) { given }.single()
+        val kept = forwardRows(listOf(gone), "host-a", { saved }) { given }.single()
         assertEquals(said, kept.detail)
         assertTrue(kept.restores && kept.retry)
         // One being made again, or on no connection, has nothing a tap could try.
-        assertFalse(forwardRows(listOf(gone), saved) { null }.single().retry)
+        assertFalse(forwardRows(listOf(gone), "host-a", { saved }) { null }.single().retry)
     }
 
     /** Two forwards a list would name alike are told apart by the phone's port, open or not (#1421). */
     @Test
     fun aKeptForwardHasARowAndANameOfItsOwnBesideOthersOfTheSameAddress() {
-        val open = ForwardInfo("block:f", "localhost", 5173, 41000)
-        fun rows(vararg saved: SavedForward) = forwardRows(listOf(open), saved.toList()) { null }
+        val open = ForwardInfo("block:f", "localhost", 5173, 41000, server = "host-a")
+        fun rows(vararg saved: SavedForward) = forwardRows(listOf(open), "host-a", { saved.toList() }) { null }
         // One of another machine is another forward.
         val both = rows(SavedForward("localhost", 5173, 5173, rexHost = "host:b"))
         assertEquals(listOf("localhost:5173", "localhost:5173 on another machine"), both.map { it.label })
@@ -102,16 +102,33 @@ class LocalForwardsTest {
         assertEquals(listOf("localhost:5173 (phone port 41000)", "localhost:5173 (phone port 5173)"), moved.map { it.label })
         assertEquals(listOf(false, true), moved.map { it.restores })
         // Two other machines, neither open.
-        val two = forwardRows(emptyList(), listOf(SavedForward("localhost", 3000, 41000, "host:b"), SavedForward("localhost", 3000, 41001, "host:c"))) { null }
+        val two = forwardRows(emptyList(), "host-a", { listOf(SavedForward("localhost", 3000, 41000, "host:b"), SavedForward("localhost", 3000, 41001, "host:c")) }) { null }
         assertEquals(listOf("localhost:3000 on another machine (phone port 41000)", "localhost:3000 on another machine (phone port 41001)"), two.map { it.label })
+        // Of two other machines on one port of the phone, one has it and the other waits for it.
+        val other = ForwardInfo("block:g", "localhost", 3000, 3000, rexHost = "host:c", server = "host-a")
+        val contested = forwardRows(listOf(other), "host-a", { listOf(SavedForward("localhost", 3000, 3000, "host:b")) }) { null }
+        assertEquals(listOf("localhost:3000 on another machine", "localhost:3000 on another machine (not open)"), contested.map { it.label })
     }
 
-    /** A server that does not say what it is can keep none, so its rows offer nothing to keep (#1421). */
+    /** A server that does not say what it is can keep none, so its rows offer nothing to keep, also once the address reaches one that does (#1421). */
     @Test
     fun aForwardOfAnUnknownServerOffersNoRestore() {
-        val row = forwardRows(listOf(ForwardInfo("block:f", "localhost", 5173, 5173)), null) { null }.single()
-        assertNull(row.saved)
-        assertFalse(row.restores)
+        val saved = listOf(SavedForward("localhost", 5173, 5173))
+        for (server in listOf(null, "host-a")) {
+            val row = forwardRows(listOf(ForwardInfo("block:f", "localhost", 5173, 5173)), server, { saved }) { null }.first()
+            assertNull(row.saved)
+            assertFalse(row.restores)
+        }
+    }
+
+    /** A forward still open is kept or given up for the server it is of, whatever its remote's address reaches now (#1421). */
+    @Test
+    fun anOpenForwardIsAMatterOfItsOwnServer() {
+        val open = ForwardInfo("block:f", "localhost", 5173, 5173, server = "host-a")
+        val saved = SavedForward("localhost", 5173, 5173)
+        val rows = forwardRows(listOf(open), "host-b", { if (it == "host-b") listOf(saved) else emptyList() }) { null }
+        assertEquals(listOf("host-a" to false, "host-b" to true), rows.map { it.server to it.restores })
+        assertEquals(listOf(open, null), rows.map { it.running })
     }
 
     @Test

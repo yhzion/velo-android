@@ -197,31 +197,36 @@ internal fun forwardDetail(forward: ForwardInfo): String {
 
 /**
  * One forward as a remote's list in Settings shows it (#1421): [running], the one the core holds, or a [saved] one that is
- * not open now. [restores] says whether it is restored, and [retry] whether the row offers to try that again.
+ * not open now. [saved] is what the switch keeps of it on [server], the server it is of; null when nothing can be kept.
+ * [restores] says whether it is restored, and [retry] whether the row offers to try that again.
  */
 internal data class ForwardRow(
-    val label: String, val detail: String, val running: ForwardInfo?, val saved: SavedForward?, val restores: Boolean, val retry: Boolean,
+    val label: String, val detail: String, val running: ForwardInfo?, val server: String?, val saved: SavedForward?, val restores: Boolean, val retry: Boolean,
 )
 
 /**
- * The rows of a remote's [forwards] and of the [saved] ones none of them is, with why one could not be made ([failure]).
- * With [saved] null none can be kept, so no row offers it.
+ * The rows of a remote's [forwards], and of the forwards that [saved] has of its [server] and that none of them is, with why
+ * one could not be made ([failure]). An open one is a matter of the server it is of, whatever the remote's address reaches now.
  */
-internal fun forwardRows(forwards: List<ForwardInfo>, saved: List<SavedForward>?, failure: (SavedForward) -> ForwardAnswer?): List<ForwardRow> {
-    val waiting = saved.orEmpty().filter { kept -> forwards.none(kept::isOf) }
+internal fun forwardRows(
+    forwards: List<ForwardInfo>, server: String?, saved: (String) -> List<SavedForward>, failure: (SavedForward) -> ForwardAnswer?,
+): List<ForwardRow> {
+    val waiting = server?.let(saved).orEmpty().filter { kept -> forwards.none { it.server == server && kept.isOf(it) } }
     val listed = forwards + waiting.map { it.listed() }
     val running = forwards.map { forward ->
-        val kept = forward.toSaved()?.takeIf { saved != null }
-        val restores = kept != null && kept in saved.orEmpty()
+        val kept = forward.toSaved()
+        val restores = kept != null && kept in saved(forward.server!!)
         ForwardRow(
-            forwardLabel(forward, listed), forwardDetail(forward), forward, kept,
-            restores, retry = restores && forward.gone && kept?.let(failure) != null,
+            forwardLabel(forward, listed), forwardDetail(forward), forward, forward.server, kept,
+            restores, retry = restores && forward.gone && failure(kept) != null,
         )
     }
     return running + waiting.map { kept ->
         val why = failure(kept)?.let { forwardFailure(it, kept.listed().label) }
         val detail = if (why != null) "Not open at 127.0.0.1:${kept.localPort}. $why"
         else "Not open now. Velo opens it at 127.0.0.1:${kept.localPort} once the remote is connected and has a session."
-        ForwardRow(forwardLabel(kept.listed(), listed), detail, null, kept, restores = true, retry = why != null)
+        // The same port of two other machines reads the same, also on one port of the phone: only one of them has it.
+        val label = forwardLabel(kept.listed(), listed).let { if (running.any { open -> open.label == it }) "$it (not open)" else it }
+        ForwardRow(label, detail, null, server, kept, restores = true, retry = why != null)
     }
 }

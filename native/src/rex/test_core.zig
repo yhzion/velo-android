@@ -17408,83 +17408,177 @@ test "Core: a restored forward is made only on the server it is kept for and whi
     try testing.expectEqual(@as(usize, 0), core.restorable.items.len);
 }
 
-test "Core: a restored forward given up while the remote makes it relays nothing, and its block closes (#1421)" {
+/// A restore of the phone's `local` that waits for the server's answer to `ask`.
+const Restoring = struct {
+    worker: ForwardWorker,
+    thread: std.Thread,
+    ask: u64,
+
+    fn start(self: *Restoring, core: *Core, local: u16) !void {
+        try allowRestore(core, 1);
+        self.worker = .{ .port = local, .asked_on = "", .restore_to = local };
+        self.thread = try std.Thread.spawn(.{}, ForwardWorker.open, .{ &self.worker, core });
+        errdefer self.thread.join();
+        self.ask = try waitAsk(core, "session.new_block");
+    }
+};
+
+test "Core: a restored forward given up while the remote makes it ends at once, and its block closes while it is this phone's (#1421)" {
+    for ([_]struct { owner: []const u8, closes: usize }{
+        .{ .owner = "client:me", .closes = 1 },
+        .{ .owner = "client:other", .closes = 0 },
+    }) |case| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const core = try withTerminal(&recorder, me);
+        defer core.destroy();
+        const port = try freePort();
+        var restoring: Restoring = undefined;
+        try restoring.start(core, port);
+        defer restoring.worker.deinit();
+        // A program of the phone is there already, and waits for its connection to be taken.
+        const browser = connectLoopback(port);
+        // Another try for the same port of the phone gives this one nothing back.
+        core.forwardRestorable(2, true);
+        core.forwardRestorable(1, false);
+        // The server did not answer yet.
+        restoring.thread.join();
+        (try browser).close(testing.io);
+        try testing.expectEqual(@as(?anyerror, error.Canceled), restoring.worker.err);
+        try expectClosed(port);
+        try testing.expectEqual(@as(usize, 1), core.restorable.items.len);
+        // Its answer comes: who has the block is asked before it is closed.
+        try answer(core, restoring.ask, "{\"block_id\":\"block:late\",\"revision\":1}");
+        try testing.expectEqual(@as(usize, 0), queuedFor(core, protocol.methods.closeBlock, "block:late"));
+        try answer(core, try requestId(core, protocol.methods.listBlocks, "session:a"), try std.fmt.allocPrint(arena.allocator(), "{{\"blocks\":[{{\"block_id\":\"block:late\",\"owner\":\"{s}\"}}]}}", .{case.owner}));
+        try testing.expectEqual(case.closes, queuedFor(core, protocol.methods.closeBlock, "block:late"));
+        try testing.expectEqual(@as(usize, 0), queuedFor(core, protocol.methods.dataConnect, "block:late"));
+        try testing.expectEqual(@as(usize, 0), (try lastForwards(&recorder, arena.allocator())).len);
+    }
+}
+
+test "Core: a restored forward whose answer came as it was given up, or as its link ended, relays nothing (#1421)" {
+    for ([_]struct { what: enum { given_up, taken, link_ended }, err: anyerror, closes: usize }{
+        .{ .what = .given_up, .err = error.Canceled, .closes = 1 },
+        // Another client may have the block: the next sweep asks.
+        .{ .what = .taken, .err = error.Canceled, .closes = 0 },
+        // The next link, even to the same server, closes nothing on the word of the last one.
+        .{ .what = .link_ended, .err = error.NotConnected, .closes = 0 },
+    }) |case| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try withTerminal(&recorder, me);
+        defer core.destroy();
+        const port = try freePort();
+        var restoring: Restoring = undefined;
+        try restoring.start(core, port);
+        defer restoring.worker.deinit();
+        {
+            defer restoring.thread.join();
+            // All of it before the thread that waits goes on.
+            core.lock.lock();
+            defer core.lock.unlock();
+            const ask = core.pending.get(restoring.ask).?.ask;
+            ask.payload = try testing.allocator.dupe(u8, "{\"block_id\":\"block:late\",\"revision\":1}");
+            ask.done = true;
+            if (case.what == .link_ended) {
+                core.linkEnded();
+                core.ready = true;
+                core.server_host_id = try testing.allocator.dupe(u8, forwards_server);
+            } else core.restorable.clearRetainingCapacity();
+            if (case.what == .taken) core.forward_notices += 1;
+            core.lock.signal();
+        }
+        try testing.expectEqual(@as(?anyerror, case.err), restoring.worker.err);
+        try testing.expectEqual(case.closes, queuedFor(core, protocol.methods.closeBlock, "block:late"));
+        try expectClosed(port);
+    }
+}
+
+test "Core: a restore is allowed on the link the app allowed it on, and waits for no answer of one that ended (#1421)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const port = try freePort();
+    var restoring: Restoring = undefined;
+    try restoring.start(core, port);
+    defer restoring.worker.deinit();
+    core.forwardRestorable(2, true);
+    try reconnect(core, me);
+    restoring.thread.join();
+    try testing.expect(restoring.worker.err != null);
+    // The same server again: this link was not swept when the app allowed it.
+    try answerServer(core, forwards_server);
+    try testing.expectError(error.Canceled, core.forwardRestore(testing.allocator, .{ .server = forwards_server, .local_port = port, .ticket = 2 }, "", "localhost", port));
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.new_block"));
+}
+
+/// This link's server says which one it is.
+fn answerServer(core: *Core, id: []const u8) !void {
+    var buf: [96]u8 = undefined;
+    try answer(core, try requestId(core, protocol.methods.serverStatus, ""), try std.fmt.bufPrint(&buf, "{{\"instance_id\":\"run:{s}\",\"host_id\":\"{s}\"}}", .{ id, id }));
+}
+
+/// Requests of this link that name the forward's block.
+fn expectNothingAsked(core: *Core, block: []const u8) !void {
+    for ([_][]const u8{ protocol.methods.ownBlock, protocol.methods.dataConnect, protocol.methods.tunnelInfo, protocol.methods.closeBlock }) |method|
+        try testing.expectEqual(@as(usize, 0), queuedFor(core, method, block));
+}
+
+test "Core: a forward says which server it is of, and ends without a word to another one that answers at the address (#1421)" {
+    for ([_][]const u8{ forwards_server, "host-other" }) |next| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const core = try withTerminal(&recorder, me);
+        defer core.destroy();
+        const port = try freePort();
+        // Made before the server of this link said which one it is, and named once it did.
+        try openForward(core, port);
+        try testing.expect(model.get((try lastForwards(&recorder, a))[0], "server") == null);
+        try answerServer(core, forwards_server);
+        try testing.expectEqualStrings(forwards_server, model.str(model.get((try lastForwards(&recorder, a))[0], "server")).?);
+
+        try reconnect(core, me);
+        // A program of the phone connects before the new link's server said which one it is.
+        const browser = try connectLoopback(port);
+        defer browser.close(testing.io);
+        try waitConnections(&recorder, 1);
+        try expectNothingAsked(core, "block:fwd");
+        try answerServer(core, next);
+        if (std.mem.eql(u8, next, forwards_server)) {
+            try answerError(core, try waitAsk(core, protocol.methods.ownBlock), "internal");
+            try testing.expectEqual(@as(usize, 1), (try lastForwards(&recorder, a)).len);
+            continue;
+        }
+        try testing.expectEqual(@as(usize, 0), (try lastForwards(&recorder, a)).len);
+        // The listener ends on a thread of its own.
+        for (0..400) |_| {
+            (connectLoopback(port) catch |err| break try testing.expectEqual(@as(anyerror, error.ConnectionRefused), err)).close(testing.io);
+            try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
+        } else return error.StillListens;
+        try expectNothingAsked(core, "block:fwd");
+    }
+}
+
+test "Core: a forward of a server that never said which it is stays so on the next link (#1421)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const core = try withTerminal(&recorder, me);
     defer core.destroy();
-    const port = try freePort();
-    try allowRestore(core, 1);
-    var worker: ForwardWorker = .{ .port = port, .asked_on = "", .restore_to = port };
-    defer worker.deinit();
-    {
-        const t = try std.Thread.spawn(.{}, ForwardWorker.open, .{ &worker, core });
-        defer t.join();
-        const ask = try waitAsk(core, "session.new_block");
-        // A program of the phone is there already, and waits for its connection to be taken.
-        const browser = try connectLoopback(port);
-        defer browser.close(testing.io);
-        core.forwardRestorable(1, false);
-        // Another try for the same port of the phone gives this one nothing back.
-        core.forwardRestorable(2, true);
-        try answer(core, ask, "{\"block_id\":\"block:late\",\"revision\":1}");
-    }
-    try testing.expectEqual(@as(?anyerror, error.Canceled), worker.err);
-    try expectQueued(core, protocol.methods.closeBlock, "\"block_id\":\"block:late\"");
-    try testing.expectEqual(@as(usize, 0), queuedFor(core, protocol.methods.dataConnect, "block:late"));
-    try testing.expectEqual(@as(usize, 0), (try lastForwards(&recorder, arena.allocator())).len);
-    try expectClosed(port);
-}
-
-test "Core: a restored forward given up after another client took its block leaves that block open (#1421)" {
-    var recorder: Recorder = .{};
-    defer recorder.deinit();
-    const core = try withTerminal(&recorder, me);
-    defer core.destroy();
-    const port = try freePort();
-    try allowRestore(core, 1);
-    var worker: ForwardWorker = .{ .port = port, .asked_on = "", .restore_to = port };
-    defer worker.deinit();
-    {
-        const t = try std.Thread.spawn(.{}, ForwardWorker.open, .{ &worker, core });
-        defer t.join();
-        const ask = try waitAsk(core, "session.new_block");
-        try sessionEvent(core, "session:a", "block_owner_changed", "{\"block_id\":\"block:late\",\"owner\":\"client:other\"}");
-        core.forwardRestorable(1, false);
-        try answer(core, ask, "{\"block_id\":\"block:late\",\"revision\":1}");
-    }
-    try testing.expectEqual(@as(?anyerror, error.Canceled), worker.err);
-    try testing.expectEqual(@as(usize, 0), queuedFor(core, protocol.methods.closeBlock, "block:late"));
-}
-
-test "Core: a restored forward whose link ended after its answer came is refused, and the next link closes nothing (#1421)" {
-    var recorder: Recorder = .{};
-    defer recorder.deinit();
-    const core = try withTerminal(&recorder, me);
-    defer core.destroy();
-    const port = try freePort();
-    try allowRestore(core, 1);
-    var worker: ForwardWorker = .{ .port = port, .asked_on = "", .restore_to = port };
-    defer worker.deinit();
-    {
-        const t = try std.Thread.spawn(.{}, ForwardWorker.open, .{ &worker, core });
-        defer t.join();
-        const id = try waitAsk(core, "session.new_block");
-        // All of it before the thread that waits goes on: the answer, the end, and the same server again.
-        core.lock.lock();
-        defer core.lock.unlock();
-        const ask = core.pending.get(id).?.ask;
-        ask.payload = try testing.allocator.dupe(u8, "{\"block_id\":\"block:late\",\"revision\":1}");
-        ask.done = true;
-        core.linkEnded();
-        core.ready = true;
-        if (core.server_host_id.len == 0) core.server_host_id = try testing.allocator.dupe(u8, forwards_server);
-    }
-    try testing.expectEqual(@as(?anyerror, error.NotConnected), worker.err);
-    try testing.expectEqual(@as(usize, 0), queuedFor(core, protocol.methods.closeBlock, "block:late"));
-    try expectClosed(port);
+    try openForward(core, try freePort());
+    try reconnect(core, me);
+    try answerServer(core, forwards_server);
+    const forwards = try lastForwards(&recorder, arena.allocator());
+    try testing.expectEqual(@as(usize, 1), forwards.len);
+    try testing.expect(model.get(forwards[0], "server") == null);
 }
 
 /// Nothing listens on the phone's `port`.

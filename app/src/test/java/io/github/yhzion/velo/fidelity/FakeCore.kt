@@ -215,6 +215,13 @@ class ShadowVeloCore {
             return true
         }
 
+        /** How many times a core was asked for its whole state again. */
+        val stateRequests = AtomicInteger()
+
+        @JvmStatic @Implementation fun requestState(core: Long) {
+            stateRequests.incrementAndGet()
+        }
+
         @JvmStatic @Implementation fun forwardClose(core: Long, block: String) {
             forwardsClosed += block
         }

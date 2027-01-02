@@ -80,6 +80,7 @@ import io.github.yhzion.velo.core.SavedForward
 import io.github.yhzion.velo.core.SshRouteDraft
 import io.github.yhzion.velo.core.remoteLabel
 import io.github.yhzion.velo.core.remoteWithUrl
+import io.github.yhzion.velo.core.toSaved
 import io.github.yhzion.velo.fidelity.FakeSettingsHost
 import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.ui.theme.UiSize
@@ -110,16 +111,19 @@ private class RemotesHost(val fake: FakeSettingsHost, initial: List<Remote>) : S
     var kept by mutableStateOf<Map<String, List<SavedForward>>>(emptyMap())
     var failures by mutableStateOf<Map<SavedForward, ForwardAnswer>>(emptyMap())
     val retried = mutableListOf<Pair<String, SavedForward>>()
-    val stopped = mutableListOf<Pair<String, String>>()
+    val stopped = mutableListOf<String>()
     val disconnected = mutableListOf<String>()
     val sent = mutableListOf<Triple<String, String, SshRouteDraft>>()
 
     override fun forwards(remote: Remote) = forwardList[remote.id].orEmpty()
-    override fun stopForward(remote: Remote, forward: ForwardInfo) { stopped += remote.id to forward.block }
-    override fun savedForwards(remote: Remote) = kept[remote.id].orEmpty()
+    // Each remote of the page reaches a server of its own, "on-" and the remote's id.
+    override fun canStopForward(forward: ForwardInfo) = forwardList.values.flatten().any { it.isNow(forward) } || forward.toSaved() in savedForwards(forward.server.orEmpty())
+    override fun stopForward(forward: ForwardInfo) { stopped += forward.block }
+    override fun forwardsServer(remote: Remote) = "on-${remote.id}"
+    override fun savedForwards(server: String) = kept[server].orEmpty()
     override fun restoreFailure(remote: Remote, forward: SavedForward) = failures[forward]
-    override fun saveForward(remote: Remote, forward: SavedForward, on: Boolean) {
-        kept += remote.id to savedForwards(remote).filterNot(forward::excludes) + listOfNotNull(forward.takeIf { on })
+    override fun saveForward(server: String, forward: SavedForward, on: Boolean) {
+        kept += server to savedForwards(server).filterNot(forward::excludes) + listOfNotNull(forward.takeIf { on })
     }
     override fun retryForward(remote: Remote, forward: SavedForward) { retried += remote.id to forward }
     override fun disconnectRemote(id: String) { disconnected += id }
@@ -361,79 +365,95 @@ class RemotesPageTest {
 
     @Test fun stoppingAForwardedPortAsksFirstAndOnlyTheAnswerStopsIt() {
         show()
-        compose.runOnIdle { host.forwardList = mapOf("a" to listOf(ForwardInfo("blk-1", "localhost", 3000, 13000))) }
+        compose.runOnIdle { host.forwardList = mapOf("a" to listOf(ForwardInfo("blk-1", "localhost", 3000, 13000, server = "on-a"))) }
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Stop forwarding localhost:3000").performScrollTo().performClick()
-        compose.onNodeWithText(stopForwardTitle("localhost:3000")).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Stop forwarding localhost:3000 of Alpha").performScrollTo().performClick()
+        compose.onNodeWithText(stopForwardTitle("localhost:3000 of Alpha")).assertIsDisplayed()
         assertTrue(host.stopped.isEmpty())
         compose.onNodeWithTag("stop-forward-cancel").performClick()
         compose.waitForIdle()
         assertTrue(host.stopped.isEmpty())
 
-        compose.onNodeWithContentDescription("Stop forwarding localhost:3000").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Stop forwarding localhost:3000 of Alpha").performScrollTo().performClick()
         compose.onNodeWithTag("stop-forward-confirm").performClick()
-        assertEquals(listOf("a" to "blk-1"), host.stopped)
+        assertEquals(listOf("blk-1"), host.stopped)
     }
 
-    /** A forward is restored only once its own switch is on (#1421), and a sign-in's temporary one has no switch. */
+    /** A forward is restored only once its own switch is on (#1421). A sign-in's temporary one has no switch, nor one of a server that did not say which it is. */
     @Test fun eachForwardHasItsOwnRestoreSwitchThatIsOffAtFirst() {
         show()
         compose.runOnIdle { host.forwardList = mapOf("a" to listOf(
-            ForwardInfo("blk-1", "localhost", 3000, 13000), ForwardInfo("blk-2", "localhost", 5173, 5173), ForwardInfo("blk-3", "localhost", 9000, 9000, callbackHost = "127.0.0.1"),
+            ForwardInfo("blk-1", "localhost", 3000, 13000, server = "on-a"), ForwardInfo("blk-2", "localhost", 5173, 5173, server = "on-a"),
+            ForwardInfo("blk-3", "localhost", 9000, 9000, callbackHost = "127.0.0.1", server = "on-a"), ForwardInfo("blk-4", "localhost", 9100, 9100),
         )) }
         compose.waitForIdle()
         compose.onNodeWithTag("forward-restore-5173-row").performScrollTo().assertIsOff()
-        compose.onNodeWithTag("forward-restore-9000-row").assertDoesNotExist()
+        for (port in listOf(9000, 9100)) compose.onNodeWithTag("forward-restore-$port-row").assertDoesNotExist()
         compose.onNodeWithContentDescription("Restore localhost:3000 of Alpha automatically").performScrollTo().assertIsOff().performClick()
         compose.onNodeWithTag("forward-restore-13000-row").assertIsOn()
         compose.onNodeWithTag("forward-restore-5173-row").assertIsOff()
-        assertEquals(mapOf("a" to listOf(SavedForward("localhost", 3000, 13000))), host.kept)
+        assertEquals(mapOf("on-a" to listOf(SavedForward("localhost", 3000, 13000))), host.kept)
 
         // Stopping it says what else ends.
-        compose.onNodeWithContentDescription("Stop forwarding localhost:3000").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Stop forwarding localhost:3000 of Alpha").performScrollTo().performClick()
         compose.onNodeWithText("Programs on this phone that use the port lose it. The remote can forward it again. Velo will no longer restore it.").assertIsDisplayed()
         compose.onNodeWithTag("stop-forward-cancel").performClick()
         compose.onNodeWithTag("forward-restore-13000-row").performScrollTo().performClick()
-        assertEquals(emptyList<SavedForward>(), host.kept["a"])
+        assertEquals(emptyList<SavedForward>(), host.kept["on-a"])
     }
 
     /** The question stays and stops the forward while a restore replaces its tunnel (#1421): the forward is in no list just then. */
     @Test fun aRestoredForwardCanBeStoppedWhileItsTunnelIsReplaced() {
         show()
-        val forward = ForwardInfo("blk-1", "localhost", 3000, 13000)
+        val forward = ForwardInfo("blk-1", "localhost", 3000, 13000, server = "on-a")
         compose.runOnIdle {
             host.forwardList = mapOf("a" to listOf(forward))
-            host.kept = mapOf("a" to listOf(SavedForward("localhost", 3000, 13000)))
+            host.kept = mapOf("on-a" to listOf(SavedForward("localhost", 3000, 13000)))
         }
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Stop forwarding localhost:3000").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Stop forwarding localhost:3000 of Alpha").performScrollTo().performClick()
         compose.runOnIdle { host.forwardList = emptyMap() }
         compose.waitForIdle()
         compose.onNodeWithTag("stop-forward-confirm").performClick()
-        assertEquals(listOf("a" to "blk-1"), host.stopped)
+        assertEquals(listOf("blk-1"), host.stopped)
+    }
+
+    /** The question is about the server's forward, and goes with it: one of the same port on another server keeps it open for none (#1421). */
+    @Test fun theStopQuestionGoesWithItsForwardAndNotToAnotherServersOne() {
+        show()
+        compose.runOnIdle {
+            host.forwardList = mapOf("a" to listOf(ForwardInfo("blk-1", "localhost", 3000, 13000, server = "on-a")))
+            host.kept = mapOf("on-other" to listOf(SavedForward("localhost", 3000, 13000)))
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Stop forwarding localhost:3000 of Alpha").performScrollTo().performClick()
+        compose.onNodeWithTag("stop-forward-confirm").assertExists()
+        compose.runOnIdle { host.forwardList = mapOf("a" to listOf(ForwardInfo("blk-9", "localhost", 3000, 13000, server = "on-other"))) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("stop-forward-confirm").assertDoesNotExist()
     }
 
     /** The question names the forward as its row does (#1421), also where only the phone's port tells two rows apart. */
     @Test fun theStopQuestionNamesTheForwardAsItsRowDoes() {
         show()
         compose.runOnIdle {
-            host.forwardList = mapOf("a" to listOf(ForwardInfo("blk-1", "localhost", 5173, 5173)))
-            host.kept = mapOf("a" to listOf(SavedForward("localhost", 5173, 41000)))
+            host.forwardList = mapOf("a" to listOf(ForwardInfo("blk-1", "localhost", 5173, 5173, server = "on-a")))
+            host.kept = mapOf("on-a" to listOf(SavedForward("localhost", 5173, 41000)))
         }
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Stop forwarding localhost:5173 (phone port 5173)").performScrollTo().performClick()
-        compose.onNodeWithText("Stop forwarding localhost:5173 (phone port 5173)?").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Stop forwarding localhost:5173 (phone port 5173) of Alpha").performScrollTo().performClick()
+        compose.onNodeWithText("Stop forwarding localhost:5173 (phone port 5173) of Alpha?").assertIsDisplayed()
     }
 
     /** A saved forward that is not open stays in the list, says why, offers another try and can be given up (#1421). */
     @Test fun aSavedForwardThatCouldNotBeOpenedSaysWhyAndCanBeTriedAgainOrGivenUp() {
         show()
         val kept = SavedForward("localhost", 3000, 13000)
-        compose.runOnIdle { host.kept = mapOf("a" to listOf(kept)) }
+        compose.runOnIdle { host.kept = mapOf("on-a" to listOf(kept)) }
         compose.waitForIdle()
         compose.onNodeWithText("Not open now. Velo opens it at 127.0.0.1:13000 once the remote is connected and has a session.", useUnmergedTree = true).assertExists()
         compose.onNodeWithContentDescription("Try localhost:3000 of Alpha again").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Stop forwarding localhost:3000").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Stop forwarding localhost:3000 of Alpha").assertDoesNotExist()
 
         compose.runOnIdle { host.failures = mapOf(kept to ForwardAnswer(code = "port_taken", message = "This port of the phone is already in use.")) }
         compose.waitForIdle()
@@ -453,19 +473,19 @@ class RemotesPageTest {
         compose.waitForIdle()
         compose.onNodeWithText("localhost:3000", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("localhost:3000 on another machine", useUnmergedTree = true).assertExists()
-        compose.onNodeWithContentDescription("Stop forwarding localhost:3000").assertExists()
-        compose.onNodeWithContentDescription("Stop forwarding localhost:3000 on another machine").performScrollTo().performClick()
-        compose.onNodeWithText("Stop forwarding localhost:3000 on another machine?").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Stop forwarding localhost:3000 of Alpha").assertExists()
+        compose.onNodeWithContentDescription("Stop forwarding localhost:3000 on another machine of Alpha").performScrollTo().performClick()
+        compose.onNodeWithText("Stop forwarding localhost:3000 on another machine of Alpha?").assertIsDisplayed()
         compose.onNodeWithTag("stop-forward-confirm").performClick()
-        assertEquals(listOf("a" to "blk-2"), host.stopped)
+        assertEquals(listOf("blk-2"), host.stopped)
         // Two other machines read the same but for the phone's port, in the row, its button and the question alike.
         compose.runOnIdle { host.forwardList = mapOf("a" to listOf(ForwardInfo("blk-2", "localhost", 3000, 41000, rexHost = "host:1"), ForwardInfo("blk-3", "localhost", 3000, 41001, rexHost = "host:2"))) }
         compose.waitForIdle()
         for (port in listOf(41000, 41001)) compose.onNodeWithText("localhost:3000 on another machine (phone port $port)", useUnmergedTree = true).assertExists()
-        compose.onNodeWithContentDescription("Stop forwarding localhost:3000 on another machine (phone port 41001)").performScrollTo().performClick()
-        compose.onNodeWithText("Stop forwarding localhost:3000 on another machine (phone port 41001)?").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Stop forwarding localhost:3000 on another machine (phone port 41001) of Alpha").performScrollTo().performClick()
+        compose.onNodeWithText("Stop forwarding localhost:3000 on another machine (phone port 41001) of Alpha?").assertIsDisplayed()
         compose.onNodeWithTag("stop-forward-confirm").performClick()
-        assertEquals(listOf("a" to "blk-2", "a" to "blk-3"), host.stopped)
+        assertEquals(listOf("blk-2", "blk-3"), host.stopped)
     }
 
     @Test fun theGlobalClipboardPermissionIsItsOwnGroupAfterTheSavedRemotesWithinTheBudget() {

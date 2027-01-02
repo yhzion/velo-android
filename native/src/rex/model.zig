@@ -561,6 +561,8 @@ pub const ForwardInfo = struct {
     /// The other host of the server whose port it is, by the server's record of it; null for the
     /// server's own machine (#1330).
     rex_host: ?[]const u8 = null,
+    /// The server whose port it is, by the `host_id` it says (#1421); null when it did not say.
+    server: ?[]const u8 = null,
 };
 
 pub const UiState = struct {
@@ -624,7 +626,7 @@ pub fn leadBlock(w: *const Window) ?*const Block {
 
 /// The JSON Kotlin consumes (app/src/main/java/io/github/yhzion/velo/core/UiState.kt):
 /// {status, server, account, canTransferWindow, canNewFloating, canClearTerminal, canResetTerminal, canUploadToShellFolder, undoCloseAvailable, undoCloseId, settledCloseId, confirmedCloseId, balanceNoticeId, serverVersion, controlApiRevision,
-///  forwards:[{block,host,port,localPort,connections,gone?,callbackHost?,rexHost?}], sessions:[{id,label,tabs:[{id,label,icon?,glyph,panes,active,minimized,block,title,program,cwd,
+///  forwards:[{block,host,port,localPort,connections,gone?,callbackHost?,rexHost?,server?}], sessions:[{id,label,tabs:[{id,label,icon?,glyph,panes,active,minimized,block,title,program,cwd,
 ///  activity,since?,progress?,atPrompt?,others?,otherGlyphs?,layout?,zoomed?,floating?,floatingLayouts?}]}], session, windows:[{id,label,icon?,glyph,
 ///  layout,zoomed,minimized, floating:[{block,x,y,w,h,layer?,box?}], floatingLayouts?:[{layer,layout}]}], window, focused,
 ///  blocks:{id:{icon?,glyph,title,program,cwd,resume?,resumeEligible?,activity,since?,progress?,atPrompt?,terminalUi?,terminalApi?,unavailableReason?,rexHost?}}}
@@ -786,6 +788,10 @@ fn writeState(gpa: Allocator, jw: *json.Stringify, state: UiState) StateError![4
         if (f.rex_host) |record| {
             try jw.objectField("rexHost");
             try writeString(jw, record);
+        }
+        if (f.server) |id| {
+            try jw.objectField("server");
+            try writeString(jw, id);
         }
         try jw.endObject();
     }

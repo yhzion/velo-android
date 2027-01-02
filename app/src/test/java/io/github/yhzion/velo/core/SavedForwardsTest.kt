@@ -83,8 +83,8 @@ class SavedForwardsTest {
         assertEquals(1, said)
         assertEquals(emptyList<SavedForward>(), store.savedForwards.of(studio))
         prefs.commitsFail = false
-        store.savedForwards.set(studio, web, true)
-        store.savedForwards.set(studio, web, false)
+        // The person says it again, as with Stop after the switch: it is written now, though nothing else changes.
+        store.savedForwards.forget(ForwardInfo("block:1", "localhost", 5173, 41000, server = studio))
         prefs.crash()
         assertEquals(1, said)
         assertEquals(emptyList<SavedForward>(), HostStore(prefs).savedForwards.of(studio))
@@ -179,10 +179,23 @@ class SavedForwardsTest {
         assertEquals(listOf(web), HostStore(prefs).savedForwards.of(studio))
     }
 
-    @Test fun aSignInsForwardHasNothingToSave() {
-        val forward = ForwardInfo("block:1", "::1", 3000, 41000, connections = 2, rexHost = "host:b", gone = true)
+    @Test fun aSignInsForwardAndOneOfAnUnknownServerHaveNothingToSave() {
+        val forward = ForwardInfo("block:1", "::1", 3000, 41000, connections = 2, rexHost = "host:b", gone = true, server = studio)
         assertEquals(SavedForward("::1", 3000, 41000, "host:b"), forward.toSaved())
         assertEquals("[::1]:3000 on another machine", forward.toSaved()!!.listed().label)
         assertNull(forward.copy(callbackHost = "127.0.0.1").toSaved())
+        assertNull(forward.copy(server = null).toSaved())
+        store.savedForwards.set(studio, forward.toSaved()!!, true)
+        assertEquals(listOf(true, false, false), listOf(forward, forward.copy(server = laptop), forward.copy(server = null)).map(store.savedForwards::restores))
+    }
+
+    /** What a question was asked about, by the time it is answered (#1421). */
+    @Test fun aForwardIsTheOneMadeAgainForItOnItsServer() {
+        val asked = ForwardInfo("block:1", "localhost", 5173, 41000, server = studio)
+        val again = asked.copy(block = "block:2")
+        assertEquals(listOf(true, true), listOf(asked.copy(connections = 3), again).map { it.isNow(asked) })
+        val others = listOf(again.copy(server = laptop), again.copy(localPort = 5173), again.copy(rexHost = "host:b"), again.copy(callbackHost = "127.0.0.1"))
+        assertEquals(others.map { false }, others.map { it.isNow(asked) })
+        assertEquals("no server says that they are the same", false, again.copy(server = null).isNow(asked.copy(server = null)))
     }
 }

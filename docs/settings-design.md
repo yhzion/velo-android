@@ -507,7 +507,7 @@ Each line in the third column pairs a search title with its normal jump tag or a
 | Remotes › This device | Remote Hosts › This device › Tailscale | Send logs to Tailscale → `tailscale-send-logs`<br>Node name → `tailscale-name`<br>Sidebar icon → `tailscale-icon` | Phone client, `tailnetSendLogs`, `tailnetName`, `deviceIcon` | #1087 |
 | Remotes › SSH | Remote Hosts › SSH | SSH key → `SshKey` top<br>Import key… → `ssh-import-key`<br>Replace key… → `ssh-replace-key` | Phone identity and imported keys, `velo-ssh` | #1087 |
 | Remotes › Saved | Remote Hosts › Saved | Add Remote… → `remotes-add-remote-row` | Phone's saved list, `remotes` | #1087 |
-| Remotes › Saved | Remote Hosts › Saved | Restore automatically → `remotes-saved` | `savedForwards:<host_id>` | #1421 |
+| New | Remote Hosts › Saved | Restore automatically → `remotes-saved` | `savedForwards:<host_id>` | New setting (#1421) |
 | Remotes › Saved | Remote Hosts › Saved | Links and questions from Rex → `remote-details-open-links`<br>New Tab with → `remote-details-tab-starts` | Per saved ID, `openLinks:<id>`, `tabStarts:<id>` | #1087 |
 | Remotes › Saved | Remote Hosts › Saved | Proxy → `remote-details-advanced`<br>Add jump host → `remote-details-advanced`<br>Jump hosts → `remote-details-advanced` | Per SSH login, `sshRoute:<login>` | #1087 |
 | Remotes › Saved | Remote Hosts › Saved | Host key → `remote-details-host-key` | Per SSH host and port, `velo-ssh` key `ssh:hostkey:<hostPort>` | #1087 |
